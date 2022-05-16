@@ -46,7 +46,8 @@
         }
     ],
     "include": [
-        "*.js"
+        "*.js",
+        "./lib/@OneObjectInterfaces.d.ts"
     ],
     "exclude": [
         "node_modules/one.core/src",
