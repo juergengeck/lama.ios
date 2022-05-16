@@ -1,9 +1,11 @@
-import tweetnacl from 'tweetnacl';
-import type {SHA256Hash, SHA256IdHash} from '@refinio/one.core/lib/util/type-checks';
-import type {Keys, Person} from '@refinio/one.core/lib/recipes';
-import {storeVersionedObject} from '@refinio/one.core/lib/storage-versioned-objects';
-import {storeUnversionedObject} from '@refinio/one.core/lib/storage-unversioned-objects';
-import {uint8arrayToHexString} from '@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string';
+import tweetnacl from "tweetnacl";
+import type { SHA256Hash, SHA256IdHash } from "@refinio/one.core/lib/util/type-checks";
+import type { Keys, Person } from "@refinio/one.core/lib/recipes";
+import { storeVersionedObject } from "@refinio/one.core/lib/storage-versioned-objects";
+import { storeUnversionedObject } from "@refinio/one.core/lib/storage-unversioned-objects";
+import {
+    uint8arrayToHexString
+} from "@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string";
 
 /**
  * Create a new identity with public & private keys
@@ -35,12 +37,10 @@ export async function createTestIdentity(email: string): Promise<{
         })
     ).hash;
 
-    const res = {
+    return {
         keyPair,
         signKeyPair,
         person: personResult.idHash,
         keys
     };
-
-    return res;
 }
