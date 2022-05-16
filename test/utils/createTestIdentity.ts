@@ -22,7 +22,7 @@ export async function createTestIdentity(email: string): Promise<{
     const personResult = await storeVersionedObject({
         $type$: 'Person',
         email
-    });
+    } as const);
     if (personResult.status !== 'new') {
         throw new Error('The person with the specified ID already exists.');
     }
@@ -42,3 +42,5 @@ export async function createTestIdentity(email: string): Promise<{
         keys
     };
 }
+
+const irgendwas = {$type$: 'Person', email: 'email'};
