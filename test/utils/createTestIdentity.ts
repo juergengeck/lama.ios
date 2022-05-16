@@ -19,14 +19,14 @@ export async function createTestIdentity(email: string): Promise<{
 }> {
     const keyPair = tweetnacl.box.keyPair();
     const signKeyPair = tweetnacl.sign.keyPair();
-    const personResult = await storeVersionedObject({
+    const personResult = await storeVersionedObject<Person>({
         $type$: 'Person',
         email
-    } as const);
+    });
     if (personResult.status !== 'new') {
         throw new Error('The person with the specified ID already exists.');
     }
-    const keys = (
+    const keys: SHA256Hash<Keys> = (
         await storeUnversionedObject({
             $type$: 'Keys',
             owner: personResult.idHash,
@@ -35,12 +35,12 @@ export async function createTestIdentity(email: string): Promise<{
         })
     ).hash;
 
-    return {
+    const res = {
         keyPair,
         signKeyPair,
         person: personResult.idHash,
         keys
     };
-}
 
-const irgendwas = {$type$: 'Person', email: 'email'};
+    return res;
+}
