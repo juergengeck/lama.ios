@@ -559,5 +559,5 @@ if (process.argv.includes('ALL')) {
             console.log(err.message);
             process.exit(1);
         });
-    }, 10000);
+    }, 20000);
 }
