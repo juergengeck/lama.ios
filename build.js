@@ -553,8 +553,11 @@ if (
 if (process.argv.includes('ALL')) {
     runBuilForAllTargets();
 } else {
-    run().catch(err => {
-        console.log(err.message);
-        process.exit(1);
-    });
+    console.log('wait 10 seconds');
+    setTimeout(() => {
+        run().catch(err => {
+            console.log(err.message);
+            process.exit(1);
+        });
+    }, 10000);
 }
