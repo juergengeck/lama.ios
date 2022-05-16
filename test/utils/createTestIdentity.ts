@@ -27,7 +27,7 @@ export async function createTestIdentity(email: string): Promise<{
         throw new Error('The person with the specified ID already exists.');
     }
     const keys: SHA256Hash<Keys> = (
-        await storeUnversionedObject({
+        await storeUnversionedObject<Keys>({
             $type$: 'Keys',
             owner: personResult.idHash,
             publicKey: uint8arrayToHexString(keyPair.publicKey),
