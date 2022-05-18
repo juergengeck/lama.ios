@@ -23,7 +23,7 @@
     "bundle": "npx --no-install webpack"
   },
   "dependencies": {
-    "@refinio/one.core": "^0.3.15",
+    "@refinio/one.core": "github:refinio/one.core#v0.3.15",
     "@types/ws": "*",
     "i18next": "*",
     "isomorphic-ws": "^4.0.1",
