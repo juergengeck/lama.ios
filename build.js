@@ -509,8 +509,13 @@ async function run() {
     await deleteDirectory(targetDir);
     await processAllFiles('src', targetDir, system, moduleTarget);
     const failed = await createDeclarationFiles(targetDir);
+    console.log('#####################################');
+    console.log('after source files');
+    console.log('#####################################');
     await processAllFiles('test', 'test', system, moduleTarget);
-
+    console.log('#####################################');
+    console.log('after test files');
+    console.log('#####################################');
     console.log(`========== Done building one.models (${moduleTarget}/${system}) ==========\n`);
 
     // Only fail on nodejs - browser still has some errors because of node specific code in
