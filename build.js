@@ -314,7 +314,7 @@ async function createDeclarationFiles(targetDir) {
 
         try {
             execSync(
-                `npx --no-install tsc --traceResolution -p ${dir}/tsconfig.json --outDir ` +
+                `npx --no-install tsc -p ${dir}/tsconfig.json --outDir ` +
                     (dir === 'test' ? 'test' : targetDir),
                 {
                     stdio: 'inherit'
