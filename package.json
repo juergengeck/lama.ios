@@ -30,6 +30,7 @@
         "scripts/",
         "build.js",
         "build_plan_modules.js",
+        "plans",
         "package.json",
         "LICENSE.md",
         "README.md"
