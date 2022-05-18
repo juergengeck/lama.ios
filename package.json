@@ -28,6 +28,8 @@
         "test/*.js",
         "docs/",
         "scripts/",
+        "build.js",
+        "build_plan_modules.js",
         "package.json",
         "LICENSE.md",
         "README.md"
