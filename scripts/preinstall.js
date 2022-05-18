@@ -71,7 +71,7 @@ async function run() {
     // Do nothing.
 }
 
-// process.chdir(join(__dirname, '..'));
+process.chdir(join(__dirname, '..'));
 
 run().catch(err => {
     console.log(err.message);
