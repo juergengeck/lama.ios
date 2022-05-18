@@ -33,6 +33,7 @@
         "node_modules/@refinio/one.core",
         "plans",
         "src/",
+        "test/",
         "package.json",
         "LICENSE.md",
         "README.md"
