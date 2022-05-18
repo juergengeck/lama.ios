@@ -512,7 +512,7 @@ async function run() {
     console.log('#####################################');
     console.log('after source files');
     console.log('#####################################');
-    await processAllFiles('test', 'test', system, moduleTarget);
+    // await processAllFiles('test', 'test', system, moduleTarget);
     console.log('#####################################');
     console.log('after test files');
     console.log('#####################################');
