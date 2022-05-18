@@ -31,6 +31,7 @@
         "build.js",
         "build_plan_modules.js",
         "plans",
+        "src/",
         "package.json",
         "LICENSE.md",
         "README.md"
