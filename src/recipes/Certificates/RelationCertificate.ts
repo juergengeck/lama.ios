@@ -70,4 +70,8 @@ declare module '@OneObjectInterfaces' {
     export interface OneCertificateInterfaces {
         RelationCertificate: RelationCertificate;
     }
+
+    export interface OneUnversionedObjectInterfaces {
+        RelationCertificate: RelationCertificate;
+    }
 }

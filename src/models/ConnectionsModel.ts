@@ -153,6 +153,8 @@ class ConnectionsModel extends Model {
      */
     constructor(leuteModel: LeuteModel, config: Partial<ConnectionsModelConfiguration>) {
         super();
+        MessageBus.send('log', 'Initializing ConnectionsModel with config:', config);
+        
         // Build configuration object by using default values
         this.config = {
             commServerUrl:
@@ -180,6 +182,8 @@ class ConnectionsModel extends Model {
             noExport: config.noExport === undefined ? false : config.noExport
         };
 
+        MessageBus.send('log', 'Final configuration:', this.config);
+
         // Setup / init modules
         this.leuteModel = leuteModel;
 
@@ -187,6 +191,9 @@ class ConnectionsModel extends Model {
             this.config.allowPairing ||
             this.config.acceptUnknownInstances ||
             this.config.acceptUnknownPersons;
+            
+        MessageBus.send('log', 'Setting up LeuteConnectionsModule with catchAll:', catchAll);
+        
         this.leuteConnectionsModule = new LeuteConnectionsModule(leuteModel, {
             incomingConnectionConfigurations: this.config.acceptIncomingConnections
                 ? [{type: 'commserver', url: this.config.commServerUrl, catchAll}]
@@ -195,43 +202,74 @@ class ConnectionsModel extends Model {
             outgoingRoutesGroupIds: this.config.establishOutgoingConnections ? ['chum'] : [],
             reconnectDelay: 5000
         });
-        this.leuteConnectionsModule.onKnownConnection(this.onKnownConnection.bind(this));
-        this.leuteConnectionsModule.onUnknownConnection(this.onUnknownConnection.bind(this));
+
+        MessageBus.send('log', 'Setting up event handlers');
+        
+        this.leuteConnectionsModule.onKnownConnection((conn, ...args) => {
+            MessageBus.send('log', 'Known connection established:', conn.id);
+            return this.onKnownConnection(conn, ...args);
+        });
+        
+        this.leuteConnectionsModule.onUnknownConnection((conn, ...args) => {
+            MessageBus.send('log', 'Unknown connection attempt:', conn.id);
+            return this.onUnknownConnection(conn, ...args);
+        });
+        
         this.leuteConnectionsModule.onOnlineStateChange(state => {
+            MessageBus.send('log', 'Online state changed:', state);
             this.onOnlineStateChange.emit(state);
         });
+        
         this.leuteConnectionsModule.onConnectionsChange(() => {
+            MessageBus.send('log', 'Connections changed');
             this.onConnectionsChange.emit();
         });
 
+        MessageBus.send('log', 'Setting up PairingManager');
         this.pairing = new PairingManager(
             this.leuteModel,
             this.config.pairingTokenExpirationDuration,
             this.config.commServerUrl
         );
+        
+        MessageBus.send('log', 'ConnectionsModel constructor completed');
     }
 
     /**
      * Initialize this module.
      */
     async init(blacklistGroup?: GroupModel): Promise<void> {
+        MessageBus.send('log', 'Initializing ConnectionsModel');
         this.state.assertCurrentState('Uninitialised');
+        
+        MessageBus.send('log', 'Creating initially disabled group');
         this.initiallyDisabledGroup = await GroupModel.constructWithNewGroup('initiallyDisabled');
+        
+        MessageBus.send('log', 'Initializing LeuteConnectionsModule');
         await this.leuteConnectionsModule.init({
             blacklistGroup,
             initiallyDisabledGroup: this.initiallyDisabledGroup
         });
+        
         this.state.triggerEvent('init');
+        MessageBus.send('log', 'ConnectionsModel initialization completed');
     }
 
     /**
      * Shutdown module
      */
     async shutdown(): Promise<void> {
+        MessageBus.send('log', 'Shutting down ConnectionsModel');
         this.state.assertCurrentState('Initialised');
+        
+        MessageBus.send('log', 'Shutting down LeuteConnectionsModule');
         await this.leuteConnectionsModule.shutdown();
+        
+        MessageBus.send('log', 'Invalidating all invitations');
         this.pairing.invalidateAllInvitations();
+        
         this.state.triggerEvent('shutdown');
+        MessageBus.send('log', 'ConnectionsModel shutdown completed');
     }
 
     /**

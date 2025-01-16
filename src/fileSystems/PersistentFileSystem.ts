@@ -33,6 +33,9 @@ import {
     storeUnversionedObject
 } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import {fileSize} from '@refinio/one.core/lib/system/storage-base.js';
+import {toArrayBuffer} from '@refinio/one.core/lib/system/expo/buffer.js';
+import fs from 'fs';
+import path from 'path';
 
 /**
  * This represents a FileSystem Structure that can create and open directories/files and persist them in one.
@@ -172,12 +175,12 @@ export default class PersistentFileSystem implements IFileSystem {
      * @param filePath
      */
     public async readFile(filePath: string): Promise<FileSystemFile> {
-        const blobHash: SHA256Hash<BLOB> = (await this.findFile(filePath)).content;
+        const file = await this.findFile(filePath);
+        const objFilePath = path.join(this.storage || process.cwd(), 'objects', file.content);
 
-        const fileContent = await readBlobAsArrayBuffer(blobHash);
-
+        const content = await fs.promises.readFile(objFilePath);
         return {
-            content: fileContent
+            content: toArrayBuffer(content)
         };
     }
 
@@ -197,32 +200,12 @@ export default class PersistentFileSystem implements IFileSystem {
         length: number,
         position: number
     ): Promise<FileSystemFile> {
-        if (!this.supportsChunkedReading()) {
-            throw createError('FSE-CHUNK-R', {
-                message: FS_ERRORS['FSE-CHUNK-R'].message,
-                path: filePath
-            });
-        }
-        const {default: fs} = await import('fs');
-        const {default: path} = await import('path');
-
-        const blobHash: SHA256Hash<BLOB> = (await this.findFile(filePath)).content;
-
-        const onePath = this.storage
-            ? this.storage
-            : path.resolve(process.cwd(), path.join('data'));
-
-        const instanceIdHash = getInstanceIdHash();
-
-        if (instanceIdHash === undefined) {
-            throw new Error('Instance ID is undefined, not initialized?');
-        }
-
-        const objFilePath = path.join(onePath, instanceIdHash, 'objects', blobHash);
+        const file = await this.findFile(filePath);
+        const objFilePath = path.join(this.storage || process.cwd(), 'objects', file.content);
 
         const fd = fs.openSync(objFilePath, 'r');
-        const content = await new Promise((resolve: (buffer: Buffer) => void, reject) => {
-            fs.read(fd, Buffer.alloc(length), 0, length, position, (err, _bytesRead, buffer) => {
+        const content = await new Promise<Buffer>((resolve, reject) => {
+            fs.read(fd, Buffer.alloc(length), 0, length, position, (err: NodeJS.ErrnoException | null, _bytesRead: number, buffer: Buffer) => {
                 if (err) {
                     return reject(new Error('Error: could not read from file.'));
                 }
@@ -230,7 +213,7 @@ export default class PersistentFileSystem implements IFileSystem {
             });
         });
         return {
-            content: content
+            content: toArrayBuffer(content)
         };
     }
 

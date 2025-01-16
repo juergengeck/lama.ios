@@ -1,4 +1,4 @@
-import WebSocketWS from 'isomorphic-ws';
+import WebSocketWS from 'isomorphic-gecko';
 import {createMessageBus} from '@refinio/one.core/lib/message-bus.js';
 import PromisePlugin from '../../Connection/plugins/PromisePlugin.js';
 import {OEvent} from '../../OEvent.js';

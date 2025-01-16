@@ -13,7 +13,7 @@ import FileSystemHelpers from './FileSystemHelpers.js';
 import {createError} from '@refinio/one.core/lib/errors.js';
 import {FS_ERRORS} from './FileSystemErrors.js';
 import type {SHA256Hash, SHA256IdHash} from '@refinio/one.core/lib/util/type-checks.js';
-import type {BLOB, HashTypes} from '@refinio/one.core/lib/recipes.js';
+import type {BLOB, HashTypes, Instance} from '@refinio/one.core/lib/recipes.js';
 import {getObject} from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import {
     getFileType,
@@ -26,7 +26,7 @@ import {
  */
 type ParsedObjectsPath = {
     isRoot: boolean;
-    hash: SHA256Hash<HashTypes> | SHA256IdHash | null;
+    hash: SHA256Hash<HashTypes> | SHA256IdHash<Instance> | null;
     suffix: string | null;
 };
 
@@ -278,7 +278,7 @@ export default class ObjectsFileSystem implements IFileSystem {
         } else {
             return {
                 isRoot: false,
-                hash: containsValidHash[1] as SHA256Hash<HashTypes> | SHA256IdHash,
+                hash: containsValidHash[1] as SHA256Hash<HashTypes> | SHA256IdHash<Instance>,
                 suffix: containsValidHash[2]
             };
         }
@@ -389,10 +389,10 @@ export default class ObjectsFileSystem implements IFileSystem {
      * @private
      */
     private async retrieveHashesWithType(): Promise<
-        Map<SHA256Hash<HashTypes> | SHA256IdHash, string>
+        Map<SHA256Hash<HashTypes> | SHA256IdHash<Instance>, string>
     > {
         const hashes = await listAllObjectHashes();
-        const hashesMap = new Map<SHA256Hash<HashTypes> | SHA256IdHash, string>();
+        const hashesMap = new Map<SHA256Hash<HashTypes> | SHA256IdHash<Instance>, string>();
         await Promise.all(
             hashes.map(async hash => {
                 const hashType = await getFileType(hash);
@@ -538,5 +538,22 @@ export default class ObjectsFileSystem implements IFileSystem {
             functionName: 'readLink()',
             path: filePath
         });
+    }
+
+    /**
+     * @returns {Promise<SHA256Hash<HashTypes>[]>}
+     * @private
+     */
+    private async retrieveHashesForType(
+        type: string
+    ): Promise<Array<SHA256Hash<HashTypes> | SHA256IdHash<Instance>>> {
+        const allHashes = await listAllObjectHashes();
+        const hashes: Array<SHA256Hash<HashTypes> | SHA256IdHash<Instance>> = [];
+        for (const hash of allHashes) {
+            if ((await getFileType(hash)) === type) {
+                hashes.push(hash);
+            }
+        }
+        return hashes;
     }
 }

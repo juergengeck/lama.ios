@@ -40,8 +40,11 @@ function parseCommandLine(argv: string[]): {
     return params;
 }
 
+/**
+ * Main function to handle password recovery request
+ */
 async function main(): Promise<void> {
-    setBaseDirOrName();
+    setBaseDirOrName('OneDB');
     await mkdir(getBaseDirOrName(), {recursive: true});
     const cmdArgs = parseCommandLine(process.argv);
     const identity = await readIdentityFile(cmdArgs.identityFileName);

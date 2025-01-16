@@ -4,7 +4,7 @@ import CommunicationServerListener, {
     CommunicationServerListenerState
 } from '../../lib/misc/ConnectionEstablishment/communicationServer/CommunicationServerListener.js';
 import tweetnacl from 'tweetnacl';
-import WebSocketWS from 'isomorphic-ws';
+import WebSocketWS from 'isomorphic-gecko';
 import {expect} from 'chai';
 import {wait} from '@refinio/one.core/lib/util/promise.js';
 import {createWebSocket} from '@refinio/one.core/lib/system/websocket.js';

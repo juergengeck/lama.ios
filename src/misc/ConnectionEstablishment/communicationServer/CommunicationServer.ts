@@ -1,4 +1,4 @@
-import WebSocketWS from 'isomorphic-ws';
+import WebSocketWS from 'isomorphic-gecko';
 import tweetnacl from 'tweetnacl';
 import CommunicationServerConnection_Server from './CommunicationServerConnection_Server.js';
 import {isClientMessage} from './CommunicationServerProtocol.js';

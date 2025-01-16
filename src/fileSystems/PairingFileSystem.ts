@@ -15,6 +15,8 @@ import type ConnectionsModel from '../models/ConnectionsModel.js';
 import type IoMManager from '../models/IoM/IoMManager.js';
 import type {SHA256IdHash} from '@refinio/one.core/lib/util/type-checks.js';
 import type {Person} from '@refinio/one.core/lib/recipes.js';
+import {toTextBuffer} from '@refinio/one.core/lib/system/expo/buffer-adapter.js';
+import {toArrayBuffer} from '@refinio/one.core/lib/system/expo/buffer.js';
 
 /**
  * This file systems provides pairing information so that other instances can pair to this instance.
@@ -129,9 +131,9 @@ export default class PairingFileSystem implements IFileSystem {
                 };
             case '/iom_invite.txt':
                 return {
-                    content: new TextEncoder().encode(
+                    content: toArrayBuffer(new TextEncoder().encode(
                         this.convertInvitationToUrl(await this.getAndRefreshIomInviteIfNoneExists())
-                    )
+                    ))
                 };
             case '/iop_invite.png':
                 return {
@@ -141,9 +143,9 @@ export default class PairingFileSystem implements IFileSystem {
                 };
             case '/iop_invite.txt':
                 return {
-                    content: new TextEncoder().encode(
+                    content: toArrayBuffer(new TextEncoder().encode(
                         this.convertInvitationToUrl(await this.getAndRefreshIopInviteIfNoneExists())
-                    )
+                    ))
                 };
             default:
                 throw createError('FSE-ENOENT', {
@@ -274,7 +276,8 @@ export default class PairingFileSystem implements IFileSystem {
      * @param invitation
      */
     private async convertPairingInformationToQrCode(invitation: Invitation): Promise<ArrayBuffer> {
-        return qrcode.toBuffer(this.convertInvitationToUrl(invitation));
+        const buffer = await qrcode.toBuffer(this.convertInvitationToUrl(invitation));
+        return toArrayBuffer(buffer);
     }
 
     /**

@@ -8,6 +8,7 @@ import type {
     EventCreationFunctions
 } from '../ConnectionPlugin.js';
 import ConnectionPlugin from '../ConnectionPlugin.js';
+import {toArrayBuffer} from '@refinio/one.core/lib/system/expo/buffer.js';
 const MessageBus = createMessageBus('WebSocketPromiseBased');
 
 /**
@@ -117,10 +118,8 @@ export default class WebSocketPlugin extends ConnectionPlugin {
             if (typeof event.data === 'string') {
                 arr = event.data;
             } else {
-                arr = event.data.buffer.slice(
-                    event.data.byteOffset,
-                    event.data.byteOffset + event.data.byteLength
-                );
+                const buffer = event.data instanceof ArrayBuffer ? event.data : event.data.buffer;
+                arr = toArrayBuffer(new Uint8Array(buffer, event.data.byteOffset, event.data.byteLength));
             }
 
             this.assertOpen().send(arr);

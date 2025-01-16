@@ -1,4 +1,4 @@
-import type WebSocketWS from 'isomorphic-ws';
+import type WebSocketWS from 'isomorphic-gecko';
 
 /**
  * This is a wrapper for the web socket server to use it with async / await instead of having to

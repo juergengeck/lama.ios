@@ -1,5 +1,5 @@
 import CommunicationServerConnection_Client from './CommunicationServerConnection_Client.js';
-import WebSocketWS from 'isomorphic-ws';
+import WebSocketWS from 'isomorphic-gecko';
 import {createMessageBus} from '@refinio/one.core/lib/message-bus.js';
 import {OEvent} from '../../OEvent.js';
 import type Connection from '../../Connection/Connection.js';
