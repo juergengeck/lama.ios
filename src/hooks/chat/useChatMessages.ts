@@ -5,19 +5,18 @@
 import { useEffect, useState } from 'react';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
-import type { SHA256IdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { ChatMessage as OneChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
 
-interface ChatMessage {
+export interface ChatMessage {
   hash: string;
   authorIdHash: SHA256IdHash<Person>;
-  timestamp: Date;
+  timestamp: number;
   content: string;
-  attachments?: SHA256Hash[];
-  thumbnails?: SHA256Hash[];
+  attachments?: any[];
 }
 
 interface ChannelSelectionOptions {
@@ -25,123 +24,108 @@ interface ChannelSelectionOptions {
 }
 
 /**
- * Hook to get and manage chat messages
+ * Hook for managing chat messages
+ * @param channelId ID of the channel to load messages from
+ * @param leuteModel LeuteModel instance
+ * @param channelManager ChannelManager instance
+ * @returns Array containing messages, loadNextBatch function, hasNewMessages flag, reloadMessages function, and channel owner
  */
 export function useChatMessages(
-  channelManager: ChannelManager,
+  channelId: string | undefined,
   leuteModel: LeuteModel,
-  channelId?: string
-): [
-  ChatMessage[],
-  () => Promise<void>,
-  boolean,
-  () => Promise<void>,
-  SHA256IdHash<Person> | undefined
-] {
+  channelManager: ChannelManager
+): [ChatMessage[], () => Promise<void>, boolean, () => Promise<void>, SHA256IdHash<Person> | undefined] {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [newMessageToggle, setNewMessageToggle] = useState(false);
+  const [hasNewMessages, setHasNewMessages] = useState(false);
   const [channelOwner, setChannelOwner] = useState<SHA256IdHash<Person>>();
-
+  
   useEffect(() => {
-    if (!channelId) return;
-
-    async function loadMessages() {
-      try {
-        const channels = await channelManager.channels({ id: channelId });
-        const channel = channels[0];
-        if (!channel) return;
-
-        setChannelOwner(channel.owner);
-
-        const messageList = await channelManager.getObjectsWithType('ChatMessage', {
-          channelId,
-          orderBy: Order.Descending
-        });
-
-        setMessages(messageList.map((msg: ObjectData<OneChatMessage>) => ({
-          hash: msg.channelEntryHash,
-          authorIdHash: msg.data.sender,
-          timestamp: msg.creationTime,
-          content: msg.data.text,
-          attachments: msg.data.attachments,
-          thumbnails: msg.data.thumbnails
-        })));
-
-        // Subscribe to channel updates
-        const unsubscribe = channelManager.onUpdated(() => {
-          setNewMessageToggle(prev => !prev);
-        });
-
-        return () => {
-          unsubscribe();
-        };
-      } catch (error) {
-        console.error('Error loading messages:', error);
-      }
+    if (!channelId) {
+      return;
     }
-
-    loadMessages();
-  }, [channelId, channelManager]);
-
-  // Reload messages when new message arrives
-  useEffect(() => {
-    if (!channelId) return;
-
-    async function reloadMessages() {
-      try {
-        const messageList = await channelManager.getObjectsWithType('ChatMessage', {
-          channelId,
-          orderBy: Order.Descending
-        });
-
-        setMessages(messageList.map((msg: ObjectData<OneChatMessage>) => ({
-          hash: msg.channelEntryHash,
-          authorIdHash: msg.data.sender,
-          timestamp: msg.creationTime,
-          content: msg.data.text,
-          attachments: msg.data.attachments,
-          thumbnails: msg.data.thumbnails
-        })));
-      } catch (error) {
-        console.error('Error reloading messages:', error);
+    
+    // Get channel
+    const getChannel = async () => {
+      const channels = await channelManager.channels({ id: channelId });
+      const channel = channels[0];
+      if (!channel) {
+        return;
       }
-    }
-
-    reloadMessages();
-  }, [channelId, channelManager, newMessageToggle]);
-
-  const loadNextBatch = async () => {
-    if (!channelId) return;
-
-    try {
-      const oldestMessage = messages[messages.length - 1];
-      if (!oldestMessage) return;
-
-      const olderMessages = await channelManager.getObjectsWithType('ChatMessage', {
-        channelId,
-        orderBy: Order.Descending,
-        to: oldestMessage.timestamp
+      
+      // Set channel owner
+      setChannelOwner(channel.owner);
+      
+      // Load initial messages
+      await loadMessages();
+      
+      // Subscribe to new messages
+      const unsubscribe = channelManager.onUpdated(() => {
+        setHasNewMessages(true);
       });
-
-      setMessages(prev => [
-        ...prev,
-        ...olderMessages.map((msg: ObjectData<OneChatMessage>) => ({
-          hash: msg.channelEntryHash,
-          authorIdHash: msg.data.sender,
-          timestamp: msg.creationTime,
-          content: msg.data.text,
-          attachments: msg.data.attachments,
-          thumbnails: msg.data.thumbnails
-        }))
-      ]);
-    } catch (error) {
-      console.error('Error loading next batch:', error);
+      
+      return () => {
+        unsubscribe();
+      };
+    };
+    
+    getChannel();
+  }, [channelId, channelManager]);
+  
+  const loadMessages = async () => {
+    if (!channelId) {
+      return;
     }
+    
+    const channels = await channelManager.channels({ id: channelId });
+    const channel = channels[0];
+    if (!channel) {
+      return;
+    }
+    
+    const messageList = await channelManager.getObjectsWithType('ChatMessage', {
+      channelId,
+      orderBy: Order.Descending
+    });
+    
+    setMessages(messageList.map(msg => ({
+      hash: msg.channelEntryHash,
+      authorIdHash: msg.data.sender,
+      timestamp: msg.creationTime.getTime(),
+      content: msg.data.text,
+      attachments: msg.data.attachments
+    })));
+    setHasNewMessages(false);
   };
-
-  const forceReload = async () => {
-    setNewMessageToggle(prev => !prev);
+  
+  const loadNextBatch = async () => {
+    if (!channelId || messages.length === 0) {
+      return;
+    }
+    
+    const channels = await channelManager.channels({ id: channelId });
+    const channel = channels[0];
+    if (!channel) {
+      return;
+    }
+    
+    const oldestMessage = messages[messages.length - 1];
+    const olderMessages = await channelManager.getObjectsWithType('ChatMessage', {
+      channelId,
+      orderBy: Order.Descending,
+      to: new Date(oldestMessage.timestamp)
+    });
+    
+    setMessages([
+      ...messages,
+      ...olderMessages.map(msg => ({
+        hash: msg.channelEntryHash,
+        authorIdHash: msg.data.sender,
+        timestamp: msg.creationTime.getTime(),
+        content: msg.data.text,
+        attachments: msg.data.attachments
+      }))
+    ]);
   };
-
-  return [messages, loadNextBatch, newMessageToggle, forceReload, channelOwner];
+  
+  return [messages, loadNextBatch, hasNewMessages, loadMessages, channelOwner];
 } 

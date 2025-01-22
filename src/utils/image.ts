@@ -1,7 +1,6 @@
 import * as FileSystem from 'expo-file-system';
 import { manipulateAsync, SaveFormat } from 'expo-image-manipulator';
 import { createError } from './errors';
-import type { FacePrediction } from './ai';
 
 /**
  * Maximum size for profile images in bytes (2MB)

@@ -3,7 +3,7 @@ import { View, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { useTheme } from 'react-native-paper';
 import { MessageList } from '@src/components/chat/MessageList';
 import { InputToolbar } from '@src/components/chat/InputToolbar';
-import { ChatHeader } from '@src/components/chat/ChatHeader';
+import ChatHeader from '@src/components/chat/ChatHeader';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useChatModel } from '@src/hooks/chat/useChatModel';
 import { useRouter } from 'expo-router';

@@ -528,3 +528,109 @@ export const BayPassBasisfragebogenDE: Questionnaire = {
 ## License
 
 Copyright © 2024 Refinio. All rights reserved. 
+
+### Chat System
+
+The app includes a comprehensive chat system with the following features:
+
+1. **Message Types**
+   - Text messages with markdown support
+   - Image attachments with thumbnails
+   - File attachments
+   - AI-assisted messaging
+
+2. **UI Components**
+   - `MessageBubble`: Displays individual messages with status indicators
+   - `InputToolbar`: Message input with file attachment support
+   - `MessageList`: Virtualized message list with pull-to-refresh
+   - `ChatHeader`: Model selection and connection status
+   - `ChatFileSelector`: File and image attachment handling
+   - `ChatAiSelector`: AI model selection and interaction
+
+3. **Integration**
+   - Uses ONE's `TopicModel` for message storage
+   - Real-time updates through `ChannelManager`
+   - Local-first architecture with sync support
+   - End-to-end encryption for messages
+   - Support for offline messaging
+
+4. **AI Integration**
+   - Multiple LLM model support (GPT-4, GPT-3.5, Local LLM)
+   - Image analysis capabilities
+   - Context-aware responses
+   - Local processing options
+
+### Project Structure
+
+```
+app/
+├── initialization/     # Initialization and setup logic
+├── models/            # Application models
+├── (auth)/            # Authentication routes
+├── (screens)/         # Main application screens
+├── (tabs)/            # Tab-based navigation
+│   ├── _layout.tsx    # Tab configuration
+│   ├── messages.tsx   # Chat interface
+│   └── settings.tsx   # Settings interface
+└── src/
+    ├── components/    # Reusable components
+    │   └── chat/      # Chat-specific components
+    ├── hooks/         # Custom React hooks
+    ├── models/        # Model implementations
+    ├── types/         # TypeScript definitions
+    └── utils/         # Utility functions
+```
+
+### Development
+
+1. **Prerequisites**
+   - Node.js 18+
+   - Expo CLI
+   - iOS Simulator or Android Emulator
+   - Local LLM setup (optional)
+
+2. **Setup**
+```bash
+# Clone the repository
+git clone <repository-url>
+cd digionko
+
+# Install dependencies
+npm install
+
+# Start development server
+npx expo start
+```
+
+3. **Building for Production**
+```bash
+# iOS
+npm run build:ios
+
+# Android
+npm run build:android
+```
+
+4. **Testing**
+```bash
+# Run tests
+npm test
+
+# Watch mode
+npm run test:watch
+
+# Coverage report
+npm run test:coverage
+```
+
+### Contributing
+
+1. Fork the repository
+2. Create your feature branch (`git checkout -b feature/amazing-feature`)
+3. Commit your changes (`git commit -m 'Add some amazing feature'`)
+4. Push to the branch (`git push origin feature/amazing-feature`)
+5. Open a Pull Request
+
+## License
+
+This project is licensed under the MIT License - see the LICENSE file for details. 

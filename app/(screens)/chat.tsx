@@ -13,7 +13,7 @@ export default function ChatScreen() {
   // TODO: Get models from ONE context
   const leuteModel = null;
   const topicModel = null;
-  const notifications = null;
+  const notifications = undefined;
   const profile = null;
 
   if (!leuteModel || !topicModel || !profile) {

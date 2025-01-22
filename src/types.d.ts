@@ -75,31 +75,9 @@ declare module '@/model/StudyShareModel.js' {
     }
 }
 
-declare module '@/root/questionnaires/QuestionnaireRouter.js' {
-    import type {ReactElement} from 'react';
-    import type {QuestionnaireModel} from '@refinio/one.models/lib/models';
-
-    interface Props {
-        questionnaireModel: QuestionnaireModel;
-        questionnaireStartRenders: any;
-        questionnaireFinishOptions: any;
-        prefillingQuestionnaireAnswer: any;
-    }
-
-    export function QuestionnaireRouter(props: Props): ReactElement;
-}
-
 declare module '@/digionko/components/addToHomescreen/AddToHomeScreen.js' {
     import type {ReactElement} from 'react';
     export default function AddToHomeScreen(): ReactElement;
-}
-
-declare module '../../../resources/questionnaires/de/PraDigtRegistrierung_de.js' {
-    export const PraDigtRegistrierung: {
-        // Add interface properties as needed
-        id: string;
-        version: string;
-    };
 }
 
 declare module '*.json' {
@@ -118,10 +96,4 @@ declare module '@refinio/one.models' {
         isReady: boolean;
         error: string | null;
     };
-
-    export interface Questionnaire {
-        url?: string;
-        name?: string;
-        title?: string;
-    }
 } 

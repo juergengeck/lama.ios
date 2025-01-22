@@ -13,37 +13,23 @@ import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type Notifications from '@refinio/one.models/lib/models/Notifications.js';
-import { usePersonId } from '../../../hooks/contact/commonHooks';
-import { useTopicId } from '../../../hooks/chat/topicHooks';
+import { usePersonId } from '../../hooks/contact/commonHooks';
+import { useTopicId } from '../../hooks/chat/topicHooks';
 
-interface StartChatProps {
-  /**
-   * LeuteModel instance for user management
-   */
+/**
+ * When notifications is missing, does not load unread messages indicator
+ */
+export default function StartChat({
+  leuteModel,
+  topicModel,
+  receiverProfile,
+  notifications,
+}: {
   leuteModel: LeuteModel;
-  
-  /**
-   * TopicModel instance for chat management
-   */
   topicModel: TopicModel;
-  
-  /**
-   * Profile of the chat recipient
-   */
   receiverProfile: ProfileModel;
-  
-  /**
-   * Optional notifications instance for unread message count
-   */
   notifications?: Notifications;
-}
-
-export function StartChat({ 
-  leuteModel, 
-  topicModel, 
-  receiverProfile, 
-  notifications 
-}: StartChatProps) {
+}) {
   const router = useRouter();
   const theme = useTheme();
   const [unreadMessages, setUnreadMessages] = React.useState(0);
@@ -51,29 +37,47 @@ export function StartChat({
   const topicId = useTopicId(topicModel, myPersonId, receiverProfile.personId);
 
   React.useEffect(() => {
-    if (!notifications || !myPersonId || !topicId) return;
+    // wait for dependencies
+    if (!notifications || !myPersonId || !topicId) {
+      return;
+    }
 
     function updateUnreadMessages() {
-      if (!notifications || !topicId) return;
+      if (!notifications || !topicId) {
+        return;
+      }
       setUnreadMessages(notifications.getNotificationCountForTopic(topicId));
     }
 
-    updateUnreadMessages();
-    return topicModel.onUpdated.listen(updateUnreadMessages);
-  }, [notifications, myPersonId, topicId, topicModel.onUpdated]);
+    // Subscribe to notifications
+    const unsubscribe = topicModel.onUpdated(() => {
+      updateUnreadMessages();
+    });
 
-  const startChat = React.useCallback(() => {
-    if (!myPersonId || !topicId) return;
-    router.push(`/chat/${topicId}`);
-  }, [myPersonId, topicId, router]);
+    // Initial update
+    updateUnreadMessages();
+
+    return () => {
+      unsubscribe();
+    };
+  }, [notifications, myPersonId, topicId, topicModel]);
+
+  const handlePress = () => {
+    if (topicId) {
+      router.push(`/chat/${topicId}`);
+    }
+  };
 
   return (
-    <View style={styles.container}>
-      <TouchableOpacity onPress={startChat}>
-        {unreadMessages > 0 ? (
-          <Badge 
-            visible={true}
-            size={20}
+    <TouchableOpacity onPress={handlePress}>
+      <View style={styles.container}>
+        <IconButton
+          icon="message"
+          size={24}
+          onPress={handlePress}
+        />
+        {unreadMessages > 0 && (
+          <Badge
             style={[
               styles.badge,
               { backgroundColor: theme.colors.error }
@@ -81,25 +85,21 @@ export function StartChat({
           >
             {unreadMessages}
           </Badge>
-        ) : null}
-        <IconButton
-          icon="chat"
-          size={24}
-          iconColor={theme.colors.primary}
-        />
-      </TouchableOpacity>
-    </View>
+        )}
+      </View>
+    </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     position: 'relative',
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   badge: {
     position: 'absolute',
     top: -4,
     right: -4,
-    zIndex: 1,
   },
 }); 

@@ -16,8 +16,8 @@ import type Notifications from '@refinio/one.models/lib/models/Notifications.js'
 import { useTopicRoomByChannelId } from '@src/hooks/chat/topicHooks';
 import { useChatMessages } from '@src/hooks/chat/useChatMessages';
 import { ChatBubble } from './ChatBubble';
-import { ChatFileSelector } from './ChatFileSelector';
-import { ChatAiSelector } from './ChatAiSelector';
+import ChatFileSelector from './ChatFileSelector';
+import ChatAiSelector from './ChatAiSelector';
 import { generateThumbnails } from '@src/utils/thumbnail';
 import type { AttachmentViewFactoryEntry } from '@src/types/chat';
 import { defaultAttachmentViewFactoryEntries } from '@src/utils/attachmentViewRenderers';
@@ -63,13 +63,11 @@ export function Chat({
   const listRef = useRef<FlatList>(null);
   
   // Get messages and topic room
-  const [
-    messages,
-    loadNextBatchOfMessages,
-    newMessageArrivedAtEndToggle,
-    forceReloadMessages,
-    channelOwner
-  ] = useChatMessages(channelManager, leuteModel, topicId);
+  const [messages, loadNextBatch, hasNewMessages, reloadMessages, channelOwner] = useChatMessages(
+    topicId,
+    leuteModel,
+    channelManager
+  );
   
   const topicRoom = useTopicRoomByChannelId(topicModel, topicId);
 
@@ -86,6 +84,11 @@ export function Chat({
       listRef.current.scrollToEnd({ animated: true });
     }
   }, [messages.length]);
+
+  const sortedMessages = [...messages].sort((a, b) => a.timestamp - b.timestamp);
+
+  const me = await leuteModel.me();
+  const myPersonId = me.mainIdentity;
 
   const sendMessage = async () => {
     if (!inputMessage.trim() || !topicRoom) return;
@@ -130,8 +133,8 @@ export function Chat({
 
   const isFirstMessageInSequence = (index: number): boolean => {
     if (index === 0) return true;
-    const currentMsg = messages[index];
-    const previousMsg = messages[index - 1];
+    const currentMsg = sortedMessages[index];
+    const previousMsg = sortedMessages[index - 1];
     return (
       currentMsg.authorIdHash !== previousMsg.authorIdHash ||
       currentMsg.timestamp.getTime() - previousMsg.timestamp.getTime() > 5 * 60 * 1000
@@ -139,7 +142,7 @@ export function Chat({
   };
 
   const renderMessage = ({ item, index }: { item: any; index: number }) => {
-    const isOutgoing = item.authorIdHash === leuteModel.me()?.mainIdentity();
+    const isOutgoing = item.authorIdHash === myPersonId;
     const showSender = isFirstMessageInSequence(index);
 
     return (
@@ -156,6 +159,30 @@ export function Chat({
     );
   };
 
+  const handleImageSelected = async (result: AiResult) => {
+    if (topicRoom && result.files.length > 0) {
+      await topicRoom.send({
+        type: 'image',
+        files: result.files
+      });
+    }
+  };
+
+  const handleFilesSelected = async (files: File[]) => {
+    if (topicRoom && files.length > 0) {
+      await topicRoom.send({
+        type: 'file',
+        files: files
+      });
+    }
+  };
+
+  const handleAiResult = async (result: AiResult) => {
+    if (topicRoom) {
+      await topicRoom.sendMessage(result.text, undefined, channelOwner ?? null);
+    }
+  };
+
   return (
     <KeyboardAvoidingView 
       style={styles.container}
@@ -163,10 +190,10 @@ export function Chat({
     >
       <FlatList
         ref={listRef}
-        data={messages}
+        data={sortedMessages}
         renderItem={renderMessage}
         keyExtractor={(item, index) => `${item.hash}-${index}`}
-        onEndReached={loadNextBatchOfMessages}
+        onEndReached={loadNextBatch}
         onEndReachedThreshold={0.1}
         inverted
         contentContainerStyle={styles.messageList}
@@ -174,16 +201,12 @@ export function Chat({
 
       <View style={styles.inputContainer}>
         <ChatAiSelector
-          onAiResult={async (result) => {
-            if (topicRoom) {
-              await topicRoom.sendMessage(result.text, undefined, channelOwner ?? null);
-            }
-          }}
+          onAiResult={handleAiResult}
         />
         
         <ChatFileSelector
           loading={loading}
-          onFileChange={handleSendFiles}
+          onFileChange={handleFilesSelected}
         />
         
         <TextInput

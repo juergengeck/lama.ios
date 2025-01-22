@@ -1,9 +1,16 @@
+/**
+ * ChatHeader Component
+ * 
+ * Header component for the chat screen showing model selection and status.
+ */
+
 import React from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { Appbar, Text, Menu, useTheme } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Model } from '@src/models/chat/types';
 import { DEFAULT_MODELS } from '@src/models/chat/types';
+import { ConnectionStatus } from '@src/types/connection';
 
 export interface ChatHeaderProps {
   /**
@@ -24,7 +31,7 @@ export interface ChatHeaderProps {
   /**
    * Connection status
    */
-  status: 'connected' | 'connecting' | 'disconnected';
+  status: ConnectionStatus;
   
   /**
    * Called when back button is pressed
@@ -37,7 +44,7 @@ export interface ChatHeaderProps {
   onSettings?: () => void;
 }
 
-export function ChatHeader({
+export default function ChatHeader({
   selectedModel,
   availableModels,
   onModelSelect,
@@ -56,6 +63,8 @@ export function ChatHeader({
       case 'connecting':
         return theme.colors.tertiary;
       case 'disconnected':
+        return theme.colors.error;
+      default:
         return theme.colors.error;
     }
   }, [status, theme.colors]);

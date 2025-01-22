@@ -7,7 +7,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
-import { Card, Text, Button, List, useTheme, Portal, Dialog, Select } from 'react-native-paper';
+import { Card, Text, Button, List, useTheme, Portal, Dialog, SegmentedButtons } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
@@ -49,12 +49,12 @@ export function DetailedInstanceSettings({
 }: DetailedInstanceSettingsProps) {
   const router = useRouter();
   const theme = useTheme();
-  const { i18n, t } = useTranslation();
+  const { t, i18n: i18nInstance } = useTranslation();
   const { personId } = useLocalSearchParams<{ personId: SHA256IdHash<Person> }>();
 
   const [instanceSettingsDetails, setInstanceSettingsDetails] = useState<InstanceSettingsDetails>();
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
-  const [language, setLanguage] = useState(i18n.language);
+  const [selectedLanguage, setSelectedLanguage] = useState(i18nInstance.language);
 
   useEffect(() => {
     async function fetchInstanceSettingsDetails(personId: SHA256IdHash<Person>): Promise<void> {
@@ -64,10 +64,10 @@ export function DetailedInstanceSettings({
 
       setInstanceSettingsDetails({
         ownerName: ownerName,
-        language: i18n.language,
+        language: i18nInstance.language,
         instance: instanceDetails
       });
-      setLanguage(i18n.language);
+      setSelectedLanguage(i18nInstance.language);
     }
 
     if (personId) {
@@ -76,11 +76,11 @@ export function DetailedInstanceSettings({
         router.replace('/settings');
       });
     }
-  }, [i18n.language, personId, leuteModel]);
+  }, [i18nInstance.language, personId, leuteModel]);
 
   async function handleLanguageChange(value: string) {
-    await i18n.changeLanguage(value);
-    setLanguage(value);
+    await i18nInstance.changeLanguage(value);
+    setSelectedLanguage(value);
   }
 
   async function handleDeleteInstance(): Promise<void> {
@@ -179,14 +179,14 @@ export function DetailedInstanceSettings({
             <List.Item
               title={t('settings.language')}
               description={
-                <Select
-                  value={language}
+                <SegmentedButtons
+                  value={selectedLanguage}
                   onValueChange={handleLanguageChange}
-                  style={styles.select}
-                >
-                  <Select.Item label="English" value="en" />
-                  <Select.Item label="Deutsch" value="de" />
-                </Select>
+                  buttons={[
+                    { value: 'en', label: 'English' },
+                    { value: 'de', label: 'Deutsch' }
+                  ]}
+                />
               }
             />
           </List.Section>
