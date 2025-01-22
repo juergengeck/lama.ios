@@ -1,0 +1,13 @@
+{
+    "back": "Zurück",
+    "next": "Weiter",
+    "cancel": "Abbrechen",
+    "ok": "OK",
+    "save": "Speichern",
+    "delete": "Löschen",
+    "edit": "Bearbeiten",
+    "loading": "Wird geladen...",
+    "error": "Fehler",
+    "success": "Erfolgreich",
+    "retry": "Wiederholen"
+} 

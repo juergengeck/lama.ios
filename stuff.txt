@@ -1,0 +1,227 @@
+
+we have ported one.core to expo, now we are using one.core to port digionko to expo. 
+digionko is a mobile app that uses one.models and one.core for its backend. 
+it collects, stores, processes and shares data of cancer patients together with their doctors for research. 
+
+you are an agent in the digionko project. look around. please read 
+
+one.core/src/recipes.ts, 
+one.core/src/instance.ts, 
+one.core/src/util/object.ts
+
+especially the comments. 
+
+make no changes until you know what you are doing.
+
+one.core is a fresh and beta quality port of one.core to expo. 
+
+one.core for expo is feature complete and potentially buggy - it has not been tried before aside from some tests
+
+one.models mainly relies on one.core and should probably work as it has no ui components. 
+one.core has extensions for set and buffer to support expo. we can use these in our project and for other packages.
+
+
+the tmp folder and its contents are there as templates and should not be used directly. there are
+- tmp/one.core, which is our port of one.core to expo, and what we are using as a
+  local dependency in ../one.core, copied to tmp/one.core for your convenience.
+- tmp/one.replicant, which is a headless version of one.core for server operations.
+- tmp/two.core, which is the original one.core, with support for browser and node.js
+- tmp/one.ui, the web building blocks used by refinio to build apps like one.baypass
+- tmp/one.baypass, which we are working to replicate as an expo app called digionko,
+
+our app one.baypass is in production as a web app under the name one.baypass and you have its source code in tmp/one.baypass. 
+you can use any part of the packages in tmp that helps us. 
+one.baypass is your template, follow it in detail, and you can also copy code - although i doubt this to be necessary.
+digionko, this project, is intended to be a mobile app equivalent and compatible with one.baypass.
+
+--
+
+1. **Recipe System**
+- Core type system is based on "recipes" that define object types and validation rules
+- Uses TypeScript's declaration merging to extend object interfaces
+- Deliberately avoids cyclic imports for type definitions
+- Supports complex value types including primitive types, references, and collections
+
+2. **Instance Management**
+- One JavaScript runtime can only run one instance
+- Each instance has its own storage space identified by Instance ID hash
+- Instances require initialization with user details, encryption keys, and storage options
+- Supports both encrypted and unencrypted storage
+- Has a "Catch-22" solution for instance ID hash calculation during initialization
+
+3. **Object System**
+- Objects are stored as microdata HTML strings with special attributes
+- Uses a virtual ID object system to differentiate between regular and ID objects
+- Implements SHA-256 hashing for object identification
+- Has special handling for read-only tracking of objects
+- Supports immutable data structures through proxy objects
+
+4. **Key Security Features**
+- Encryption key pairs for both instance and person
+- Signing key pairs for cryptographic signatures
+- Storage encryption on supporting platforms
+- Secure secret handling with normalization
+- Reverse map system for object relationships
+
+5. **Storage Architecture**
+- Hierarchical storage with configurable subdirectory hashing
+- Platform-specific storage implementations (browser, node.js, react-native)
+- Support for both versioned and unversioned objects
+- CRDT operations for conflict resolution
+- Timeout handling for storage operations
+
+6. **Important Limitations/Notes**
+- The port to Expo is feature complete but potentially buggy
+- Reverse map types cannot be changed after instance creation (future feature)
+- Some features are platform-specific (e.g., storage encryption in browser)
+- Careful handling needed for mutable references in read-only contexts
+- Type safety through recipes must be maintained
+
+---
+
+1. `storage-versioned-objects.ts` - This is the main file implementing versioned object storage and management. It contains:
+   - Core versioning operations like storing and retrieving versioned objects
+   - Version merging logic
+   - Version head management
+   - Version map updates
+
+2. `version-map-query.ts` - Handles the version map system which tracks object versions:
+   - Stores version history in CSV files with timestamp-hash pairs
+   - Provides functions to query version history
+   - Manages the chronological log of version creation
+
+3. `recipes.ts` - Contains the core type definitions for the versioning system:
+   - `VersionHead` interface - Points to the current version of an object
+   - `VersionNode` types - Defines the version tree structure
+   - `VersionNodeChange` and `VersionNodeMerge` - Represents version changes and merges
+
+4. `crdts/VersionTree.ts` - Implements the version tree data structure:
+   - Tracks relationships between different versions
+   - Handles version branching and merging
+   - Provides utilities for traversing version history
+
+5. `chum-importer.ts` - Handles synchronization of versioned objects:
+   - Imports versioned objects from other instances
+   - Merges incoming versions with existing versions
+   - Manages version consistency across instances
+
+These files work together to provide:
+- Version tracking through SHA-256 hashes
+- Version history storage in CSV format
+- CRDT-based merging of concurrent changes
+- Version tree management for tracking relationships
+- Cross-instance synchronization capabilities
+
+The system uses a combination of:
+- Version heads pointing to current versions
+- Version nodes tracking changes and merges
+- Version maps storing the chronological history
+- CRDT principles for conflict resolution
+
+// Catch-22: We need the Instance ID hash to initialize storage - but we cannot call the
+// Instance object creating instance-updater that would return that hash until after storage
+// has been initialized. To escape this contradiction we have to do the hash calculation
+// ourselves, even though the instance-updater will do the same later.
+
+--
+
+1. **Identity Hierarchy**:
+- `Someone` object represents a real person who can have multiple identities
+- Each identity can have multiple `Profile` objects providing context
+- `Person` object is the UUID (based on email) that ties it together
+
+2. **Object Relationships**:
+- `Someone` → manages multiple identities
+- Identity → can have multiple `Profile` objects
+- `Profile` → contains communication endpoints and descriptions
+- `Person` → provides the base identifier (UUID from email)
+
+---
+
+i copied a working copy of index.ts, core.ts, preparation.ts into our package root. 
+please analyse and adjust our process accordingly
+
+a newly registered user, or the demo account on first run of the app, may
+not have a home directory yet. so to make sure the directory structure is 
+in place we must check if it is, and so we create it. 
+as directories and files are named after hashes they are immutable and 
+creating them multiple times should not hurt. 
+
+here a future consistency check may change our approach, but we do not aim for perfection 
+just yet as our immediate concern is to get the app running.
+
+home directories of users are named after the instance id singletons id hash. 
+this id hash is defined by instance name - which for the time being we set to digionko - 
+and user id, which in turn depends only on a user's email. 
+so from login we learn how to compute a users home directory name. 
+
+---
+
+see multiuser.txt
+
+---
+
+this project specifically is kind of a test. it replicates an existing web app 
+you can find in one.baypass/src/digionko which we need to replicate. 
+
+of foundational importance is the compatibility with the network interface of 
+one.baypass.
+
+we are also adding support for healthkit and a fitness tracker ring called colmi02. 
+
+please understand that cursor has not been nice today, it interupted you in the 
+middle of implementing an adapter between this app's journal and healthkit. 
+you will have to pick up the strands. 
+
+please be careful to not add new stuff before you made sure it is not already in 
+place. as you know, you have a tendency to ... let us say overdeliver.wai
+
+
+event handling for storage initialization
+
+wrong approach. wrong direction. you must get rid of bloat, not create more. reduce. 
+let react, react native, expo, one.models and one.core do their thing. make our code get out of the way
+
+our challenge is that our base packages one.core and one.models, both imported as local dependencies 
+from ../ , are developed on nodejs and support browser and node. we have ported them to expo and are 
+now trying to run them with dynamic loading. 
+there is a folder called ring in our package root containing a working reference doing the same 
+successfully. we have not fully replicated the ability of ring to initialize one.core and one.models 
+to support our app
+
+According to the comment in instance-manager.ts, 
+we should use getCurrentInstance from @refinio/one.core/lib/instance to get the current Instance. 
+
+we are importing MultiUser from @refinio/one.models/lib/models/Authenticator/MultiUser.js 
+and we already have this.one initialized with loginOrRegister. 
+
+
+---
+
+
+we have a timing and flow challenge in our signup and signon process. 
+the challenge is that basically the whole system setup is required to work flawlessly at this stage - and it does not.
+
+baypass is a web app, one.core and one.models are being developed on nodejs. 
+
+expo is the first platform with dynamic loading, and this is the first time we are support it.
+
+we create MultiUser, a class imported from one.models. we prefill email as user name, and secret for two reasons: 1) usability during development, 2) test of signin and signup with "real" values. there should be no different configuration for "demo and development". later we will use a different onboarding  process in this app, the current signin and signup screens will be reused in other apps.
+
+here is where the timing troubles set in. 
+
+please trace the log and see where it goes wrong. 
+
+---
+
+
+the correct order:
+- React Native initialized
+- Debug output configured
+- Splash screen prevented from auto-hiding
+- Core infrastructure created with createInstance()
+- App imported and registered
+This should properly set up the prerequisites for the app to run.
+
+---
+

@@ -1,0 +1,78 @@
+{
+    "actions": {
+        "start": "Fragebogen starten"
+    },
+    "defaultTitle": "Fragebogen",
+    "studies": {
+        "baypass": {
+            "title": "BayPass Fragebögen",
+            "questionnaires": {
+                "registrierung": {
+                    "title": "BayPass Registrierung",
+                    "description": "Willkommen zum BayPass Registrierungsfragebogen! Bitte beantworten Sie die folgenden Fragen, um sich für die BayPass-Studie zu registrieren."
+                },
+                "basisfragebogen": {
+                    "title": "BayPass Basisfragebogen",
+                    "description": "Basisfragebogen für die BayPass-Studie"
+                }
+            }
+        },
+        "praedigt": {
+            "title": "PräDigt Fragebögen",
+            "questionnaires": {
+                "registrierung": {
+                    "title": "PräDigt Registrierung",
+                    "description": "Willkommen zum PräDigt Registrierungsfragebogen! Bitte beantworten Sie die folgenden Fragen, um sich für die PräDigt-Studie zu registrieren."
+                },
+                "migrationshintergrund": {
+                    "title": "PräDigt Migrationshintergrund",
+                    "description": "In diesem Fragebogen möchten wir Sie bitten, sechs kurze Fragen zu Ihrer Herkunft und der Herkunft Ihrer Eltern zu beantworten. Hiermit können Sie dazu beitragen, dass wir ein Verständnis dafür entwickeln, wie Präventions- und Screeningmaßnahmen von Frauen mit Migrationshintergrund im Vergleich zu denen ohne angenommen werden und, für welche Gruppen wir zukünftig ggf. die individuelle Aufklärung zu diesen Themen verbessern müssen."
+                },
+                "vorsorge_baseline": {
+                    "title": "PräDigt Vorsorge Baseline",
+                    "description": "Welche Vorsorgeuntersuchungen haben Sie in der Vergangenheit bereits wahrgenommen?"
+                },
+                "user_experience": {
+                    "title": "PräDigt User Experience",
+                    "description": "Bitte geben Sie mit Hilfe der folgenden Wortpaare Ihren Eindruck zur BayPass App wieder."
+                },
+                "akzeptanz_bioproben": {
+                    "title": "PräDigt Akzeptanz Bioproben",
+                    "description": "Haben Sie im Studienzentrum oder im digiOnko Präventionsmobil eine oder mehrere der folgenden Bioproben abgegeben:"
+                },
+                "boadicea_short": {
+                    "title": "PräDigt Krebsrisiko (BOADICEA)",
+                    "description": "In welchem Land leben Sie zurzeit?"
+                },
+                "befunde": {
+                    "title": "PräDigt Befunde",
+                    "description": "Wurde bei Ihnen in den letzten 8 Wochen eine Vorsorgeuntersuchung durchgeführt?"
+                },
+                "degs": {
+                    "title": "PräDigt Schlafverhalten (DEGS)",
+                    "description": "Die folgenden Fragen beziehen sich auf Ihre üblichen Schlafgewohnheiten und zwar nur während der letzten 4 Wochen. Ihre Antworten sollten möglichst genau sein und sich auf die Mehrzahl der Tage und Nächte während der letzten 4 Wochen beziehen. Beantworten Sie bitte alle Fragen."
+                },
+                "usability_sus": {
+                    "title": "PräDigt Usability SUS",
+                    "description": "Bitte beurteilen Sie auf der folgenden Skala, inwieweit Sie den Aussagen zustimmen."
+                },
+                "medas_ernaehrung": {
+                    "title": "PräDigt Ernährung (MEDAS)",
+                    "description": "Fragebogen zur mediterranen Ernährung. Bitte beantworten Sie die folgenden Fragen zu Ihren Ernährungsgewohnheiten."
+                },
+                "ipaq": {
+                    "title": "PräDigt IPAQ",
+                    "description": "Willkommen zum IPAQ (International Physical Activity Questionnaire)! Mit diesem Fragebogen möchten wir Ihre körperliche Aktivität in verschiedenen Lebensbereichen erfassen. Bitte denken Sie nur an die körperlichen Aktivitäten, die Sie für mindestens 10 Minuten ohne Unterbrechung verrichtet haben."
+                },
+                "mikrobiom": {
+                    "title": "PräDigt Mikrobiom",
+                    "description": "Fragebogen zu Ihren Ernährungsgewohnheiten und der Einnahme von Nahrungsergänzungsmitteln."
+                },
+                "siteman_cancer_risk": {
+                    "title": "PräDigt Krebsrisiko (Siteman Cancer Risk)",
+                    "description": "Ihre Familiengeschichte"
+                }
+            }
+        }
+    }
+}

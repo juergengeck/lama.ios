@@ -1,0 +1,19 @@
+{
+  "tabs": {
+    "journal": "Tagebuch",
+    "questions": "Fragen",
+    "messages": "Nachrichten",
+    "calendar": "Kalender",
+    "tasks": "Aufgaben"
+  },
+  "journal": {
+    "noEntries": "Noch keine Einträge",
+    "addEntry": "Eintrag hinzufügen",
+    "loading": "Einträge werden geladen..."
+  },
+  "questionnaires": {
+    "noQuestionnaires": "Keine Fragebögen verfügbar",
+    "loading": "Fragebögen werden geladen...",
+    "error": "Fehler beim Laden der Fragebögen"
+  }
+} 

@@ -1,0 +1,31 @@
+{
+  "extends": "expo/tsconfig.base",
+  "compilerOptions": {
+    "strict": true,
+    "baseUrl": ".",
+    "paths": {
+      "@app/*": [
+        "app/*"
+      ],
+      "@src/*": [
+        "src/*"
+      ],
+      "@/*": [
+        "src/*"
+      ],
+      "@refinio/one.core/*": [
+        "../one.core/*"
+      ],
+      "@refinio/one.models/*": [
+        "../one.models/*"
+      ]
+    },
+    "resolveJsonModule": true,
+    "esModuleInterop": true,
+    "module": "esnext"
+  },
+  "include": [
+    "**/*.ts",
+    "**/*.tsx"
+  ]
+}

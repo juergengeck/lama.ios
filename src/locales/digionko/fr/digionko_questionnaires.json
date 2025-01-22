@@ -1,0 +1,277 @@
+{
+    "actions": {
+        "start": "Commencer le questionnaire"
+    },
+    "defaultTitle": "Questionnaire",
+    "studies": {
+        "baypass": {
+            "title": "Questionnaires BayPass",
+            "questionnaires": {
+                "registrierung": {
+                    "title": "Inscription BayPass",
+                    "description": "Bienvenue au questionnaire d'inscription BayPass ! Veuillez répondre aux questions suivantes pour vous inscrire à l'étude BayPass."
+                },
+                "basisfragebogen": {
+                    "title": "Questionnaire de base",
+                    "description": "Questionnaire de base pour l'étude BayPass"
+                }
+            }
+        },
+        "praedigt": {
+            "title": "Questionnaires PräDigt",
+            "questionnaires": {
+                "registrierung": {
+                    "title": "Inscription PräDigt",
+                    "description": "Bienvenue au questionnaire d'inscription PräDigt ! Veuillez répondre aux questions suivantes pour vous inscrire à l'étude PräDigt."
+                },
+                "migrationshintergrund": {
+                    "title": "Origine migratoire PräDigt",
+                    "description": "Dans ce questionnaire, nous vous demandons de répondre à six brèves questions sur votre origine et celle de vos parents. Cela nous aidera à comprendre comment les mesures de prévention et de dépistage sont acceptées par les femmes d'origine migratoire par rapport à celles sans origine migratoire, et pour quels groupes nous devons éventuellement améliorer l'information individuelle sur ces sujets à l'avenir."
+                },
+                "vorsorge_baseline": {
+                    "title": "PräDigt Prévention Baseline",
+                    "description": "Quels examens préventifs avez-vous déjà effectués dans le passé ?"
+                },
+                "user_experience": {
+                    "title": "PräDigt Expérience Utilisateur",
+                    "description": "Veuillez donner votre impression de l'application BayPass à l'aide des paires de mots suivantes."
+                },
+                "akzeptanz_bioproben": {
+                    "title": "PräDigt Acceptation des échantillons biologiques",
+                    "description": "Avez-vous donné un ou plusieurs des échantillons biologiques suivants au centre d'étude ou dans l'unité mobile de prévention digiOnko :"
+                },
+                "boadicea_short": {
+                    "title": "PräDigt Risque de cancer (BOADICEA)",
+                    "description": "Dans quel pays vivez-vous actuellement ?"
+                },
+                "befunde": {
+                    "title": "PräDigt Résultats",
+                    "description": "Avez-vous passé un examen préventif au cours des 8 dernières semaines ?"
+                },
+                "degs": {
+                    "title": "PräDigt Habitudes de sommeil (DEGS)",
+                    "description": "Les questions suivantes concernent vos habitudes de sommeil habituelles au cours des 4 dernières semaines uniquement. Vos réponses doivent être aussi précises que possible et se rapporter à la majorité des jours et des nuits au cours des 4 dernières semaines. Veuillez répondre à toutes les questions."
+                },
+                "usability_sus": {
+                    "title": "PräDigt Utilisabilité SUS",
+                    "description": "Veuillez évaluer sur l'échelle suivante dans quelle mesure vous êtes d'accord avec les affirmations."
+                },
+                "medas_ernaehrung": {
+                    "title": "PräDigt Alimentation (MEDAS)",
+                    "description": "Questionnaire sur l'alimentation méditerranéenne. Veuillez répondre aux questions suivantes sur vos habitudes alimentaires."
+                },
+                "ipaq": {
+                    "title": "PräDigt IPAQ",
+                    "description": "Bienvenue au questionnaire IPAQ (International Physical Activity Questionnaire) ! Avec ce questionnaire, nous souhaitons évaluer votre activité physique dans différents domaines de la vie. Veuillez ne penser qu'aux activités physiques que vous avez effectuées pendant au moins 10 minutes sans interruption."
+                },
+                "mikrobiom": {
+                    "title": "PräDigt Microbiome",
+                    "description": "Questionnaire sur vos habitudes alimentaires et la prise de compléments alimentaires."
+                },
+                "siteman_cancer_risk": {
+                    "title": "PräDigt Risque de cancer (Siteman Cancer Risk)",
+                    "description": "Vos antécédents familiaux"
+                }
+            }
+        }
+    },
+    "vorsorgeFinish": {
+        "header": "Les examens de dépistage précoce peuvent aider à détecter le cancer à un stade précoce et améliorer les chances de guérison. De plus, les stades précurseurs peuvent souvent être détectés avant qu'un cancer invasif ne se développe. Vous trouverez ici plus d'informations et de recommandations sur la prévention et le dépistage précoce du cancer"
+    },
+    "medasFinish": {
+        "paragrahOne": "Le régime méditerranéen est considéré comme l'un des régimes alimentaires les plus sains. Il contient une forte proportion d'aliments aux ingrédients anti-inflammatoires et antioxydants et est associé à un risque réduit de cancer.",
+        "paragrahTwo": "Le questionnaire MEDAS (Mediterranean Diet Adherence Screener) détermine sur une échelle de points dans quelle mesure votre alimentation correspond à un régime méditerranéen.",
+        "paragrahThree": "Un score élevé correspond à une forte adhésion au style alimentaire méditerranéen.",
+        "bodyWeightText": "Vous trouverez ici d'autres recommandations sur le poids corporel et l'alimentation en relation avec le risque de cancer.",
+        "youHave": "Vous avez obtenu",
+        "fromTotal": "sur 14 points possibles."
+    },
+    "sitemanFinish": {
+        "riskHeader": "Sur la base du questionnaire Siteman, les facteurs de risque de cancer suivants ont été identifiés pour vous",
+        "riskLinks": {
+            "family": "Cancer dans la famille",
+            "smokingBehaviour": "Comportement tabagique",
+            "passiveSmoking": "Tabagisme passif",
+            "alcoholConsumption": "Consommation d'alcool",
+            "bodyWeight": "Alimentation/Poids corporel",
+            "lowPhysicalActivity": "Faible activité physique",
+            "hormonalFactors": "Facteurs hormonaux",
+            "HPV": "Risque accru d'infection par le HPV"
+        },
+        "additionalInfoHeader": "Vous trouverez ici plus d'informations et de recommandations sur la prévention et le dépistage précoce du cancer",
+        "additionalInfoLinks": {
+            "generalRecommendations": "Recommandations générales selon le Code européen contre le cancer",
+            "KVU": "Le programme légal de dépistage précoce du cancer",
+            "vorsorgeMamma": "Dépistage du cancer du sein",
+            "vorsorgeDarm": "Dépistage du cancer colorectal"
+        }
+    },
+    "ipaqFinish": {
+        "header": "L'activité physique régulière réduit le risque de développer un cancer. Le questionnaire IPAQ (International Physical Activity Questionnaire) aide à évaluer le niveau d'activité physique au cours des 7 derniers jours.",
+        "result": "Votre résultat est :",
+        "links": {
+            "lowPhysicalActivity": {
+                "headline": "Faible niveau d'activité physique",
+                "paragrahOne": "Votre activité physique est inférieure au niveau actuellement recommandé.",
+                "paragrahTwo": "Vous trouverez ici d'autres recommandations sur l'activité physique en relation avec le risque de cancer."
+            },
+            "moderatePhysicalActivity": {
+                "headline": "Niveau d'activité physique modéré",
+                "paragrahOne": "Votre niveau d'activité physique répond aux recommandations de l'OMS pour l'activité physique hebdomadaire minimale.",
+                "paragrahTwo": "Vous trouverez ici d'autres recommandations sur l'activité physique en relation avec le risque de cancer."
+            },
+            "highPhysicalActivity": {
+                "headline": "Niveau élevé d'activité physique",
+                "paragraphOne": "Très bien, vous avez un niveau élevé d'activité physique. Continuez ainsi."
+            }
+        }
+    },
+    "boadiceaShortFinish": {
+        "paragrahs": {
+            "personalRiskOfDevolopingDescription": "Votre risque personnel de développer un cancer du sein est souvent expliqué en le comparant à la population générale. Si votre risque est plus élevé que le risque moyen dans la population, cela signifie que vous devrez peut-être être plus prudente. S'il est plus faible, vous pouvez être plus rassurée. N'oubliez pas que de nombreux facteurs peuvent influencer votre risque individuel, comme votre âge, vos antécédents familiaux et votre mode de vie.",
+            "lifetimeRiskPart1": "Votre risque estimé de cancer du sein sur la vie est",
+            "lifetimeRiskPart2": "Pour une meilleure comparabilité avec la population générale, la durée de vie est normalisée à la période entre 20 et 80 ans. Selon les",
+            "lifetimeRiskPart3": "vous seriez dans le groupe de risque",
+            "tenYearRiskPart1": "Votre risque estimé de cancer du sein sur 10 ans est",
+            "tenYearRiskPart2": "Pour une meilleure comparabilité avec la population générale, la durée de vie dans le modèle utilisé est normalisée à la période entre 40 et 50 ans. Selon les",
+            "tenYearRiskPart3": "vous seriez dans le groupe de risque",
+            "tableDescription": "Dans le tableau suivant, vous trouverez les valeurs seuils pour les valeurs de risque calculées pour les groupes de risque correspondants.",
+            "currentAgeRiskDescription": "Votre risque absolu de cancer du sein à partir de votre âge actuel fait référence à la probabilité de développer un cancer du sein dans les années à venir. C'est comme un aperçu qui vous aide à comprendre votre niveau de risque personnel. Plus le risque est élevé, plus il est important de surveiller régulièrement votre santé et de prendre des mesures pour vous protéger. N'oubliez pas qu'il s'agit de prendre le contrôle de votre santé.",
+            "fiveYearEstimate": "de développer un cancer du sein dans les 5 prochaines années est",
+            "tenYearEstimate": "de développer un cancer du sein dans les 10 prochaines années est",
+            "upToEightyYearEstimatePart1": "de développer un cancer du sein d'ici 80 ans est",
+            "upToEightyYearEstimatePart2": "comparé à un risque dans la population générale de"
+        },
+        "currentAgeRisk": "Risque absolu de cancer du sein à partir de l'âge actuel",
+        "personalRiskOfDevolopingCancerComparedToGeneralPopulation": "Risque personnel de développer un cancer du sein par rapport à la population générale",
+        "estimateNotice": "Cependant, il est important de comprendre que ce calcul n'est pas une prédiction définitive, mais plutôt une estimation basée sur les informations disponibles.",
+        "contactHelpWhenUncertan": "Si vous avez des questions, n'hésitez pas à contacter l'équipe de l'étude PräDigt ou votre médecin traitant.",
+        "condition": "sont",
+        "yourEstimatedRisk": "Votre risque estimé",
+        "those": "Source",
+        "and": "et",
+        "links": {
+            "guidelines": "Directives NICE",
+            "doi": "Lee et al. (Genet Med, 2019)",
+            "pubmed": "Carver et al. (Cancer Epidemiol Biomarkers Prev, 2020)",
+            "doiJournalPone": "Archer et al. (PLoS One 2020)"
+        },
+        "table": {
+            "header": {
+                "low": "Risque similaire à la population générale",
+                "medium": "Risque moyen",
+                "high": "Risque élevé"
+            },
+            "row": {
+                "lifetime": {
+                    "description": "Risque sur la vie à partir de 20 ans",
+                    "low": "Moins de 17%",
+                    "medium": "17% ou plus, mais moins de 30%",
+                    "high": "30% ou plus"
+                },
+                "40to60": {
+                    "description": "Risque entre 40 et 50 ans",
+                    "low": "Moins de 3%",
+                    "medium": "3% ou plus jusqu'à 8%",
+                    "high": "Plus de 8%"
+                }
+            }
+        }
+    },
+    "vorsorgeStart": {
+        "paragraphOne": "Bienvenue au questionnaire d'examen préventif !",
+        "paragraphTwo": "Nous étudions la participation aux examens préventifs, en particulier le cancer de la peau, le cancer colorectal et les examens gynécologiques, pour mieux comprendre.",
+        "paragraphThree": "Dans ce questionnaire, nous aimerions vous poser quelques questions sur votre participation à ces examens préventifs. Les questions sont spécifiques à l'âge et ne seront affichées que si vous avez atteint l'âge correspondant aux soins préventifs.",
+        "paragraphFour": "Veuillez prendre deux minutes pour remplir le questionnaire. Vos réponses sont importantes pour saisir les tendances actuelles et les obstacles possibles à la participation à ces examens. Les informations seront traitées de manière confidentielle et utilisées exclusivement à des fins scientifiques.",
+        "paragraphFive": "Merci pour votre précieux soutien ! Vos réponses nous aident à évaluer les examens préventifs et à améliorer davantage les soins de santé. Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire."
+    },
+    "uxStart": {
+        "paragraphOne": "Bienvenue au questionnaire sur l'expérience utilisateur !",
+        "paragraphTwo": "Nous aimerions connaître votre opinion et vos expériences avec notre application pour l'améliorer davantage. Veuillez prendre quelques minutes pour répondre honnêtement au questionnaire.",
+        "paragraphThree": "Le questionnaire traite de l'expérience utilisateur et de la facilité d'utilisation de notre application. Nous sommes intéressés par votre opinion sur le design, la fonctionnalité et la satisfaction générale avec l'application. Vos commentaires nous aident à identifier les faiblesses potentielles et à rendre l'application encore plus conviviale.",
+        "paragraphFour": "Toutes vos réponses seront traitées de manière confidentielle. L'évaluation de vos informations nous permet d'apporter des améliorations concrètes et d'adapter l'application à vos besoins.",
+        "paragraphFive": "Nous vous remercions sincèrement pour votre participation et vos précieux commentaires ! Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire sur l'expérience utilisateur et nous aider à développer davantage notre application."
+    },
+    "usabilityStart": {
+        "paragraphOne": "Bienvenue au questionnaire SUS (System Usability Scale) sur la facilité d'utilisation ! Nous aimerions connaître votre évaluation de la facilité d'utilisation de notre application.",
+        "paragraphTwo": "Veuillez prendre quelques minutes pour répondre honnêtement au questionnaire.",
+        "paragraphThree": "Le questionnaire SUS nous permet d'évaluer l'expérience utilisateur de notre application. Nous sommes intéressés par votre opinion sur la facilité d'utilisation, l'efficacité dans l'accomplissement des tâches, la satisfaction avec le design et la facilité d'utilisation générale de l'application.",
+        "paragraphFour": "Vos réponses seront traitées de manière confidentielle. L'évaluation de vos informations nous permet d'identifier les faiblesses potentielles et d'améliorer continuellement la facilité d'utilisation de l'application.",
+        "paragraphFive": "Nous vous remercions sincèrement pour votre participation et vos précieux commentaires ! Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire SUS sur la facilité d'utilisation et nous aider à développer davantage notre application."
+    },
+    "sitemanStart": {
+        "paragraphOne": "Bienvenue au questionnaire sur le risque de cancer Siteman !",
+        "paragraphTwo": "Nous voulons évaluer votre risque individuel de cancer. En remplissant complètement le questionnaire, vous recevrez des informations personnalisées sur la prévention du cancer. Vos informations sont confidentielles et seront utilisées exclusivement à des fins scientifiques.",
+        "paragraphThree": "Prenez 5 minutes pour répondre aux questions sur votre mode de vie, vos antécédents familiaux et d'autres facteurs de risque. Vos informations sont cruciales pour obtenir une compréhension complète des risques de cancer. Merci pour votre participation ! Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire."
+    },
+    "mikrobiomStart": {
+        "paragraphOne": "Bienvenue au questionnaire sur le microbiome !",
+        "paragraphTwo": "Nous aimerions en apprendre davantage sur votre microbiome, la diversité des bactéries dans votre corps, et mieux comprendre son influence sur votre santé.",
+        "paragraphThree": "Veuillez prendre 2 minutes pour répondre honnêtement au questionnaire. Enregistrez des informations sur votre utilisation d'antibiotiques, vos compléments alimentaires et d'autres facteurs pertinents.",
+        "paragraphFour": "Vos données seront traitées de manière strictement confidentielle et utilisées exclusivement à des fins scientifiques. L'évaluation de vos informations nous permet d'identifier les connexions entre le microbiome et certains facteurs d'influence. Veuillez noter que le questionnaire ne fournit pas de recommandations individuelles ni d'informations basées sur les résultats.",
+        "paragraphFive": "Votre participation est d'une grande importance car elle aide à approfondir la compréhension du microbiome et de son lien avec la santé. Merci pour votre soutien ! Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire sur le microbiome."
+    },
+    "migrationshintergrundStart": {
+        "paragraphOne": "Bienvenue au questionnaire sur l'origine migratoire !",
+        "paragraphTwo": "Dans ce questionnaire, nous voulons examiner les différences de participation aux programmes de dépistage et de prévention en relation avec l'origine migratoire.",
+        "paragraphThree": "Veuillez prendre une minute pour remplir le questionnaire. Vos réponses seront traitées de manière confidentielle et utilisées exclusivement à des fins scientifiques. En nous aidant à mieux comprendre les liens entre l'origine migratoire et la participation aux programmes de dépistage et de prévention, vous permettez le développement de programmes adaptés pour améliorer les soins de santé.",
+        "paragraphFour": "Veuillez répondre aux questions honnêtement et au mieux de vos connaissances.",
+        "paragraphFive": "Nous vous remercions sincèrement d'avoir pris le temps de remplir notre questionnaire. Vos précieuses informations nous aident à améliorer spécifiquement les soins de santé pour les personnes d'origines migratoires différentes. Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire sur l'origine migratoire."
+    },
+    "medasStart": {
+        "paragraphOne": "Bienvenue au questionnaire MEDAS !",
+        "paragraphTwo": "Ici, vous avez l'opportunité d'analyser vos habitudes alimentaires et de mieux comprendre leur influence sur le risque de cancer.",
+        "paragraphThree": "Veuillez prendre 2 minutes pour répondre honnêtement au questionnaire. Enregistrez des informations sur votre alimentation, y compris les choix alimentaires, les quantités et la préparation. Vos informations sont d'une grande importance pour mieux rechercher le lien entre l'alimentation et le risque de cancer.",
+        "paragraphFour": "Vos données seront traitées de manière strictement confidentielle et utilisées exclusivement à des fins scientifiques. L'analyse de vos habitudes alimentaires nous permet d'identifier des modèles et d'évaluer plus précisément l'influence sur le risque de cancer. En remplissant complètement ce questionnaire, vous recevrez non seulement votre résultat personnel mais aussi des recommandations pour une alimentation saine. Veuillez noter que le questionnaire ne remplace pas les conseils nutritionnels individuels. Si nécessaire, nous recommandons de contacter un nutritionniste ou un médecin.",
+        "paragraphFive": "Votre participation est extrêmement précieuse car elle aide à élargir les connaissances sur l'influence de l'alimentation sur le risque de cancer et à améliorer les stratégies de prévention.",
+        "paragraphSix": "Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire MEDAS et enregistrer plus précisément vos habitudes alimentaires."
+    },
+    "ipaqStart": {
+        "paragraphOne": "Bienvenue au questionnaire IPAQ (International Physical Activity Questionnaire) ! Ce questionnaire vous permet d'évaluer votre activité physique et de mieux comprendre ses effets sur votre santé.",
+        "paragraphTwo": "Veuillez prendre 4 minutes pour répondre honnêtement au questionnaire.",
+        "paragraphThree": "Le questionnaire IPAQ recueille des informations sur votre activité physique dans divers domaines de la vie, y compris le travail, les loisirs, le transport et le ménage. Sur la base de vos informations, vos niveaux d'activité physique et les avantages pour la santé associés seront évalués.",
+        "paragraphFour": "Après avoir rempli le questionnaire, vous recevrez des résultats individuels et des recommandations pour augmenter votre activité physique et améliorer votre santé. Ces informations sont basées sur des directives reconnues et vous aident à prendre des décisions éclairées pour promouvoir un mode de vie actif.",
+        "paragraphFive": "Vos données seront traitées de manière confidentielle et utilisées exclusivement à des fins scientifiques. L'évaluation de vos informations nous permet d'identifier des modèles d'activité physique et d'améliorer l'efficacité des stratégies de prévention.",
+        "paragraphSix": "Merci pour votre participation ! Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire IPAQ et enregistrer plus précisément votre activité physique. Nous vous souhaitons du succès dans la mise en œuvre d'un mode de vie actif et sain !"
+    },
+    "degsStart": {
+        "paragraphOne": "Bienvenue au questionnaire DEGS !",
+        "paragraphTwo": "Avec ce questionnaire, nous voulons mieux comprendre le lien entre le sommeil et votre santé générale.",
+        "paragraphThree": "Vos informations sont confidentielles et ne seront utilisées qu'à des fins scientifiques.",
+        "paragraphFour": "Prenez 2 minutes pour répondre aux questions sur votre comportement de sommeil, sa qualité et les éventuels troubles.",
+        "paragraphFive": "Merci pour votre soutien ! Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire."
+    },
+    "bioprobenabnahmeStart": {
+        "paragraphOne": "Bienvenue au questionnaire d'évaluation des prélèvements biologiques !",
+        "paragraphTwo": "Vos commentaires sont inestimables pour améliorer davantage nos examens. Veuillez prendre 3 minutes pour répondre honnêtement au questionnaire.",
+        "paragraphThree": "Le questionnaire traite de votre expérience lors des prélèvements biologiques, tant au centre d'étude que dans l'unité mobile de prévention digiOnko. Nous sommes intéressés de savoir si vous avez trouvé la procédure confortable ou inconfortable, afin d'apporter d'éventuelles améliorations à l'avenir.",
+        "paragraphFour": "Vos données seront traitées de manière strictement confidentielle et utilisées exclusivement à des fins scientifiques. L'évaluation de vos informations nous permet de rendre la procédure de prélèvement biologique plus confortable et efficace.",
+        "paragraphFive": "Nous vous remercions sincèrement pour votre temps et vos précieux commentaires. Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire sur les prélèvements biologiques et nous aider à améliorer nos examens."
+    },
+    "befundeStart": {
+        "paragraphOne": "Bienvenue au questionnaire \"Résultats\" ! Nous aimerions nous renseigner sur vos examens préventifs et les résultats reçus au cours des 8 dernières semaines.",
+        "paragraphTwo": "Ce questionnaire ne prend que quelques minutes et sert à obtenir un aperçu de vos résultats actuels. Vos réponses seront traitées de manière confidentielle et utilisées exclusivement à des fins scientifiques.",
+        "paragraphThree": "Veuillez répondre aux questions aussi précisément que possible. Si vous n'avez pas reçu de résultats, veuillez l'indiquer. Si vous recevez des résultats ultérieurement, vous pouvez également nous les soumettre après coup. Vous trouverez cette option dans vos tâches sous \"visite volontaire / ajouter un résultat\". Votre participation est volontaire et vous pouvez arrêter le questionnaire à tout moment.",
+        "paragraphFour": "Merci d'avoir pris le temps de soutenir notre recherche. Vos informations sont d'une grande importance pour l'évaluation et l'amélioration des examens préventifs.",
+        "paragraphFive": "Veuillez cliquer sur \"Remplir le questionnaire\" pour commencer le questionnaire."
+    },
+    "basisfragebogenStart": {
+        "paragraphOne": "Questionnaire de base de l'application",
+        "paragraphTwo": "Bienvenue dans l'application BayPass. L'application est conçue pour vous permettre de participer à notre étude visant à améliorer le pronostic du cancer, en particulier du cancer du sein. À l'avenir, selon votre profil, vous aurez également la possibilité de vous inscrire à d'autres études virtuelles dans votre application BayPass. Nous sommes heureux que vous soyez intéressé(e) à participer à cette importante recherche.",
+        "paragraphThree": "Ce questionnaire sert de point de départ pour évaluer votre éligibilité à participer à l'étude. Nous vous demandons de fournir quelques informations de base pour nous assurer que vous répondez aux exigences. Ces informations seront traitées de manière confidentielle et utilisées exclusivement à des fins scientifiques.",
+        "paragraphFour": "Dans ce questionnaire, nous vous demanderons votre langue maternelle, votre niveau d'éducation, votre taille et (le cas échéant) votre statut par rapport au cancer. Ces informations sont importantes pour garantir que notre étude inclut un groupe diversifié de participants et pour analyser de manière appropriée les résultats de l'étude.",
+        "paragraphFive": "Nous tenons à souligner que votre participation à cette étude est volontaire et n'a aucun impact sur vos soins médicaux. Veuillez répondre honnêtement et complètement pour nous aider à développer une compréhension globale des facteurs de risque du cancer.",
+        "paragraphSix": "Vous avez besoin d'environ 2 minutes pour remplir ce questionnaire.",
+        "paragraphSeven": "En cliquant sur \"Remplir le questionnaire\", vous pouvez répondre aux questions du questionnaire. Cependant, vous pouvez également retourner à votre page d'accueil à tout moment et répondre au questionnaire ultérieurement.",
+        "paragraphEight": "Merci de soutenir notre recherche !"
+    },
+    "boadiceaStart": {
+        "paragraphOne": "Bienvenue au questionnaire BOADICEA (CanRisk) !",
+        "paragraphTwo": "Ici, vous avez l'opportunité d'évaluer plus précisément votre risque individuel de cancer du sein et de l'ovaire.",
+        "paragraphThree": "Basé sur le modèle BOADICEA, un outil d'évaluation des risques de premier plan, vous recevrez des recommandations personnalisées pour la prévention du cancer.",
+        "paragraphFour": "Veuillez prendre 7 minutes pour répondre honnêtement au questionnaire.",
+        "paragraphFive": "Enregistrez des informations sur vos antécédents familiaux, vos facteurs génétiques et vos caractéristiques de risque. Vos données seront traitées de manière confidentielle et utilisées exclusivement à des fins scientifiques. Si vous avez fourni un échantillon de salive ou de sang et consenti au couplage des données, les informations de ce questionnaire seront également liées aux résultats de l'analyse des biomarqueurs. Cela nous permet d'inclure des facteurs génétiques tels que les scores de risque polygéniques dans l'évaluation des risques.",
+        "paragraphSix": "Veuillez noter que le questionnaire ne remplace pas une visite chez le médecin. Nous recommandons une consultation médicale professionnelle si nécessaire. Votre participation est inestimable pour la recherche sur le cancer et contribue à l'amélioration de la médecine personnalisée.",
+        "paragraphSeven": "Cliquez sur \"Remplir le questionnaire\" pour commencer le questionnaire et mieux comprendre votre risque individuel de cancer."
+    }
+}

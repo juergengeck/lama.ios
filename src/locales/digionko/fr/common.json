@@ -1,0 +1,13 @@
+{
+    "back": "Retour",
+    "next": "Suivant",
+    "cancel": "Annuler",
+    "ok": "OK",
+    "save": "Enregistrer",
+    "delete": "Supprimer",
+    "edit": "Modifier",
+    "loading": "Chargement...",
+    "error": "Erreur",
+    "success": "Succès",
+    "retry": "Réessayer"
+} 

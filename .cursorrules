@@ -1,0 +1,27 @@
+please take extra care to not implement redundant stuff. 
+feel free to fix bugs and add new things - after you understood 
+that they are nowhere else to be found in the system. 
+
+prefer importing from one.core and one.models over doing platform 
+stuff in this package.
+
+always look at one.baypass as a reference first. 
+you can find it in the root folder of this project.
+should it be missing, please say so and i will add it.
+
+one.core and one.models are our dependency and you can find them in 
+node_modules/@refinio/one.core and node_modules/@refinio/one.models .
+
+our reference, the one.baypass web app, is in the root folder of this 
+project.
+
+with digionko.txt, i am trying to provide the memory you cannot have 
+between incarnations of yourself via the digionko.txt document. 
+you should maintain it and add as much as necessary for you to restart 
+after conversation-too-long events
+
+document changes in jsdoc comments in the code.
+
+do not implement delays and timeouts.
+
+try not to be an idiot.

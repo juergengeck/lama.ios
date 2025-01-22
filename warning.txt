@@ -1,0 +1,87 @@
+# Directory Reorganization Status
+
+## Target Structure (based on one.baypass)
+src/
+├── model/          # Core model code
+├── components/     # Reusable components
+├── hooks/         # Custom hooks
+├── utils/         # Utility functions
+├── context/       # React contexts
+├── locales/       # Translations
+│   └── digionko/
+│       ├── de/    # German (source of truth)
+│       ├── en/    # English
+│       └── fr/    # French
+└── digionko/      # App-specific code
+
+app/                # Route-related files only
+├── (auth)/        # Auth routes
+├── (screens)/     # Main screens
+├── (tabs)/        # Tab screens
+└── questionnaire/ # Questionnaire routes
+
+## Completed Moves
+1. Providers:
+   ✓ app/providers/ → src/providers/app/
+   - OneProvider.tsx
+   - AuthContext.tsx
+   - useInstance.ts
+   - AppContext.tsx
+   - index.ts
+
+2. Configuration:
+   ✓ app/config.ts → src/config/app.ts
+   ✓ app/i18n.ts → src/i18n/config.ts
+
+3. Assets and Resources:
+   ✓ app/assets/ → src/assets/
+   ✓ app/locales/ → src/locales/
+
+## Remaining Tasks
+
+1. Component Organization:
+   - Move components to appropriate subdirectories under src/components/
+   - Follow one.baypass component structure
+   - Update imports to use @src alias
+   - Add proper JSDoc comments following one.baypass style
+
+2. Translation Organization:
+   - Restructure locales following one.baypass pattern:
+     * Split into logical JSON files (registration, tasks, etc.)
+     * Keep markdown content in MDFiles/
+     * Ensure German is source of truth
+   - Sync texts with one.baypass approved content
+   - Add missing translations
+
+3. Model Organization:
+   - Move all model code to src/model/
+   - Follow one.baypass model structure
+   - Ensure proper type exports
+   - Add comprehensive error handling
+
+4. Hook Organization:
+   - Move hooks to src/hooks/
+   - Split by functionality (auth, questionnaire, etc.)
+   - Add proper TypeScript types
+   - Add error handling and loading states
+
+5. Context Organization:
+   - Move contexts to src/context/
+   - Follow one.baypass provider patterns
+   - Add proper error boundaries
+   - Ensure type safety
+
+6. Documentation:
+   - Add JSDoc comments following one.baypass style
+   - Document directory structure
+   - Add migration notes
+   - Document German text workflow
+
+## Notes
+- Keep route-related files in app/ directory
+- Use @src alias for imports from src/
+- Follow one.baypass patterns strictly
+- German texts are source of truth
+- Maintain compatibility with Expo Router
+- Follow one.baypass error handling patterns
+- Use one.baypass type definitions where possible 

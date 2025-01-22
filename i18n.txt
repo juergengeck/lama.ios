@@ -1,0 +1,375 @@
+# DigiOnko Translation System
+
+## Structure
+
+1. Translation Files
+   - `src/locales/digionko/[lang]/digionko_questionnaires.json`
+     - Contains questionnaire-specific translations
+     - Organized by study (baypass, praedigt)
+     - Includes titles and descriptions
+   - `src/digionko/i18n/[lang].json`
+     - Contains general UI translations
+     - Common questionnaire strings
+     - Error messages and UI elements
+
+2. Key Structure
+   ```typescript
+   // Study-specific questionnaires
+   studies.[study].questionnaires.[type].title
+   studies.[study].questionnaires.[type].description
+
+   // Common questionnaire elements
+   questionnaire.defaultTitle
+   questionnaire.defaultDescription
+   ```
+
+## Questionnaire Translations
+
+1. Titles
+   - Direct titles from FHIR model in German
+   - Consistent naming scheme
+   - Study prefix (BayPass, PräDigt)
+   - Type suffix where applicable
+
+2. Descriptions
+   - Concise description of questionnaire purpose
+   - Direct from questionnaire definition
+   - No welcome messages in descriptions
+   - Focus on content and instructions
+
+3. Examples
+   ```json
+   {
+     "praedigt": {
+       "questionnaires": {
+         "medas_ernaehrung": {
+           "title": "PräDigt Ernährung (MEDAS)",
+           "description": "Fragebogen zur mediterranen Ernährung..."
+         }
+       }
+     }
+   }
+   ```
+
+## Translation Loading
+
+1. Initialization
+   - Loaded during app startup
+   - Fallback chain for missing translations
+   - Debug logging for missing keys
+
+2. Fallback Chain
+   - Translation key
+   - Direct title from FHIR model
+   - Default title/description
+   - Error placeholder
+
+## Best Practices
+
+1. Key Naming
+   - Use lowercase for keys
+   - Underscore for word separation
+   - Study prefix for namespacing
+   - Descriptive type names
+
+2. Content Guidelines
+   - Keep descriptions concise
+   - Focus on questionnaire purpose
+   - Use consistent terminology
+   - Maintain German as source of truth
+
+3. Maintenance
+   - Document all translation keys
+   - Keep translations in sync with models
+   - Regular validation of completeness
+   - Monitor missing translations
+
+## Error Handling
+
+1. Missing Translations
+   - Fallback to default text
+   - Log missing keys in debug
+   - Show placeholder in development
+   - Graceful degradation in production
+
+2. Invalid Keys
+   - Validate key structure
+   - Log invalid patterns
+   - Prevent key duplication
+   - Maintain key consistency
+
+## Development Workflow
+
+1. Adding Translations
+   - Add keys to appropriate file
+   - Follow naming conventions
+   - Update documentation
+   - Test all supported languages
+
+2. Updating Translations
+   - Maintain version history
+   - Document significant changes
+   - Update related components
+   - Verify fallback behavior
+
+3. Testing
+   - Verify all keys present
+   - Check fallback behavior
+   - Validate formatting
+   - Test integration with UI 
+
+Translation Analysis for digionko_questionnaires.json
+
+1. Structure
+- All language files (de, en, fr) follow a nested structure under "studies"
+- Main sections: baypass and praedigt with their respective questionnaires
+- Additional sections for questionnaire starts and finishes
+
+2. Redundancies Found
+- French file has duplicate entries for baypass.title and praedigt.title
+  - Once under root level
+  - Once under studies structure
+  Fix needed: Remove root level duplicates
+
+3. Translation Coverage
+- All questionnaire titles and descriptions are present in all languages
+- All Start/Finish sections are properly translated
+- Consistent naming conventions across languages
+
+4. Special Sections Coverage
+Complete translations for:
+- vorsorgeFinish
+- medasFinish
+- sitemanFinish
+- ipaqFinish
+- boadiceaShortFinish
+- All questionnaire start sections (vorsorgeStart, uxStart, etc.)
+
+5. Questionnaire Types
+Fully translated questionnaires:
+a) BayPass:
+   - Registration
+   - Basic questionnaire
+
+b) PräDigt:
+   - Registration
+   - Migration background
+   - Prevention baseline
+   - User experience
+   - Biosample acceptance
+   - BOADICEA short
+   - Findings
+   - Sleep habits (DEGS)
+   - Usability SUS
+   - Diet (MEDAS)
+   - Physical activity (IPAQ)
+   - Microbiome
+   - Cancer risk (Siteman)
+
+6. Quality Notes
+- Consistent terminology across languages
+- Proper handling of special terms (e.g., BOADICEA, MEDAS, IPAQ)
+- Appropriate cultural adaptations while maintaining meaning
+- Professional medical terminology consistently used
+
+7. Maintenance Notes
+- Keep nested structure under "studies" for all new translations
+- Maintain consistent naming for keys across languages
+- Preserve medical terminology accuracy
+- Ensure all questionnaire sections have both title and description
+- Keep Start/Finish sections for each questionnaire type 
+
+## Current Issues
+1. Translation keys showing up in UI
+2. Inconsistent namespace usage
+3. Multiple approaches to key handling
+
+## Translation Strategy
+
+1. Namespace Structure
+   - 'questionnaire' (not 'questionnaires') for all questionnaire-related translations
+   - 'common' for shared UI elements (back, next, etc.)
+   - Each namespace is self-contained (no cross-namespace references)
+
+2. Key Structure
+   ```typescript
+   // Questionnaire namespace
+   questionnaire: {
+     defaultTitle: string;
+     defaultDescription: string;
+     actions: {
+       start: string;
+     };
+     studies: {
+       [study]: {
+         questionnaires: {
+           [type]: {
+             title: string;
+             description: string;
+           }
+         }
+       }
+     }
+   }
+
+   // Common namespace
+   common: {
+     back: string;
+     next: string;
+     // other shared UI elements
+   }
+   ```
+
+3. Translation Resolution Chain
+   a. For titles:
+      1. Direct translation key if provided (without namespace prefix)
+      2. Study-specific key: studies.[study].questionnaires.[type].title
+      3. Default title from FHIR model
+      4. Fallback to questionnaire.defaultTitle
+
+   b. For descriptions:
+      1. Direct translation key if provided (without namespace prefix)
+      2. Study-specific key: studies.[study].questionnaires.[type].description
+      3. Common key: studies.common.[type].description
+      4. Default description if provided
+
+4. Implementation Rules
+   - Always use useTranslation with explicit namespace
+   - Never include namespace in translation keys
+   - Remove 'questionnaire.' prefix from provided keys
+   - Pass translation function from component to utility functions
+
+5. Example Usage
+   ```typescript
+   // Component
+   const { t } = useTranslation('questionnaire');
+   const { t: tCommon } = useTranslation('common');
+
+   // Direct usage
+   tCommon('back')                    // -> "Back"
+   t('actions.start')                 // -> "Start Questionnaire"
+
+   // Via utility
+   getTranslatedTitle({
+     titleKey: 'studies.praedigt.questionnaires.befunde.title',
+     t
+   })
+   ```
+
+## Migration Plan
+1. Update i18n initialization to use correct namespaces
+2. Update translation files to follow key structure
+3. Update utility functions to handle keys correctly
+4. Update components to use correct translation approach 
+
+## Current State
+1. Structure
+- All language files (de, en, fr) follow a nested structure under "studies"
+- Main sections: baypass and praedigt with their respective questionnaires
+- Additional sections for questionnaire starts and finishes
+
+2. Translation Files
+- Located in src/locales/digionko/{lang}/
+- digionko_questionnaires.json: Study-specific translations
+- digionko_common.json: Common UI elements
+- Other domain-specific files (registration, tasks, etc.)
+
+3. Namespace Structure
+- 'questionnaire' (not 'questionnaires') for all questionnaire-related translations
+- 'common' for shared UI elements (back, next, etc.)
+- Each namespace is self-contained (no cross-namespace references)
+
+4. Key Structure
+```typescript
+// Questionnaire namespace
+questionnaire: {
+  actions: {
+    start: string;  // "Start Questionnaire", "Fragebogen starten", etc.
+  },
+  defaultTitle: string;  // "Questionnaire", "Fragebogen", etc.
+  studies: {
+    [study]: {  // baypass, praedigt
+      title: string;
+      questionnaires: {
+        [type]: {  // registrierung, basisfragebogen, etc.
+          title: string;
+          description: string;
+        }
+      }
+    }
+  }
+}
+
+// Common namespace
+common: {
+  back: string;
+  next: string;
+  // other shared UI elements
+}
+```
+
+5. Translation Resolution Chain
+a. For titles:
+   1. Direct translation key if provided
+   2. Study-specific key: studies.[study].questionnaires.[type].title
+   3. Default title from FHIR model
+   4. Fallback to questionnaire.defaultTitle
+
+b. For descriptions:
+   1. Direct translation key if provided
+   2. Study-specific key: studies.[study].questionnaires.[type].description
+   3. Common key: studies.common.[type].description
+   4. Default description if provided
+
+6. Implementation Rules
+- Always use useTranslation with explicit namespace
+- Never include namespace in translation keys
+- Pass translation function from component to utility functions
+- Use device language if supported (de, en, fr), fallback to German
+
+7. Example Usage
+```typescript
+// Component
+const { t } = useTranslation('questionnaire');
+const { t: tCommon } = useTranslation('common');
+
+// Direct usage
+tCommon('back')                    // -> "Back"
+t('actions.start')                 // -> "Start Questionnaire"
+
+// Via utility
+getTranslatedTitle({
+  titleKey: 'studies.praedigt.questionnaires.befunde.title',
+  t
+})
+```
+
+## Required Translations
+1. Common Actions (in all languages)
+   - back: "Back", "Zurück", "Retour"
+   - next: "Next", "Weiter", "Suivant"
+   - start: "Start Questionnaire", "Fragebogen starten", "Commencer le questionnaire"
+
+2. Default Titles
+   - defaultTitle: "Questionnaire", "Fragebogen", "Questionnaire"
+
+3. Study-specific Translations
+   - Nested under studies.[study].questionnaires.[type]
+   - Each questionnaire needs title and description
+   - Consistent naming across languages
+
+## Migration Plan
+1. Update i18n initialization
+   - Use correct namespaces
+   - Set up proper language fallback chain
+   - Load all required translation files
+
+2. Update translation files
+   - Add missing action translations
+   - Ensure consistent structure across languages
+   - Remove redundant entries
+
+3. Update components
+   - Use correct namespaces in useTranslation hooks
+   - Pass translation function to utilities
+   - Handle fallback cases properly 

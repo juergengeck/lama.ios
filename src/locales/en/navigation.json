@@ -1,0 +1,19 @@
+{
+  "tabs": {
+    "journal": "Journal",
+    "questions": "Questions",
+    "messages": "Messages",
+    "calendar": "Calendar",
+    "tasks": "Tasks"
+  },
+  "journal": {
+    "noEntries": "No entries yet",
+    "addEntry": "Add Entry",
+    "loading": "Loading entries..."
+  },
+  "questionnaires": {
+    "noQuestionnaires": "No questionnaires available",
+    "loading": "Loading questionnaires...",
+    "error": "Failed to load questionnaires"
+  }
+} 

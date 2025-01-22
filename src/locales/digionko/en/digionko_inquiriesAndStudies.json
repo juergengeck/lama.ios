@@ -1,0 +1,50 @@
+{
+    "studies": {
+        "headline": "Studies",
+        "noAvaliableStudies": "no new studies available"
+    },
+    "addStudies": {
+        "headline": "Study Overview",
+        "information": "When you participate in a study, we will ask you to complete questionnaires and/or connect data sources, such as fitness trackers.",
+        "participate": "To participate, please select a study."
+    },
+    "requests": {
+        "headline": "Requests",
+        "inquiryOn": "Request on",
+        "agreedOn_partOne": "You agreed to the release on",
+        "agreedOn_partTwo": "",
+        "releaseData": "Release Data",
+        "withdrawConsent": {
+            "button": "Withdraw Consent",
+            "title": "Withdraw Consent",
+            "description": "Warning! By withdrawing consent, no more data will be exchanged with the study center. You will no longer receive statistics and information. You can continue to use the app.",
+            "cancel": "Cancel",
+            "proceed": "Ok"
+        },
+        "hide": "Hide request",
+        "show": "Show request",
+        "bayPass": {
+            "title": "Data Request",
+            "registry": "UK Erlangen - BayPass Registry",
+            "ensureSecurity": "The request is fully encrypted. Data is transmitted anonymously. With pseudonymization completed, the data can be associated with your pseudonym at the University Hospital."
+        },
+        "praDigt": {
+            "title": "Pseudonymization",
+            "registry": "UK Erlangen - BayPass Registry",
+            "ensureSecurity": "The request is fully encrypted. Data is transmitted anonymously. With pseudonymization completed, the data can be associated with your pseudonym at the University Hospital.",
+            "showQrCode": "Show QR Code",
+            "linkCodeInfo": "If you would like to transmit your identification code to the study center and thus link your app data with the biosamples, please have your personal QR code scanned at the study center.",
+            "pseudonym": "Pseudonymization",
+            "yourPseudonym": "Pseudonym",
+            "pseudonymDescription": "To enable the linking of your biosample data with the data in the app, we ask you to proceed to \"Extended Study Participation\". For this, you must present the QR code shown above to a member of the study staff on site. The study staff will scan the code to perform pseudonymization of your data. This establishes a secure connection between the information in the app and the results from the biosamples.\nIf you currently do not wish to link the data, no problem! You can simply return to your app's main page using the \"Back\" button. You also have the option to perform this process at a later time. We respect your decision and give you the freedom to determine when you want to activate \"Extended Study Participation\"."
+        },
+        "uke": {
+            "responsible": "Responsible:",
+            "name": "Department of Gynecology at the University Hospital Erlangen",
+            "addressStreet": "Universitätsstraße 21-23",
+            "addressTown": "91054 Erlangen",
+            "director": "Erlangen Study Director",
+            "directorName": "Prof. Dr. Peter A. Fasching"
+        }
+    }
+} 

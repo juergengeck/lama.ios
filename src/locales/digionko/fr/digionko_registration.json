@@ -1,0 +1,130 @@
+{
+    "onboarding": {
+        "messages": {
+            "usernameAlreadyRegistered": "L'adresse e-mail est déjà enregistrée.",
+            "wrongUser": "Identifiants de connexion invalides."
+        }
+    },
+    "landing": {
+        "header": "Bienvenue dans l'application BayPass !",
+        "info": "Merci de votre intérêt !",
+        "info2": "Vos données aident nos experts",
+        "info3": "à améliorer et personnaliser les services de prévention."
+    },
+    "login": {
+        "header": "Connexion",
+        "label": {
+            "username": "Adresse e-mail",
+            "password": "Mot de passe"
+        }
+    },
+    "register": {
+        "landing": {
+            "info": "Bienvenue à l'inscription de l'application BayPass !",
+            "info2": "L'application BayPass de l'Hôpital Universitaire d'Erlangen ouvre des possibilités fascinantes. En tant que participant à nos études virtuelles, vous recevrez des informations exclusives sur la prévention, le dépistage et les soins du cancer. Rejoignez une communauté unique qui contribue activement à l'amélioration des soins contre le cancer. Inscrivez-vous maintenant pour accéder aux dernières découvertes et recommandations. Ensemble, nous pouvons faire avancer la lutte contre le cancer et avoir un impact positif sur la vie des personnes touchées. Participez et découvrez l'avenir pionnier de la prévention du cancer avec l'application BayPass !"
+        },
+        "confirmAge": {
+            "yes": "Oui",
+            "no": "Non",
+            "isLegalAge": "Avez-vous plus de 18 ans ?",
+            "error": {
+                "notSelected": "Veuillez répondre à la question pour continuer.",
+                "notLegal": "Vous devez être majeur pour vous inscrire dans l'application."
+            }
+        },
+        "birth": {
+            "birthYear": "En quelle année êtes-vous né(e) ?",
+            "error": {
+                "notSelected": "Veuillez répondre à la question pour continuer.",
+                "invalidValue": "La valeur est invalide"
+            }
+        },
+        "legal": {
+            "info": "Les conditions d'utilisation et la politique de confidentialité suivantes s'appliquent à l'utilisation de l'application BayPass.",
+            "termsofuse": "Conditions d'utilisation",
+            "privacy": "Politique de confidentialité",
+            "legalLabel": "J'accepte les {{termsofuse}} et le traitement de mes données conformément à la {{privacy}}",
+            "error": {
+                "mustAgree": "Pour continuer, vous devez accepter les conditions d'utilisation et la politique de confidentialité."
+            }
+        },
+        "account": {
+            "label": {
+                "email": "Adresse e-mail",
+                "emailConfirmation": "Confirmer l'adresse e-mail"
+            },
+            "error": {
+                "mustFillFields": "Tous les champs doivent être remplis.",
+                "emailsMustMatch": "Les adresses e-mail doivent correspondre.",
+                "emailInvalid": "L'adresse e-mail est invalide."
+            }
+        },
+        "password": {
+            "label": {
+                "password": "Créer un mot de passe",
+                "passwordConfirmation": "Confirmer le mot de passe"
+            },
+            "error": {
+                "mustFillFields": "Tous les champs doivent être remplis.",
+                "passwordsMustMatch": "Les mots de passe doivent correspondre.",
+                "passwordInvalid": "Le mot de passe est invalide.",
+                "passwordTooShort": "Votre mot de passe doit contenir au moins 4 caractères. Veuillez en essayer un autre.",
+                "passwordTooLong": "Votre mot de passe ne doit pas dépasser 32 caractères. Veuillez en essayer un autre."
+            }
+        },
+        "end": {
+            "header": "Merci de votre inscription",
+            "info": "Vous faites maintenant partie de la communauté BayPass et avez accès à un large éventail d'informations et d'études sur le cancer. Votre participation est inestimable et aide à améliorer les soins contre le cancer. Nous sommes heureux de vous compter parmi nous !"
+        },
+        "header": "Inscription"
+    },
+    "buttons": {
+        "back": "Retour",
+        "next": "Suivant",
+        "login": "Connexion",
+        "register": "S'inscrire",
+        "finish": "Terminer",
+        "end": "Commencer"
+    },
+    "praDigtRegister": {
+        "header": "Étude PräDigt",
+        "endHeader": "Merci de votre inscription à l'étude PräDigt !",
+        "endText": "Votre volonté de participer à notre recherche est inestimable. Grâce à votre participation, vous aidez à améliorer la prédiction du risque de cancer du sein et à renforcer l'efficacité des mesures de dépistage. Nous apprécions grandement votre soutien et sommes reconnaissants que vous fassiez partie de cette importante étude. Ensemble, nous faisons la différence !",
+        "gender": "Quel est votre sexe biologique ?",
+        "female": "Féminin",
+        "male": "Masculin",
+        "consent": "Acceptez-vous les conditions de l'étude et le transfert de données ?",
+        "iHaveThe": "J'ai lu la",
+        "consentDeclaration": "déclaration de consentement",
+        "andTermsAndConditions": "et j'accepte les conditions",
+        "doYouConsent": "La déclaration de consentement suivante s'applique à la participation à l'étude PräDigt.",
+        "error": {
+            "notSelected": "Veuillez répondre à la question pour continuer.",
+            "maleNotAllowed": "Malheureusement, vous ne pouvez pas participer à cette étude. Cependant, vous pouvez continuer à utiliser l'application, et il y aura peut-être une étude appropriée pour vous à l'avenir."
+        },
+        "studyInformation": {
+            "study": "PräDigt",
+            "studyDescription": "Prédiction du risque de cancer à l'aide de marqueurs numériques et moléculaires",
+            "goals": "Objectifs de l'étude :",
+            "goalsDescription": "Le pronostic des patients atteints de cancer, en particulier du cancer du sein, est principalement influencé par le moment de la découverte. Pour cette raison, nous menons une étude cas-témoins pour étudier de nouveaux marqueurs moléculaires et des facteurs de risque connus. Cela vise à améliorer la prédiction des risques et la sensibilité et spécificité des mesures de dépistage établies à l'avenir.",
+            "howItHelpsUs": "Comment votre participation nous aide :",
+            "howItHelpsUsDescription": "Grâce aux données que vous partagez avec nous, vous contribuez activement à améliorer la prédiction du risque de cancer du sein et à augmenter la précision et la pertinence des mesures de dépistage à l'avenir.",
+            "responsible": "Responsable :",
+            "name": "Service de Gynécologie, Hôpital Universitaire d'Erlangen",
+            "addressStreet": "Universitätsstraße 21-23",
+            "addressTown": "91054 Erlangen",
+            "director": "Directeur de l'étude d'Erlangen",
+            "directorName": "Prof. Dr. Peter A. Fasching",
+            "startedOn": "Vous avez accepté de participer le",
+            "aggreed": "accepté",
+            "participate": "Participer",
+            "terminate": {
+                "button": "Mettre fin à la participation",
+                "title": "Retirer le consentement",
+                "description": "Attention ! En retirant votre consentement, la participation à l'étude PräDigt sera arrêtée et toutes les visites futures seront annulées.",
+                "cancel": "Annuler",
+                "proceed": "Ok"
+            }
+        }
+    }
+} 

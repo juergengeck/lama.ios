@@ -1,0 +1,23 @@
+{
+  "settings": {
+    "title": "Paramètres",
+    "editProfile": "Modifier le profil",
+    "appearance": "Apparence",
+    "darkMode": "Mode sombre",
+    "language": "Langue",
+    "dataManagement": "Gestion des données",
+    "accountActions": "Actions du compte",
+    "logout": "Se déconnecter",
+    "reset": "Réinitialiser",
+    "resetTitle": "Réinitialiser l'application",
+    "resetMessage": "Pour confirmer la réinitialisation, veuillez entrer le code PIN",
+    "enterPin": "Entrer le code PIN",
+    "enterPinMessage": "Veuillez entrer le code PIN pour confirmer",
+    "error": "Erreur",
+    "wrongPin": "Code PIN incorrect"
+  },
+  "common": {
+    "cancel": "Annuler",
+    "confirm": "Confirmer"
+  }
+} 

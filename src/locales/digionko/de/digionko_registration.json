@@ -1,0 +1,130 @@
+{
+    "onboarding": {
+        "messages": {
+            "usernameAlreadyRegistered": "E-Mail Adresse ist bereits vergeben.",
+            "wrongUser": "Anmeldedaten ungültig."
+        }
+    },
+    "landing": {
+        "header": "Willkommen in der BayPass App!",
+        "info": "Vielen Dank für Ihr Interesse!",
+        "info2": "Mit Ihren Daten helfen Sie unseren Expert:innen",
+        "info3": "Präventionsangebote zu verbessern und individuell anzupassen."
+    },
+    "login": {
+        "header": "Anmeldung",
+        "label": {
+            "username": "Mailadresse",
+            "password": "Passwort"
+        }
+    },
+    "register": {
+        "landing": {
+            "info": "Willkommen zur Registrierung für die BayPass-App!",
+            "info2": "Die BayPass-App des Uniklinikums Erlangen eröffnet Ihnen faszinierende Möglichkeiten. Als Teil unserer virtuellen Studien erhalten Sie exklusive Informationen zu Prävention, Screening und Versorgung bei Krebserkrankungen. Tauchen Sie ein in eine einzigartige Gemeinschaft, die aktiv an der Verbesserung der Krebsversorgung mitwirkt. Registrieren Sie sich jetzt, um Zugang zu den neuesten Erkenntnissen und Empfehlungen zu erhalten. Gemeinsam können wir den Kampf gegen Krebs vorantreiben und das Leben von Betroffenen positiv beeinflussen. Seien Sie dabei und entdecken Sie die wegweisende Zukunft der Krebsprävention mit der BayPass-App!"
+        },
+        "confirmAge" : {
+            "yes": "Ja",
+            "no": "Nein",
+            "isLegalAge": "Sind Sie über 18 Jahre alt?",
+            "error": {
+                "notSelected": "Bitte beantworten Sie die Frage um fortzufahren.",
+                "notLegal": "Sie müssen volljährig sein, um sich in der App registrieren zu können."
+            }
+        },
+        "birth": {
+            "birthYear": "In welchem Jahr sind Sie geboren?",
+            "error": {
+                "notSelected": "Bitte beantworten Sie die Frage um fortzufahren.",
+                "invalidValue": "Der Wert ist ungültig"
+            }
+        },
+        "legal": {
+            "info": "Zur Nutzung der BayPass App gelten die folgenden Nutzungs- und Datenschutzbedingungen.",
+            "termsofuse": "Nutzungsbedingungen",
+            "privacy": "Datenschutzerklärung",
+            "legalLabel": "Ich akzeptiere die {{termsofuse}} und stimme der Verarbeitung meiner Daten gemäß {{privacy}} zu",
+            "error": {
+                "mustAgree": "Um fortzufahren, müssen Sie den Nutzungsbedingungen und Datenschutzbestimmungen zustimmen."
+            }
+        },
+        "account": {
+            "label": {
+                "email": "Mailadresse",
+                "emailConfirmation": "Mailadresse erneut eingeben"
+            },
+            "error": {
+                "mustFillFields": "Alle Felder müssen ausgefüllt werden.",
+                "emailsMustMatch": "Mail-Adressen müssen übereinstimmen.",
+                "emailInvalid": "Mail-Adresse ist ungültig."
+            }
+        },
+        "password": {
+            "label": {
+                "password": "Passwort erstellen",
+                "passwordConfirmation": "Passwort erneut eingeben"
+            },
+            "error": {
+                "mustFillFields": "Alle Felder müssen ausgefüllt werden.",
+                "passwordsMustMatch": "Passwörter müssen übereinstimmen.",
+                "passwordInvalid": "Passwort ist ungültig.",
+                "passwordTooShort": "Ihr Passwort muss mindestens 4 Zeichen lang sein. Bitte versuchen Sie ein anderes.",
+                "passwordTooLong": "Ihr Passwort darf höchstens 32 Zeichen lang sein. Bitte versuchen Sie ein anderes."
+            }
+        },
+        "end": {
+            "header": "Vielen Dank für Ihre Registrierung",
+            "info": "Sie sind jetzt Teil der BayPass-Community und haben Zugang zu einem breiten Spektrum an Informationen und Studien zu Krebserkrankungen. Ihre Teilnahme ist von unschätzbarem Wert und trägt dazu bei, die Krebsversorgung zu verbessern. Wir freuen uns, dass Sie dabei sind!"
+        },
+        "header": "Registrierung"
+    },
+    "buttons": {
+        "back": "Zurück",
+        "next": "Weiter",
+        "login": "Anmelden",
+        "register": "Registrieren",
+        "finish": "Abschliessen",
+        "end": "Start"
+    },
+    "praDigtRegister": {
+        "header": "PräDigt Studie",
+        "endHeader": "Vielen Dank für Ihre Registrierung zur PräDigt-Studie!",
+        "endText": "Ihre Bereitschaft, an unserer Forschung teilzunehmen, ist von unschätzbarem Wert. Durch Ihre Mitwirkung helfen Sie dabei, die Risikovorhersage für Brustkrebs zu verbessern und die Wirksamkeit von Screeningmaßnahmen weiterzuentwickeln. Wir schätzen Ihre Unterstützung sehr und sind dankbar, dass Sie Teil dieser wichtigen Studie sind. Gemeinsam machen wir einen Unterschied!",
+        "gender": "Wie ist Ihr biologisches Geschlecht?",
+        "female": "Weiblich",
+        "male": "Männlich",
+        "consent": "Sind Sie mit den Bedingungen der Studie und dem Datentransfer einverstanden?",
+        "iHaveThe": "Ich habe die",
+        "consentDeclaration": "Einverständniserklärung",
+        "andTermsAndConditions": "gelesen und bin mit den Bedingungen einverstanden",
+        "doYouConsent": "Zur Teilnahme der PräDigt Studie gilt folgende Einverständniserklärung.",
+        "error": {
+            "notSelected": "Bitte beantworten Sie die Frage um fortzufahren.",
+            "maleNotAllowed": "Leider können Sie nicht an dieser Studie teilnehmen. Sie dürfen aber gerne weiterhin die App nutzen und vielleicht gibt es in Zukunft eine passende Studie für Sie."
+        },
+        "studyInformation": {
+            "study": "PräDigt",
+            "studyDescription": "Prädiktion des Krebsrisikos mit digitalen und molekularen Markern",
+            "goals": "Studienziele:",
+            "goalsDescription": "Die Prognose von Patientinnen mit einer Krebserkrankung, insbesondere Brustkrebs wird vor allem durch den Entdeckungszeitpunkt beeinflusst. Aus diesem Grund führen wir eine Fall-Kontroll-Studie zur Untersuchung von neuen molekularen Markern und bekannten Risikofaktoren durch. Damit soll zukünftig die Risikoprädiktion sowie die Sensitivitität und Spezifität etablierter Screeningmaßnahmen verbessert werden.",
+            "howItHelpsUs": "Wie Ihre Teilnahme uns hilft:",
+            "howItHelpsUsDescription": "Durch die Daten, die Sie mit uns teilen, leisten Sie einen aktiven Beitrag dazu, die Risikovorhersage für Brustkrebs zu verbessern und die Genauigkeit und Aussagekraft von Screeningmaßnahmen in Zukunft zu erhöhen.",
+            "responsible": "Verantwortlich:",
+            "name": "Frauenklinik des Universitätsklinikums Erlangen",
+            "addressStreet": "Universitätsstraße 21-23",
+            "addressTown": "91054 Erlangen",
+            "director": "Erlangen Studienleitung",
+            "directorName": "Prof. Dr. Peter A. Fasching",
+            "startedOn": "Sie haben der Teilnahme am",
+            "aggreed": "zugestimmt",
+            "participate": "Teilnahme",
+            "terminate": {
+                "button": "Teilnahme Beenden",
+                "title": "Einwilligung zurückziehen",
+                "description": "Achtung! Mit dem Zurückziehen ihrer Einwilligung wird die Teilnahme an der PräDigt Studie gestoppt und alle zukünftigen Visiten entfallen.",
+                "cancel": "Abbrechen",
+                "proceed": "Ok"
+            }
+        }
+    }
+}

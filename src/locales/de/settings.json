@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "title": "Einstellungen",
+    "welcome": "Willkommen",
+    "user": "Benutzer",
+    "editProfile": "Mein Profil",
+    "appearance": "Erscheinungsbild",
+    "darkMode": "Dunkelmodus",
+    "language": "Sprache",
+    "dataManagement": "Meine Daten",
+    "accountActions": "Konto-Aktionen",
+    "logout": "Abmelden",
+    "reset": "App zurücksetzen",
+    "resetTitle": "Zurücksetzen bestätigen",
+    "resetMessage": "Um die App zurückzusetzen, geben Sie bitte diese PIN ein: {{pin}}\nDies löscht alle Ihre Daten!",
+    "enterPin": "PIN eingeben",
+    "enterPinMessage": "Bitte geben Sie die PIN aus dem vorherigen Dialog ein",
+    "error": "Fehler",
+    "wrongPin": "Falsche PIN. Zurücksetzen abgebrochen."
+  },
+  "common": {
+    "cancel": "Abbrechen",
+    "confirm": "Bestätigen"
+  }
+} 

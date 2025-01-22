@@ -1,0 +1,14 @@
+{
+    "title": "Archiv",
+    "doneOn": {
+        "questionnaires": "ausgefüllt um",
+        "documents": "hinzugefügt um",
+        "requests": "angenommen um"
+    },
+    "oClock": "Uhr",
+    "eventTypes": {
+        "questionnaireTitle": "Fragebögen",
+        "documentTitle": "Bericht"
+    },
+    "unsupportedDocumentType": "Nicht unterstützter Dokumenttyp"
+}

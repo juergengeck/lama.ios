@@ -1,0 +1,25 @@
+{
+  "settings": {
+    "title": "Settings",
+    "welcome": "Welcome",
+    "user": "User",
+    "editProfile": "My Profile",
+    "appearance": "Appearance",
+    "darkMode": "Dark Mode",
+    "language": "Language",
+    "dataManagement": "My Data",
+    "accountActions": "Account Actions",
+    "logout": "Logout",
+    "reset": "Reset App",
+    "resetTitle": "Reset Confirmation",
+    "resetMessage": "To reset the app, please enter this PIN: {{pin}}\nThis will delete all your data!",
+    "enterPin": "Enter PIN",
+    "enterPinMessage": "Please enter the PIN shown in the previous dialog",
+    "error": "Error",
+    "wrongPin": "Wrong PIN. Reset cancelled."
+  },
+  "common": {
+    "cancel": "Cancel",
+    "confirm": "Confirm"
+  }
+} 

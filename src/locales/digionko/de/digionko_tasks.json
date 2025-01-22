@@ -1,0 +1,28 @@
+{
+    "title": "Aufgaben",
+    "category": {
+        "questionnaires": "Fragebogen",
+        "documents": "Bericht",
+        "requests": "Datenanfrage",
+        "ics": "Kalendereinträge"
+    },
+    "duration": {
+        "indefinite": "-",
+        "from": "von",
+        "until": "bis"
+    },
+    "praDigtIcs": "Visitenerinnerungen PräDigt Studie",
+    "avaliableFrom": "verfügbar ab",
+    "noTask": "Keine Aufgaben in der Zukunft",
+    "futureTask": "Ausblick",
+    "voluntaryVisit": {
+        "title": "Freiwillige Visite",
+        "description": "Fragebögen, Berichte, ...",
+        "timeDescription": "jeder Zeit",
+        "information": "Willkommen zur Seite der freiwilligen Visiten in der PräDigt-Studie! Hier haben Sie die Möglichkeit, zusätzliche Fragebögen auszufüllen, um beispielsweise Ihr persönliches Krebsrisiko zu bestimmen oder Änderungen in Ihren Ernährungs- oder Sportverhalten zu dokumentieren. Sie können auch jederzeit wichtige Dokumente, wie zum Beispiel Befunde, hinzufügen. Diese freiwilligen Visiten bieten Ihnen die Chance, aktiv an Ihrer Gesundheit mitzuwirken und wertvolle Informationen beizutragen. Vielen Dank, dass Sie sich engagieren und Teil dieser Studie sind!"
+    },
+    "return": "Zurück",
+    "documentUpload": "Hinzufügen von Dokumenten",
+    "tankYou": "Vielen Dank!",
+    "viewYourReport": "Ihren Bericht können Sie sich in Ihrem Archiv einsehen."
+}

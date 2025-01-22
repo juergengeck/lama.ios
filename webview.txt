@@ -1,0 +1,79 @@
+Integration Steps for one.baypass Questionnaire WebView
+
+OBJECTIVE:
+Use as much of the questionnaire logic and UI from one.baypass unchanged by embedding it in a WebView.
+
+SOURCE REPOSITORIES:
+1. tmp/one.baypass.mobile:
+   - Contains WebView adapter/compatibility layer
+   - Provides BaypassWebView component
+   - Handles native-web communication
+   - Contains mobile-specific adaptations
+
+2. tmp/one.baypass:
+   - Contains the actual web app implementation
+   - Has the questionnaire UI components
+   - Contains the business logic we want to reuse
+   - Provides styling and layouts
+
+IMPLEMENTATION STATE:
+- Created WebView adapter for questionnaires based on BaypassWebView
+- Set up questionnaire components directory structure
+- Implemented QuestionnaireWebView.tsx for rendering web-based questionnaires
+- Added WebCompatView.tsx for consistent styling between web and native views
+- Copied pain assessment questionnaires (numerical and face assessment)
+- Started setting up face image resources for pain assessment
+
+COMPONENTS:
+1. QuestionnaireWebView.tsx
+   - Renders questionnaire content in a WebView
+   - Handles communication between native app and web UI
+   - Manages questionnaire submission and error handling
+
+2. WebCompatView.tsx  
+   - Provides compatibility layer for web components in React Native
+   - Handles class names and click events
+   - Applies consistent styling across platforms
+
+3. Pain Assessment Questionnaires
+   - SchmerzerfassungQuestionnaire_numAssesment.tsx: Numerical pain assessment
+   - SchmerzerfassungQuestionnaire_faceAssesment.tsx: Face-based pain assessment
+   - Supporting face images for visual pain levels
+
+NEXT STEPS:
+1. Complete face image resource setup
+   - Add remaining face images for pain levels
+   - Ensure proper image loading in questionnaire
+
+2. Implement questionnaire flow
+   - Add navigation between questionnaire sections
+   - Handle state management for responses
+   - Implement validation and submission
+
+3. Test and validate
+   - Verify WebView rendering
+   - Test questionnaire interactions
+   - Validate data submission
+
+4. Integration
+   - Connect to existing app navigation
+   - Add error handling and loading states
+   - Implement offline support if needed
+
+ADVANTAGES:
+- Reuses production-tested UI components
+- Maintains consistent styling across platforms
+- Supports both numerical and visual pain assessment
+- FHIR-compatible questionnaire structure
+
+SOURCE REPOSITORIES:
+- tmp/one.baypass.mobile: WebView adapter and mobile-specific adaptations
+- tmp/one.baypass: Web app implementation and questionnaire UI components
+
+CHALLENGES TO ADDRESS:
+- State synchronization
+- Navigation handling
+- Loading states
+- Error handling
+- i18n integration
+- Question type extensions 

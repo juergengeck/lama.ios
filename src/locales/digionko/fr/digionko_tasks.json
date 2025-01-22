@@ -1,0 +1,28 @@
+{
+    "title": "Tâches",
+    "category": {
+        "questionnaires": "Questionnaire",
+        "documents": "Rapport",
+        "requests": "Demande de données",
+        "ics": "Entrées du calendrier"
+    },
+    "duration": {
+        "indefinite": "-",
+        "from": "du",
+        "until": "au"
+    },
+    "praDigtIcs": "Rappels de visite étude PräDigt",
+    "avaliableFrom": "disponible à partir du",
+    "noTask": "Aucune tâche future",
+    "futureTask": "Aperçu",
+    "voluntaryVisit": {
+        "title": "Visite volontaire",
+        "description": "Questionnaires, Rapports, ...",
+        "timeDescription": "à tout moment",
+        "information": "Bienvenue sur la page des visites volontaires de l'étude PräDigt ! Ici, vous avez la possibilité de remplir des questionnaires supplémentaires pour déterminer votre risque personnel de cancer ou documenter les changements dans votre comportement alimentaire ou sportif. Vous pouvez également ajouter des documents importants, comme des résultats médicaux, à tout moment. Ces visites volontaires vous offrent la possibilité de participer activement à votre santé et de contribuer avec des informations précieuses. Merci de votre engagement et de faire partie de cette étude !"
+    },
+    "return": "Retour",
+    "documentUpload": "Ajouter des documents",
+    "tankYou": "Merci !",
+    "viewYourReport": "Vous pouvez consulter votre rapport dans vos archives."
+} 

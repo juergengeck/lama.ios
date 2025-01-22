@@ -1,0 +1,14 @@
+{
+    "title": "Archive",
+    "doneOn": {
+        "questionnaires": "completed at",
+        "documents": "added at",
+        "requests": "accepted at"
+    },
+    "oClock": "o'clock",
+    "eventTypes": {
+        "questionnaireTitle": "Questionnaires",
+        "documentTitle": "Report"
+    },
+    "unsupportedDocumentType": "Unsupported document type"
+} 

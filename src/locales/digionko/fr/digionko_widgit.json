@@ -1,0 +1,29 @@
+{
+    "profileWidgit": {
+        "title": "Profil",
+        "registrationDate": "Membre de la communauté depuis",
+        "questionnairesCompleted": "Questionnaires complétés",
+        "requestsAccepted": "Demandes de données acceptées"
+    },
+    "activityLevel": {
+        "low": "faible",
+        "medium": "modéré",
+        "high": "élevé"
+    },
+    "scoresWidgit": {
+        "title": "Scores",
+        "activityLevel": "Votre niveau d'activité",
+        "foodQuestionnaire": "Votre score nutritionnel",
+        "CancerRisk": "Votre risque de cancer à vie",
+        "CancerRisk10year": "Votre risque de cancer sur 10 ans",
+        "riskFactors": "Facteurs de risque de cancer"
+    },
+    "scoresLiteWidgit": {
+        "details": "Résultats détaillés"
+    },
+    "riskLevel": {
+        "low": "faible",
+        "medium": "modéré",
+        "high": "élevé"
+    }
+} 

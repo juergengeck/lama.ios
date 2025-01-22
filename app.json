@@ -1,0 +1,61 @@
+{
+  "expo": {
+    "name": "lama.one",
+    "slug": "lama.one",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./src/assets/images/lama.one.png",
+    "userInterfaceStyle": "light",
+    "jsEngine": "hermes",
+    "assetBundlePatterns": [
+      "**/*"
+    ],
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "one.refinio.lama",
+      "newArchEnabled": false,
+      "minVersion": "15.0",
+      "icon": "./src/assets/images/lama.one.png",
+      "infoPlist": {
+        "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
+        "NSMicrophoneUsageDescription": "lama.one uses microphone for voice interactions",
+        "UIBackgroundModes": ["fetch", "processing"]
+      }
+    },
+    "android": {
+      "adaptiveIcon": {
+        "foregroundImage": "./src/assets/images/lama.one.png",
+        "backgroundColor": "#ffffff"
+      },
+      "package": "one.refinio.lama",
+      "newArchEnabled": false,
+      "permissions": [
+        "INTERNET",
+        "ACCESS_NETWORK_STATE",
+        "READ_EXTERNAL_STORAGE",
+        "WRITE_EXTERNAL_STORAGE"
+      ]
+    },
+    "web": {
+      "favicon": "./src/assets/images/small_logo.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-file-system",
+      [
+        "react-native-ble-plx",
+        {
+          "isBackgroundEnabled": true,
+          "modes": ["peripheral", "central"],
+          "bluetoothAlwaysPermission": "Allow lama.one to use Bluetooth for device communication"
+        }
+      ]
+    ],
+    "scheme": "lama.one",
+    "experiments": {
+      "tsconfigPaths": true
+    },
+    "entryPoint": "./index.js"
+  }
+}
