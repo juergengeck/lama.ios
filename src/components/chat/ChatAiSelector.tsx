@@ -9,13 +9,9 @@ import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { IconButton, Menu } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
+import type { AiResult } from '@src/types/ai';
 
-export interface AiResult {
-  files: string[];
-  text?: string;
-}
-
-interface Props {
+export interface Props {
   /**
    * Whether the component is in a loading state
    */
@@ -24,10 +20,15 @@ interface Props {
   /**
    * Callback when image selection is complete
    */
-  onImageSelected: (result: AiResult) => void;
+  onImageSelected: (files: { uri: string, type: string, name: string }[]) => Promise<void>;
+
+  /**
+   * Callback when AI generates a result
+   */
+  onAiResult: (result: AiResult) => Promise<void>;
 }
 
-export default function ChatAiSelector({ loading, onImageSelected }: Props) {
+export default function ChatAiSelector({ loading, onImageSelected, onAiResult }: Props) {
   const [menuVisible, setMenuVisible] = useState(false);
   const [permission, requestPermission] = ImagePicker.useCameraPermissions();
 
@@ -41,19 +42,20 @@ export default function ChatAiSelector({ loading, onImageSelected }: Props) {
     });
 
     if (!result.canceled && result.assets) {
-      onImageSelected({
-        files: [result.assets[0].uri]
-      });
+      const files = result.assets.map(asset => ({
+        uri: asset.uri,
+        type: 'image/jpeg',
+        name: asset.fileName || 'image.jpg'
+      }));
+      onImageSelected(files);
     }
   };
 
-  const handleCameraPress = async () => {
+  const handleCameraCapture = async () => {
     closeMenu();
     if (!permission?.granted) {
-      const { granted } = await requestPermission();
-      if (!granted) {
-        return;
-      }
+      const status = await requestPermission();
+      if (!status.granted) return;
     }
 
     const result = await ImagePicker.launchCameraAsync({
@@ -61,9 +63,12 @@ export default function ChatAiSelector({ loading, onImageSelected }: Props) {
     });
 
     if (!result.canceled && result.assets) {
-      onImageSelected({
-        files: [result.assets[0].uri]
-      });
+      const files = result.assets.map(asset => ({
+        uri: asset.uri,
+        type: 'image/jpeg',
+        name: asset.fileName || 'camera.jpg'
+      }));
+      onImageSelected(files);
     }
   };
 
@@ -74,20 +79,22 @@ export default function ChatAiSelector({ loading, onImageSelected }: Props) {
         onDismiss={closeMenu}
         anchor={
           <IconButton
-            icon="image-plus"
+            icon="robot"
+            size={24}
             onPress={openMenu}
+            disabled={loading}
           />
         }
       >
         <Menu.Item
-          onPress={handleImagePick}
-          title="Choose Image"
           leadingIcon="image"
+          onPress={handleImagePick}
+          title="Analyze Image"
         />
         <Menu.Item
-          onPress={handleCameraPress}
-          title="Take Photo"
           leadingIcon="camera"
+          onPress={handleCameraCapture}
+          title="Take & Analyze Photo"
         />
       </Menu>
     </View>
@@ -96,11 +103,6 @@ export default function ChatAiSelector({ loading, onImageSelected }: Props) {
 
 const styles = StyleSheet.create({
   container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  camera: {
-    width: '100%',
-    aspectRatio: 4/3,
+    marginHorizontal: 4,
   },
 }); 

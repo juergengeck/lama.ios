@@ -230,4 +230,8 @@ function MyComponent({ model }) {
 
 ## License
 
-Copyright © 2024 Refinio. All rights reserved. 
+Copyright © 2024 Refinio. All rights reserved.
+
+## Acknowledgments
+
+Special thanks to the [fullmoon-ios](https://github.com/mainframecomputer/fullmoon-ios) project for pioneering local LLM integration on iOS with MLX. While we maintain our own implementation, their groundbreaking work in optimizing LLMs for Apple Silicon has been inspirational for our local-first AI approach. 

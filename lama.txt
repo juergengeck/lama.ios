@@ -26,12 +26,77 @@ Core Components
   * Existing versioning system for messages
   * Identity and access management
 
-3. LLM Integration (from fullmoon-ios analysis)
-Relevant features:
-- Local LLM support optimized for Apple Silicon
-- Currently supports Llama 3.2 (1B and 3B variants)
-- Built on MLX Swift framework from Apple
-- Local chat history storage
+3. AI Model Architecture
+-----------------------
+
+A. Core AI Model (AIModel)
+- Purpose: High-level AI interaction management
+- Default Topic: "AI Assistant"
+  * Primary interface for user AI interactions
+  * Handles general queries and task coordination
+  * Routes requests to appropriate providers
+  * Manages shared context across providers
+- Key responsibilities:
+  * AI capability discovery and management
+  * Provider coordination (local and cloud)
+  * Message history and context management
+  * Unified interface for UI layer
+- Recipe structure:
+  * AICapability: Defines available AI features
+  * AIContext: Manages conversation context
+  * AIMessage: Extends chat message with AI metadata
+  * AIProvider: Defines provider capabilities
+- Storage patterns:
+  * Versioned message history
+  * Context window management
+  * Provider configuration
+  * Model preferences
+
+B. Fullmoon Model (FullmoonModel)
+- Purpose: Local LLM management via fullmoon-ios
+- Default Topic: "Local AI"
+  * Optimized for on-device processing
+  * Focuses on privacy-sensitive tasks
+  * Provides offline capabilities
+  * Manages local model interactions
+- Key responsibilities:
+  * Local model lifecycle management
+  * Inference optimization
+  * Model storage and versioning
+  * Apple Silicon optimization
+- Recipe structure:
+  * LocalModel: Defines model metadata
+  * ModelVersion: Tracks model versions
+  * InferenceConfig: Stores inference settings
+  * ModelCache: Manages model storage
+- Storage patterns:
+  * Model file management
+  * Inference cache
+  * Configuration versioning
+  * Performance metrics
+
+C. Anthropic Model (AnthropicModel)
+- Purpose: Cloud model integration via modelcontextprotocol
+- Default Topic: "Cloud AI"
+  * Handles complex reasoning tasks
+  * Provides advanced capabilities
+  * Manages cloud-based interactions
+  * Optimizes for response quality
+- Key responsibilities:
+  * API communication
+  * Rate limiting
+  * Stream management
+  * Error handling
+- Recipe structure:
+  * CloudModel: Defines API model
+  * APIConfig: Stores API configuration
+  * StreamState: Manages response streaming
+  * UsageMetrics: Tracks API usage
+- Storage patterns:
+  * API credentials
+  * Usage statistics
+  * Response caching
+  * Error logs
 
 Integration Strategy
 ------------------
@@ -62,26 +127,21 @@ Integration Strategy
   * Maintain compatibility with one.baypass
   * Reuse storage and sync patterns
 
-3. LLM Layer
-- Evaluate fullmoon-ios LLM wrapper for iOS native integration
-- Focus areas to extract:
-  * MLX Swift integration patterns
-  * Local model loading/management
-  * Memory efficient inference
-- Need to adapt to ONE's object model for:
-  * Model storage and versioning
-  * Interaction history (using ONE Story/Plan objects)
-  * Capability discovery
-
-4. Instance & Authentication Layer
-- Using MultiUser class for instance management
-- Supports multiple user instances with auth workflows
-- Key features:
-  * Instance registration and login
-  * Storage directory management
-  * State machine for auth states
-  * Event system for state transitions
-  * Comprehensive error handling
+3. AI Layer Integration
+- Model initialization order:
+  1. AIModel (core capabilities)
+  2. FullmoonModel (if local models available)
+  3. AnthropicModel (if API configured)
+- Cross-model communication:
+  * AIModel coordinates all AI interactions
+  * FullmoonModel and AnthropicModel implement provider interface
+  * Message flow managed by AIModel
+  * Context shared across providers when needed
+- Error handling:
+  * Provider-specific error handling
+  * Automatic fallback between providers
+  * Graceful degradation of capabilities
+  * Clear error messaging to user
 
 Architecture Considerations
 -------------------------
@@ -98,35 +158,41 @@ Architecture Considerations
 
 2. Privacy & Local Processing
 - Follows ONE's local-first principle
-- LLM inference happens on device
+- LLM inference happens on device when possible
 - Federated sync capabilities for sharing fine-tuned models
+- Clear separation of local and cloud data
 
 3. Integration Points
 - React Native UI components
 - fullmoon-ios -> LLM runtime (iOS native/Swift)
 - ONE platform -> Data management & federation
+- Anthropic protocol -> Cloud model access
 
 Next Steps
 ----------
-1. Create Native Chat UI
-   - Message list component with virtualization
-   - Message bubble component
-   - Input toolbar component
-   - Chat header component
-   - Loading and error states
-   - Animations and gestures
+1. Create Core AI Model
+   - Define base recipes
+   - Implement provider interface
+   - Set up context management
+   - Create capability system
 
-2. Implement Chat Logic
-   - Message sending/receiving
-   - History loading/pagination
-   - Context management
-   - Error handling
-   - Offline support
+2. Implement Fullmoon Integration
+   - Create native bridge
+   - Implement model management
+   - Set up inference pipeline
+   - Add caching system
 
-3. Document integration patterns for:
+3. Build Anthropic Integration
+   - Implement protocol client
+   - Set up API management
+   - Create streaming handler
+   - Add usage tracking
+
+4. Document Integration Patterns
    - Model management
-   - Chat history
-   - Capability discovery
+   - Provider coordination
+   - Error handling
+   - Performance optimization
 
 UI Components To Build
 ---------------------

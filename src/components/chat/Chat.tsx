@@ -6,8 +6,7 @@
  */
 
 import React, { useEffect, useRef, useState } from 'react';
-import { View, StyleSheet, FlatList, TextInput, KeyboardAvoidingView, Platform } from 'react-native';
-import { IconButton, useTheme, Portal, Dialog } from 'react-native-paper';
+import { View, StyleSheet, FlatList } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
@@ -15,12 +14,18 @@ import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.j
 import type Notifications from '@refinio/one.models/lib/models/Notifications.js';
 import { useTopicRoomByChannelId } from '@src/hooks/chat/topicHooks';
 import { useChatMessages } from '@src/hooks/chat/useChatMessages';
-import { ChatBubble } from './ChatBubble';
-import ChatFileSelector from './ChatFileSelector';
-import ChatAiSelector from './ChatAiSelector';
-import { generateThumbnails } from '@src/utils/thumbnail';
 import type { AttachmentViewFactoryEntry } from '@src/types/chat';
 import { defaultAttachmentViewFactoryEntries } from '@src/utils/attachmentViewRenderers';
+import { MessageList, Message as UIMessage } from './MessageList';
+import { InputToolbar } from './InputToolbar';
+import ChatFileSelector from './ChatFileSelector';
+import ChatAiSelector from './ChatAiSelector';
+import type { AiResult } from '@src/types/ai';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { BlobDescriptor } from '@refinio/one.models/lib/recipes/BlobRecipes.js';
+import { BlobDescriptorRecipe } from '@refinio/one.models/lib/recipes/BlobRecipes.js';
+import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js';
 
 interface ChatProps {
   /**
@@ -47,6 +52,16 @@ interface ChatProps {
    * Additional attachment view factories
    */
   attachmentViewAdditions?: AttachmentViewFactoryEntry[];
+  
+  /**
+   * Loading state
+   */
+  loading?: boolean;
+  
+  /**
+   * Callback for handling AI results
+   */
+  onAiResult?: (result: AiResult) => Promise<void>;
 }
 
 export function Chat({
@@ -55,21 +70,31 @@ export function Chat({
   channelManager,
   notifications,
   attachmentViewAdditions,
+  loading = false,
+  onAiResult,
 }: ChatProps) {
   const { topicId } = useLocalSearchParams<{ topicId: string }>();
-  const theme = useTheme();
-  const [inputMessage, setInputMessage] = useState('');
-  const [loading, setLoading] = useState(false);
+  const [myPersonId, setMyPersonId] = useState<SHA256IdHash<Person> | null>(null);
+  const [isProcessing, setIsProcessing] = useState(false);
   const listRef = useRef<FlatList>(null);
   
   // Get messages and topic room
-  const [messages, loadNextBatch, hasNewMessages, reloadMessages, channelOwner] = useChatMessages(
+  const [chatMessages, loadNextBatch, hasNewMessages, reloadMessages, channelOwner] = useChatMessages(
     topicId,
     leuteModel,
     channelManager
   );
   
   const topicRoom = useTopicRoomByChannelId(topicModel, topicId);
+
+  // Transform messages for UI
+  const messages: UIMessage[] = chatMessages.map(msg => ({
+    id: msg.hash,
+    content: msg.content,
+    isUser: msg.authorIdHash === myPersonId,
+    timestamp: new Date(msg.timestamp),
+    isMarkdown: msg.attachments?.some(a => a.type === 'ai') ?? false
+  }));
 
   // Reset notification count when messages change
   useEffect(() => {
@@ -85,149 +110,138 @@ export function Chat({
     }
   }, [messages.length]);
 
-  const sortedMessages = [...messages].sort((a, b) => a.timestamp - b.timestamp);
+  useEffect(() => {
+    const loadPersonId = async () => {
+      if (!leuteModel) return;
+      const me = await leuteModel.me();
+      const mainId = await me.mainIdentity();
+      setMyPersonId(mainId);
+    };
+    loadPersonId();
+  }, [leuteModel]);
 
-  const me = await leuteModel.me();
-  const myPersonId = me.mainIdentity;
-
-  const sendMessage = async () => {
-    if (!inputMessage.trim() || !topicRoom) return;
-
+  const sendMessage = async (content: string) => {
+    if (!myPersonId || !topicRoom) return;
+    
+    setIsProcessing(true);
     try {
-      setLoading(true);
-      await topicRoom.sendMessage(inputMessage, undefined, channelOwner ?? null);
-      setInputMessage('');
-    } catch (error) {
-      console.error('Error sending message:', error);
+      await topicRoom.sendMessage(content, undefined, channelOwner ?? null);
     } finally {
-      setLoading(false);
+      setIsProcessing(false);
     }
   };
 
-  const handleSendFiles = async (files: Array<File>, image?: boolean) => {
-    if (!files.length || !topicRoom) return;
+  const handleImageSelected = async (files: { uri: string, type: string, name: string }[]) => {
+    if (!myPersonId || !topicRoom) return;
 
+    setIsProcessing(true);
     try {
-      setLoading(true);
-      const message = inputMessage.trim();
-
-      if (image) {
-        const thumbnails = await generateThumbnails(files, [300, 300]);
-        const imagesData = files.map((originalImage, index) => ({
-          original: originalImage,
-          thumbnail: thumbnails[index]
-        }));
+      const hashes = await Promise.all(files.map(async file => {
+        // Get file data as base64
+        const response = await fetch(file.uri);
+        const blob = await response.blob();
+        const arrayBuffer = await blob.arrayBuffer();
         
-        await topicRoom.sendImages(imagesData, message, channelOwner ?? null);
-      } else {
-        await topicRoom.sendFiles(files, message, channelOwner ?? null);
-      }
-      
-      setInputMessage('');
-    } catch (error) {
-      console.error('Error sending files:', error);
+        // Store blob and get hash
+        const result = await storeArrayBufferAsBlob(arrayBuffer);
+        return result.hash;
+      }));
+
+      await topicRoom.sendMessageWithAttachmentAsHash(
+        '',
+        hashes,
+        undefined,
+        channelOwner ?? null
+      );
     } finally {
-      setLoading(false);
+      setIsProcessing(false);
     }
   };
 
-  const isFirstMessageInSequence = (index: number): boolean => {
-    if (index === 0) return true;
-    const currentMsg = sortedMessages[index];
-    const previousMsg = sortedMessages[index - 1];
-    return (
-      currentMsg.authorIdHash !== previousMsg.authorIdHash ||
-      currentMsg.timestamp.getTime() - previousMsg.timestamp.getTime() > 5 * 60 * 1000
-    );
-  };
+  const handleFileSelected = async (files: { uri: string, type: string, name: string }[]) => {
+    if (!myPersonId || !topicRoom) return;
 
-  const renderMessage = ({ item, index }: { item: any; index: number }) => {
-    const isOutgoing = item.authorIdHash === myPersonId;
-    const showSender = isFirstMessageInSequence(index);
+    setIsProcessing(true);
+    try {
+      const hashes = await Promise.all(files.map(async file => {
+        // Get file data as base64
+        const response = await fetch(file.uri);
+        const blob = await response.blob();
+        const arrayBuffer = await blob.arrayBuffer();
+        
+        // Store blob and get hash
+        const result = await storeArrayBufferAsBlob(arrayBuffer);
+        return result.hash;
+      }));
 
-    return (
-      <ChatBubble
-        date={item.timestamp}
-        isOutgoing={isOutgoing}
-        sender={showSender ? leuteModel.getPersonName(item.authorIdHash) : undefined}
-        message={item.content}
-        attachmentsViews={item.attachments?.map((attachment: any) => (
-          // Render attachment views based on type
-          <View key={attachment.hash} />
-        ))}
-      />
-    );
-  };
-
-  const handleImageSelected = async (result: AiResult) => {
-    if (topicRoom && result.files.length > 0) {
-      await topicRoom.send({
-        type: 'image',
-        files: result.files
-      });
-    }
-  };
-
-  const handleFilesSelected = async (files: File[]) => {
-    if (topicRoom && files.length > 0) {
-      await topicRoom.send({
-        type: 'file',
-        files: files
-      });
+      await topicRoom.sendMessageWithAttachmentAsHash(
+        '',
+        hashes,
+        undefined,
+        channelOwner ?? null
+      );
+    } finally {
+      setIsProcessing(false);
     }
   };
 
   const handleAiResult = async (result: AiResult) => {
-    if (topicRoom) {
-      await topicRoom.sendMessage(result.text, undefined, channelOwner ?? null);
+    if (!myPersonId || !topicRoom) return;
+    
+    setIsProcessing(true);
+    try {
+      if (result.files && result.files.length > 0) {
+        const hashes = await Promise.all(result.files.map(async file => {
+          // Get file data as base64
+          const response = await fetch(file.uri);
+          const blob = await response.blob();
+          const arrayBuffer = await blob.arrayBuffer();
+          
+          // Store blob and get hash
+          const result = await storeArrayBufferAsBlob(arrayBuffer);
+          return result.hash;
+        }));
+
+        await topicRoom.sendMessageWithAttachmentAsHash(
+          result.text || '',
+          hashes,
+          undefined,
+          channelOwner ?? null
+        );
+      } else if (result.text) {
+        await topicRoom.sendMessage(result.text, undefined, channelOwner ?? null);
+      }
+
+      if (onAiResult) {
+        await onAiResult(result);
+      }
+    } finally {
+      setIsProcessing(false);
     }
   };
 
   return (
-    <KeyboardAvoidingView 
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-    >
-      <FlatList
-        ref={listRef}
-        data={sortedMessages}
-        renderItem={renderMessage}
-        keyExtractor={(item, index) => `${item.hash}-${index}`}
-        onEndReached={loadNextBatch}
-        onEndReachedThreshold={0.1}
-        inverted
-        contentContainerStyle={styles.messageList}
+    <View style={styles.container}>
+      <MessageList
+        messages={messages}
+        isGenerating={loading || isProcessing}
       />
-
       <View style={styles.inputContainer}>
+        <ChatFileSelector 
+          loading={loading || isProcessing}
+          onFileChange={handleFileSelected}
+        />
         <ChatAiSelector
+          loading={loading || isProcessing}
           onAiResult={handleAiResult}
+          onImageSelected={handleImageSelected}
         />
-        
-        <ChatFileSelector
-          loading={loading}
-          onFileChange={handleFilesSelected}
-        />
-        
-        <TextInput
-          value={inputMessage}
-          onChangeText={setInputMessage}
-          placeholder="Type a message..."
-          multiline
-          style={[
-            styles.input,
-            { backgroundColor: theme.colors.surfaceVariant }
-          ]}
-        />
-        
-        <IconButton
-          icon="send"
-          size={24}
-          disabled={loading || !inputMessage.trim()}
-          onPress={sendMessage}
+        <InputToolbar
+          isProcessing={loading || isProcessing}
+          onSend={sendMessage}
         />
       </View>
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -235,23 +249,9 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  messageList: {
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-  },
   inputContainer: {
     flexDirection: 'row',
-    alignItems: 'flex-end',
+    alignItems: 'center',
     padding: 8,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(0, 0, 0, 0.1)',
-  },
-  input: {
-    flex: 1,
-    marginHorizontal: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    maxHeight: 100,
-    borderRadius: 20,
   },
 }); 

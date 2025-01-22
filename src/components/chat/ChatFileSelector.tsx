@@ -11,11 +11,19 @@ import { IconButton, Menu } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 
-interface Props {
-  onFilesSelected: (files: File[]) => void;
+export interface Props {
+  /**
+   * Whether the component is in a loading state
+   */
+  loading?: boolean;
+
+  /**
+   * Called when files are selected
+   */
+  onFileChange: (files: { uri: string, type: string, name: string }[]) => Promise<void>;
 }
 
-export default function ChatFileSelector({ onFilesSelected }: Props) {
+export default function ChatFileSelector({ loading, onFileChange }: Props) {
   const [menuVisible, setMenuVisible] = useState(false);
   const [permission, requestPermission] = ImagePicker.useCameraPermissions();
 
@@ -30,47 +38,37 @@ export default function ChatFileSelector({ onFilesSelected }: Props) {
     });
 
     if (!result.canceled && result.assets) {
-      const files = await Promise.all(
-        result.assets.map(async (asset) => {
-          const response = await fetch(asset.uri);
-          const blob = await response.blob();
-          return new File([blob], asset.fileName || 'image.jpg', {
-            type: 'image/jpeg',
-          });
-        })
-      );
-      onFilesSelected(files);
+      const files = result.assets.map(asset => ({
+        uri: asset.uri,
+        type: 'image/jpeg',
+        name: asset.fileName || 'image.jpg'
+      }));
+      onFileChange(files);
     }
   };
 
   const handleDocumentPick = async () => {
     closeMenu();
     const result = await DocumentPicker.getDocumentAsync({
-      type: '*/*',
       multiple: true,
+      copyToCacheDirectory: true
     });
 
-    if (!result.canceled && result.assets) {
-      const files = await Promise.all(
-        result.assets.map(async (asset) => {
-          const response = await fetch(asset.uri);
-          const blob = await response.blob();
-          return new File([blob], asset.name, {
-            type: asset.mimeType || 'application/octet-stream',
-          });
-        })
-      );
-      onFilesSelected(files);
+    if (!result.canceled) {
+      const files = result.assets.map(asset => ({
+        uri: asset.uri,
+        type: asset.mimeType || 'application/octet-stream',
+        name: asset.name
+      }));
+      onFileChange(files);
     }
   };
 
-  const handleCameraPress = async () => {
+  const handleCameraCapture = async () => {
     closeMenu();
     if (!permission?.granted) {
-      const { granted } = await requestPermission();
-      if (!granted) {
-        return;
-      }
+      const status = await requestPermission();
+      if (!status.granted) return;
     }
 
     const result = await ImagePicker.launchCameraAsync({
@@ -78,45 +76,43 @@ export default function ChatFileSelector({ onFilesSelected }: Props) {
     });
 
     if (!result.canceled && result.assets) {
-      const files = await Promise.all(
-        result.assets.map(async (asset) => {
-          const response = await fetch(asset.uri);
-          const blob = await response.blob();
-          return new File([blob], 'photo.jpg', {
-            type: 'image/jpeg',
-          });
-        })
-      );
-      onFilesSelected(files);
+      const files = result.assets.map(asset => ({
+        uri: asset.uri,
+        type: 'image/jpeg',
+        name: asset.fileName || 'camera.jpg'
+      }));
+      onFileChange(files);
     }
   };
 
   return (
-    <View>
+    <View style={styles.container}>
       <Menu
         visible={menuVisible}
         onDismiss={closeMenu}
         anchor={
           <IconButton
             icon="paperclip"
+            size={24}
             onPress={openMenu}
+            disabled={loading}
           />
         }
       >
         <Menu.Item
+          leadingIcon="image"
           onPress={handleImagePick}
           title="Choose Image"
-          leadingIcon="image"
         />
         <Menu.Item
+          leadingIcon="camera"
+          onPress={handleCameraCapture}
+          title="Take Photo"
+        />
+        <Menu.Item
+          leadingIcon="file"
           onPress={handleDocumentPick}
           title="Choose File"
-          leadingIcon="file"
-        />
-        <Menu.Item
-          onPress={handleCameraPress}
-          title="Take Photo"
-          leadingIcon="camera"
         />
       </Menu>
     </View>
@@ -125,21 +121,6 @@ export default function ChatFileSelector({ onFilesSelected }: Props) {
 
 const styles = StyleSheet.create({
   container: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  modalContainer: {
-    flex: 1,
-    margin: 0,
-  },
-  camera: {
-    flex: 1,
-  },
-  buttonContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    justifyContent: 'center',
-    alignItems: 'flex-end',
-    marginBottom: 20,
+    marginHorizontal: 4,
   },
 }); 
