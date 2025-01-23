@@ -52,9 +52,11 @@ export interface AIProviderConfig {
  */
 export interface AISummaryConfig {
   enabled: boolean;
-  interval: number;  // How often to generate summaries (in messages)
-  maxLength: number;
-  style: 'concise' | 'detailed' | 'bullet-points';
+  maxTokens: number;
+  temperature: number;
+  topP: number;
+  frequencyPenalty: number;
+  presencePenalty: number;
 }
 
 /**
@@ -63,7 +65,6 @@ export interface AISummaryConfig {
 export interface AIAssistantTopic extends Topic {
   type: 'ai-assistant';
   capabilities: string[];  // Available capability IDs
-  defaultContext?: string;  // Default context ID
   routing: {
     localFirst: boolean;
     preferredProvider?: string;
@@ -77,7 +78,7 @@ export interface AIAssistantTopic extends Topic {
       provider: string;
     };
   };
-  providerConfigs: Record<string, AIProviderConfig>;  // Keyed by provider ID
+  aiProviders: AIProviderConfig[];
 }
 
 /**

@@ -1,15 +1,12 @@
 import type {ReactElement} from 'react';
 import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
+import {Image, View, Text, TouchableOpacity, StyleSheet, ActivityIndicator} from 'react-native';
+import {useEffect, useState} from 'react';
+import {ensurePlatformLoaded} from '@refinio/one.core/lib/system/platform';
 
-import Button from '@mui/material/Button';
-import Typography from '@mui/material/Typography';
-import {Image, View} from 'react-native';
-import {StyleSheet} from 'react-native';
-
-// TODO: Update image imports to use require() for React Native
-const landingHeaderImage = require('@src/assets/images/landing_header.png');
-const landingFooterImage = require('@src/assets/images/landing_footer.png');
+const headerImage = require('../../src/assets/images/lama.one.png');
+const footerImage = require('../../src/assets/images/lama.one.png');
 
 const styles = StyleSheet.create({
     container: {
@@ -23,6 +20,8 @@ const styles = StyleSheet.create({
         height: 200,
     },
     title: {
+        fontSize: 24,
+        fontWeight: 'bold',
         textAlign: 'center',
         margin: 20,
     },
@@ -30,12 +29,33 @@ const styles = StyleSheet.create({
         padding: 20,
     },
     contentText: {
+        fontSize: 18,
         marginBottom: 10,
+        textAlign: 'center',
+    },
+    contentTextSecondary: {
+        fontSize: 16,
+        marginBottom: 10,
+        textAlign: 'center',
+        color: '#666',
     },
     buttonContainer: {
         flexDirection: 'row',
         justifyContent: 'center',
         gap: 10,
+    },
+    button: {
+        backgroundColor: '#1976d2',
+        paddingVertical: 12,
+        paddingHorizontal: 24,
+        borderRadius: 4,
+        minWidth: 100,
+        alignItems: 'center',
+    },
+    buttonText: {
+        color: '#ffffff',
+        fontSize: 16,
+        fontWeight: '500',
     },
     footerContainer: {
         marginTop: 'auto',
@@ -45,10 +65,29 @@ const styles = StyleSheet.create({
         width: '100%',
         height: 200,
     },
+    loadingContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+    },
 });
 
 export default function WelcomePage(): ReactElement {
     const {t} = useTranslation();
+    const [isLoading, setIsLoading] = useState(true);
+
+    useEffect(() => {
+        async function init() {
+            try {
+                await ensurePlatformLoaded();
+            } catch (err) {
+                console.error('[WelcomePage] Platform initialization failed:', err);
+            } finally {
+                setIsLoading(false);
+            }
+        }
+        init();
+    }, []);
 
     function goToLogin(): void {
         router.push('/(auth)/login');
@@ -58,44 +97,53 @@ export default function WelcomePage(): ReactElement {
         router.push('/(auth)/signup');
     }
 
+    if (isLoading) {
+        return (
+            <View style={styles.loadingContainer}>
+                <ActivityIndicator size="large" color="#1976d2" />
+            </View>
+        );
+    }
+
     return (
         <View style={styles.container}>
             <View style={styles.headerContainer}>
                 <Image 
-                    source={landingHeaderImage} 
+                    source={headerImage} 
                     style={styles.headerImage}
                     resizeMode="contain"
                 />
             </View>
 
-            <Typography variant="h3" sx={styles.title}>
-                {t('digionko_registration.landing.header')}
-            </Typography>
+            <Text style={styles.title}>
+                {t('registration.title')}
+            </Text>
 
             <View style={styles.contentContainer}>
-                <Typography variant="h2" sx={styles.contentText}>
-                    {t('digionko_registration.landing.info')}
-                </Typography>
-                <Typography variant="h5" sx={styles.contentText}>
-                    {t('digionko_registration.landing.info2')}
-                </Typography>
-                <Typography variant="h5" sx={styles.contentText}>
-                    {t('digionko_registration.landing.info3')}
-                </Typography>
+                <Text style={styles.contentText}>
+                    {t('registration.subtitle')}
+                </Text>
+                <Text style={styles.contentTextSecondary}>
+                    {t('registration.alreadyRegistered')}
+                </Text>
             </View>
 
             <View style={styles.buttonContainer}>
-                <Button onClick={goToLogin}>
-                    {t('buttons.common.login')}
-                </Button>
-                <Button onClick={goToRegister}>
-                    {t('buttons.common.register')}
-                </Button>
+                <TouchableOpacity style={styles.button} onPress={goToLogin}>
+                    <Text style={styles.buttonText}>
+                        {t('buttons.common.login')}
+                    </Text>
+                </TouchableOpacity>
+                <TouchableOpacity style={styles.button} onPress={goToRegister}>
+                    <Text style={styles.buttonText}>
+                        {t('buttons.common.register')}
+                    </Text>
+                </TouchableOpacity>
             </View>
 
             <View style={styles.footerContainer}>
                 <Image 
-                    source={landingFooterImage}
+                    source={footerImage}
                     style={styles.footerImage}
                     resizeMode="contain"
                 />

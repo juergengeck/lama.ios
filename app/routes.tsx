@@ -13,7 +13,9 @@ type Routes = {
   };
   onboarding: string;
   questionnaire: string;
-  screens: string;
+  screens: {
+    welcome: string;
+  };
 };
 
 export const routes: Routes = {
@@ -28,7 +30,9 @@ export const routes: Routes = {
   },
   onboarding: '/(onboarding)',
   questionnaire: '/questionnaire',
-  screens: '/(screens)',
+  screens: {
+    welcome: '/(screens)/welcome',
+  },
 };
 
 /**
@@ -45,7 +49,8 @@ export default function Root() {
     return null;
   }
   
-  const targetRoute = isAuthenticated ? routes.tabs.journal : routes.auth.login;
+  // Show welcome page if not authenticated
+  const targetRoute = isAuthenticated ? routes.tabs.journal : routes.screens.welcome;
   console.log('[Routes] Redirecting to:', targetRoute);
   
   return <Redirect href={targetRoute} />;

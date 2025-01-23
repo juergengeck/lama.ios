@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useInstance } from '@refinio/one.core/lib/hooks';
+import { useOne } from '@/providers/app/OneProvider';
 import { AIAssistantModel } from '../../models/AIAssistantModel';
 import * as FileSystem from 'expo-file-system';
 
@@ -18,35 +18,52 @@ interface DownloadProgress {
   percent: number;
 }
 
-interface FileInfo {
-  exists: boolean;
-  uri: string;
-  size?: number;
-  isDirectory?: boolean;
-}
-
-interface DownloadResult {
-  uri: string;
-  status: number;
-  headers: Record<string, string>;
-  md5?: string;
-  size: number;
-}
-
 interface UseFullmoonModelOptions {
   onError?: (error: Error) => void;
   onProgress?: (progress: DownloadProgress) => void;
 }
 
 export function useFullmoonModel({ onError, onProgress }: UseFullmoonModelOptions = {}) {
-  const instance = useInstance();
-  const model = instance.getModel(AIAssistantModel);
+  const { model } = useOne();
+  const [isSupported, setIsSupported] = useState<boolean>(false);
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState<DownloadProgress>({
     totalBytes: 0,
     receivedBytes: 0,
     percent: 0
   });
+
+  // Check if native LLM is supported
+  useEffect(() => {
+    async function checkSupport() {
+      try {
+        if (!model) {
+          setIsSupported(false);
+          return;
+        }
+        const aiModel = model.getModel(AIAssistantModel);
+        const provider = aiModel.getEnabledAIProvider();
+        setIsSupported(!!provider);
+      } catch (err) {
+        console.log('Native LLM not supported:', err);
+        setIsSupported(false);
+      }
+    }
+    checkSupport();
+  }, [model]);
+
+  // If not supported, return early with empty implementations
+  if (!isSupported) {
+    return {
+      downloading: false,
+      progress: { totalBytes: 0, receivedBytes: 0, percent: 0 },
+      isSupported: false,
+      getAvailableModels: async () => [],
+      downloadModel: async () => { throw new Error('Native LLM not supported'); },
+      deleteModel: async () => { throw new Error('Native LLM not supported'); },
+      getCurrentModel: async () => undefined
+    };
+  }
 
   // Get model directory path
   const getModelDir = useCallback(async () => {
@@ -55,25 +72,30 @@ export function useFullmoonModel({ onError, onProgress }: UseFullmoonModelOption
     return dir;
   }, []);
 
-  // Get info about available models
+  // Get available models
   const getAvailableModels = useCallback(async (): Promise<ModelInfo[]> => {
     try {
       const dir = await getModelDir();
       const files = await FileSystem.readDirectoryAsync(dir);
       
-      return Promise.all(files.map(async file => {
+      const models = await Promise.all(files.map(async (file) => {
         const path = `${dir}/${file}`;
-        const info = await FileSystem.getInfoAsync(path) as FileInfo;
+        const info = await FileSystem.getInfoAsync(path, { size: true });
+        if (!info.exists) {
+          return null;
+        }
         const [name, version] = file.split('-v');
         
         return {
           name,
           version: version?.replace('.gguf', '') ?? '1.0',
-          size: info.size ?? 0,
+          size: info.size,
           path,
-          isDownloaded: info.exists
+          isDownloaded: true
         };
       }));
+
+      return models.filter((model): model is ModelInfo => model !== null);
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Failed to get available models');
       onError?.(error);
@@ -82,95 +104,51 @@ export function useFullmoonModel({ onError, onProgress }: UseFullmoonModelOption
   }, [getModelDir, onError]);
 
   // Download a model
-  const downloadModel = useCallback(async (
-    url: string,
-    name: string,
-    version: string
-  ): Promise<ModelInfo> => {
+  const downloadModel = useCallback(async (url: string, filename: string): Promise<void> => {
     try {
       setDownloading(true);
-      setProgress({
-        totalBytes: 0,
-        receivedBytes: 0,
-        percent: 0
-      });
-
       const dir = await getModelDir();
-      const filename = `${name}-v${version}.gguf`;
       const path = `${dir}/${filename}`;
 
-      // Check if already exists
-      const existing = await FileSystem.getInfoAsync(path) as FileInfo;
-      if (existing.exists) {
-        return {
-          name,
-          version,
-          size: existing.size ?? 0,
-          path,
-          isDownloaded: true
-        };
-      }
-
-      // Download file with progress tracking
       const downloadResumable = FileSystem.createDownloadResumable(
         url,
         path,
-        {
-          md5: true,
-          headers: {
-            'Accept': 'application/octet-stream'
-          }
-        },
+        {},
         (downloadProgress) => {
-          if (downloadProgress.totalBytesExpectedToWrite > 0) {
-            const currentProgress = {
+          if (downloadProgress.totalBytesExpectedToWrite) {
+            const progress = {
               totalBytes: downloadProgress.totalBytesExpectedToWrite,
               receivedBytes: downloadProgress.totalBytesWritten,
-              percent: (downloadProgress.totalBytesWritten / downloadProgress.totalBytesExpectedToWrite) * 100
+              percent: downloadProgress.totalBytesWritten / downloadProgress.totalBytesExpectedToWrite * 100
             };
-            setProgress(currentProgress);
-            onProgress?.(currentProgress);
+            setProgress(progress);
+            onProgress?.(progress);
           }
         }
       );
 
-      const download = await downloadResumable.downloadAsync() as DownloadResult;
-      
-      // Compute hash for validation
-      const response = await fetch(url + '.sha256');
-      const expectedHash = await response.text();
-      
+      const result = await downloadResumable.downloadAsync();
+      if (!result) {
+        throw new Error('Download failed');
+      }
+
       // Update model path in settings
-      const config = model.getProviderConfig('local');
+      const aiModel = model?.getModel(AIAssistantModel);
+      const config = aiModel?.getProviderConfig('local');
       if (config) {
-        await model.updateProviderConfig('local', {
+        await aiModel?.updateProviderConfig('local', {
           settings: {
             ...config.settings,
-            modelPath: path,
-            modelHash: expectedHash.trim()
+            modelPath: path
           }
         });
       }
-
-      return {
-        name,
-        version,
-        size: download.size,
-        path: download.uri,
-        isDownloaded: true,
-        hash: expectedHash.trim()
-      };
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Failed to download model');
       onError?.(error);
       throw error;
     } finally {
       setDownloading(false);
-      setProgress({
-        totalBytes: 0,
-        receivedBytes: 0,
-        percent: 0
-      });
     }
   }, [getModelDir, model, onError, onProgress]);
 
@@ -179,10 +157,11 @@ export function useFullmoonModel({ onError, onProgress }: UseFullmoonModelOption
     try {
       await FileSystem.deleteAsync(path);
 
-      // Update model path in settings if it matches
-      const config = model.getProviderConfig('local');
+      // Update model path in settings
+      const aiModel = model?.getModel(AIAssistantModel);
+      const config = aiModel?.getProviderConfig('local');
       if (config?.settings.modelPath === path) {
-        await model.updateProviderConfig('local', {
+        await aiModel?.updateProviderConfig('local', {
           settings: {
             ...config.settings,
             modelPath: ''
@@ -198,11 +177,12 @@ export function useFullmoonModel({ onError, onProgress }: UseFullmoonModelOption
 
   // Get current model info
   const getCurrentModel = useCallback(async (): Promise<ModelInfo | undefined> => {
-    const config = model.getProviderConfig('local');
+    const aiModel = model?.getModel(AIAssistantModel);
+    const config = aiModel?.getProviderConfig('local');
     if (!config?.settings.modelPath) return undefined;
 
     const path = config.settings.modelPath;
-    const info = await FileSystem.getInfoAsync(path);
+    const info = await FileSystem.getInfoAsync(path, { size: true });
     if (!info.exists) return undefined;
 
     const filename = path.split('/').pop() ?? '';
@@ -211,7 +191,7 @@ export function useFullmoonModel({ onError, onProgress }: UseFullmoonModelOption
     return {
       name,
       version: version?.replace('.gguf', '') ?? '1.0',
-      size: info.size ?? 0,
+      size: info.size,
       path,
       isDownloaded: true
     };
@@ -220,6 +200,7 @@ export function useFullmoonModel({ onError, onProgress }: UseFullmoonModelOption
   return {
     downloading,
     progress,
+    isSupported: true,
     getAvailableModels,
     downloadModel,
     deleteModel,

@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "lama.one",
-    "slug": "lama.one",
+    "name": "lamaone",
+    "slug": "lamaone",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./src/assets/images/lama.one.png",
@@ -13,13 +13,22 @@
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "one.refinio.lama",
+      "buildNumber": "1",
       "newArchEnabled": false,
       "minVersion": "15.0",
       "icon": "./src/assets/images/lama.one.png",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
         "NSMicrophoneUsageDescription": "lama.one uses microphone for voice interactions",
-        "UIBackgroundModes": ["fetch", "processing"]
+        "UIBackgroundModes": [
+          "fetch",
+          "processing"
+        ],
+        "NSBluetoothAlwaysUsageDescription": "Allow $(PRODUCT_NAME) to use Bluetooth",
+        "NSBluetoothPeripheralUsageDescription": "Allow $(PRODUCT_NAME) to use Bluetooth",
+        "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to use the camera",
+        "NSPhotoLibraryUsageDescription": "Allow $(PRODUCT_NAME) to access your photos",
+        "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos"
       }
     },
     "android": {
@@ -33,7 +42,13 @@
         "INTERNET",
         "ACCESS_NETWORK_STATE",
         "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE"
+        "WRITE_EXTERNAL_STORAGE",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.INTERNET",
+        "android.permission.BLUETOOTH",
+        "android.permission.BLUETOOTH_ADMIN",
+        "android.permission.BLUETOOTH_CONNECT"
       ]
     },
     "web": {
@@ -47,8 +62,11 @@
         "react-native-ble-plx",
         {
           "isBackgroundEnabled": true,
-          "modes": ["peripheral", "central"],
-          "bluetoothAlwaysPermission": "Allow lama.one to use Bluetooth for device communication"
+          "modes": [
+            "peripheral",
+            "central"
+          ],
+          "bluetoothAlwaysPermission": "Allow $(PRODUCT_NAME) to use Bluetooth"
         }
       ]
     ],
@@ -56,6 +74,29 @@
     "experiments": {
       "tsconfigPaths": true
     },
-    "entryPoint": "./index.js"
+    "entryPoint": "./index.js",
+    "runtimeVersion": "1.0.0",
+    "developmentClient": {
+      "silentLaunch": false
+    },
+    "updates": {
+      "enabled": false
+    },
+    "extra": {
+      "eas": {
+        "projectId": "87d68d5b-16a5-4c68-abcb-5349f4e29ace"
+      },
+      "router": {
+        "origin": false
+      }
+    },
+    "owner": "geckothesane",
+    "_internal": {
+      "isDebug": false,
+      "projectRoot": "/Users/gecko/src/lama",
+      "dynamicConfigPath": null,
+      "staticConfigPath": "./app.json",
+      "packageJsonPath": "./package.json"
+    }
   }
 }

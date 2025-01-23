@@ -14,11 +14,11 @@ const earlyDebug = (msg: string) => {
 earlyDebug('Loading app configuration');
 
 export const APP_CONFIG = {
-  name: 'digionko',
-  email: 'digionko@refinio.one',
-  directory: 'digionko',
-  secret: 'digionko-secret',  // Instance secret, not user auth
-  ownerName: 'DigiOnko User',
+  name: 'lama',
+  email: 'lama@refinio.one',
+  directory: 'lama',
+  secret: 'lama-secret',  // Instance secret, not user auth
+  ownerName: 'Lama User',
 } as const;
 
 earlyDebug('APP_CONFIG loaded');
@@ -42,17 +42,16 @@ export const AUTH_CONFIG = {
 earlyDebug('AUTH_CONFIG loaded');
 
 // Server configuration
-// @ts-ignore - __DEV__ is defined by React Native
-export const COMM_SERVER_URL = global.__DEV__ 
-  ? 'wss://comm10.dev.refinio.one/'
-  : 'wss://comm.digionko.com/';
+export const COMMSERVER_URL = process.env.NODE_ENV === 'development'
+    ? 'ws://localhost:8080'
+    : 'wss://comm.lama.com/';
 
-earlyDebug(`COMM_SERVER_URL set to: ${COMM_SERVER_URL}`);
+earlyDebug(`COMM_SERVER_URL set to: ${COMMSERVER_URL}`);
 
 // Export configuration object
 export const CONFIG = {
   ...APP_CONFIG,
-  COMM_SERVER_URL,
+  COMMSERVER_URL,
 } as const;
 
 earlyDebug('CONFIG object created');

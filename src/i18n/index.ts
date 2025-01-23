@@ -11,29 +11,31 @@ import fr from 'date-fns/locale/fr';
 console.log('[i18n] Imports loaded');
 
 // Import translations
-import enRegistration from '@src/locales/digionko/en/digionko_registration.json';
-import deRegistration from '@src/locales/digionko/de/digionko_registration.json';
-import frRegistration from '@src/locales/digionko/fr/digionko_registration.json';
+import enRegistration from '@src/locales/en/registration.json';
+import deRegistration from '@src/locales/de/registration.json';
+import frRegistration from '@src/locales/fr/registration.json';
 
 console.log('[i18n] Registration translations loaded');
 
-import enSettings from '@src/locales/digionko/en/digionko_statistic.json';
-import deSettings from '@src/locales/digionko/de/digionko_statistic.json';
-import frSettings from '@src/locales/digionko/fr/digionko_statistic.json';
+// Import settings translations
+import enSettings from '@src/locales/en/settings.json';
+import deSettings from '@src/locales/de/settings.json';
+import frSettings from '@src/locales/fr/settings.json';
 
-import enNavigation from '@src/locales/digionko/en/digionko_menu.json';
-import deNavigation from '@src/locales/digionko/de/digionko_menu.json';
-import frNavigation from '@src/locales/digionko/fr/digionko_menu.json';
-
-// Import tasks translations
-import enTasks from '@src/locales/digionko/en/digionko_tasks.json';
-import deTasks from '@src/locales/digionko/de/digionko_tasks.json';
-import frTasks from '@src/locales/digionko/fr/digionko_tasks.json';
+// Import task translations
+import enTasks from '@src/locales/en/tasks.json';
+import deTasks from '@src/locales/de/tasks.json';
+import frTasks from '@src/locales/fr/tasks.json';
 
 // Import common translations
-import commonDE from '@src/locales/digionko/de/common.json';
-import commonEN from '@src/locales/digionko/en/common.json';
-import commonFR from '@src/locales/digionko/fr/common.json';
+import commonDE from '@src/locales/de/common.json';
+import commonEN from '@src/locales/en/common.json';
+import commonFR from '@src/locales/fr/common.json';
+
+// Import button translations
+import buttonsDE from '@src/locales/de/buttons.json';
+import buttonsEN from '@src/locales/en/buttons.json';
+import buttonsFR from '@src/locales/fr/buttons.json';
 
 // Declare module augmentation for i18next
 declare module 'i18next' {
@@ -46,24 +48,24 @@ const resources = {
   en: {
     registration: enRegistration,
     settings: enSettings,
-    navigation: enNavigation,
     tasks: enTasks,
     common: commonEN,
+    buttons: buttonsEN
   },
   de: {
     registration: deRegistration,
     settings: deSettings,
-    navigation: deNavigation,
     tasks: deTasks,
     common: commonDE,
+    buttons: buttonsDE
   },
   fr: {
     registration: frRegistration,
     settings: frSettings,
-    navigation: frNavigation,
     tasks: frTasks,
     common: commonFR,
-  },
+    buttons: buttonsFR
+  }
 };
 
 // Initialize i18next
@@ -71,7 +73,7 @@ i18n
   .use(initReactI18next)
   .init({
     resources,
-    lng: Localization.locale,
+    lng: Localization.locale.split('-')[0], // Use device language
     fallbackLng: 'en',
     interpolation: {
       escapeValue: false,

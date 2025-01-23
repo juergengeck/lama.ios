@@ -7,7 +7,7 @@
 
 import React from 'react';
 import type MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
-import type Model from '@src/digionko/model/Model';
+import { Model } from '@src/models/Model';
 import { getModel } from '@src/initialization';
 
 interface OneContextType {

@@ -1,5 +1,5 @@
-import type { Recipe, RecipeRule, OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
-import type { MessageStatus } from '@src/components/chat/MessageBubble';
+import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
+import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 
 /**
  * Model type extending ONE's Recipe system
@@ -9,8 +9,6 @@ export interface Model extends Recipe {
   name: OneObjectTypeNames;
   description: string;
   isLocal: boolean;
-  $type$: 'Recipe';
-  rule: RecipeRule[];
 }
 
 /**
@@ -19,11 +17,9 @@ export interface Model extends Recipe {
 export interface ChatMessage {
   id: string;
   content: string;
-  isUser: boolean;
-  timestamp: Date;
-  status?: MessageStatus;
-  isMarkdown?: boolean;
-  parentId?: string;
+  timestamp: number;
+  sender: string;
+  status?: 'sending' | 'sent' | 'error';
 }
 
 /**
@@ -42,19 +38,41 @@ export interface ChatSession {
  */
 export const DEFAULT_MODELS: Model[] = [
   {
-    id: 'llama-2-7b',
+    id: 'gpt-3.5-turbo',
     name: 'LLM' as OneObjectTypeNames,
-    description: 'Local Llama 2 model optimized for Apple Silicon',
-    isLocal: true,
-    $type$: 'Recipe',
-    rule: [],
-  },
-  {
-    id: 'claude-instant',
-    name: 'LLM' as OneObjectTypeNames,
-    description: 'Fast and efficient model from Anthropic',
+    description: 'Fast and efficient',
     isLocal: false,
     $type$: 'Recipe',
     rule: [],
   },
-]; 
+  {
+    id: 'gpt-4',
+    name: 'LLM' as OneObjectTypeNames,
+    description: 'Most capable',
+    isLocal: false,
+    $type$: 'Recipe',
+    rule: [],
+  },
+  {
+    id: 'local',
+    name: 'LLM' as OneObjectTypeNames,
+    description: 'Runs on device',
+    isLocal: true,
+    $type$: 'Recipe',
+    rule: [],
+  },
+];
+
+export interface ChatState {
+  messages: ChatMessage[];
+  topic?: Topic;
+  isProcessing: boolean;
+  error: Error | null;
+}
+
+export interface ChatContextType {
+  state: ChatState;
+  sendMessage: (content: string) => Promise<void>;
+  clearMessages: () => void;
+  setTopic: (topic: Topic) => void;
+} 

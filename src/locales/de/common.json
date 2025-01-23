@@ -1,13 +1,30 @@
 {
-    "back": "Zurück",
-    "next": "Weiter",
-    "cancel": "Abbrechen",
-    "ok": "OK",
-    "save": "Speichern",
-    "delete": "Löschen",
-    "edit": "Bearbeiten",
-    "loading": "Wird geladen...",
-    "error": "Fehler",
-    "success": "Erfolgreich",
-    "retry": "Wiederholen"
+    "buttons": {
+        "save": "Speichern",
+        "cancel": "Abbrechen",
+        "delete": "Löschen",
+        "edit": "Bearbeiten",
+        "confirm": "Bestätigen",
+        "back": "Zurück",
+        "next": "Weiter",
+        "finish": "Fertig"
+    },
+    "navigation": {
+        "home": "Startseite",
+        "settings": "Einstellungen",
+        "profile": "Profil",
+        "tasks": "Aufgaben"
+    },
+    "errors": {
+        "generic": "Ein Fehler ist aufgetreten",
+        "network": "Verbindungsfehler",
+        "required": "Dieses Feld ist erforderlich",
+        "invalid": "Ungültiger Wert"
+    },
+    "status": {
+        "loading": "Wird geladen...",
+        "success": "Erfolgreich",
+        "error": "Fehler",
+        "empty": "Keine Ergebnisse"
+    }
 } 

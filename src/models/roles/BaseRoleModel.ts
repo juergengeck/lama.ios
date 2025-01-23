@@ -11,8 +11,8 @@ import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import type { RoleCertificate } from '../../utils/RoleCertificate';
 import type { OneVersionedObjectTypeNames } from '@refinio/one.core/lib/recipes';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
-import { Model } from '@refinio/one.models/lib/models/Model';
-import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
+import { Model } from '@refinio/one.models/lib/models/Model.js';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher';
 import { hasRole, Role, getPersonIdsForRole } from './role-utils';
 
@@ -49,86 +49,68 @@ export abstract class BaseRoleModel extends Model {
                     await this.leuteModel.trust.refreshCaches();
                     await this.onRoleChange.emitAll();
                 },
-                `${this.roleName}Model: Role certificate changes`,
-                'RoleCertificate' as OneVersionedObjectTypeNames
+                'RoleCertificateListener',
+                'RoleCertificate'
             );
 
-            // Mark as initialized
-            await this.state.triggerEvent('init');
+            this.state.triggerEvent('init');
+            await this.onRoleChange.emitAll();
         } catch (error) {
-            // Clean up if initialization fails
-            if (this.roleChangeListener) {
-                this.roleChangeListener();
-                this.roleChangeListener = null;
-            }
-            console.error(`[${this.roleName}Model] Error during initialization:`, error);
+            console.error('[BaseRoleModel] Error during initialization:', error);
             throw error;
         }
     }
 
     /**
-     * Clean up the model
+     * Shutdown the model
      */
     public async shutdown(): Promise<void> {
-        // Only shutdown if initialized
-        if (this.state.currentState !== 'Initialised') {
+        if (this.state.currentState === 'Uninitialised') {
             return;
         }
 
         try {
-            // Clear event listeners
+            // Remove role change listener
             if (this.roleChangeListener) {
                 this.roleChangeListener();
                 this.roleChangeListener = null;
             }
 
-            // Create new event instance to clear all listeners
-            this.onRoleChange = new OEvent<() => void | Promise<void>>();
-
-            // Mark as uninitialized
-            await this.state.triggerEvent('shutdown');
+            this.state.triggerEvent('shutdown');
         } catch (error) {
-            console.error(`[${this.roleName}Model] Error during shutdown:`, error);
+            console.error('[BaseRoleModel] Error during shutdown:', error);
             throw error;
-        }
-    }
-
-    /**
-     * Check if a person has this role
-     */
-    async hasRole(personId?: SHA256IdHash<Person>): Promise<boolean> {
-        // Ensure model is initialized
-        if (this.state.currentState !== 'Initialised') {
-            throw new Error(`${this.roleName}Model must be initialized before checking roles`);
-        }
-
-        try {
-            // If no personId provided, use current user
-            const targetId = personId || await this.leuteModel.myMainIdentity();
-            if (!targetId) return false;
-
-            return hasRole(this.leuteModel, targetId, this.roleName as Role);
-        } catch (error) {
-            console.error(`[${this.roleName}Model] Error checking role:`, error);
-            return false;
         }
     }
 
     /**
      * Get all persons with this role
      */
-    async getPersonsWithRole(): Promise<SHA256IdHash<Person>[]> {
-        // Ensure model is initialized
-        if (this.state.currentState !== 'Initialised') {
-            throw new Error(`${this.roleName}Model must be initialized before getting persons with role`);
+    public async getPersonsWithRole(): Promise<Person[]> {
+        const personIds = await getPersonIdsForRole(this.leuteModel, this.roleName as Role, this.appName);
+        const persons: Person[] = [];
+        for (const id of personIds) {
+            try {
+                const someone = await this.leuteModel.getSomeone(id);
+                if (someone) {
+                    const personId = await someone.mainIdentity();
+                    persons.push({
+                        $type$: 'Person',
+                        email: personId
+                    });
+                }
+            } catch (error) {
+                console.error(`[BaseRoleModel] Error getting person ${id}:`, error);
+            }
         }
+        return persons;
+    }
 
-        try {
-            return getPersonIdsForRole(this.leuteModel, this.hasRole.bind(this));
-        } catch (error) {
-            console.error(`[${this.roleName}Model] Error getting persons with role:`, error);
-            return [];
-        }
+    /**
+     * Check if a person has this role
+     */
+    public async hasRole(personId: SHA256IdHash): Promise<boolean> {
+        return hasRole(this.leuteModel, personId, this.roleName as Role, this.appName);
     }
 
     /**

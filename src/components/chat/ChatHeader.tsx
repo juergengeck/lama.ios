@@ -136,8 +136,7 @@ const styles = StyleSheet.create({
     borderBottomColor: 'rgba(0,0,0,0.1)',
   },
   title: {
-    fontSize: 17,
-    fontWeight: '600',
+    fontSize: 16,
   },
   statusContainer: {
     marginRight: 8,

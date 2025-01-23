@@ -8,6 +8,6 @@ export default function Index() {
   console.warn('=== RENDERING INDEX PAGE ===');
   const { isAuthenticated } = useInstance();
   
-  // Redirect to login if not authenticated, otherwise to journal
-  return <Redirect href={isAuthenticated ? routes.tabs.journal : routes.auth.login} />;
+  // Show welcome page if not authenticated, otherwise redirect to journal
+  return <Redirect href={isAuthenticated ? routes.tabs.journal : '/(screens)/welcome'} />;
 } 

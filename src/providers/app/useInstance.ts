@@ -1,5 +1,5 @@
 import { useOne } from './OneProvider';
-import type Model from '@src/digionko/model/Model';
+import { Model } from '@src/models/Model';
 
 /**
  * Hook to access instance state, using authenticator's state machine directly

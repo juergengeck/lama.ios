@@ -3,7 +3,7 @@ import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
 import {StyleSheet, View, Image, Text, TouchableOpacity} from 'react-native';
 
-const landingHeaderImage = require('../../../src/assets/images/landing_header.png');
+const headerImage = require('../../../src/assets/images/lama.one.png');
 
 const styles = StyleSheet.create({
     container: {
@@ -79,9 +79,9 @@ export default function RegisterStart({onNext}: RegisterStartProps): ReactElemen
         <View style={styles.container}>
             <View style={styles.headerContainer}>
                 <Image
-                    source={landingHeaderImage}
+                    source={headerImage}
                     style={styles.headerImage}
-                    accessibilityLabel={t('digionko_registration.register.start.headerImageAlt')}
+                    accessibilityLabel={t('registration.title')}
                 />
             </View>
 
@@ -89,10 +89,10 @@ export default function RegisterStart({onNext}: RegisterStartProps): ReactElemen
                 <View style={styles.content}>
                     <View style={styles.info}>
                         <Text style={styles.title}>
-                            {t('digionko_registration.register.start.header')}
+                            {t('registration.title')}
                         </Text>
                         <Text style={styles.description}>
-                            {t('digionko_registration.register.start.info')}
+                            {t('registration.subtitle')}
                         </Text>
                     </View>
                 </View>

@@ -21,5 +21,32 @@
   "common": {
     "cancel": "Abbrechen",
     "confirm": "Bestätigen"
+  },
+  "language": {
+    "title": "Sprache",
+    "current": "Aktuelle Sprache"
+  },
+  "notifications": {
+    "title": "Benachrichtigungen",
+    "enable": "Benachrichtigungen aktivieren",
+    "sound": "Ton",
+    "vibration": "Vibration"
+  },
+  "theme": {
+    "title": "Design",
+    "light": "Hell",
+    "dark": "Dunkel",
+    "system": "System"
+  },
+  "account": {
+    "title": "Konto",
+    "email": "E-Mail",
+    "password": "Passwort",
+    "changePassword": "Passwort ändern"
+  },
+  "privacy": {
+    "title": "Datenschutz",
+    "dataCollection": "Datenerfassung",
+    "cookies": "Cookies"
   }
 } 

@@ -24,7 +24,7 @@ export function cleanQuestionnaireUrl(url: string): string {
   }
 
   // Remove the deep link scheme and any extra slashes
-  url = url.replace(/^one\.refinio\.digionko:\/+/, '');
+  url = url.replace(/^one\.refinio\.lama:\/+/, '');
   url = url.replace(/\/+/g, '/');
   
   // Remove any .page suffix

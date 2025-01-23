@@ -1,0 +1,30 @@
+{
+  "buttons": {
+    "save": "Enregistrer",
+    "cancel": "Annuler",
+    "delete": "Supprimer",
+    "edit": "Modifier",
+    "confirm": "Confirmer",
+    "back": "Retour",
+    "next": "Suivant",
+    "finish": "Terminer"
+  },
+  "navigation": {
+    "home": "Accueil",
+    "settings": "Paramètres",
+    "profile": "Profil",
+    "tasks": "Tâches"
+  },
+  "errors": {
+    "generic": "Une erreur est survenue",
+    "network": "Erreur de connexion",
+    "required": "Ce champ est requis",
+    "invalid": "Valeur invalide"
+  },
+  "status": {
+    "loading": "Chargement...",
+    "success": "Succès",
+    "error": "Erreur",
+    "empty": "Aucun résultat"
+  }
+} 

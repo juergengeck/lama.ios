@@ -15,6 +15,9 @@ import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers'
 import { createMessageBus, type MessageHandlerCb } from '@refinio/one.core/lib/message-bus';
 import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
 import * as expoCrypto from 'expo-crypto';
+import { AppModel } from '@src/models/AppModel';
+import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
+import type { Model } from '@src/models/Model';
 
 // Early debug logging - this should show up even if logger isn't initialized
 const earlyDebug = (msg: string) => {
@@ -30,9 +33,6 @@ earlyDebug('Loading initialization module');
 import { APP_CONFIG, COMM_SERVER_URL } from '@src/config/app';
 earlyDebug('Config imported');
 
-import Model from '@src/digionko/model/Model';
-earlyDebug('Model imported');
-
 import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
 earlyDebug('MultiUser imported');
 
@@ -46,7 +46,7 @@ import {
 } from '@refinio/one.models/lib/recipes/reversemaps-experimental';
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
 import RecipesExperimental from '@refinio/one.models/lib/recipes/recipes-experimental';
-import { RoleCertificateRecipe, RoleCertificateReverseMap } from '@src/digionko/utils/RoleCertificate';
+import { RoleCertificateRecipe, RoleCertificateReverseMap } from '@src/utils/RoleCertificate';
 import { getInstanceName, getInstanceIdHash } from '@refinio/one.core/lib/instance';
 earlyDebug('All dependencies imported');
 
@@ -104,7 +104,7 @@ export async function initModel(auth: MultiUser): Promise<Model> {
   try {
     earlyDebug('Creating new model instance');
     earlyDebug(`Using COMM_SERVER_URL: ${COMM_SERVER_URL}`);
-    model = new Model(COMM_SERVER_URL, undefined, auth);
+    model = new AppModel(COMM_SERVER_URL, undefined, auth);
     earlyDebug('Model instance created, starting initialization');
     await model.init();
     earlyDebug('Model initialized successfully');

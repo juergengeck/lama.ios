@@ -151,15 +151,15 @@ export function AISettings({
         {summaryConfig.enabled && (
           <>
             <List.Item
-              title="Summary Interval"
-              description="Number of messages between summaries"
+              title="Max Tokens"
+              description="Maximum number of tokens in response"
               right={() => (
                 <TextInput
-                  value={String(summaryConfig.interval)}
+                  value={String(summaryConfig.maxTokens)}
                   onChangeText={text => {
-                    const interval = parseInt(text, 10);
-                    if (!isNaN(interval)) {
-                      handleUpdateSummary({ interval });
+                    const maxTokens = parseInt(text, 10);
+                    if (!isNaN(maxTokens)) {
+                      handleUpdateSummary({ maxTokens });
                     }
                   }}
                   keyboardType="number-pad"
@@ -169,37 +169,77 @@ export function AISettings({
               )}
             />
             <List.Item
-              title="Maximum Length"
-              description="Maximum characters in summary"
+              title="Temperature"
+              description="Controls randomness (0-1)"
               right={() => (
                 <TextInput
-                  value={String(summaryConfig.maxLength)}
+                  value={String(summaryConfig.temperature)}
                   onChangeText={text => {
-                    const maxLength = parseInt(text, 10);
-                    if (!isNaN(maxLength)) {
-                      handleUpdateSummary({ maxLength });
+                    const temp = parseFloat(text);
+                    if (!isNaN(temp) && temp >= 0 && temp <= 1) {
+                      handleUpdateSummary({ temperature: temp });
                     }
                   }}
-                  keyboardType="number-pad"
+                  keyboardType="decimal-pad"
                   style={styles.numberInput}
                   disabled={loading}
                 />
               )}
             />
-            <View style={styles.styleSelector}>
-              <Text>Summary Style</Text>
-              <SegmentedButtons
-                value={summaryConfig.style}
-                onValueChange={style => 
-                  handleUpdateSummary({ style: style as AISummaryConfig['style'] })
-                }
-                buttons={[
-                  { value: 'concise', label: 'Concise', disabled: loading },
-                  { value: 'detailed', label: 'Detailed', disabled: loading },
-                  { value: 'bullet-points', label: 'Bullets', disabled: loading }
-                ]}
-              />
-            </View>
+            <List.Item
+              title="Top P"
+              description="Nucleus sampling threshold (0-1)"
+              right={() => (
+                <TextInput
+                  value={String(summaryConfig.topP)}
+                  onChangeText={text => {
+                    const topP = parseFloat(text);
+                    if (!isNaN(topP) && topP >= 0 && topP <= 1) {
+                      handleUpdateSummary({ topP });
+                    }
+                  }}
+                  keyboardType="decimal-pad"
+                  style={styles.numberInput}
+                  disabled={loading}
+                />
+              )}
+            />
+            <List.Item
+              title="Frequency Penalty"
+              description="Penalize frequent tokens (-2 to 2)"
+              right={() => (
+                <TextInput
+                  value={String(summaryConfig.frequencyPenalty)}
+                  onChangeText={text => {
+                    const penalty = parseFloat(text);
+                    if (!isNaN(penalty) && penalty >= -2 && penalty <= 2) {
+                      handleUpdateSummary({ frequencyPenalty: penalty });
+                    }
+                  }}
+                  keyboardType="decimal-pad"
+                  style={styles.numberInput}
+                  disabled={loading}
+                />
+              )}
+            />
+            <List.Item
+              title="Presence Penalty"
+              description="Penalize token presence (-2 to 2)"
+              right={() => (
+                <TextInput
+                  value={String(summaryConfig.presencePenalty)}
+                  onChangeText={text => {
+                    const penalty = parseFloat(text);
+                    if (!isNaN(penalty) && penalty >= -2 && penalty <= 2) {
+                      handleUpdateSummary({ presencePenalty: penalty });
+                    }
+                  }}
+                  keyboardType="decimal-pad"
+                  style={styles.numberInput}
+                  disabled={loading}
+                />
+              )}
+            />
           </>
         )}
       </List.Section>
