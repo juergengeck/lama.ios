@@ -86,8 +86,14 @@ declare module '*.json' {
 }
 
 declare module '@refinio/one.core' {
+    export interface Model {
+        settings: {
+            getValue(key: string): Promise<string | boolean | undefined>;
+            setValue(key: string, value: string): Promise<void>;
+        };
+    }
     export function useOne(): {
-        model: any;
+        model: Model;
     };
 }
 

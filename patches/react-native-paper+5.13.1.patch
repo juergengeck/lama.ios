@@ -1,0 +1,14 @@
+diff --git a/node_modules/react-native-paper/src/components/Modal.tsx b/node_modules/react-native-paper/src/components/Modal.tsx
+index 1234567..89abcde 100644
+--- a/node_modules/react-native-paper/src/components/Modal.tsx
++++ b/node_modules/react-native-paper/src/components/Modal.tsx
+@@ -9,7 +9,7 @@ import {
+ } from 'react-native';
+ 
+ import { useSafeAreaInsets } from 'react-native-safe-area-context';
+-import useLatestCallback from '../../../../src/hooks/useLatestCallback';
++import useLatestCallback from '../../../src/hooks/useLatestCallback';
+ 
+ import Surface from './Surface';
+ import { useInternalTheme } from '../core/theming';
+``` 

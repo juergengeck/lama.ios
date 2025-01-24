@@ -5,8 +5,8 @@
 
 import React from 'react';
 import { Text as DefaultText, View as DefaultView } from 'react-native';
-import { Colors } from '@src/constants/Colors';
-import { useTheme } from '@src/providers/app/ThemeProvider';
+import { Colors } from '@/constants/Colors';
+import { useTheme } from '@/providers/app/ThemeProvider';
 
 type ThemeColors = typeof Colors.light & typeof Colors.dark;
 

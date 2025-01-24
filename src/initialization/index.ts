@@ -30,10 +30,10 @@ const earlyDebug = (msg: string) => {
 
 earlyDebug('Loading initialization module');
 
-import { APP_CONFIG, COMM_SERVER_URL } from '@src/config/app';
+import { APP_CONFIG, COMMSERVER_URL } from '@src/config/app';
 earlyDebug('Config imported');
 
-import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
+import { MultiUser } from '@refinio/one.models/lib/models/Authenticator';
 earlyDebug('MultiUser imported');
 
 import { 
@@ -103,8 +103,8 @@ export async function initModel(auth: MultiUser): Promise<Model> {
 
   try {
     earlyDebug('Creating new model instance');
-    earlyDebug(`Using COMM_SERVER_URL: ${COMM_SERVER_URL}`);
-    model = new AppModel(COMM_SERVER_URL, undefined, auth);
+    earlyDebug(`Using COMMSERVER_URL: ${COMMSERVER_URL}`);
+    model = new AppModel(COMMSERVER_URL);
     earlyDebug('Model instance created, starting initialization');
     await model.init();
     earlyDebug('Model initialized successfully');

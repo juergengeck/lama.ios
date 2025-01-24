@@ -3,11 +3,47 @@
     "title": "Einstellungen",
     "welcome": "Willkommen",
     "user": "Benutzer",
-    "editProfile": "Mein Profil",
+    "profile": {
+      "edit": "Profil bearbeiten"
+    },
     "appearance": "Erscheinungsbild",
     "darkMode": "Dunkelmodus",
-    "language": "Sprache",
-    "dataManagement": "Meine Daten",
+    "language": {
+      "title": "Sprache",
+      "current": "Aktuelle Sprache"
+    },
+    "dataManagement": "Datenverwaltung",
+    "importData": {
+      "title": "Unterhaltungen importieren",
+      "description": "Importieren Sie Ihre Unterhaltungshistorie aus einer Sicherungsdatei"
+    },
+    "exportData": {
+      "title": "Unterhaltungen exportieren",
+      "description": "Speichern Sie Ihre Unterhaltungshistorie in einer Sicherungsdatei"
+    },
+    "aiSettings": "KI-Einstellungen",
+    "aiProviders": {
+      "title": "KI-Anbieter",
+      "local": {
+        "supported": "Lokale KI wird auf diesem Gerät unterstützt",
+        "configure": "Tippen zum Konfigurieren"
+      },
+      "cloud": {
+        "configure": "Tippen zum Konfigurieren"
+      }
+    },
+    "summarySettings": {
+      "title": "Zusammenfassungen",
+      "enable": "Zusammenfassungen aktivieren",
+      "maxTokens": {
+        "title": "Maximale Token",
+        "description": "Maximale Länge der generierten Zusammenfassungen"
+      },
+      "temperature": {
+        "title": "Temperatur",
+        "description": "Kreativität der KI (0.0 - 1.0)"
+      }
+    },
     "accountActions": "Konto-Aktionen",
     "logout": "Abmelden",
     "reset": "App zurücksetzen",
@@ -16,15 +52,18 @@
     "enterPin": "PIN eingeben",
     "enterPinMessage": "Bitte geben Sie die PIN aus dem vorherigen Dialog ein",
     "error": "Fehler",
-    "wrongPin": "Falsche PIN. Zurücksetzen abgebrochen."
+    "wrongPin": "Falsche PIN. Zurücksetzen abgebrochen.",
+    "modelManagement": "KI-Modelle",
+    "addModel": "Modell hinzufügen",
+    "modelName": "Modellname",
+    "modelUrl": "Modell-URL",
+    "invalidModelInput": "Bitte geben Sie einen Namen und eine URL für das Modell ein",
+    "downloadFailed": "Download fehlgeschlagen",
+    "deleteFailed": "Löschen fehlgeschlagen"
   },
   "common": {
     "cancel": "Abbrechen",
     "confirm": "Bestätigen"
-  },
-  "language": {
-    "title": "Sprache",
-    "current": "Aktuelle Sprache"
   },
   "notifications": {
     "title": "Benachrichtigungen",

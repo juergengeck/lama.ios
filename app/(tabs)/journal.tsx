@@ -4,7 +4,7 @@ import { Text } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import { Colors } from '@src/constants/Colors';
 import { useTranslation } from 'react-i18next';
-import type { JournalModel, JournalEventData, JournalEntry } from '../../src/digionko/model/journal/JournalModel';
+import type { JournalModel, JournalEventData, JournalEntry } from '@src/models/journal/JournalModel';
 import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
 
@@ -21,11 +21,8 @@ export default function JournalScreen() {
     debug('render', 'Initial state', {
         hasInstance: !!instance,
         isAuthenticated,
-        authState: instance?.one?.authState?.currentState,
         hasJournalModel: !!instance?.journalModel,
-        hasAuthState: !!instance?.one?.authState,
-        modelKeys: instance ? Object.keys(instance) : [],
-        oneKeys: instance?.one ? Object.keys(instance.one) : []
+        modelKeys: instance ? Object.keys(instance) : []
     });
     
     const [entries, setEntries] = useState<JournalEntry[]>([]);
@@ -58,112 +55,71 @@ export default function JournalScreen() {
                     return current;
             }
         });
+        setTimeOfEarliestChange(new Date());
     }, []);
 
-    const handleJournalError = useCallback((err: Error) => {
-        debug('handleJournalError', 'Journal error received', err);
-        setError(err);
+    const handleJournalError = useCallback((error: Error) => {
+        debug('handleJournalError', 'Journal error received', error);
+        setError(error);
     }, []);
 
     useEffect(() => {
-        if (!instance) return;
+        if (!instance?.journalModel) {
+            debug('useEffect', 'No journal model available');
+            return;
+        }
 
-        debug('Setting up journal subscriptions');
-        const subscriptions = [
-            instance.journalModel.onUpdated(() => {}, (data: JournalEventData) => {
-                debug('Journal updated', data);
-                setEntries(current => {
-                    switch (data.type) {
-                        case 'add': {
-                            const newEntries = [...current];
-                            const index = newEntries.findIndex(e => e.id === data.entry.id);
-                            if (index === -1) {
-                                newEntries.push(data.entry);
-                            } else {
-                                newEntries[index] = data.entry;
-                            }
-                            return newEntries.sort((a, b) => b.timestamp - a.timestamp);
-                        }
-                        case 'update': {
-                            return current.map(entry => 
-                                entry.id === data.entry.id ? data.entry : entry
-                            );
-                        }
-                        case 'delete': {
-                            return current.filter(entry => entry.id !== data.entry.id);
-                        }
-                        default:
-                            return current;
-                    }
-                });
-                setTimeOfEarliestChange(new Date());
-            }),
-            instance.journalModel.onError(() => {}, (error: Error) => {
-                debug('Journal error', error);
-                setError(error);
-            })
-        ];
+        debug('useEffect', 'Setting up journal subscriptions');
+        const unsubscribeUpdated = instance.journalModel.onUpdated.listen(handleJournalEvent);
+        const unsubscribeError = instance.journalModel.onError.listen(handleJournalError);
 
         return () => {
-            debug('Cleaning up journal subscriptions');
-            subscriptions.forEach(unsubscribe => unsubscribe());
+            debug('useEffect', 'Cleaning up journal subscriptions');
+            unsubscribeUpdated();
+            unsubscribeError();
         };
-    }, [instance]);
+    }, [instance?.journalModel, handleJournalEvent, handleJournalError]);
 
     const renderItem = ({ item }: { item: JournalEntry }) => (
         <View style={styles.entryContainer}>
-            <Text variant="bodySmall" style={styles.timestamp}>
+            <Text style={styles.entryTitle}>{item.type}</Text>
+            <Text style={styles.entryTimestamp}>
                 {new Date(item.timestamp).toLocaleString()}
             </Text>
-            <Text variant="titleMedium" style={styles.type}>
-                {item.type}
-            </Text>
-            <Text variant="bodyMedium" style={styles.data}>
+            <Text style={styles.entryData}>
                 {JSON.stringify(item.data, null, 2)}
             </Text>
         </View>
     );
 
-    // Wait for auth state
-    if (!instance?.one?.authState?.currentState) {
-        debug('render', 'Waiting for auth state', {
-            hasInstance: !!instance,
-            hasOne: !!instance?.one,
-            hasAuthState: !!instance?.one?.authState,
-            currentState: instance?.one?.authState?.currentState
-        });
-        return <LoadingView message={t('common.loading')} />;
-    }
-
-    // Check authentication
     if (!isAuthenticated) {
-        debug('render', 'Not authenticated');
         return (
-            <View style={styles.container}>
-                <Text variant="bodyLarge" style={styles.emptyText}>
-                    {t('errors.notLoggedIn')}
-                </Text>
-            </View>
+            <LoadingView message={t('journal.notAuthenticated')} />
         );
     }
 
-    // Handle errors
-    if (error) {
-        debug('render', 'Showing error state', error);
-        return <ErrorView error={error} onRetry={() => setError(null)} />;
+    if (!instance?.journalModel) {
+        return (
+            <LoadingView message={t('journal.loading')} />
+        );
     }
 
-    debug('render', 'Rendering journal list', { entriesCount: entries.length });
+    if (error) {
+        return (
+            <ErrorView error={error} onRetry={() => setError(null)} />
+        );
+    }
+
     return (
         <View style={styles.container}>
             <FlatList
                 data={entries}
                 renderItem={renderItem}
                 keyExtractor={item => item.id}
-                contentContainerStyle={styles.list}
+                contentContainerStyle={styles.listContent}
                 ListEmptyComponent={
                     <View style={styles.emptyContainer}>
-                        <Text variant="bodyLarge" style={styles.emptyText}>
+                        <Text style={styles.emptyText}>
                             {t('journal.noEntries')}
                         </Text>
                     </View>
@@ -179,7 +135,7 @@ const styles = StyleSheet.create({
         padding: 16,
         backgroundColor: Colors.light.background,
     },
-    list: {
+    listContent: {
         flexGrow: 1,
     },
     entryContainer: {
@@ -193,15 +149,15 @@ const styles = StyleSheet.create({
         shadowOpacity: 0.1,
         shadowRadius: 4,
     },
-    timestamp: {
-        color: Colors.light.textSecondary,
-        marginBottom: 4,
-    },
-    type: {
+    entryTitle: {
         color: Colors.light.text,
         marginBottom: 8,
     },
-    data: {
+    entryTimestamp: {
+        color: Colors.light.textSecondary,
+        marginBottom: 4,
+    },
+    entryData: {
         color: Colors.light.text,
     },
     emptyContainer: {

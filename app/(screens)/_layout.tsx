@@ -5,7 +5,10 @@ console.log('[ScreensLayout] Starting to load screens layout');
 export default function ScreensLayout() {
     console.log('[ScreensLayout] Rendering screens layout');
     return (
-        <Stack>
+        <Stack screenOptions={{
+            headerShown: true,
+            headerLargeTitle: true,
+        }}>
             {/* Welcome & Registration */}
             <Stack.Screen
                 name="welcome.page"
@@ -25,7 +28,15 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="settings.page"
                 options={{
-                    headerTitle: 'Settings'
+                    headerTitle: 'Settings',
+                    headerLargeTitle: true
+                }}
+            />
+            <Stack.Screen
+                name="data-management.page"
+                options={{
+                    headerTitle: 'Data Management',
+                    headerLargeTitle: true
                 }}
             />
 

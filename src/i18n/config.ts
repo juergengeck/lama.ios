@@ -3,42 +3,76 @@ import { initReactI18next } from 'react-i18next';
 import * as Localization from 'expo-localization';
 
 // Import translations
-import enNavigation from '@src/locales/en/navigation.json';
-import enSettings from '@src/locales/en/settings.json';
-import deNavigation from '@src/locales/de/navigation.json';
-import deSettings from '@src/locales/de/settings.json';
-
-// Import questionnaire translations
-import enQuestionnaire from '@src/i18n/en.json';
-import deQuestionnaire from '@src/i18n/de.json';
-import frQuestionnaire from '@src/i18n/fr.json';
+import navigationDE from '../locales/de/navigation.json';
+import navigationEN from '../locales/en/navigation.json';
+import navigationFR from '../locales/fr/navigation.json';
+import settingsDE from '../locales/de/settings.json';
+import settingsEN from '../locales/en/settings.json';
+import settingsFR from '../locales/fr/settings.json';
+import commonDE from '../locales/de/common.json';
+import commonEN from '../locales/en/common.json';
+import commonFR from '../locales/fr/common.json';
+import tasksDE from '../locales/de/tasks.json';
+import tasksEN from '../locales/en/tasks.json';
+import tasksFR from '../locales/fr/tasks.json';
+import buttonsDE from '../locales/de/ui/buttons.json';
+import buttonsEN from '../locales/en/ui/buttons.json';
+import buttonsFR from '../locales/fr/ui/buttons.json';
+import registrationDE from '../locales/de/auth/registration.json';
+import registrationEN from '../locales/en/auth/registration.json';
+import registrationFR from '../locales/fr/auth/registration.json';
 
 const resources = {
-  en: {
-    navigation: enNavigation,
-    settings: enSettings,
-    translation: enQuestionnaire,
-  },
   de: {
-    navigation: deNavigation,
-    settings: deSettings,
-    translation: deQuestionnaire,
+    navigation: navigationDE,
+    settings: settingsDE,
+    common: commonDE,
+    tasks: tasksDE,
+    buttons: buttonsDE,
+    registration: registrationDE
+  },
+  en: {
+    navigation: navigationEN,
+    settings: settingsEN,
+    common: commonEN,
+    tasks: tasksEN,
+    buttons: buttonsEN,
+    registration: registrationEN
   },
   fr: {
-    translation: frQuestionnaire,
-  },
+    navigation: navigationFR,
+    settings: settingsFR,
+    common: commonFR,
+    tasks: tasksFR,
+    buttons: buttonsFR,
+    registration: registrationFR
+  }
 };
+
+// Get device locale
+const deviceLanguage = Localization.locale.split('-')[0];
+const supportedLanguages = ['de', 'en', 'fr'];
+const defaultLanguage = 'de';
+
+// Use device language if supported, otherwise fallback to German
+const initialLanguage = supportedLanguages.includes(deviceLanguage) ? deviceLanguage : defaultLanguage;
 
 i18n
   .use(initReactI18next)
   .init({
     resources,
-    lng: Localization.locale.split('-')[0], // Use device language
-    fallbackLng: 'en',
-    defaultNS: 'translation',
+    lng: initialLanguage,
+    fallbackLng: defaultLanguage,
+    defaultNS: 'common',
+    ns: ['navigation', 'settings', 'common', 'tasks', 'buttons', 'registration'],
     interpolation: {
       escapeValue: false,
     },
+    compatibilityJSON: 'v3',  // Force v3 compatibility mode
+    returnNull: false,
+    react: {
+      useSuspense: false // This helps with modal rendering
+    }
   });
 
 export default i18n; 

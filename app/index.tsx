@@ -9,5 +9,5 @@ export default function Index() {
   const { isAuthenticated } = useInstance();
   
   // Show welcome page if not authenticated, otherwise redirect to journal
-  return <Redirect href={isAuthenticated ? routes.tabs.journal : '/(screens)/welcome'} />;
+  return <Redirect href={isAuthenticated ? routes.tabs.journal : routes.screens.welcome} />;
 } 

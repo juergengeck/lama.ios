@@ -1,9 +1,11 @@
 import React from 'react';
-import { View, StyleSheet, Share } from 'react-native';
-import { List, Switch, Text, TextInput, SegmentedButtons, Portal, Dialog, ActivityIndicator, HelperText, IconButton } from 'react-native-paper';
-import type { AIProviderConfig, AISummaryConfig } from '../../types/ai.js';
-import { AIProviderSettings } from './AIProviderSettings.js';
-import { exportSettings, importSettings } from '../../utils/validation.js';
+import { View, StyleSheet, Share, Alert } from 'react-native';
+import { List, Switch, TextInput, Portal, Dialog, ActivityIndicator, HelperText, IconButton, Button } from 'react-native-paper';
+import type { AIProviderConfig, AISummaryConfig } from '../../types/ai';
+import { AIProviderSettings } from './AIProviderSettings';
+import { exportSettings, importSettings } from '../../utils/validation';
+import { useFullmoonModel } from '@src/hooks/ai/useFullmoonModel';
+import { useTranslation } from 'react-i18next';
 
 interface AISettingsProps {
   providerConfigs: Record<string, AIProviderConfig>;
@@ -23,11 +25,20 @@ export function AISettings({
   onUpdateSummary,
   onImportSettings
 }: AISettingsProps) {
+  const { t } = useTranslation('settings');
   const [selectedProvider, setSelectedProvider] = React.useState<string>();
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [importDialogVisible, setImportDialogVisible] = React.useState(false);
   const [importText, setImportText] = React.useState('');
+
+  const {
+    isSupported
+  } = useFullmoonModel({
+    onError: (error) => {
+      Alert.alert(t('error'), error.message);
+    }
+  });
 
   const handleUpdateProvider = async (
     providerId: string, 
@@ -38,7 +49,7 @@ export function AISettings({
       setError(undefined);
       await onUpdateProvider(providerId, config);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update provider settings');
+      setError(err instanceof Error ? err.message : t('providerSettings.error.updateFailed'));
     } finally {
       setLoading(false);
     }
@@ -50,7 +61,7 @@ export function AISettings({
       setError(undefined);
       await onUpdateSummary(config);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update summary settings');
+      setError(err instanceof Error ? err.message : t('summarySettings.error.updateFailed'));
     } finally {
       setLoading(false);
     }
@@ -63,10 +74,10 @@ export function AISettings({
       const json = exportSettings(providerConfigs, summaryConfig);
       await Share.share({
         message: json,
-        title: 'AI Settings Export'
+        title: t('exportData.title')
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to export settings');
+      setError(err instanceof Error ? err.message : t('exportData.error.failed'));
     } finally {
       setLoading(false);
     }
@@ -83,7 +94,7 @@ export function AISettings({
       setImportDialogVisible(false);
       setImportText('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import settings');
+      setError(err instanceof Error ? err.message : t('importData.error.failed'));
     } finally {
       setLoading(false);
     }
@@ -103,7 +114,7 @@ export function AISettings({
 
       <List.Section>
         <View style={styles.header}>
-          <List.Subheader>AI Providers</List.Subheader>
+          <List.Subheader>{t('settings.aiProviders.title')}</List.Subheader>
           <View style={styles.headerButtons}>
             <IconButton
               icon="export"
@@ -123,13 +134,13 @@ export function AISettings({
           <List.Item
             key={config.id}
             title={config.name}
-            description="Tap to configure"
+            description={config.id === 'local' && isSupported ? t('settings.aiProviders.local.supported') : t('settings.aiProviders.local.configure')}
             onPress={() => setSelectedProvider(config.id)}
             right={() => (
               <Switch
                 value={config.enabled}
                 onValueChange={enabled => handleUpdateProvider(config.id, { enabled })}
-                disabled={loading}
+                disabled={loading || (config.id === 'local' && !isSupported)}
               />
             )}
           />
@@ -137,9 +148,9 @@ export function AISettings({
       </List.Section>
 
       <List.Section>
-        <List.Subheader>Summary Settings</List.Subheader>
+        <List.Subheader>{t('settings.summarySettings.title')}</List.Subheader>
         <List.Item
-          title="Enable Summaries"
+          title={t('settings.summarySettings.enable')}
           right={() => (
             <Switch
               value={summaryConfig.enabled}
@@ -151,8 +162,8 @@ export function AISettings({
         {summaryConfig.enabled && (
           <>
             <List.Item
-              title="Max Tokens"
-              description="Maximum number of tokens in response"
+              title={t('settings.summarySettings.maxTokens.title')}
+              description={t('settings.summarySettings.maxTokens.description')}
               right={() => (
                 <TextInput
                   value={String(summaryConfig.maxTokens)}
@@ -169,8 +180,8 @@ export function AISettings({
               )}
             />
             <List.Item
-              title="Temperature"
-              description="Controls randomness (0-1)"
+              title={t('settings.summarySettings.temperature.title')}
+              description={t('settings.summarySettings.temperature.description')}
               right={() => (
                 <TextInput
                   value={String(summaryConfig.temperature)}
@@ -187,8 +198,8 @@ export function AISettings({
               )}
             />
             <List.Item
-              title="Top P"
-              description="Nucleus sampling threshold (0-1)"
+              title={t('settings.summarySettings.topP.title')}
+              description={t('settings.summarySettings.topP.description')}
               right={() => (
                 <TextInput
                   value={String(summaryConfig.topP)}
@@ -205,8 +216,8 @@ export function AISettings({
               )}
             />
             <List.Item
-              title="Frequency Penalty"
-              description="Penalize frequent tokens (-2 to 2)"
+              title={t('settings.summarySettings.frequencyPenalty.title')}
+              description={t('settings.summarySettings.frequencyPenalty.description')}
               right={() => (
                 <TextInput
                   value={String(summaryConfig.frequencyPenalty)}
@@ -223,8 +234,8 @@ export function AISettings({
               )}
             />
             <List.Item
-              title="Presence Penalty"
-              description="Penalize token presence (-2 to 2)"
+              title={t('settings.summarySettings.presencePenalty.title')}
+              description={t('settings.summarySettings.presencePenalty.description')}
               right={() => (
                 <TextInput
                   value={String(summaryConfig.presencePenalty)}
@@ -245,54 +256,45 @@ export function AISettings({
       </List.Section>
 
       <Portal>
-        <Dialog
-          visible={!!selectedProvider}
-          onDismiss={() => setSelectedProvider(undefined)}
-        >
-          <Dialog.Title>Provider Settings</Dialog.Title>
+        <Dialog visible={importDialogVisible} onDismiss={() => setImportDialogVisible(false)}>
+          <Dialog.Title>{t('settings.importData.title')}</Dialog.Title>
           <Dialog.Content>
-            {selectedProvider && providerConfigs[selectedProvider] && (
+            <TextInput
+              value={importText}
+              onChangeText={setImportText}
+              multiline
+              numberOfLines={4}
+              style={styles.importInput}
+              placeholder={t('settings.importData.placeholder')}
+              disabled={loading}
+            />
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setImportDialogVisible(false)} disabled={loading}>
+              {t('common.cancel')}
+            </Button>
+            <Button onPress={handleImport} disabled={loading || !importText.trim()}>
+              {t('common.confirm')}
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+
+      <Portal>
+        <Dialog visible={!!selectedProvider} onDismiss={() => setSelectedProvider(undefined)}>
+          <Dialog.Title>{t('settings.providerSettings.title')}</Dialog.Title>
+          <Dialog.Content>
+            {selectedProvider && (
               <AIProviderSettings
                 config={providerConfigs[selectedProvider]}
                 onUpdate={config => handleUpdateProvider(selectedProvider, config)}
               />
             )}
           </Dialog.Content>
-        </Dialog>
-
-        <Dialog
-          visible={importDialogVisible}
-          onDismiss={() => {
-            setImportDialogVisible(false);
-            setImportText('');
-            setError(undefined);
-          }}
-        >
-          <Dialog.Title>Import Settings</Dialog.Title>
-          <Dialog.Content>
-            <TextInput
-              label="Settings JSON"
-              value={importText}
-              onChangeText={setImportText}
-              multiline
-              numberOfLines={4}
-              style={styles.importInput}
-            />
-          </Dialog.Content>
           <Dialog.Actions>
-            <IconButton
-              icon="close"
-              onPress={() => {
-                setImportDialogVisible(false);
-                setImportText('');
-                setError(undefined);
-              }}
-            />
-            <IconButton
-              icon="check"
-              onPress={handleImport}
-              disabled={!importText.trim()}
-            />
+            <Button onPress={() => setSelectedProvider(undefined)}>
+              {t('common.close')}
+            </Button>
           </Dialog.Actions>
         </Dialog>
       </Portal>
@@ -303,6 +305,21 @@ export function AISettings({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  loading: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.1)',
+    zIndex: 1,
+  },
+  error: {
+    marginHorizontal: 16,
+    marginBottom: 8,
   },
   header: {
     flexDirection: 'row',
@@ -316,21 +333,9 @@ const styles = StyleSheet.create({
   numberInput: {
     width: 80,
     height: 40,
-    textAlign: 'center',
-  },
-  styleSelector: {
-    padding: 16,
-    gap: 8,
-  },
-  loading: {
-    position: 'absolute',
-    top: 8,
-    right: 8,
-  },
-  error: {
-    marginHorizontal: 16,
+    marginLeft: 8,
   },
   importInput: {
-    marginVertical: 8,
+    marginTop: 8,
   },
 }); 

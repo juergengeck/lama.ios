@@ -1,14 +1,13 @@
 import React from 'react';
 import { View, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
 import { useTheme, Text } from 'react-native-paper';
-import { MessageList } from '@src/components/chat/MessageList';
-import { InputToolbar } from '@src/components/chat/InputToolbar';
-import ChatHeader from '@src/components/chat/ChatHeader';
+import { MessageList } from '../../src/components/chat/MessageList';
+import { InputToolbar } from '../../src/components/chat/InputToolbar';
+import { ChatHeader, DEFAULT_MODELS } from '../../src/components/chat/ChatHeader';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
-import { useInstance } from '@src/providers/app';
-import { DEFAULT_MODELS } from '@src/models/chat/types';
-import type { ChatMessage } from '@src/models/chat/types';
+import { useInstance } from '../../src/providers/app';
+import type { ChatMessage } from '../../src/models/chat/types';
 
 export default function MessagesScreen() {
   const theme = useTheme();

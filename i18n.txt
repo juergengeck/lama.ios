@@ -373,3 +373,201 @@ getTranslatedTitle({
    - Use correct namespaces in useTranslation hooks
    - Pass translation function to utilities
    - Handle fallback cases properly 
+
+Translation Issues and Patterns
+===========================
+
+1. Settings Page Issue
+---------------------
+- Location: app/(screens)/settings.page.tsx
+- Issue: Translation object being rendered directly instead of string value
+- Pattern: Object with {title, current} keys being returned
+- Fix needed: Ensure translation returns string value directly
+
+2. Translation Usage Patterns
+---------------------------
+a) Namespace Pattern:
+   - Using useTranslation hook with specific namespaces
+   - Example: const { t: tSettings } = useTranslation('settings')
+   - Note: When using namespaced translations, don't repeat namespace in key
+
+b) Common Translations:
+   - Pattern seen: const { t: tCommon } = useTranslation('common')
+   - Used for shared strings like 'ok', 'cancel', 'confirm'
+
+3. Potential Risk Areas
+----------------------
+- Any direct rendering of translation keys in JSX
+- Places where translations might return objects instead of strings
+- Nested translation key access (e.g., 'settings.title' when already in 'settings' namespace)
+
+4. Best Practices
+----------------
+- Always ensure translation returns string value when used in JSX
+- Use appropriate namespace without repeating in key
+- Consider adding type safety for translation keys
+- Add fallback values for missing translations
+
+5. Action Items
+--------------
+- Review all views for similar object rendering issues
+- Standardize translation key structure
+- Add type checking for translation keys
+- Document namespace structure
+
+6. Translation Structure
+-----------------------
+Current structure appears to be:
+{
+  settings: {
+    title: string
+    // other keys
+  },
+  common: {
+    ok: string,
+    cancel: string,
+    confirm: string
+    // other shared strings
+  }
+  // other namespaces
+}
+
+Note: This is a living document. Update as new patterns or issues are discovered. 
+
+# i18n Configuration
+
+## Directory Structure
+```
+src/i18n/
+├── config.ts       # i18n configuration and initialization
+├── index.ts       # Public exports and utilities
+├── namespaces.ts  # Type-safe namespace constants
+└── locales/       # Translation files
+    ├── de/        # German (source of truth)
+    │   ├── auth/
+    │   │   └── registration.json
+    │   ├── ui/
+    │   │   └── buttons.json
+    │   ├── common.json
+    │   ├── navigation.json
+    │   ├── settings.json
+    │   └── tasks.json
+    ├── en/        # English (same structure)
+    └── fr/        # French (same structure)
+```
+
+## Configuration Details
+
+### Language Support
+- Default language: German (de)
+- Supported languages: German (de), English (en), French (fr)
+- Language detection: Uses device locale with fallback to German
+- Language labels: "Deutsch", "English", "Français"
+
+### Namespaces
+- common: Shared translations used across the app
+- navigation: Navigation-related texts (menu items, tabs)
+- settings: Settings screen translations
+- tasks: Task-related translations
+- buttons: Common button labels (ui/)
+- registration: Registration flow texts (auth/)
+
+### Technical Setup
+- Framework: i18next with react-i18next
+- Compatibility mode: v3
+- returnNull: false (always returns a string)
+- useSuspense: false (helps with modal rendering)
+- escapeValue: false (allows HTML in translations)
+
+## Usage Examples
+
+### Basic Translation
+```typescript
+import { useTranslation } from 'react-i18next';
+import { Namespaces } from '@src/i18n';
+
+function MyComponent() {
+  const { t } = useTranslation(Namespaces.COMMON);
+  return <Text>{t('key')}</Text>;
+}
+```
+
+### Multiple Namespaces
+```typescript
+function MyComponent() {
+  const { t } = useTranslation([Namespaces.COMMON, Namespaces.UI.BUTTONS]);
+  return (
+    <>
+      <Text>{t('common:title')}</Text>
+      <Button>{t('buttons:submit')}</Button>
+    </>
+  );
+}
+```
+
+### Language Switching
+```typescript
+import i18n, { SupportedLanguage } from '@src/i18n';
+
+function switchLanguage(lang: SupportedLanguage) {
+  await i18n.changeLanguage(lang);
+}
+```
+
+## Translation Guidelines
+
+### Key Structure
+- Use camelCase for keys
+- Group related translations using dot notation
+- Use plurals when needed (zero, one, other)
+
+Example:
+```json
+{
+  "form": {
+    "submit": "Submit",
+    "cancel": "Cancel",
+    "errors": {
+      "required": "This field is required",
+      "invalid": "Invalid input"
+    }
+  }
+}
+```
+
+### Interpolation
+Use named placeholders with {{name}} syntax:
+```json
+{
+  "welcome": "Hello, {{name}}!",
+  "items": "You have {{count}} item(s)"
+}
+```
+
+### HTML Content
+HTML is allowed but should be used sparingly:
+```json
+{
+  "terms": "I agree to the <0>Terms of Service</0>"
+}
+```
+
+## Maintenance
+
+### Adding New Translations
+1. Start with German (source of truth)
+2. Add key to appropriate namespace
+3. Add translations for other languages
+4. Update namespaces.ts if adding new namespace
+
+### Quality Checks
+- Ensure all languages have the same keys
+- Test with different languages
+- Verify interpolation works
+- Check HTML rendering if used
+
+### Common Issues
+- Missing translations default to German
+- Invalid HTML can break rendering
+- Namespace conflicts with same keys
+- Modal rendering issues (fixed with useSuspense: false) 

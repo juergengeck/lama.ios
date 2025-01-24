@@ -1,6 +1,6 @@
 import React, { useState, useRef, useCallback } from 'react';
 import { View, TextInput, StyleSheet, Keyboard, Platform } from 'react-native';
-import { IconButton, useTheme } from 'react-native-paper';
+import { IconButton, Surface, useTheme } from 'react-native-paper';
 import * as Haptics from 'expo-haptics';
 
 export interface InputToolbarProps {
@@ -39,32 +39,37 @@ export function InputToolbar({
   }, [message, isProcessing, onSend]);
 
   return (
-    <View style={[
-      styles.container,
-      { backgroundColor: theme.colors.surface }
-    ]}>
-      <TextInput
-        ref={inputRef}
-        style={[
-          styles.input,
-          { 
-            backgroundColor: theme.colors.surfaceVariant,
-            color: theme.colors.onSurface,
-          }
-        ]}
-        placeholder={placeholder}
-        placeholderTextColor={theme.colors.onSurfaceVariant}
-        value={message}
-        onChangeText={setMessage}
-        multiline
-        maxLength={2000}
-        autoCorrect={true}
-        autoCapitalize="sentences"
-        editable={!isProcessing}
-        returnKeyType="send"
-        onSubmitEditing={handleSend}
-        blurOnSubmit={false}
-      />
+    <Surface
+      style={[
+        styles.container,
+        { backgroundColor: theme.colors.surface }
+      ]}
+      elevation={1}
+    >
+      <View style={[
+        styles.inputContainer,
+        { backgroundColor: theme.colors.surfaceVariant }
+      ]}>
+        <TextInput
+          ref={inputRef}
+          style={[
+            styles.input,
+            { color: theme.colors.onSurface }
+          ]}
+          placeholder={placeholder}
+          placeholderTextColor={theme.colors.onSurfaceVariant}
+          value={message}
+          onChangeText={setMessage}
+          multiline
+          maxLength={2000}
+          autoCorrect={true}
+          autoCapitalize="sentences"
+          editable={!isProcessing}
+          returnKeyType="send"
+          onSubmitEditing={handleSend}
+          blurOnSubmit={false}
+        />
+      </View>
       <IconButton
         icon={isProcessing ? 'dots-horizontal' : 'send'}
         mode="contained"
@@ -73,7 +78,7 @@ export function InputToolbar({
         disabled={!message.trim() || isProcessing}
         style={styles.sendButton}
       />
-    </View>
+    </Surface>
   );
 }
 
@@ -91,13 +96,16 @@ const styles = StyleSheet.create({
       },
     }),
   },
-  input: {
+  inputContainer: {
     flex: 1,
     marginRight: 8,
+    borderRadius: 20,
+    paddingHorizontal: 4,
+  },
+  input: {
     paddingHorizontal: 12,
     paddingVertical: 8,
     maxHeight: 100,
-    borderRadius: 20,
     fontSize: 16,
   },
   sendButton: {

@@ -4,10 +4,12 @@ import { useInstance } from './useInstance';
 
 type ThemeContextType = {
   isDarkMode: boolean;
+  toggleTheme: () => Promise<void>;
 };
 
 const ThemeContext = createContext<ThemeContextType>({
-  isDarkMode: false
+  isDarkMode: false,
+  toggleTheme: async () => {},
 });
 
 export const useTheme = () => {
@@ -29,7 +31,8 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
   useEffect(() => {
     // Load initial theme setting
     const loadTheme = async () => {
-      const darkMode = await instance?.settings?.getValue('darkMode');
+      if (!instance?.settings) return;
+      const darkMode = await instance.settings.getValue('darkMode');
       if (typeof darkMode === 'string') {
         setIsDarkMode(darkMode === 'true');
       } else if (typeof darkMode === 'boolean') {
@@ -48,8 +51,15 @@ export function ThemeProvider({ children }: ThemeProviderProps) {
     };
   }, [instance]);
 
+  const toggleTheme = async () => {
+    if (!instance?.settings) return;
+    const newDarkMode = !isDarkMode;
+    await instance.settings.setValue('darkMode', newDarkMode.toString());
+    EventRegister.emit('changeTheme', newDarkMode);
+  };
+
   return (
-    <ThemeContext.Provider value={{ isDarkMode }}>
+    <ThemeContext.Provider value={{ isDarkMode, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );

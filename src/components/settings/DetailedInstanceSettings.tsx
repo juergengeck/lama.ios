@@ -7,9 +7,10 @@
 
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
-import { Card, Text, Button, List, useTheme, Portal, Dialog, SegmentedButtons } from 'react-native-paper';
+import { Card, Text, Button, List, useTheme, Portal, Dialog, SegmentedButtons, Divider } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import type { i18n } from 'i18next';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Instance, Person } from '@refinio/one.core/lib/recipes.js';
 import { getIdObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
@@ -20,6 +21,7 @@ import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsMod
 import { getInstancesOfPerson } from '@refinio/one.models/lib/misc/instance.js';
 import type { OneInstanceEndpoint } from '@refinio/one.models/lib/recipes/Leute/CommunicationEndpoints.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import { LanguageSelector } from './LanguageSelector';
 
 interface InstanceSettingsDetails {
   ownerName: string;
@@ -49,12 +51,12 @@ export function DetailedInstanceSettings({
 }: DetailedInstanceSettingsProps) {
   const router = useRouter();
   const theme = useTheme();
-  const { t, i18n: i18nInstance } = useTranslation();
+  const { t } = useTranslation();
   const { personId } = useLocalSearchParams<{ personId: SHA256IdHash<Person> }>();
 
   const [instanceSettingsDetails, setInstanceSettingsDetails] = useState<InstanceSettingsDetails>();
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
-  const [selectedLanguage, setSelectedLanguage] = useState(i18nInstance.language);
+  const [selectedLanguage, setSelectedLanguage] = useState('de');
 
   useEffect(() => {
     async function fetchInstanceSettingsDetails(personId: SHA256IdHash<Person>): Promise<void> {
@@ -64,10 +66,9 @@ export function DetailedInstanceSettings({
 
       setInstanceSettingsDetails({
         ownerName: ownerName,
-        language: i18nInstance.language,
+        language: selectedLanguage,
         instance: instanceDetails
       });
-      setSelectedLanguage(i18nInstance.language);
     }
 
     if (personId) {
@@ -76,10 +77,9 @@ export function DetailedInstanceSettings({
         router.replace('/settings');
       });
     }
-  }, [i18nInstance.language, personId, leuteModel]);
+  }, [selectedLanguage, personId, leuteModel]);
 
   async function handleLanguageChange(value: string) {
-    await i18nInstance.changeLanguage(value);
     setSelectedLanguage(value);
   }
 
@@ -176,18 +176,12 @@ export function DetailedInstanceSettings({
               title={t('settings.instanceOwner')}
               description={instanceSettingsDetails?.instance.owner}
             />
-            <List.Item
-              title={t('settings.language')}
-              description={
-                <SegmentedButtons
-                  value={selectedLanguage}
-                  onValueChange={handleLanguageChange}
-                  buttons={[
-                    { value: 'en', label: 'English' },
-                    { value: 'de', label: 'Deutsch' }
-                  ]}
-                />
-              }
+            <Divider />
+            <LanguageSelector
+              selectedLanguage={selectedLanguage}
+              onLanguageChange={handleLanguageChange}
+              showDescription={false}
+              i18nNamespace=""
             />
           </List.Section>
 

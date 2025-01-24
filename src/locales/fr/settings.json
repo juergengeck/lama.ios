@@ -1,20 +1,42 @@
 {
   "settings": {
     "title": "Paramètres",
-    "editProfile": "Modifier le profil",
+    "welcome": "Bienvenue",
+    "user": "Utilisateur",
+    "profile": {
+      "edit": "Modifier le profil"
+    },
     "appearance": "Apparence",
     "darkMode": "Mode sombre",
-    "language": "Langue",
+    "language": {
+      "title": "Langue",
+      "current": "Langue actuelle"
+    },
     "dataManagement": "Gestion des données",
+    "importData": {
+      "title": "Importer les conversations",
+      "description": "Importer votre historique de conversations depuis un fichier de sauvegarde"
+    },
+    "exportData": {
+      "title": "Exporter les conversations",
+      "description": "Sauvegarder votre historique de conversations dans un fichier de sauvegarde"
+    },
     "accountActions": "Actions du compte",
     "logout": "Se déconnecter",
     "reset": "Réinitialiser",
     "resetTitle": "Réinitialiser l'application",
-    "resetMessage": "Pour confirmer la réinitialisation, veuillez entrer le code PIN",
+    "resetMessage": "Pour confirmer la réinitialisation, veuillez entrer le code PIN: {{pin}}\nCela supprimera toutes vos données!",
     "enterPin": "Entrer le code PIN",
     "enterPinMessage": "Veuillez entrer le code PIN pour confirmer",
     "error": "Erreur",
-    "wrongPin": "Code PIN incorrect"
+    "wrongPin": "Code PIN incorrect",
+    "modelManagement": "Modèles IA",
+    "addModel": "Ajouter un modèle",
+    "modelName": "Nom du modèle",
+    "modelUrl": "URL du modèle",
+    "invalidModelInput": "Veuillez entrer un nom et une URL pour le modèle",
+    "downloadFailed": "Échec du téléchargement",
+    "deleteFailed": "Échec de la suppression"
   },
   "common": {
     "cancel": "Annuler",

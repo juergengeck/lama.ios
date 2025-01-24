@@ -1,6 +1,7 @@
 import React from 'react';
-import { View, StyleSheet, FlatList, RefreshControl } from 'react-native';
-import { Text, useTheme } from 'react-native-paper';
+import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform } from 'react-native';
+import { Text, Surface, useTheme, TouchableRipple } from 'react-native-paper';
+import Markdown from 'react-native-markdown-display';
 import type { ChatMessage } from '@src/models/chat/types';
 
 export interface MessageListProps {
@@ -23,10 +24,52 @@ export function MessageList({ messages, onLoadMore, contentContainerStyle }: Mes
     }
   }, [onLoadMore]);
 
+  const handleLinkPress = React.useCallback((url: string) => {
+    Linking.canOpenURL(url).then(supported => {
+      if (supported) {
+        Linking.openURL(url);
+      }
+    }).catch(error => {
+      console.error('Failed to open URL:', error);
+    });
+    return false; // Let markdown component handle the link
+  }, []);
+
+  const markdownStyles = React.useMemo(() => ({
+    body: {
+      color: theme.colors.onSurface,
+    },
+    code_inline: {
+      backgroundColor: theme.colors.surfaceVariant,
+      color: theme.colors.onSurfaceVariant,
+      borderRadius: 4,
+      paddingHorizontal: 4,
+      paddingVertical: 2,
+      fontFamily: Platform.select({
+        ios: 'Menlo',
+        android: 'monospace',
+      }),
+    },
+    code_block: {
+      backgroundColor: theme.colors.surfaceVariant,
+      color: theme.colors.onSurfaceVariant,
+      borderRadius: 8,
+      padding: 8,
+      marginVertical: 4,
+      fontFamily: Platform.select({
+        ios: 'Menlo',
+        android: 'monospace',
+      }),
+    },
+    link: {
+      color: theme.colors.primary,
+    },
+  }), [theme.colors]);
+
   if (!messages.length) {
     return (
       <View style={[styles.emptyContainer, contentContainerStyle]}>
-        <Text>No messages yet</Text>
+        <Text variant="bodyLarge">No messages yet</Text>
       </View>
     );
   }
@@ -36,14 +79,36 @@ export function MessageList({ messages, onLoadMore, contentContainerStyle }: Mes
       data={messages}
       keyExtractor={(item) => item.id}
       renderItem={({ item }) => (
-        <View style={styles.messageContainer}>
-          <Text>{item.content}</Text>
-          <Text style={styles.timestamp}>
+        <Surface
+          style={[
+            styles.messageContainer,
+            item.sender === 'user' ? styles.userMessage : styles.aiMessage,
+            {
+              backgroundColor: item.sender === 'user' 
+                ? theme.colors.primaryContainer 
+                : theme.colors.surfaceVariant,
+            }
+          ]}
+          elevation={1}
+        >
+          <Markdown
+            style={markdownStyles}
+            onLinkPress={handleLinkPress}
+          >
+            {item.content}
+          </Markdown>
+          <Text 
+            variant="labelSmall" 
+            style={[
+              styles.timestamp,
+              { color: theme.colors.onSurfaceVariant }
+            ]}
+          >
             {new Date(item.timestamp).toLocaleTimeString()}
           </Text>
-        </View>
+        </Surface>
       )}
-      contentContainerStyle={contentContainerStyle}
+      contentContainerStyle={[styles.list, contentContainerStyle]}
       refreshControl={
         onLoadMore ? (
           <RefreshControl
@@ -53,11 +118,16 @@ export function MessageList({ messages, onLoadMore, contentContainerStyle }: Mes
           />
         ) : undefined
       }
+      inverted
     />
   );
 }
 
 const styles = StyleSheet.create({
+  list: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
   emptyContainer: {
     flex: 1,
     justifyContent: 'center',
@@ -65,14 +135,21 @@ const styles = StyleSheet.create({
   },
   messageContainer: {
     padding: 12,
-    marginHorizontal: 8,
     marginVertical: 4,
-    borderRadius: 8,
-    backgroundColor: '#f5f5f5',
+    borderRadius: 16,
+    maxWidth: '85%',
+  },
+  userMessage: {
+    alignSelf: 'flex-end',
+    borderBottomRightRadius: 4,
+  },
+  aiMessage: {
+    alignSelf: 'flex-start',
+    borderBottomLeftRadius: 4,
   },
   timestamp: {
-    fontSize: 12,
-    color: '#666',
+    alignSelf: 'flex-end',
     marginTop: 4,
+    opacity: 0.7,
   },
 }); 

@@ -11,10 +11,11 @@ import { View } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
 import * as expoCrypto from 'expo-crypto';
 import { AppState } from 'react-native';
+import { Provider as PaperProvider, MD3DarkTheme, MD3LightTheme } from 'react-native-paper';
 import '@refinio/one.core/lib/system/load-expo';
 import { initializePlatform, createInstance } from '@src/initialization';
 import { OneProvider } from '@src/providers/app';
-import { ThemeProvider } from '@src/providers/app/ThemeProvider';
+import { ThemeProvider, useTheme } from '@src/providers/app/ThemeProvider';
 import type MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
 
 // Keep the splash screen visible while we initialize
@@ -30,6 +31,24 @@ async function ensureCryptoReady(): Promise<void> {
     console.error('[Layout] Crypto not ready:', err);
     throw err;
   }
+}
+
+/**
+ * Root layout with theme-aware Paper Provider
+ */
+function ThemedLayout() {
+  const { isDarkMode } = useTheme();
+  const paperTheme = isDarkMode ? MD3DarkTheme : MD3LightTheme;
+
+  return (
+    <PaperProvider theme={paperTheme}>
+      <Stack
+        screenOptions={{
+          headerShown: false,
+        }}
+      />
+    </PaperProvider>
+  );
 }
 
 export default function RootLayout() {
@@ -91,11 +110,7 @@ export default function RootLayout() {
   return (
     <OneProvider authenticator={authenticator}>
       <ThemeProvider>
-        <Stack
-          screenOptions={{
-            headerShown: false,
-          }}
-        />
+        <ThemedLayout />
       </ThemeProvider>
     </OneProvider>
   );

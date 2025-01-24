@@ -5,6 +5,7 @@
  * - Profile management
  * - Appearance settings (dark mode)
  * - Language selection
+ * - Model management (local LLM)
  * - Data management
  * - Account actions (logout, reset)
  * 
@@ -25,9 +26,9 @@
  * Based on one.baypass settings implementation.
  */
 
-import React, { useEffect, useState, useRef } from 'react';
-import { View, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput, Modal } from 'react-native';
-import { Text, Divider, Switch, RadioButton, Button } from 'react-native-paper';
+import React, { useEffect, useState, useCallback } from 'react';
+import { View, StyleSheet, ScrollView, TouchableOpacity, Alert, TextInput as RNTextInput, Modal as RNModal, KeyboardAvoidingView, Platform } from 'react-native';
+import { Text, Divider, Switch, Button, List, TextInput, useTheme, Surface } from 'react-native-paper';
 import { Link, useRouter, Stack } from 'expo-router';
 import { useInstance } from '@src/providers/app/useInstance';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
@@ -36,7 +37,21 @@ import i18n from '@src/i18n';
 import { useColorScheme } from 'react-native';
 import { closeInstance } from '@refinio/one.core/lib/instance.js';
 import { EventRegister } from 'react-native-event-listeners';
-import type Model from '@src/digionko/model/Model';
+import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
+import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
+import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
+import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
+import { LanguageSelector } from '@src/components/settings/LanguageSelector';
+import { AISettings } from '@src/components/settings/AISettings';
+import { useAISettings } from '@src/hooks/ai/useAISettings';
+
+interface Model extends BaseModel {
+  settings: PropertyTreeStore;
+  authState: StateMachine<AuthState, AuthEvent>;
+  one: {
+    logout: () => void;
+  };
+}
 
 /**
  * Handles user logout and app reset functionality
@@ -50,21 +65,132 @@ import type Model from '@src/digionko/model/Model';
  * ```
  */
 export default function SettingsScreen() {
-  const { t: tSettings } = useTranslation('settings');
+  const { t } = useTranslation('settings');
   const { t: tCommon } = useTranslation('common');
-  const { instance } = useInstance();
   const router = useRouter();
-  const colorScheme = useColorScheme();
+  const theme = useTheme();
+  const { instance } = useInstance() as { instance: Model | undefined };
   const [isDarkMode, setIsDarkMode] = useState(false);
   const [selectedLanguage, setSelectedLanguage] = useState('de');
-  const [pinModalVisible, setPinModalVisible] = useState(false);
+  const [pinDialogVisible, setPinDialogVisible] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [currentPin, setCurrentPin] = useState('');
+  const { providerConfigs, summaryConfig, updateProvider, updateSummary } = useAISettings();
+
+  const styles = StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: theme.colors.background,
+    },
+    section: {
+      marginBottom: 8,
+    },
+    surfaceContainer: {
+      marginHorizontal: 16,
+      borderRadius: 8,
+      elevation: 1,
+      shadowColor: theme.dark ? 'rgba(0, 0, 0, 0.3)' : 'rgba(0, 0, 0, 0.15)',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: 1,
+      shadowRadius: 2,
+    },
+    surface: {
+      borderRadius: 8,
+      backgroundColor: theme.colors.surface,
+    },
+    subheader: {
+      color: theme.colors.onBackground,
+      marginHorizontal: 16,
+      marginTop: 16,
+      marginBottom: 8,
+      opacity: 0.7,
+    },
+    languageButtons: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      gap: 8,
+    },
+    languageButton: {
+      paddingHorizontal: 16,
+      paddingVertical: 8,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: theme.colors.primary,
+      minWidth: 48,
+      alignItems: 'center',
+      backgroundColor: theme.colors.surface,
+    },
+    selectedLanguage: {
+      backgroundColor: theme.colors.primary,
+      borderColor: theme.colors.primary,
+    },
+    languageText: {
+      color: theme.colors.primary,
+      fontWeight: '600',
+    },
+    selectedLanguageText: {
+      color: theme.colors.onPrimary,
+      fontWeight: '600',
+    },
+    modalContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      padding: 16,
+      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    },
+    modalContent: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: 16,
+      padding: 24,
+      elevation: 5,
+      shadowColor: 'rgba(0, 0, 0, 0.3)',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 1,
+      shadowRadius: 4,
+    },
+    modalTitle: {
+      fontSize: 20,
+      marginBottom: 16,
+      color: theme.colors.onSurface,
+      fontWeight: '600',
+    },
+    modalText: {
+      marginBottom: 16,
+      color: theme.colors.onSurface,
+    },
+    modalActions: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      marginTop: 16,
+      gap: 8,
+    },
+    modalButton: {
+      minWidth: 88,
+    },
+    input: {
+      marginBottom: 16,
+    },
+    progressContainer: {
+      marginTop: 8,
+    },
+    progressText: {
+      marginTop: 4,
+      textAlign: 'center',
+      color: theme.colors.onSurface,
+    },
+    title: {
+      fontSize: 20,
+      fontWeight: 'bold',
+      marginBottom: 16,
+      color: theme.colors.onSurface,
+    },
+  });
 
   useEffect(() => {
     if (!instance?.settings) return;
-    
-    // Load settings from PropertyTreeStore
     const loadSettings = async () => {
       const darkMode = instance.settings.getValue('darkMode') === 'true';
       const language = instance.settings.getValue('language') || 'de';
@@ -75,22 +201,22 @@ export default function SettingsScreen() {
     loadSettings();
   }, [instance?.settings]);
 
-  const handleDarkModeToggle = async () => {
+  const handleDarkModeToggle = useCallback(async () => {
     if (!instance?.settings) return;
-    
     const newDarkMode = !isDarkMode;
+    // First emit the event to update the UI immediately
+    EventRegister.emit('changeTheme', newDarkMode);
+    // Then save the setting
     await instance.settings.setValue('darkMode', newDarkMode.toString());
     setIsDarkMode(newDarkMode);
-    EventRegister.emit('changeTheme', newDarkMode);
-  };
+  }, [instance, isDarkMode]);
 
-  const handleLanguageChange = async (language: string) => {
+  const handleLanguageChange = useCallback(async (language: string) => {
     if (!instance?.settings) return;
-    
-    await instance.settings.setValue('language', language);
     setSelectedLanguage(language);
+    await instance.settings.setValue('language', language);
     await i18n.changeLanguage(language);
-  };
+  }, [instance]);
 
   /**
    * Handles the logout process
@@ -98,12 +224,12 @@ export default function SettingsScreen() {
    * @note This is a system-level operation that should be used with caution
    * @warning Does not clean up local data - use reset for full cleanup
    */
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     if (instance?.one) {
       instance.one.logout();
       router.replace('/(auth)/login');
     }
-  };
+  }, [instance, router]);
 
   /**
    * Handles the app reset process with PIN verification
@@ -111,48 +237,23 @@ export default function SettingsScreen() {
    * @note This is a destructive operation that will delete all user data
    * @warning This operation cannot be undone
    */
-  const handleReset = () => {
-    const pin = Math.floor(Math.random() * 9000 + 1000).toString();
-    setCurrentPin(pin);
-    Alert.alert(
-      tSettings('resetTitle'),
-      tSettings('resetMessage', { pin }),
-      [
-        {
-          text: tCommon('cancel'),
-          style: 'cancel',
-        },
-        {
-          text: tCommon('confirm'),
-          onPress: () => setPinModalVisible(true),
-        },
-      ]
-    );
-  };
+  const handleReset = useCallback(() => {
+    if (instance?.one) {
+      instance.one.logout();
+      router.replace('/(auth)/login');
+    }
+  }, [instance, router]);
 
-  const handlePinSubmit = async () => {
+  const handlePinSubmit = () => {
     if (pinInput === currentPin) {
       if (instance?.one) {
-        try {
-          await instance.one.logoutAndErase();
-          router.replace('/');
-        } catch (error: unknown) {
-          if (error instanceof Error && error.message.includes("InvalidStateError: Failed to read the 'result' property from 'IDBRequest'")) {
-            instance.one.authState.triggerEvent('logout_done');
-          } else {
-            throw error;
-          }
-        }
+        instance.one.logout();
+        router.replace('/(auth)/login');
       }
     } else {
-      Alert.alert(
-        tSettings('error'),
-        tSettings('wrongPin'),
-        [{ text: tCommon('ok') }]
-      );
+      setPinInput('');
     }
-    setPinModalVisible(false);
-    setPinInput('');
+    setPinDialogVisible(false);
   };
 
   const getLanguageLabel = (lang: string) => {
@@ -166,236 +267,155 @@ export default function SettingsScreen() {
     }
   };
 
-  return (
-    <>
-      <ScrollView style={styles.container}>
-        <Stack.Screen
-          options={{
-            title: tSettings('title'),
-            headerLargeTitle: false,
-            headerLeft: () => (
-              <MaterialCommunityIcons 
-                name="chevron-left" 
-                size={32} 
-                color="#333" 
-                onPress={() => router.back()}
-              />
-            ),
-          }}
-        />
-        
-        <View style={styles.section}>
-          <Text variant="headlineMedium" style={styles.title}>
-            {tSettings('title')}
-          </Text>
-        </View>
-        <Divider />
-        
-        {/* Profile Section */}
-        <View style={styles.section}>
-          <Link href="/(screens)/edit-profile.page" style={styles.link}>
-            <MaterialCommunityIcons name="account-edit" size={24} color="#666" />
-            <Text style={styles.linkText}>{tSettings('editProfile')}</Text>
-          </Link>
-        </View>
-        <Divider />
-
-        {/* Appearance Section */}
-        <View style={styles.section}>
-          <Text variant="titleMedium" style={styles.sectionTitle}>
-            {tSettings('appearance')}
-          </Text>
-          <View style={styles.settingItem}>
-            <Text style={styles.settingLabel}>{tSettings('darkMode')}</Text>
-            <Switch value={isDarkMode} onValueChange={handleDarkModeToggle} />
-          </View>
-        </View>
-        <Divider />
-
-        {/* Language Section */}
-        <View style={styles.section}>
-          <Text variant="titleMedium" style={styles.sectionTitle}>
-            {tSettings('language')}
-          </Text>
-          <RadioButton.Group onValueChange={handleLanguageChange} value={selectedLanguage}>
-            <TouchableOpacity 
-              style={styles.settingItem} 
-              onPress={() => handleLanguageChange('de')}
-            >
-              <Text style={[styles.settingLabel, selectedLanguage === 'de' && styles.selectedLanguage]}>
-                {getLanguageLabel('de')}
-              </Text>
-              <RadioButton value="de" />
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={styles.settingItem} 
-              onPress={() => handleLanguageChange('en')}
-            >
-              <Text style={[styles.settingLabel, selectedLanguage === 'en' && styles.selectedLanguage]}>
-                {getLanguageLabel('en')}
-              </Text>
-              <RadioButton value="en" />
-            </TouchableOpacity>
-            <TouchableOpacity 
-              style={styles.settingItem} 
-              onPress={() => handleLanguageChange('fr')}
-            >
-              <Text style={[styles.settingLabel, selectedLanguage === 'fr' && styles.selectedLanguage]}>
-                {getLanguageLabel('fr')}
-              </Text>
-              <RadioButton value="fr" />
-            </TouchableOpacity>
-          </RadioButton.Group>
-        </View>
-        <Divider />
-
-        {/* Data Management Section */}
-        <View style={styles.section}>
-          <Link href="/(screens)/data-management.page" style={styles.link}>
-            <MaterialCommunityIcons name="database" size={24} color="#666" />
-            <Text style={styles.linkText}>{tSettings('dataManagement')}</Text>
-          </Link>
-        </View>
-        <Divider />
-
-        {/* Account Actions Section */}
-        <View style={styles.section}>
-          <Text variant="titleMedium" style={styles.sectionTitle}>
-            {tSettings('accountActions')}
-          </Text>
-          
-          <TouchableOpacity 
-            style={[styles.actionButton, styles.logoutButton]}
-            onPress={handleLogout}
-          >
-            <MaterialCommunityIcons name="logout" size={24} color="#fff" />
-            <Text style={styles.actionButtonText}>{tSettings('logout')}</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity 
-            style={[styles.actionButton, styles.resetButton]}
-            onPress={handleReset}
-          >
-            <MaterialCommunityIcons name="refresh" size={24} color="#fff" />
-            <Text style={styles.actionButtonText}>{tSettings('reset')}</Text>
-          </TouchableOpacity>
-        </View>
-      </ScrollView>
-
-      <Modal
-        visible={pinModalVisible}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setPinModalVisible(false)}
+  const renderPinDialog = () => (
+    <RNModal
+      animationType="fade"
+      transparent={true}
+      visible={pinDialogVisible}
+      onRequestClose={() => setPinDialogVisible(false)}
+    >
+      <KeyboardAvoidingView 
+        behavior={Platform.OS === "ios" ? "padding" : "height"}
+        style={styles.modalContainer}
       >
-        <View style={styles.modalContainer}>
-          <View style={styles.modalContent}>
-            <Text>{tSettings('enterPinMessage')}</Text>
-            <TextInput
-              style={styles.pinInput}
-              value={pinInput}
-              onChangeText={setPinInput}
-              keyboardType="numeric"
-              maxLength={4}
-              secureTextEntry
-            />
-            <View style={styles.modalButtons}>
-              <Button onPress={() => setPinModalVisible(false)}>
-                {tCommon('cancel')}
-              </Button>
-              <Button onPress={handlePinSubmit}>
-                {tCommon('confirm')}
-              </Button>
-            </View>
+        <View style={styles.modalContent}>
+          <Text variant="titleLarge" style={styles.modalTitle}>
+            {t('resetTitle')}
+          </Text>
+          <Text variant="bodyMedium" style={styles.modalText}>
+            {t('resetMessage', { pin: currentPin })}
+          </Text>
+          <TextInput
+            mode="outlined"
+            value={pinInput}
+            onChangeText={setPinInput}
+            style={styles.input}
+            keyboardType="default"
+            autoCapitalize="characters"
+            maxLength={4}
+          />
+          <View style={styles.modalActions}>
+            <Button onPress={() => setPinDialogVisible(false)} style={styles.modalButton}>
+              {tCommon('cancel')}
+            </Button>
+            <Button mode="contained" onPress={handlePinSubmit} style={styles.modalButton}>
+              {tCommon('confirm')}
+            </Button>
           </View>
         </View>
-      </Modal>
-    </>
+      </KeyboardAvoidingView>
+    </RNModal>
   );
-}
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f8f8f8',
-  },
-  section: {
-    padding: 16,
-  },
-  title: {
-    marginBottom: 8,
-  },
-  sectionTitle: {
-    marginBottom: 16,
-    color: '#333',
-  },
-  link: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
-  },
-  linkText: {
-    marginLeft: 12,
-    fontSize: 16,
-    color: '#333',
-  },
-  settingItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 8,
-  },
-  settingLabel: {
-    fontSize: 16,
-    color: '#333',
-  },
-  actionButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 12,
-    borderRadius: 8,
-    marginVertical: 8,
-  },
-  logoutButton: {
-    backgroundColor: '#2196F3',
-  },
-  resetButton: {
-    backgroundColor: '#f44336',
-  },
-  actionButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    marginLeft: 12,
-    fontWeight: '500',
-  },
-  selectedLanguage: {
-    fontWeight: '600',
-    color: '#004397', // Using the app's primary blue color
-  },
-  modalContainer: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
-  modalContent: {
-    backgroundColor: 'white',
-    borderRadius: 8,
-    padding: 20,
-    width: '100%',
-    maxWidth: 400,
-  },
-  pinInput: {
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 4,
-    padding: 10,
-    marginBottom: 20,
-    fontSize: 16,
-  },
-  modalButtons: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-  },
-}); 
+  return (
+    <ScrollView style={styles.container}>
+      {/* Profile Section */}
+      <List.Section style={styles.section}>
+        <Text variant="titleMedium" style={styles.subheader}>{t('settings.user')}</Text>
+        <View style={styles.surfaceContainer}>
+          <Surface style={styles.surface}>
+            <List.Item
+              title={t('settings.profile.edit')}
+              titleStyle={{ color: theme.colors.onSurface }}
+              left={props => <List.Icon {...props} icon="account" color={theme.colors.onSurface} />}
+              onPress={() => router.push('/(screens)/edit-profile.page')}
+            />
+          </Surface>
+        </View>
+      </List.Section>
+
+      {/* Appearance Section */}
+      <List.Section style={styles.section}>
+        <Text variant="titleMedium" style={styles.subheader}>{t('settings.appearance')}</Text>
+        <View style={styles.surfaceContainer}>
+          <Surface style={styles.surface}>
+            <List.Item
+              title={t('settings.darkMode')}
+              titleStyle={{ color: theme.colors.onSurface }}
+              left={props => <List.Icon {...props} icon="theme-light-dark" color={theme.colors.onSurface} />}
+              right={() => (
+                <Switch
+                  value={isDarkMode}
+                  onValueChange={handleDarkModeToggle}
+                  color={theme.colors.primary}
+                />
+              )}
+            />
+            <Divider />
+            <LanguageSelector
+              selectedLanguage={selectedLanguage}
+              onLanguageChange={handleLanguageChange}
+            />
+          </Surface>
+        </View>
+      </List.Section>
+
+      {/* Data Management Section */}
+      <List.Section style={styles.section}>
+        <Text variant="titleMedium" style={styles.subheader}>{t('settings.dataManagement')}</Text>
+        <View style={styles.surfaceContainer}>
+          <Surface style={styles.surface}>
+            <List.Item
+              title={t('settings.importData.title')}
+              titleStyle={{ color: theme.colors.onSurface }}
+              description={t('settings.importData.description')}
+              descriptionStyle={{ color: theme.colors.onSurfaceVariant }}
+              left={props => <List.Icon {...props} icon="database-import" color={theme.colors.onSurface} />}
+              onPress={() => router.push('/(screens)/data-management.page')}
+              right={props => <List.Icon {...props} icon="chevron-right" color={theme.colors.onSurfaceVariant} />}
+            />
+            <Divider />
+            <List.Item
+              title={t('settings.exportData.title')}
+              titleStyle={{ color: theme.colors.onSurface }}
+              description={t('settings.exportData.description')}
+              descriptionStyle={{ color: theme.colors.onSurfaceVariant }}
+              left={props => <List.Icon {...props} icon="database-export" color={theme.colors.onSurface} />}
+              onPress={() => router.push('/(screens)/data-management.page')}
+              right={props => <List.Icon {...props} icon="chevron-right" color={theme.colors.onSurfaceVariant} />}
+            />
+          </Surface>
+        </View>
+      </List.Section>
+
+      {/* AI Settings Section */}
+      <List.Section style={styles.section}>
+        <Text variant="titleMedium" style={styles.subheader}>{t('settings.aiSettings')}</Text>
+        <View style={styles.surfaceContainer}>
+          <Surface style={styles.surface}>
+            <AISettings
+              providerConfigs={providerConfigs}
+              summaryConfig={summaryConfig}
+              onUpdateProvider={updateProvider}
+              onUpdateSummary={updateSummary}
+            />
+          </Surface>
+        </View>
+      </List.Section>
+
+      {/* Account Actions Section */}
+      <List.Section style={styles.section}>
+        <Text variant="titleMedium" style={styles.subheader}>{t('settings.accountActions')}</Text>
+        <View style={styles.surfaceContainer}>
+          <Surface style={styles.surface}>
+            <List.Item
+              title={t('settings.logout')}
+              titleStyle={{ color: theme.colors.error }}
+              left={props => <List.Icon {...props} icon="logout" color={theme.colors.error} />}
+              onPress={handleLogout}
+            />
+            <Divider />
+            <List.Item
+              title={t('settings.reset')}
+              titleStyle={{ color: theme.colors.error }}
+              left={props => <List.Icon {...props} icon="refresh" color={theme.colors.error} />}
+              onPress={handleReset}
+            />
+          </Surface>
+        </View>
+      </List.Section>
+
+      {renderPinDialog()}
+    </ScrollView>
+  );
+} 

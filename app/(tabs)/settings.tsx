@@ -1,8 +1,13 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useRouter } from 'expo-router';
-import SettingsScreen from '../(screens)/settings.page';
 
 export default function SettingsTab() {
   const router = useRouter();
-  return <SettingsScreen />;
+
+  useEffect(() => {
+    // Navigate to the settings screen while keeping tab bar
+    router.push('/(screens)/settings.page');
+  }, []);
+
+  return null;
 } 

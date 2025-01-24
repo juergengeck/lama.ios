@@ -31,7 +31,7 @@ export const routes: Routes = {
   onboarding: '/(onboarding)',
   questionnaire: '/questionnaire',
   screens: {
-    welcome: '/(screens)/welcome',
+    welcome: '/(screens)/welcome.page',
   },
 };
 

@@ -1,0 +1,76 @@
+# Settings Implementation in refinio ONE
+
+## Overview
+DigiOnko uses the PropertyTreeStore from one.core for settings management. This is accessed through `instance.settings` and provides a type-safe key-value store for application settings.
+
+## PropertyTreeStore Implementation
+
+### Purpose
+- Stores application settings and preferences like:
+  - UI preferences (dark mode)
+  - Language selection
+  - Health data permissions
+  - User preferences
+
+### Characteristics
+- Part of one.core
+- Type-safe storage
+- Hierarchical storage structure
+- Accessed through instance.settings interface
+- Persisted between app launches
+
+### Usage Pattern
+```typescript
+// Reading settings
+const darkMode = instance.settings.getValue('darkMode') === 'true';
+const language = instance.settings.getValue('language') || 'de';
+
+// Writing settings
+await instance.settings.setValue('darkMode', newDarkMode.toString());
+await instance.settings.setValue('language', language);
+```
+
+## Integration Points
+
+### Settings Screen
+1. Loads settings on mount:
+```typescript
+useEffect(() => {
+  if (!instance?.settings) return;
+  const darkMode = instance.settings.getValue('darkMode') === 'true';
+  const language = instance.settings.getValue('language') || 'de';
+  setIsDarkMode(darkMode);
+  setSelectedLanguage(language);
+}, [instance?.settings]);
+```
+
+### Theme Management
+1. Updates and persists dark mode setting:
+```typescript
+const handleDarkModeToggle = async () => {
+  if (!instance?.settings) return;
+  const newDarkMode = !isDarkMode;
+  EventRegister.emit('changeTheme', newDarkMode);
+  await instance.settings.setValue('darkMode', newDarkMode.toString());
+};
+```
+
+### Language Selection
+1. Updates and persists language setting:
+```typescript
+const handleLanguageChange = async (language: string) => {
+  if (!instance?.settings) return;
+  setSelectedLanguage(language);
+  await instance.settings.setValue('language', language);
+  await i18next.changeLanguage(language);
+};
+```
+
+## Best Practices
+
+1. Always check for instance.settings availability before use
+2. Provide default values for settings that may not exist
+3. Handle async operations appropriately
+4. Follow one.baypass patterns for consistency
+5. Use type-safe keys for settings
+6. Keep settings values as strings for consistency 

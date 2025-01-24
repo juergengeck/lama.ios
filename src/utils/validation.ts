@@ -1,8 +1,46 @@
-import type { AIProviderConfig, AISummaryConfig } from '../types/ai.js';
+/**
+ * Validation utilities for settings import/export
+ */
+
+import type { AIProviderConfig, AISummaryConfig } from '../types/ai';
 
 interface ValidationResult {
   isValid: boolean;
   error?: string;
+}
+
+/**
+ * Type guard for AIProviderConfig
+ */
+function isAIProviderConfig(value: unknown): value is AIProviderConfig {
+  if (!value || typeof value !== 'object') return false;
+  const config = value as Record<string, unknown>;
+  
+  return (
+    typeof config.id === 'string' &&
+    typeof config.name === 'string' &&
+    typeof config.enabled === 'boolean' &&
+    typeof config.settings === 'object' &&
+    config.settings !== null &&
+    typeof config.lastUpdated === 'number'
+  );
+}
+
+/**
+ * Type guard for AISummaryConfig
+ */
+function isAISummaryConfig(value: unknown): value is AISummaryConfig {
+  if (!value || typeof value !== 'object') return false;
+  const config = value as Record<string, unknown>;
+  
+  return (
+    typeof config.enabled === 'boolean' &&
+    typeof config.maxTokens === 'number' &&
+    typeof config.temperature === 'number' &&
+    typeof config.topP === 'number' &&
+    typeof config.frequencyPenalty === 'number' &&
+    typeof config.presencePenalty === 'number'
+  );
 }
 
 /**
@@ -87,22 +125,49 @@ export function validateCloudAISettings(settings: Record<string, unknown>): Vali
  * Validates summary settings
  */
 export function validateSummarySettings(settings: Partial<AISummaryConfig>): ValidationResult {
-  const { interval, maxLength } = settings;
+  const { maxTokens, temperature, topP, frequencyPenalty, presencePenalty } = settings;
 
-  if (typeof interval !== 'undefined') {
-    if (interval < 10 || interval > 1000) {
+  if (typeof maxTokens !== 'undefined') {
+    if (maxTokens < 1 || maxTokens > 4096) {
       return {
         isValid: false,
-        error: 'Summary interval must be between 10 and 1000 messages'
+        error: 'Max tokens must be between 1 and 4096'
       };
     }
   }
 
-  if (typeof maxLength !== 'undefined') {
-    if (maxLength < 100 || maxLength > 2000) {
+  if (typeof temperature !== 'undefined') {
+    if (temperature < 0 || temperature > 1) {
       return {
         isValid: false,
-        error: 'Summary length must be between 100 and 2000 characters'
+        error: 'Temperature must be between 0 and 1'
+      };
+    }
+  }
+
+  if (typeof topP !== 'undefined') {
+    if (topP < 0 || topP > 1) {
+      return {
+        isValid: false,
+        error: 'Top P must be between 0 and 1'
+      };
+    }
+  }
+
+  if (typeof frequencyPenalty !== 'undefined') {
+    if (frequencyPenalty < -2 || frequencyPenalty > 2) {
+      return {
+        isValid: false,
+        error: 'Frequency penalty must be between -2 and 2'
+      };
+    }
+  }
+
+  if (typeof presencePenalty !== 'undefined') {
+    if (presencePenalty < -2 || presencePenalty > 2) {
+      return {
+        isValid: false,
+        error: 'Presence penalty must be between -2 and 2'
       };
     }
   }
@@ -111,20 +176,18 @@ export function validateSummarySettings(settings: Partial<AISummaryConfig>): Val
 }
 
 /**
- * Export settings to JSON string
+ * Export settings to a JSON string
  */
-export function exportSettings(
-  providerConfigs: Record<string, AIProviderConfig>,
-  summaryConfig: AISummaryConfig
-): string {
+export function exportSettings(providerConfigs: Record<string, AIProviderConfig>, summaryConfig: AISummaryConfig): string {
   return JSON.stringify({
-    providers: providerConfigs,
-    summary: summaryConfig
+    providerConfigs,
+    summaryConfig
   }, null, 2);
 }
 
 /**
- * Import settings from JSON string
+ * Import settings from a JSON string
+ * @throws {Error} If the JSON is invalid or missing required fields
  */
 export function importSettings(json: string): {
   providerConfigs: Record<string, AIProviderConfig>;
@@ -132,51 +195,41 @@ export function importSettings(json: string): {
 } {
   try {
     const data = JSON.parse(json);
-    
-    // Basic structure validation
-    if (!data || typeof data !== 'object' || !data.providers || !data.summary) {
+
+    if (!data || typeof data !== 'object') {
       throw new Error('Invalid settings format');
     }
 
-    // Type guard for provider config
-    const isProviderConfig = (value: unknown): value is AIProviderConfig => {
-      return value !== null && 
-        typeof value === 'object' &&
-        'id' in value &&
-        'settings' in value &&
-        typeof (value as any).settings === 'object';
-    };
-
-    // Validate each provider's settings
-    Object.entries(data.providers).forEach(([id, config]) => {
-      if (!isProviderConfig(config)) {
-        throw new Error(`Invalid provider config for ${id}`);
-      }
-
-      if (id === 'local') {
-        const result = validateLocalAISettings(config.settings);
-        if (!result.isValid) {
-          throw new Error(`Invalid local AI settings: ${result.error}`);
-        }
-      } else if (id === 'cloud') {
-        const result = validateCloudAISettings(config.settings);
-        if (!result.isValid) {
-          throw new Error(`Invalid cloud AI settings: ${result.error}`);
-        }
-      }
-    });
-
-    // Validate summary settings
-    const summaryResult = validateSummarySettings(data.summary);
-    if (!summaryResult.isValid) {
-      throw new Error(`Invalid summary settings: ${summaryResult.error}`);
+    if (!data.providerConfigs || typeof data.providerConfigs !== 'object') {
+      throw new Error('Missing or invalid provider configurations');
     }
 
-    return data as {
-      providerConfigs: Record<string, AIProviderConfig>;
-      summaryConfig: AISummaryConfig;
+    if (!data.summaryConfig || typeof data.summaryConfig !== 'object') {
+      throw new Error('Missing or invalid summary configuration');
+    }
+
+    // Validate provider configs
+    const providerConfigs: Record<string, AIProviderConfig> = {};
+    Object.entries(data.providerConfigs).forEach(([id, config]) => {
+      if (!isAIProviderConfig(config)) {
+        throw new Error(`Invalid configuration for provider ${id}`);
+      }
+      providerConfigs[id] = config;
+    });
+
+    // Validate summary config
+    if (!isAISummaryConfig(data.summaryConfig)) {
+      throw new Error('Invalid summary configuration');
+    }
+
+    return {
+      providerConfigs,
+      summaryConfig: data.summaryConfig
     };
-  } catch (err) {
-    throw new Error(`Failed to import settings: ${err instanceof Error ? err.message : 'Invalid format'}`);
+  } catch (error) {
+    if (error instanceof Error) {
+      throw new Error(`Failed to import settings: ${error.message}`);
+    }
+    throw new Error('Failed to import settings: Unknown error');
   }
 } 

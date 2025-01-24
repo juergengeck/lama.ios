@@ -6,11 +6,24 @@
 
 import type {Model as BaseModel} from '@refinio/one.models/lib/models/Model.js';
 import type QuestionnaireModel from '@refinio/one.models/lib/models/QuestionnaireModel.js';
-import type {StudyParticipantRoleModel} from './roles/StudyParticipantRoleModel';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
+import type Notifications from '@refinio/one.models/lib/models/Notifications.js';
+import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
+import type { JournalModel } from './journal/JournalModel';
+import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
+import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
+import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 
 export interface Model extends BaseModel {
     questionnaireModel: QuestionnaireModel;
-    studyParticipant: StudyParticipantRoleModel;
+    leuteModel: LeuteModel;
+    topicModel: TopicModel;
+    notifications: Notifications;
+    journalModel: JournalModel;
+    profile: ProfileModel;
+    propertyTree: PropertyTreeStore;
+    authState: StateMachine<AuthState, AuthEvent>;
     init(): Promise<void>;
     shutdown(): Promise<void>;
 } 

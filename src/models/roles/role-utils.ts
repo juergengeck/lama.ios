@@ -2,7 +2,7 @@
  * Role utilities and types
  */
 
-import type { Instance, Person } from '@refinio/one.core/lib/recipes';
+import type { Person } from '@refinio/one.core/lib/recipes';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import type { RoleCertificate } from '@/utils/RoleCertificate';
@@ -15,8 +15,7 @@ export enum Role {
     ADMIN = 'admin',
     CLINIC = 'clinic',
     PHYSICIAN = 'physician',
-    PATIENT = 'patient',
-    STUDY_PARTICIPANT = 'study_participant'
+    PATIENT = 'patient'
 }
 
 /**
@@ -49,7 +48,7 @@ export async function hasRole(
 
         return false;
     } catch (error) {
-        console.error(`[role-utils] Error checking role:`, error);
+        console.error('Error checking role:', error);
         return false;
     }
 }

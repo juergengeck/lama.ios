@@ -11,7 +11,6 @@ declare module '@OneObjectInterfaces' {
     export interface OneVersionedObjectInterfaces {
         ClickData: ClickData;
         RoleCertificate: any;
-        StudyParticipantRole: any;
     }
 }
 

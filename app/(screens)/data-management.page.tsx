@@ -1,13 +1,18 @@
 import React, { useState } from 'react';
 import { StyleSheet, View, ScrollView, Alert, Platform } from 'react-native';
 import { Text, Button, ActivityIndicator } from 'react-native-paper';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useTranslation } from 'react-i18next';
+import { useTheme } from 'react-native-paper';
 
 export default function DataManagementScreen() {
+  const { t } = useTranslation('settings');
+  const router = useRouter();
+  const theme = useTheme();
   const [loading, setLoading] = useState(false);
 
   async function handleImport() {
@@ -87,25 +92,33 @@ export default function DataManagementScreen() {
     <ScrollView style={styles.container}>
       <Stack.Screen
         options={{
-          title: 'Data Management',
-          headerLargeTitle: false,
+          title: t('settings.dataManagement'),
+          headerLargeTitle: true,
+          headerLeft: () => (
+            <MaterialCommunityIcons 
+              name="chevron-left" 
+              size={32} 
+              color={theme.colors.onBackground}
+              onPress={() => router.back()}
+            />
+          ),
         }}
       />
 
       {loading ? (
         <View style={styles.loadingContainer}>
           <ActivityIndicator size="large" />
-          <Text style={styles.loadingText}>Processing...</Text>
+          <Text style={styles.loadingText}>{t('common.loading')}</Text>
         </View>
       ) : (
         <View style={styles.content}>
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <MaterialCommunityIcons name="database-import" size={24} color="#004397" />
-              <Text variant="titleLarge" style={styles.sectionTitle}>Import Data</Text>
+              <MaterialCommunityIcons name="database-import" size={24} color={theme.colors.primary} />
+              <Text variant="titleLarge" style={styles.sectionTitle}>{t('settings.importData.title')}</Text>
             </View>
             <Text style={styles.description}>
-              Import your data from a backup file. This will merge the imported data with your existing data.
+              {t('settings.importData.description')}
             </Text>
             <Button
               mode="contained"
@@ -113,17 +126,17 @@ export default function DataManagementScreen() {
               style={styles.button}
               icon="database-import"
             >
-              Import Data
+              {t('settings.importData.title')}
             </Button>
           </View>
 
           <View style={styles.section}>
             <View style={styles.sectionHeader}>
-              <MaterialCommunityIcons name="database-export" size={24} color="#004397" />
-              <Text variant="titleLarge" style={styles.sectionTitle}>Export Data</Text>
+              <MaterialCommunityIcons name="database-export" size={24} color={theme.colors.primary} />
+              <Text variant="titleLarge" style={styles.sectionTitle}>{t('settings.exportData.title')}</Text>
             </View>
             <Text style={styles.description}>
-              Export all your data to a backup file. You can use this file to restore your data later.
+              {t('settings.exportData.description')}
             </Text>
             <Button
               mode="contained"
@@ -131,14 +144,14 @@ export default function DataManagementScreen() {
               style={styles.button}
               icon="database-export"
             >
-              Export Data
+              {t('settings.exportData.title')}
             </Button>
           </View>
 
           <View style={styles.infoSection}>
-            <MaterialCommunityIcons name="information" size={20} color="#666" />
-            <Text style={styles.infoText}>
-              Your exported data will include all questionnaires, health data, and settings. Make sure to keep your backup file in a secure location.
+            <MaterialCommunityIcons name="information" size={20} color={theme.colors.onSurfaceVariant} />
+            <Text style={[styles.infoText, { color: theme.colors.onSurfaceVariant }]}>
+              {t('settings.dataManagement.info')}
             </Text>
           </View>
         </View>

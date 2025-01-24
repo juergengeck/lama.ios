@@ -3,20 +3,118 @@
     "title": "Settings",
     "welcome": "Welcome",
     "user": "User",
-    "editProfile": "My Profile",
+    "profile": {
+      "edit": "Edit Profile"
+    },
     "appearance": "Appearance",
     "darkMode": "Dark Mode",
-    "language": "Language",
-    "dataManagement": "My Data",
+    "language": {
+      "title": "Language",
+      "current": "Current Language"
+    },
+    "dataManagement": "Data Management",
+    "importData": {
+      "title": "Import Data",
+      "description": "Import your data from a backup file"
+    },
+    "exportData": {
+      "title": "Export Data",
+      "description": "Save your data to a backup file"
+    },
+    "modelManagement": "AI Models",
+    "addModel": "Add Model",
+    "modelName": "Model Name",
+    "modelUrl": "Model URL",
+    "modelDescription": "Download and manage local AI models",
+    "modelUrlPlaceholder": "Enter model URL",
+    "modelNamePlaceholder": "Enter model name",
+    "downloading": "Downloading...",
+    "invalidModelInput": "Please enter both name and URL for the model",
+    "downloadFailed": "Failed to download model",
+    "deleteFailed": "Failed to delete model",
     "accountActions": "Account Actions",
     "logout": "Logout",
-    "reset": "Reset App",
+    "reset": "Reset",
     "resetTitle": "Reset Confirmation",
     "resetMessage": "To reset the app, please enter this PIN: {{pin}}\nThis will delete all your data!",
     "enterPin": "Enter PIN",
     "enterPinMessage": "Please enter the PIN shown in the previous dialog",
     "error": "Error",
-    "wrongPin": "Wrong PIN. Reset cancelled."
+    "wrongPin": "Wrong PIN. Reset cancelled.",
+    "aiSettings": "AI Settings",
+    "aiProviders": {
+      "title": "AI Providers",
+      "local": {
+        "title": "Local LLM",
+        "description": "Local AI model for offline use",
+        "supported": "Local AI (supported)",
+        "configure": "Tap to configure"
+      },
+      "cloud": {
+        "title": "Cloud LLM",
+        "description": "Cloud-based AI model",
+        "configure": "Tap to configure"
+      }
+    },
+    "summarySettings": {
+      "title": "Summary Settings",
+      "enable": "Enable Summaries",
+      "maxTokens": {
+        "title": "Max Tokens",
+        "description": "Maximum number of tokens in response"
+      },
+      "temperature": {
+        "title": "Temperature",
+        "description": "Controls randomness (0-1)"
+      },
+      "topP": {
+        "title": "Top P",
+        "description": "Nucleus sampling threshold (0-1)"
+      },
+      "frequencyPenalty": {
+        "title": "Frequency Penalty",
+        "description": "Penalize frequent tokens (-2 to 2)"
+      },
+      "presencePenalty": {
+        "title": "Presence Penalty",
+        "description": "Penalize token presence (-2 to 2)"
+      }
+    },
+    "providerSettings": {
+      "title": "Provider Settings",
+      "models": {
+        "title": "Models",
+        "noModels": "No models installed",
+        "addModel": "Click + to add a model",
+        "invalidInput": "Please enter both name and URL",
+        "downloadFailed": "Failed to download model",
+        "deleteFailed": "Failed to delete model",
+        "loadFailed": "Failed to load models"
+      },
+      "settings": {
+        "title": "Settings",
+        "threads": {
+          "title": "Thread Count",
+          "description": "Number of inference threads"
+        },
+        "batchSize": {
+          "title": "Batch Size",
+          "description": "Inference batch size"
+        },
+        "temperature": {
+          "title": "Temperature",
+          "description": "Model temperature (0.1-2.0)"
+        },
+        "apiKey": {
+          "title": "API Key",
+          "description": "Your Anthropic API key"
+        },
+        "maxTokens": {
+          "title": "Max Tokens",
+          "description": "Maximum response length"
+        }
+      }
+    }
   },
   "common": {
     "cancel": "Cancel",
