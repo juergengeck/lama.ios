@@ -2,6 +2,7 @@ import React from 'react';
 import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform } from 'react-native';
 import { Text, Surface, useTheme, TouchableRipple } from 'react-native-paper';
 import Markdown from 'react-native-markdown-display';
+import { useTranslation } from 'react-i18next';
 import type { ChatMessage } from '@src/models/chat/types';
 
 export interface MessageListProps {
@@ -12,6 +13,7 @@ export interface MessageListProps {
 
 export function MessageList({ messages, onLoadMore, contentContainerStyle }: MessageListProps) {
   const theme = useTheme();
+  const { t } = useTranslation('navigation');
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
   const handleRefresh = React.useCallback(async () => {
@@ -69,7 +71,7 @@ export function MessageList({ messages, onLoadMore, contentContainerStyle }: Mes
   if (!messages.length) {
     return (
       <View style={[styles.emptyContainer, contentContainerStyle]}>
-        <Text variant="bodyLarge">No messages yet</Text>
+        <Text variant="bodyLarge">{t('messages.empty')}</Text>
       </View>
     );
   }

@@ -4,11 +4,13 @@ import type { AIProviderConfig, AISummaryConfig } from '@src/types/ai';
 import type { Model } from '@refinio/one.models/lib/models/Model.js';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import { AIAssistantModel } from '@src/models/AIAssistantModel';
 
 interface ExtendedModel extends Model {
   topicModel: TopicModel;
   leuteModel: LeuteModel;
+  channelManager: ChannelManager;
 }
 
 const DEFAULT_PROVIDER_CONFIGS: Record<string, AIProviderConfig> = {
@@ -58,10 +60,14 @@ export function useAISettings() {
   const [summaryConfig, setSummaryConfig] = useState<AISummaryConfig>(DEFAULT_SUMMARY_CONFIG);
 
   useEffect(() => {
-    if (!instance?.topicModel || !instance?.leuteModel) return;
+    if (!instance?.topicModel || !instance?.leuteModel || !instance?.channelManager) return;
 
     const initAI = async () => {
-      const model = new AIAssistantModel(instance.topicModel, instance.leuteModel);
+      const model = new AIAssistantModel(
+        instance.topicModel, 
+        instance.leuteModel,
+        instance.channelManager
+      );
       const id = await model.createNewTopic('AI Assistant');
       await model.enterTopicRoom(id);
       setTopicId(id);

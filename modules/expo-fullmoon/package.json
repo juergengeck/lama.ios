@@ -1,0 +1,46 @@
+{
+  "name": "expo-fullmoon",
+  "version": "1.0.0",
+  "description": "Local LLM integration for Expo using MLX",
+  "main": "build/index.js",
+  "types": "build/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "clean": "expo-module clean",
+    "test": "expo-module test",
+    "prepare": "expo-module prepare",
+    "prepublishOnly": "expo-module prepublishOnly",
+    "expo-module": "expo-module"
+  },
+  "keywords": [
+    "expo",
+    "react-native",
+    "llm",
+    "mlx",
+    "ai"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/yourusername/expo-fullmoon.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yourusername/expo-fullmoon/issues"
+  },
+  "author": "your-name",
+  "license": "MIT",
+  "dependencies": {
+    "expo-modules-core": "^1.11.0"
+  },
+  "devDependencies": {
+    "@types/jest": "^29.5.14",
+    "@types/node": "^22.10.10",
+    "expo-module-scripts": "^3.4.0",
+    "expo-modules-core": "^1.11.0",
+    "typescript": "^5.3.3"
+  },
+  "peerDependencies": {
+    "expo": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+}

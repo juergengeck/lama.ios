@@ -1,5 +1,6 @@
-import type { Recipe } from '@refinio/one.core/lib/recipes.js';
+import type { Recipe, BLOB } from '@refinio/one.core/lib/recipes.js';
 import type { Topic, ChatMessage as Message } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
 
 /**
  * Base interface for AI capabilities
@@ -39,12 +40,28 @@ export interface AIMessage extends Message {
 /**
  * Configuration options for AI providers
  */
+export interface LocalAISettings {
+  modelBlobHash?: SHA256Hash<BLOB>;
+  threads: number;
+  batchSize: number;
+  temperature: number;
+}
+
+export interface CloudAISettings {
+  endpoint: string;
+  maxTokens: number;
+  temperature: number;
+  apiKey: string;
+}
+
 export interface AIProviderConfig {
-  id: string;
-  name: string;
-  enabled: boolean;
-  settings: Record<string, unknown>;
-  lastUpdated: number;
+  $type$: 'AIProviderConfig'
+  id: string
+  name: string
+  enabled: boolean
+  settings: LocalAISettings | CloudAISettings
+  lastUpdated: number
+  rule: []
 }
 
 /**
@@ -149,6 +166,6 @@ declare module '@refinio/one.core' {
     'ai-assistant-topic': AIAssistantTopic;
     'local-ai-topic': LocalAITopic;
     'cloud-ai-topic': CloudAITopic;
-    'ai-provider-config': AIProviderConfig;
+    'AIProviderConfig': AIProviderConfig;
   }
 } 

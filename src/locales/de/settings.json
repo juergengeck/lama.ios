@@ -10,7 +10,10 @@
     "darkMode": "Dunkelmodus",
     "language": {
       "title": "Sprache",
-      "current": "Aktuelle Sprache"
+      "current": "Aktuelle Sprache",
+      "de": "Deutsch",
+      "en": "Englisch",
+      "fr": "Französisch"
     },
     "dataManagement": "Datenverwaltung",
     "importData": {
@@ -24,11 +27,20 @@
     "aiSettings": "KI-Einstellungen",
     "aiProviders": {
       "title": "KI-Anbieter",
+      "status": {
+        "connected": "Verbunden",
+        "connecting": "Verbinde...",
+        "disconnected": "Nicht verbunden"
+      },
       "local": {
-        "supported": "Lokale KI wird auf diesem Gerät unterstützt",
+        "title": "Lokale KI",
+        "description": "Lokales KI-Modell für Offline-Nutzung",
+        "supported": "Lokale KI wird unterstützt",
         "configure": "Tippen zum Konfigurieren"
       },
       "cloud": {
+        "title": "Cloud KI",
+        "description": "Cloud-basiertes KI-Modell",
         "configure": "Tippen zum Konfigurieren"
       }
     },
@@ -59,7 +71,15 @@
     "modelUrl": "Modell-URL",
     "invalidModelInput": "Bitte geben Sie einen Namen und eine URL für das Modell ein",
     "downloadFailed": "Download fehlgeschlagen",
-    "deleteFailed": "Löschen fehlgeschlagen"
+    "deleteFailed": "Löschen fehlgeschlagen",
+    "models": {
+      "llama2": {
+        "description": "Lokales Llama 2 Modell optimiert für Apple Silicon"
+      },
+      "claude": {
+        "description": "Schnelles und effizientes Modell von Anthropic"
+      }
+    }
   },
   "common": {
     "cancel": "Abbrechen",

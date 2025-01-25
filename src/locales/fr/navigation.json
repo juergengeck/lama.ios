@@ -6,6 +6,11 @@
     "calendar": "Calendrier",
     "tasks": "Tâches"
   },
+  "messages": {
+    "empty": "Pas encore de messages",
+    "loading": "Chargement des messages...",
+    "error": "Échec du chargement des messages"
+  },
   "journal": {
     "noEntries": "Aucune entrée",
     "addEntry": "Ajouter une entrée",

@@ -10,7 +10,10 @@
     "darkMode": "Dark Mode",
     "language": {
       "title": "Language",
-      "current": "Current Language"
+      "current": "Current Language",
+      "de": "German",
+      "en": "English",
+      "fr": "French"
     },
     "dataManagement": "Data Management",
     "importData": {
@@ -44,6 +47,11 @@
     "aiSettings": "AI Settings",
     "aiProviders": {
       "title": "AI Providers",
+      "status": {
+        "connected": "Connected",
+        "connecting": "Connecting...",
+        "disconnected": "Disconnected"
+      },
       "local": {
         "title": "Local LLM",
         "description": "Local AI model for offline use",
@@ -113,6 +121,14 @@
           "title": "Max Tokens",
           "description": "Maximum response length"
         }
+      }
+    },
+    "models": {
+      "llama2": {
+        "description": "Local Llama 2 model optimized for Apple Silicon"
+      },
+      "claude": {
+        "description": "Fast and efficient model from Anthropic"
       }
     }
   },

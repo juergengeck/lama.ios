@@ -64,9 +64,9 @@ export function LanguageSelector({
   return (
     <View style={styles.container}>
       <List.Item
-        title={t('language.title')}
+        title={t('settings.language.title')}
         titleStyle={{ color: theme.colors.onSurface }}
-        description={showDescription ? t('language.' + selectedLanguage) : undefined}
+        description={showDescription ? t(`settings.language.${selectedLanguage}`) : undefined}
         descriptionStyle={{ color: theme.colors.onSurfaceVariant }}
         left={props => <List.Icon {...props} icon="translate" color={theme.colors.onSurface} />}
       />

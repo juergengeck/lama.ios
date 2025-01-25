@@ -10,7 +10,10 @@
     "darkMode": "Mode sombre",
     "language": {
       "title": "Langue",
-      "current": "Langue actuelle"
+      "current": "Langue actuelle",
+      "de": "Allemand",
+      "en": "Anglais",
+      "fr": "Français"
     },
     "dataManagement": "Gestion des données",
     "importData": {
@@ -36,7 +39,34 @@
     "modelUrl": "URL du modèle",
     "invalidModelInput": "Veuillez entrer un nom et une URL pour le modèle",
     "downloadFailed": "Échec du téléchargement",
-    "deleteFailed": "Échec de la suppression"
+    "deleteFailed": "Échec de la suppression",
+    "aiProviders": {
+      "title": "Fournisseurs IA",
+      "status": {
+        "connected": "Connecté",
+        "connecting": "Connexion...",
+        "disconnected": "Déconnecté"
+      },
+      "local": {
+        "title": "IA Locale",
+        "description": "Modèle IA local pour une utilisation hors ligne",
+        "supported": "IA locale prise en charge",
+        "configure": "Appuyez pour configurer"
+      },
+      "cloud": {
+        "title": "IA Cloud",
+        "description": "Modèle IA basé sur le cloud",
+        "configure": "Appuyez pour configurer"
+      }
+    },
+    "models": {
+      "llama2": {
+        "description": "Modèle Llama 2 local optimisé pour Apple Silicon"
+      },
+      "claude": {
+        "description": "Modèle rapide et efficace d'Anthropic"
+      }
+    }
   },
   "common": {
     "cancel": "Annuler",

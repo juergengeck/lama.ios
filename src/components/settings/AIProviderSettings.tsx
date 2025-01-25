@@ -2,9 +2,18 @@ import React from 'react';
 import { View, StyleSheet, Alert } from 'react-native';
 import { List, TextInput, HelperText, ActivityIndicator, IconButton, Surface, Divider, Portal, Dialog, Text, ProgressBar, Button } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import type { AIProviderConfig } from '../../types/ai.js';
+import type { AIProviderConfig, LocalAISettings, CloudAISettings } from '../../types/ai.js';
 import { useFullmoonModel } from '@src/hooks/ai/useFullmoonModel';
 import { useTranslation } from 'react-i18next';
+
+// Add type guards
+const isLocalSettings = (settings: LocalAISettings | CloudAISettings): settings is LocalAISettings => {
+  return 'modelPath' in settings && 'threads' in settings && 'batchSize' in settings;
+};
+
+const isCloudSettings = (settings: LocalAISettings | CloudAISettings): settings is CloudAISettings => {
+  return 'endpoint' in settings && 'apiKey' in settings && 'maxTokens' in settings;
+};
 
 interface AIProviderSettingsProps {
   config: AIProviderConfig;
@@ -105,6 +114,7 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
 
   // Local AI (Fullmoon) Settings
   if (config.id === 'local') {
+    const settings = config.settings as LocalAISettings;
     return (
       <View style={styles.container}>
         {loading && <ActivityIndicator style={styles.loading} />}
@@ -163,21 +173,17 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
               ))
             )}
           </Surface>
-        </List.Section>
-
-        <List.Section>
-          <List.Subheader>{t('settings.providerSettings.settings.title')}</List.Subheader>
           <List.Item
             title={t('settings.providerSettings.settings.threads.title')}
             description={t('settings.providerSettings.settings.threads.description')}
             right={() => (
               <TextInput
-                value={String(config.settings.threads ?? 4)}
+                value={String(settings.threads)}
                 onChangeText={text => {
                   const threads = parseInt(text, 10);
                   if (!isNaN(threads)) {
                     handleUpdate({ 
-                      settings: { ...config.settings, threads } 
+                      settings: { ...settings, threads } 
                     });
                   }
                 }}
@@ -192,12 +198,12 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
             description={t('settings.providerSettings.settings.batchSize.description')}
             right={() => (
               <TextInput
-                value={String(config.settings.batchSize ?? 512)}
+                value={String(settings.batchSize)}
                 onChangeText={text => {
                   const batchSize = parseInt(text, 10);
                   if (!isNaN(batchSize)) {
                     handleUpdate({ 
-                      settings: { ...config.settings, batchSize } 
+                      settings: { ...settings, batchSize } 
                     });
                   }
                 }}
@@ -212,12 +218,12 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
             description={t('settings.providerSettings.settings.temperature.description')}
             right={() => (
               <TextInput
-                value={String(config.settings.temperature ?? 0.7)}
+                value={String(settings.temperature)}
                 onChangeText={text => {
                   const temperature = parseFloat(text);
                   if (!isNaN(temperature)) {
                     handleUpdate({ 
-                      settings: { ...config.settings, temperature } 
+                      settings: { ...settings, temperature } 
                     });
                   }
                 }}
@@ -275,6 +281,7 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
 
   // Cloud AI (Anthropic) Settings
   if (config.id === 'cloud') {
+    const settings = config.settings as CloudAISettings;
     return (
       <View style={styles.container}>
         <List.Section>
@@ -284,10 +291,10 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
             description={t('settings.providerSettings.settings.apiKey.description')}
             right={() => (
               <TextInput
-                value={String(config.settings.apiKey ?? '')}
+                value={String(settings.apiKey)}
                 onChangeText={text => {
                   handleUpdate({ 
-                    settings: { ...config.settings, apiKey: text } 
+                    settings: { ...settings, apiKey: text } 
                   });
                 }}
                 style={styles.input}
@@ -301,12 +308,12 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
             description={t('settings.providerSettings.settings.maxTokens.description')}
             right={() => (
               <TextInput
-                value={String(config.settings.maxTokens ?? 1000)}
+                value={String(settings.maxTokens)}
                 onChangeText={text => {
                   const maxTokens = parseInt(text, 10);
                   if (!isNaN(maxTokens)) {
                     handleUpdate({ 
-                      settings: { ...config.settings, maxTokens } 
+                      settings: { ...settings, maxTokens } 
                     });
                   }
                 }}
@@ -321,12 +328,12 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
             description={t('settings.providerSettings.settings.temperature.description')}
             right={() => (
               <TextInput
-                value={String(config.settings.temperature ?? 0.7)}
+                value={String(settings.temperature)}
                 onChangeText={text => {
                   const temperature = parseFloat(text);
                   if (!isNaN(temperature)) {
                     handleUpdate({ 
-                      settings: { ...config.settings, temperature } 
+                      settings: { ...settings, temperature } 
                     });
                   }
                 }}

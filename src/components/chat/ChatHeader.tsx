@@ -8,6 +8,7 @@ import React from 'react';
 import { View, StyleSheet, Platform } from 'react-native';
 import { Appbar, Text, Menu, Surface, useTheme } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useTranslation } from 'react-i18next';
 import type { Recipe, RecipeRule, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 
 export interface Model extends Recipe {
@@ -23,7 +24,7 @@ export const DEFAULT_MODELS: Model[] = [
   {
     id: 'llama-2-7b',
     name: 'LLM' as OneObjectTypeNames,
-    description: 'Local Llama 2 model optimized for Apple Silicon',
+    description: 'settings.models.llama2.description',
     isLocal: true,
     $type$: 'Recipe',
     rule: [],
@@ -31,7 +32,7 @@ export const DEFAULT_MODELS: Model[] = [
   {
     id: 'claude-instant',
     name: 'LLM' as OneObjectTypeNames,
-    description: 'Fast and efficient model from Anthropic',
+    description: 'settings.models.claude.description',
     isLocal: false,
     $type$: 'Recipe',
     rule: [],
@@ -83,95 +84,57 @@ export const ChatHeader = ({
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [menuVisible, setMenuVisible] = React.useState(false);
+  const { t } = useTranslation('settings');
   
-  const statusColor = React.useMemo(() => {
+  const getStatusText = (status: ConnectionStatus) => {
     switch (status) {
       case 'connected':
-        return theme.colors.primary;
+        return t('settings.aiProviders.status.connected');
       case 'connecting':
-        return theme.colors.tertiary;
+        return t('settings.aiProviders.status.connecting');
       case 'disconnected':
-        return theme.colors.error;
-      default:
-        return theme.colors.error;
+        return t('settings.aiProviders.status.disconnected');
     }
-  }, [status, theme.colors]);
+  };
 
   return (
-    <Surface style={styles.headerContainer} elevation={1}>
-      <Appbar.Header
-        style={[
-          styles.header,
-          { 
-            backgroundColor: theme.colors.surface,
-            height: Platform.OS === 'ios' ? 44 + insets.top : 56,
-            paddingTop: Platform.OS === 'ios' ? insets.top : 0,
-          },
-        ]}
-      >
+    <Surface style={[styles.header, { paddingTop: insets.top }]} elevation={1}>
+      <Appbar.Header style={styles.appbar} mode="center-aligned">
         {onBack && (
           <Appbar.BackAction onPress={onBack} />
         )}
-        
-        <Appbar.Content
-          title={
-            <View style={styles.titleContainer}>
-              <Text variant="titleMedium" style={styles.title}>
-                {selectedModel.name}
-              </Text>
-              <Text variant="labelSmall" style={[styles.subtitle, { color: theme.colors.onSurfaceVariant }]}>
-                {selectedModel.description}
-              </Text>
-            </View>
-          }
-        />
-        
-        <View style={styles.statusContainer}>
-          <View 
-            style={[
-              styles.statusDot,
-              { 
-                backgroundColor: statusColor,
-                shadowColor: statusColor,
-                shadowOffset: { width: 0, height: 1 },
-                shadowOpacity: 0.3,
-                shadowRadius: 2,
-                elevation: 2,
-              }
-            ]} 
-          />
-        </View>
-        
         <Menu
           visible={menuVisible}
           onDismiss={() => setMenuVisible(false)}
           anchor={
-            <Appbar.Action 
-              icon="dots-vertical" 
+            <Appbar.Action
+              icon="chevron-down"
               onPress={() => setMenuVisible(true)}
+              style={styles.modelSelector}
             />
           }
         >
           {availableModels.map((model) => (
             <Menu.Item
               key={model.id}
-              title={
-                <View>
-                  <Text variant="bodyMedium">{model.name}</Text>
-                  <Text variant="labelSmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                    {model.description}
-                  </Text>
-                </View>
-              }
-              leadingIcon={model.isLocal ? 'laptop' : 'cloud'}
               onPress={() => {
                 onModelSelect(model);
                 setMenuVisible(false);
               }}
+              title={t(model.description)}
+              leadingIcon={model.isLocal ? 'laptop' : 'cloud'}
             />
           ))}
         </Menu>
-        
+        <Appbar.Content
+          title={t(selectedModel.description)}
+          subtitle={getStatusText(status)}
+          titleStyle={styles.title}
+          subtitleStyle={[
+            styles.subtitle,
+            { color: status === 'connected' ? theme.colors.primary : theme.colors.error }
+          ]}
+        />
         {onSettings && (
           <Appbar.Action icon="cog" onPress={onSettings} />
         )}
@@ -181,28 +144,19 @@ export const ChatHeader = ({
 };
 
 const styles = StyleSheet.create({
-  headerContainer: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(0,0,0,0.1)',
-  },
   header: {
     elevation: 0,
   },
-  titleContainer: {
-    flex: 1,
+  appbar: {
+    elevation: 0,
+  },
+  modelSelector: {
+    marginRight: 8,
   },
   title: {
     fontSize: 16,
   },
   subtitle: {
     marginTop: 2,
-  },
-  statusContainer: {
-    marginRight: 8,
-  },
-  statusDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
   },
 });

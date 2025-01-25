@@ -5,8 +5,9 @@ import { MessageList } from '../../src/components/chat/MessageList';
 import { InputToolbar } from '../../src/components/chat/InputToolbar';
 import { ChatHeader, DEFAULT_MODELS } from '../../src/components/chat/ChatHeader';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { useRouter, Stack } from 'expo-router';
 import { useInstance } from '../../src/providers/app';
+import { useTranslation } from 'react-i18next';
 import type { ChatMessage } from '../../src/models/chat/types';
 
 export default function MessagesScreen() {
@@ -14,6 +15,7 @@ export default function MessagesScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const { instance } = useInstance();
+  const { t } = useTranslation('navigation');
   const [selectedModel, setSelectedModel] = React.useState(DEFAULT_MODELS[0]);
   const [messages, setMessages] = React.useState<ChatMessage[]>([]);
   const [isGenerating, setIsGenerating] = React.useState(false);
@@ -39,33 +41,41 @@ export default function MessagesScreen() {
   }, []);
 
   return (
-    <KeyboardAvoidingView
-      style={[
-        styles.container,
-        { backgroundColor: theme.colors.background }
-      ]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 44 + insets.top : 0}
-    >
-      <ChatHeader
-        selectedModel={selectedModel}
-        availableModels={DEFAULT_MODELS}
-        onModelSelect={setSelectedModel}
-        status={connectionStatus}
-        onSettings={() => router.push('/settings')}
+    <>
+      <Stack.Screen 
+        options={{
+          title: t('tabs.messages'),
+          headerShown: false,
+        }}
       />
-      
-      <MessageList
-        messages={messages}
-        onLoadMore={handleLoadMore}
-        contentContainerStyle={{ paddingTop: 16 }}
-      />
-      
-      <InputToolbar
-        onSend={handleSendMessage}
-        isProcessing={isGenerating}
-      />
-    </KeyboardAvoidingView>
+      <KeyboardAvoidingView
+        style={[
+          styles.container,
+          { backgroundColor: theme.colors.background }
+        ]}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 44 + insets.top : 0}
+      >
+        <ChatHeader
+          selectedModel={selectedModel}
+          availableModels={DEFAULT_MODELS}
+          onModelSelect={setSelectedModel}
+          status={connectionStatus}
+          onSettings={() => router.push('/settings')}
+        />
+        
+        <MessageList
+          messages={messages}
+          onLoadMore={handleLoadMore}
+          contentContainerStyle={{ paddingTop: 16 }}
+        />
+        
+        <InputToolbar
+          onSend={handleSendMessage}
+          isProcessing={isGenerating}
+        />
+      </KeyboardAvoidingView>
+    </>
   );
 }
 
