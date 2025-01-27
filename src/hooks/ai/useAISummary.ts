@@ -1,38 +1,40 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useInstance } from '@refinio/one.core/lib/hooks.js';
+import { useOne } from '@/providers/app/OneProvider';
 import { AIAssistantModel } from '../../models/AIAssistantModel.js';
 import { useFullmoon } from './useFullmoon.js';
-import type { Message } from '@refinio/one.models/lib/models/Chat/Message.js';
+import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes';
+import type { GenerationProgressEvent } from 'expo-fullmoon';
+import type { LocalAISettings } from '@/types/ai';
 
 interface UseAISummaryOptions {
   onError?: (error: Error) => void;
+  onProgress?: (event: GenerationProgressEvent) => void;
 }
 
-export function useAISummary({ onError }: UseAISummaryOptions = {}) {
-  const instance = useInstance();
-  const model = instance.getModel(AIAssistantModel);
-  const fullmoon = useFullmoon({ onError });
+function isLocalAISettings(settings: any): settings is LocalAISettings {
+  return 'threads' in settings;
+}
+
+export function useAISummary({ onError, onProgress }: UseAISummaryOptions = {}) {
+  const { model } = useOne();
+  const aiModel = model?.topicModel as unknown as AIAssistantModel;
+  const fullmoon = useFullmoon({ onError, onProgress });
   const [generating, setGenerating] = useState(false);
 
   // Check if we need to generate a new summary
   useEffect(() => {
-    const config = model._topic.summary;
-    if (!config.enabled || generating) return;
+    if (!aiModel) return;
 
-    const messages = model.getMessages();
-    if (!messages.length) return;
+    const config = aiModel.getProviderConfig('local');
+    if (!config?.enabled || generating) return;
 
-    const lastSummary = config.lastSummary;
-    const messageCount = messages.length;
+    // For now, we'll just generate summaries periodically
+    // TODO: Implement proper summary interval tracking
+    generateSummary([]).catch(console.error);
+  }, [aiModel, fullmoon, generating]);
 
-    // Generate if we have no summary or passed the interval
-    if (!lastSummary || messageCount >= config.config.interval) {
-      generateSummary(messages).catch(console.error);
-    }
-  }, [model, fullmoon, generating]);
-
-  const generateSummary = useCallback(async (messages: Message[]) => {
-    if (!fullmoon.isInitialized) return;
+  const generateSummary = useCallback(async (messages: ChatMessage[]) => {
+    if (!fullmoon.isInitialized || !aiModel) return;
 
     try {
       setGenerating(true);
@@ -40,14 +42,26 @@ export function useAISummary({ onError }: UseAISummaryOptions = {}) {
       // Format messages for Fullmoon
       const formattedMessages = messages.map(msg => ({
         role: msg.sender === 'user' ? 'user' : 'assistant',
-        content: msg.content
+        content: msg.text
       }));
 
       // Generate summary
       const response = await fullmoon.summarize(formattedMessages);
 
-      // Update model with new summary
-      await model.generateSummary(messages, 'local');
+      // Update provider config with summary
+      const config = aiModel.getProviderConfig('local');
+      if (config && isLocalAISettings(config.settings)) {
+        await aiModel.updateProviderConfig('local', {
+          ...config,
+          settings: {
+            ...config.settings,
+            lastSummary: {
+              text: response.text,
+              timestamp: Date.now()
+            }
+          }
+        });
+      }
 
       return response;
     } catch (err) {
@@ -57,11 +71,14 @@ export function useAISummary({ onError }: UseAISummaryOptions = {}) {
     } finally {
       setGenerating(false);
     }
-  }, [fullmoon, model, onError]);
+  }, [fullmoon, aiModel, onError]);
 
   const getCurrentSummary = useCallback(() => {
-    return model._topic.summary.lastSummary;
-  }, [model]);
+    if (!aiModel) return undefined;
+    const config = aiModel.getProviderConfig('local');
+    if (!config || !isLocalAISettings(config.settings)) return undefined;
+    return config.settings.lastSummary;
+  }, [aiModel]);
 
   return {
     generating,

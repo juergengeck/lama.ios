@@ -1,11 +1,18 @@
-import { requireNativeModule, EventEmitter, Subscription } from 'expo-modules-core';
-import { FullmoonError } from './errors/FullmoonError';
+import { requireNativeModule } from 'expo-modules-core';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
+import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
+import type { BLOB } from '@refinio/one.core/lib/recipes';
+
+import { FullmoonError, FullmoonErrorCode } from './errors/FullmoonError';
+import type { GenerationProgressEvent, ModelStateEvent, ModelLoadEvent } from './types';
+
+const ExpoFullmoonModule = requireNativeModule('ExpoFullmoon');
 
 /**
  * Model initialization configuration
  */
 export interface FullmoonConfig {
-  /** Path to the model file */
+  /** Path to the model file in one.core's blob storage */
   modelPath: string;
   /** Number of GPU layers to offload (0 for CPU-only) */
   nGpuLayers?: number;
@@ -55,25 +62,45 @@ export interface GenerateResult {
 }
 
 /**
- * Progress event data
+ * Native module for local LLM inference using MLX
  */
-export interface ProgressEvent {
-  /** Current token text */
-  token: string;
-  /** Number of tokens generated so far */
-  count: number;
-  /** Current generation speed (tokens/second) */
-  speed: number;
-}
-
-/**
- * Main ExpoFullmoon module class
- */
-export class ExpoFullmoon extends EventEmitter {
-  private readonly module = requireNativeModule('ExpoFullmoon');
+export class ExpoFullmoon {
+  private readonly module = ExpoFullmoonModule;
+  private isInitialized = false;
 
   /**
-   * Initialize the model
+   * Event emitted during text generation
+   */
+  public readonly onProgress = new OEvent<(event: GenerationProgressEvent) => void>();
+
+  /**
+   * Event emitted when model state changes
+   */
+  public readonly onStateChange = new OEvent<(event: ModelStateEvent) => void>();
+
+  /**
+   * Event emitted during model loading
+   */
+  public readonly onLoadProgress = new OEvent<(event: ModelLoadEvent) => void>();
+
+  constructor() {
+    // Register event listeners
+    this.module.addListener('progress', (event: GenerationProgressEvent) => {
+      this.onProgress.emit(event);
+    });
+
+    this.module.addListener('stateChange', (event: ModelStateEvent) => {
+      this.onStateChange.emit(event);
+    });
+
+    this.module.addListener('loadProgress', (event: ModelLoadEvent) => {
+      this.onLoadProgress.emit(event);
+    });
+  }
+
+  /**
+   * Initialize the model from one.core's blob storage
+   * @param config Configuration including path to model file in blob storage
    * @throws {FullmoonError} If initialization fails
    */
   async initialize(config: FullmoonConfig): Promise<void> {
@@ -84,6 +111,7 @@ export class ExpoFullmoon extends EventEmitter {
         threads: config.threads ?? 4,
         batchSize: config.batchSize ?? 512
       });
+      this.isInitialized = true;
     } catch (error) {
       throw FullmoonError.fromNativeError(error);
     }
@@ -91,9 +119,17 @@ export class ExpoFullmoon extends EventEmitter {
 
   /**
    * Generate text based on input parameters
-   * @throws {FullmoonError} If generation fails
+   * @param params Generation parameters
+   * @throws {FullmoonError} If generation fails or model not initialized
    */
   async generate(params: GenerateParams): Promise<GenerateResult> {
+    if (!this.isInitialized) {
+      throw new FullmoonError(
+        FullmoonErrorCode.INVALID_STATE,
+        'Model not initialized'
+      );
+    }
+
     try {
       return await this.module.generate({
         input: params.input,
@@ -160,25 +196,33 @@ export class ExpoFullmoon extends EventEmitter {
    * Stop ongoing text generation
    */
   stopGeneration(): void {
-    this.module.stopGeneration();
+    if (this.isInitialized) {
+      this.module.stopGeneration();
+    }
   }
 
   /**
    * Clean up resources
    */
   cleanup(): void {
-    this.module.cleanup();
+    if (this.isInitialized) {
+      this.module.cleanup();
+      this.isInitialized = false;
+    }
   }
 
   /**
    * Purge model cache to free memory
    */
   purgeCache(): void {
-    this.module.purgeCache();
+    if (this.isInitialized) {
+      this.module.purgeCache();
+    }
   }
 
   /**
    * Check if Metal acceleration is supported
+   * @throws {FullmoonError} If check fails
    */
   async checkMetalSupport(): Promise<boolean> {
     try {
@@ -186,13 +230,5 @@ export class ExpoFullmoon extends EventEmitter {
     } catch (error) {
       throw FullmoonError.fromNativeError(error);
     }
-  }
-
-  /**
-   * Add a listener for generation progress events
-   * @returns Subscription that can be used to remove the listener
-   */
-  addProgressListener(listener: (event: ProgressEvent) => void): Subscription {
-    return this.addListener<ProgressEvent>('onProgress', listener);
   }
 } 

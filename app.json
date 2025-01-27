@@ -68,7 +68,8 @@
           ],
           "bluetoothAlwaysPermission": "Allow $(PRODUCT_NAME) to use Bluetooth"
         }
-      ]
+      ],
+      "expo-fullmoon"
     ],
     "scheme": "lama.one",
     "experiments": {

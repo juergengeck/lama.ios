@@ -1,66 +1,76 @@
 import { useEffect, useRef, useCallback } from 'react';
-import { useInstance } from '@refinio/one.core/lib/hooks.js';
+import { useOne } from '@/providers/app/OneProvider';
 import { AIAssistantModel } from '../../models/AIAssistantModel.js';
-import { FullmoonBridge, type FullmoonConfig, type FullmoonResponse } from '../../native/FullmoonBridge.js';
+import { ExpoFullmoon, type FullmoonConfig, type GenerateParams, type GenerateResult, type GenerationProgressEvent } from 'expo-fullmoon';
+import type { LocalAISettings } from '@/types/ai';
 
 interface UseFullmoonOptions {
   onError?: (error: Error) => void;
+  onProgress?: (event: GenerationProgressEvent) => void;
 }
 
-export function useFullmoon({ onError }: UseFullmoonOptions = {}) {
-  const instance = useInstance();
-  const model = instance.getModel(AIAssistantModel);
-  const bridgeRef = useRef<FullmoonBridge>();
+function isLocalAISettings(settings: any): settings is LocalAISettings {
+  return 'modelBlobHash' in settings;
+}
+
+export function useFullmoon({ onError, onProgress }: UseFullmoonOptions = {}) {
+  const { model } = useOne();
+  const aiModel = model?.topicModel as unknown as AIAssistantModel;
+  const fullmoonRef = useRef<ExpoFullmoon>();
 
   // Initialize Fullmoon with current settings
   useEffect(() => {
-    const config = model.getProviderConfig('local');
-    if (!config?.enabled || !config.settings) return;
+    const config = aiModel?.getProviderConfig('local');
+    if (!config?.enabled || !config.settings || !isLocalAISettings(config.settings)) return;
 
+    const fullmoon = new ExpoFullmoon();
+    fullmoonRef.current = fullmoon;
+
+    // Register event listeners
+    fullmoon.onProgress.listen(event => {
+      onProgress?.(event);
+    });
+
+    // Initialize with config
     const fullmoonConfig: FullmoonConfig = {
+      modelPath: config.settings.modelBlobHash ?? '',
+      nGpuLayers: config.settings.nGpuLayers ?? 0,
       threads: config.settings.threads ?? 4,
-      batchSize: config.settings.batchSize ?? 512,
-      temperature: config.settings.temperature ?? 0.7,
-      modelPath: config.settings.modelPath ?? ''
+      batchSize: config.settings.batchSize ?? 512
     };
 
-    const bridge = new FullmoonBridge(fullmoonConfig);
-    bridgeRef.current = bridge;
-
-    bridge.initialize().catch(err => {
+    fullmoon.initialize(fullmoonConfig).catch(err => {
       onError?.(err instanceof Error ? err : new Error('Failed to initialize Fullmoon'));
     });
 
     return () => {
-      bridge.cleanup().catch(console.error);
-      bridgeRef.current = undefined;
+      fullmoon.cleanup();
+      fullmoonRef.current = undefined;
     };
-  }, [model, onError]);
-
-  // Update config when settings change
-  useEffect(() => {
-    const config = model.getProviderConfig('local');
-    if (!config?.enabled || !config.settings || !bridgeRef.current) return;
-
-    bridgeRef.current.updateConfig({
-      threads: config.settings.threads,
-      batchSize: config.settings.batchSize,
-      temperature: config.settings.temperature,
-      modelPath: config.settings.modelPath
-    }).catch(err => {
-      onError?.(err instanceof Error ? err : new Error('Failed to update Fullmoon config'));
-    });
-  }, [model, onError]);
+  }, [aiModel, onError, onProgress]);
 
   const chat = useCallback(async (
     messages: { role: string; content: string }[]
-  ): Promise<FullmoonResponse> => {
-    if (!bridgeRef.current) {
+  ): Promise<GenerateResult> => {
+    if (!fullmoonRef.current) {
       throw new Error('Fullmoon not initialized');
     }
 
     try {
-      return await bridgeRef.current.chat(messages);
+      // Format messages into a prompt
+      const prompt = messages.map(m => 
+        `${m.role === 'user' ? 'Human' : 'Assistant'}: ${m.content}`
+      ).join('\n\n') + '\n\nAssistant:';
+
+      const params: GenerateParams = {
+        input: prompt,
+        maxTokens: 1024,
+        temperature: 0.7,
+        topP: 0.95,
+        stream: true
+      };
+
+      return await fullmoonRef.current.generate(params);
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Chat failed');
       onError?.(error);
@@ -70,13 +80,28 @@ export function useFullmoon({ onError }: UseFullmoonOptions = {}) {
 
   const summarize = useCallback(async (
     messages: { role: string; content: string }[]
-  ): Promise<FullmoonResponse> => {
-    if (!bridgeRef.current) {
+  ): Promise<GenerateResult> => {
+    if (!fullmoonRef.current) {
       throw new Error('Fullmoon not initialized');
     }
 
     try {
-      return await bridgeRef.current.summarize(messages);
+      // Format messages for summarization
+      const content = messages.map(m => 
+        `${m.role === 'user' ? 'Human' : 'Assistant'}: ${m.content}`
+      ).join('\n\n');
+
+      const prompt = `Summarize the following conversation:\n\n${content}\n\nSummary:`;
+
+      const params: GenerateParams = {
+        input: prompt,
+        maxTokens: 256,
+        temperature: 0.3,
+        topP: 0.95,
+        stream: true
+      };
+
+      return await fullmoonRef.current.generate(params);
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Summary failed');
       onError?.(error);
@@ -86,13 +111,21 @@ export function useFullmoon({ onError }: UseFullmoonOptions = {}) {
 
   const complete = useCallback(async (
     prompt: string
-  ): Promise<FullmoonResponse> => {
-    if (!bridgeRef.current) {
+  ): Promise<GenerateResult> => {
+    if (!fullmoonRef.current) {
       throw new Error('Fullmoon not initialized');
     }
 
     try {
-      return await bridgeRef.current.complete(prompt);
+      const params: GenerateParams = {
+        input: prompt,
+        maxTokens: 512,
+        temperature: 0.7,
+        topP: 0.95,
+        stream: true
+      };
+
+      return await fullmoonRef.current.generate(params);
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Completion failed');
       onError?.(error);
@@ -101,7 +134,7 @@ export function useFullmoon({ onError }: UseFullmoonOptions = {}) {
   }, [onError]);
 
   return {
-    isInitialized: !!bridgeRef.current,
+    isInitialized: !!fullmoonRef.current,
     chat,
     summarize,
     complete

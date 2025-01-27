@@ -41,10 +41,25 @@ export interface AIMessage extends Message {
  * Configuration options for AI providers
  */
 export interface LocalAISettings {
-  modelBlobHash?: SHA256Hash<BLOB>;
+  /** Model blob hash in one.core storage */
+  modelBlobHash?: string;
+  /** Model name for display */
+  modelName?: string;
+  /** Model architecture (e.g. 'llama', 'mistral') */
+  architecture?: string;
+  /** Number of threads for CPU inference */
   threads: number;
+  /** Batch size for processing */
   batchSize: number;
+  /** Temperature for sampling */
   temperature: number;
+  /** Number of GPU layers to offload */
+  nGpuLayers?: number;
+  /** Last generated summary */
+  lastSummary?: {
+    text: string;
+    timestamp: number;
+  };
 }
 
 export interface CloudAISettings {

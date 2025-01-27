@@ -22,7 +22,9 @@
     },
     "resolveJsonModule": true,
     "esModuleInterop": true,
-    "module": "esnext"
+    "module": "esnext",
+    "moduleResolution": "node",
+    "types": ["react", "react-native"]
   },
   "include": [
     "**/*.ts",

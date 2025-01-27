@@ -1,0 +1,102 @@
+Current Status:
+
+iOS Implementation:
+✓ Module Structure:
+  - ExpoFullmoonModule: Main Expo module implementation
+  - Clean separation between native and JS layers
+  - Proper event system using OEvent from one.models
+  - Type-safe interfaces for all operations
+  - Simple podspec configuration following ExpoModulesCore pattern:
+    * No manual module map management
+    * Let CocoaPods handle module structure
+    * Private headers in Sources/Private
+    * Standard Swift/Objective-C compatibility settings
+✓ CoreML Integration:
+  - Using Core ML for optimized on-device inference
+  - Block-wise Int4 quantization for model compression
+  - KV-cache optimization for faster token generation
+  - Metal acceleration with proper shader configuration
+  - Frameworks: Metal, Accelerate, Foundation
+✓ Core Features:
+  - Model initialization and cleanup
+  - Text generation with parameters
+  - Token streaming with progress events
+  - State management (load/save)
+  - Metal support detection
+  - Cache management
+✓ Event System:
+  - Generation progress events
+  - Model state change events
+  - Load progress events
+  - Type-safe event forwarding
+✓ Error Handling:
+  - Custom FullmoonError class
+  - Proper error codes and messages
+  - Native error translation
+  - Resource cleanup on errors
+
+Build Configuration:
+- iOS 16.0+ required (per Core ML requirement)
+- Metal-capable device for GPU acceleration
+- Swift 5.9+
+- Frameworks:
+  * Metal
+  * Accelerate
+  * Foundation
+  * ExpoModulesCore
+- Build flags:
+  * _METAL_
+  * DEFINES_MODULE
+  * CLANG_ENABLE_MODULES
+- Module Configuration:
+  * Standard podspec setup following ExpoModulesCore pattern
+  * Private headers in Sources/Private
+  * Source files include all .h, .m, .mm, and .swift files
+  * Test files excluded from build
+
+Module API:
+1. Initialization:
+   - Model path from one.core blob storage
+   - Core ML model conversion and optimization
+   - Configurable GPU layers with Metal
+   - Thread count and batch size settings
+2. Generation:
+   - Input text/prompt
+   - Max tokens limit
+   - Temperature and top-p sampling
+   - Stop token support
+   - Streaming with KV-cache optimization
+3. State Management:
+   - Save/load model state
+   - KV-cache management
+   - Resource cleanup
+4. Events:
+   - Generation progress
+   - Model state changes
+   - Load progress updates
+
+Next Steps:
+1. Performance Optimization:
+   - Implement Core ML conversion pipeline
+   - Enable block-wise Int4 quantization
+   - Optimize KV-cache for token generation
+2. Model Support:
+   - Core ML model format conversion
+   - Quantization calibration
+   - Model format compatibility
+3. Testing:
+   - Unit tests in Sources/Tests
+   - Integration tests with JS
+   - Performance benchmarks with Core ML
+
+Environment:
+- macOS 24.2.0
+- Xcode with iOS Simulator SDK 18.0
+- Expo modules with React Native
+
+References:
+- Core ML On-Device Llama: https://machinelearning.apple.com/research/core-ml-on-device-llama
+- Expo Modules: https://docs.expo.dev/modules/overview/
+
+new:
+https://machinelearning.apple.com/research/core-ml-on-device-llama

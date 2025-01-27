@@ -6,13 +6,14 @@ import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js'
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'
 import type { Person } from '@refinio/one.core/lib/recipes.js'
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js'
-import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js'
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js'
-import { FullmoonBridge, type FullmoonConfig } from '../native/FullmoonBridge.js'
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js'
+import type { ExpoFullmoon, FullmoonConfig, GenerateParams, GenerateResult } from '@refinio/expo-fullmoon'
 import type { BLOB } from '@refinio/one.core/lib/recipes.js'
 import { BlobDescriptorRecipe } from '@refinio/one.models/lib/recipes/BlobRecipes.js'
 import type { AIProcessingStatus, AIResponse, LocalAIConfig } from '../recipes/AIRecipes.js'
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js'
+import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js'
 
 interface MessageData {
   sender: string
@@ -69,7 +70,7 @@ export class AIAssistantModel {
   private currentTopic?: AIAssistantTopic
   private myPersonId?: SHA256IdHash<Person>
   private unsubscribe?: () => void
-  private fullmoonBridge?: FullmoonBridge
+  private fullmoonInstance?: ExpoFullmoon
 
   constructor(topicModel: TopicModel, leuteModel: LeuteModel, channelManager: ChannelManager) {
     this.topicModel = topicModel
@@ -91,21 +92,59 @@ export class AIAssistantModel {
     }
 
     const config: FullmoonConfig = {
-      modelBlobHash: settings.modelBlobHash,
+      modelPath: settings.modelBlobHash,
       threads: settings.threads || 4,
-      batchSize: settings.batchSize || 512,
-      temperature: settings.temperature || 0.7
+      batchSize: settings.batchSize || 512
     }
 
-    this.fullmoonBridge = new FullmoonBridge(config)
-    await this.fullmoonBridge.initialize()
+    this.fullmoonInstance = new ExpoFullmoon()
+    await this.fullmoonInstance.initialize(config)
+  }
+
+  private getLocalAISettings(): LocalAISettings | undefined {
+    const config = this.getProviderConfig('local')
+    return config && this.isLocalSettings(config.settings) ? config.settings : undefined
+  }
+
+  async processLocalMessage(message: MessageData): Promise<AIResponse> {
+    const settings = this.getLocalAISettings()
+    if (!settings) {
+      throw new Error('Local AI settings not configured')
+    }
+
+    // Initialize Fullmoon if needed
+    if (!this.fullmoonInstance) {
+      await this.initializeFullmoon(settings)
+    }
+
+    try {
+      const startTime = Date.now()
+      const params: GenerateParams = {
+        input: message.text,
+        temperature: settings.temperature || 0.7
+      }
+      const result = await this.fullmoonInstance!.generate(params)
+      
+      return {
+        $type$: 'AIResponse',
+        messageId: Date.now().toString(), // Generate a message ID since we don't have one
+        provider: 'local',
+        model: 'fullmoon',
+        tokens: result.tokens,
+        processingTime: Date.now() - startTime,
+        content: result.text
+      }
+    } catch (error) {
+      console.error('Local AI processing failed:', error)
+      throw error
+    }
   }
 
   /**
    * Store a model file in ONE's blob storage and update provider config
    */
   async storeModel(modelBuffer: ArrayBuffer): Promise<void> {
-    const modelBlobHash = await FullmoonBridge.storeModel(modelBuffer)
+    const { hash: modelBlobHash } = await storeArrayBufferAsBlob(modelBuffer)
     
     // Update provider config with new model hash
     const config = this.getProviderConfig('local')
@@ -298,7 +337,7 @@ export class AIAssistantModel {
     }
 
     // Initialize Fullmoon if needed
-    if (!this.fullmoonBridge) {
+    if (!this.fullmoonInstance) {
       await this.initializeFullmoon(settings)
     }
 
@@ -318,9 +357,12 @@ export class AIAssistantModel {
     )
 
     try {
-      const response = await this.fullmoonBridge!.chat([
-        { role: 'user', content: message.data.text }
-      ])
+      const startTime = Date.now()
+      const params: GenerateParams = {
+        input: message.data.text,
+        temperature: settings.temperature || 0.7
+      }
+      const result = await this.fullmoonInstance!.generate(params)
 
       // Create and store AI response
       const aiResponse: AIResponse = {
@@ -328,14 +370,14 @@ export class AIAssistantModel {
         messageId: message.channelEntryHash,
         provider: 'local',
         model: 'fullmoon',
-        tokens: response.tokens,
-        processingTime: response.timings.end - response.timings.start,
-        content: response.text
+        tokens: result.tokens,
+        processingTime: Date.now() - startTime,
+        content: result.text
       }
 
       const { hash: responseHash } = await storeUnversionedObject(aiResponse)
       await this.currentRoom.sendMessageWithAttachmentAsHash(
-        response.text,
+        result.text,
         [responseHash],
         this.myPersonId
       )
@@ -478,7 +520,7 @@ export class AIAssistantModel {
    */
   async createLocalAITopic(name: string, modelBuffer: ArrayBuffer): Promise<string> {
     // Store model as blob
-    const modelBlobHash = await FullmoonBridge.storeModel(modelBuffer)
+    const { hash: modelBlobHash } = await storeArrayBufferAsBlob(modelBuffer)
     
     // Create topic
     const topic = await this.topicModel.createGroupTopic(name)

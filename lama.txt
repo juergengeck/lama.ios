@@ -53,27 +53,35 @@ A. Core AI Model (AIModel)
   * Model preferences
 
 B. Fullmoon Model (FullmoonModel)
-- Purpose: Local LLM management via fullmoon-ios
+- Purpose: Local LLM management via Core ML
 - Default Topic: "Local AI"
-  * Optimized for on-device processing
+  * Optimized for on-device processing with Core ML
+  * Block-wise Int4 quantization for model compression
+  * KV-cache optimization for faster token generation
+  * Metal acceleration with proper shader configuration
   * Focuses on privacy-sensitive tasks
   * Provides offline capabilities
-  * Manages local model interactions
 - Key responsibilities:
   * Local model lifecycle management
-  * Inference optimization
-  * Model storage and versioning
-  * Apple Silicon optimization
+  * Core ML model conversion and optimization
+  * State management (load/save)
+  * KV-cache optimization
+  * Metal acceleration support
+  * Cache management
 - Recipe structure:
-  * LocalModel: Defines model metadata
-  * ModelVersion: Tracks model versions
-  * InferenceConfig: Stores inference settings
-  * ModelCache: Manages model storage
+  * LocalModel: Defines model metadata and Core ML configuration
+  * ModelVersion: Tracks model versions and quantization settings
+  * InferenceConfig: Stores inference and Metal settings
+  * ModelCache: Manages KV-cache and model storage
 - Storage patterns:
-  * Model file management
-  * Inference cache
-  * Configuration versioning
+  * Model file management with one.core blob storage
+  * KV-cache optimization
+  * State persistence
   * Performance metrics
+- Requirements:
+  * iOS 16.0+ for Core ML support
+  * Metal-capable device for GPU acceleration
+  * Swift 5.9+ runtime
 
 C. Anthropic Model (AnthropicModel)
 - Purpose: Cloud model integration via modelcontextprotocol
@@ -130,18 +138,24 @@ Integration Strategy
 3. AI Layer Integration
 - Model initialization order:
   1. AIModel (core capabilities)
-  2. FullmoonModel (if local models available)
+  2. FullmoonModel (Core ML initialization)
+    * Model conversion and optimization
+    * Metal acceleration setup
+    * KV-cache initialization
+    * Event system configuration
   3. AnthropicModel (if API configured)
 - Cross-model communication:
   * AIModel coordinates all AI interactions
   * FullmoonModel and AnthropicModel implement provider interface
   * Message flow managed by AIModel
   * Context shared across providers when needed
+  * Type-safe event system using OEvent
 - Error handling:
-  * Provider-specific error handling
+  * Provider-specific error handling with custom error types
   * Automatic fallback between providers
   * Graceful degradation of capabilities
   * Clear error messaging to user
+  * Proper resource cleanup on errors
 
 Architecture Considerations
 -------------------------

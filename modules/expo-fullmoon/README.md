@@ -1,13 +1,13 @@
 # ExpoFullmoon
 
-Local LLM inference for Expo using MLX.
+Local LLM inference for Expo using MLX, integrated with one.core's blob storage.
 
 ## Features
 
 - Fast local inference using MLX
 - Token streaming support
 - Metal acceleration on supported devices
-- Memory-efficient state management
+- Memory-efficient state management using one.core's blob storage
 - Comprehensive error handling
 - TypeScript support
 
@@ -28,12 +28,19 @@ npx pod-install
 
 ```typescript
 import { ExpoFullmoon } from 'expo-fullmoon';
+import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js';
+import { getInstanceDirectory } from '@refinio/one.core/lib/instance.js';
 
 const fullmoon = new ExpoFullmoon();
 
-// Initialize the model
+// Store model file using one.core's blob storage
+const modelBuffer = await fetch('path/to/model').then(r => r.arrayBuffer());
+const modelResult = await storeArrayBufferAsBlob(modelBuffer);
+const modelPath = `${getInstanceDirectory()}/blobs/${modelResult.hash}`;
+
+// Initialize with the blob path
 await fullmoon.initialize({
-  modelPath: 'path/to/model',
+  modelPath,
   nGpuLayers: 32,  // Use GPU acceleration
   threads: 4       // CPU threads for non-GPU operations
 });
@@ -69,16 +76,6 @@ const result = await fullmoon.generate({
 subscription.remove();
 ```
 
-### State Management
-
-```typescript
-// Save model state
-await fullmoon.saveState('path/to/state.json');
-
-// Load model state
-const success = await fullmoon.loadState('path/to/state.json');
-```
-
 ### Memory Management
 
 ```typescript
@@ -94,7 +91,7 @@ fullmoon.cleanup();
 ### Configuration
 
 #### FullmoonConfig
-- `modelPath: string` - Path to the model file
+- `modelPath: string` - Path to the model file in one.core's blob storage
 - `nGpuLayers?: number` - Number of layers to offload to GPU (0 for CPU-only)
 - `threads?: number` - Number of CPU threads (default: 4)
 - `batchSize?: number` - Processing batch size (default: 512)
@@ -107,44 +104,34 @@ fullmoon.cleanup();
 - `stopTokens?: string[]` - Strings that stop generation when encountered
 - `stream?: boolean` - Enable token streaming (default: false)
 
-### Methods
+## Storage Architecture
 
-#### initialize(config: FullmoonConfig): Promise<void>
-Initialize the model with the given configuration.
+ExpoFullmoon integrates with one.core's blob storage system for efficient model management:
 
-#### generate(params: GenerateParams): Promise<GenerateResult>
-Generate text based on the input parameters.
+1. Models are stored as BLOBs using one.core's storage system
+2. The native module directly accesses these files using the blob paths
+3. No file duplication or copying is needed
+4. Benefits from one.core's features:
+   - SHA256 integrity checking
+   - Deduplication
+   - Efficient storage management
 
-#### tokenize(text: string): Promise<number[]>
-Convert text into token IDs.
+### Model Storage Flow
 
-#### detokenize(tokens: number[]): Promise<string>
-Convert token IDs back to text.
+1. App Layer:
+   ```typescript
+   // Store model file
+   const modelResult = await storeArrayBufferAsBlob(modelBuffer);
+   const modelPath = `${getInstanceDirectory()}/blobs/${modelResult.hash}`;
+   ```
 
-#### loadState(path: string): Promise<boolean>
-Load model state from a file.
+2. Native Layer:
+   ```typescript
+   // Direct access to the model file
+   await fullmoon.initialize({ modelPath });
+   ```
 
-#### saveState(path: string): Promise<void>
-Save model state to a file.
-
-#### stopGeneration(): void
-Stop ongoing text generation.
-
-#### cleanup(): void
-Clean up resources.
-
-#### purgeCache(): void
-Purge model cache to free memory.
-
-#### checkMetalSupport(): Promise<boolean>
-Check if Metal acceleration is supported.
-
-#### addProgressListener(listener: (event: ProgressEvent) => void): Subscription
-Add a listener for generation progress events.
-
-### Error Handling
-
-The module uses typed errors for better error handling:
+## Error Handling
 
 ```typescript
 try {
@@ -178,15 +165,12 @@ try {
    - Adjust `batchSize` based on available memory
    - Larger batches may improve performance but use more memory
 
-4. **State Management**
-   - Save/load state to resume sessions efficiently
-   - Useful for maintaining context in chat applications
-
 ## Requirements
 
 - iOS 15.1 or later
 - Metal-capable device for GPU acceleration
 - Sufficient memory for model loading
+- one.core for blob storage
 
 ## License
 

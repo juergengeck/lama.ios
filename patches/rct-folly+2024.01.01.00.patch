@@ -1,0 +1,15 @@
+diff --git a/node_modules/react-native/third-party-podspecs/RCT-Folly.podspec b/node_modules/react-native/third-party-podspecs/RCT-Folly.podspec
+index 6bb4c2a..9a1c4d4 100644
+--- a/node_modules/react-native/third-party-podspecs/RCT-Folly.podspec
++++ b/node_modules/react-native/third-party-podspecs/RCT-Folly.podspec
+@@ -88,6 +88,7 @@ Pod::Spec.new do |spec|
+   spec.pod_target_xcconfig = { "USE_HEADERMAP" => "NO",
+                              "DEFINES_MODULE" => "YES",
+                              "CLANG_CXX_LANGUAGE_STANDARD" => rct_cxx_language_standard(),
+                              "GCC_PREPROCESSOR_DEFINITIONS" => "FOLLY_NO_CONFIG=1 FOLLY_MOBILE=1 FOLLY_USE_LIBCPP=1 FOLLY_HAVE_PTHREAD=1",
+                              "HEADER_SEARCH_PATHS" => "\"$(PODS_TARGET_SRCROOT)\" \"$(PODS_ROOT)/boost\" \"$(PODS_ROOT)/DoubleConversion\" \"$(PODS_ROOT)/fmt/include\"",
+                              "OTHER_LDFLAGS" => "\"-Wl,-U,_jump_fcontext\" \"-Wl,-U,_make_fcontext\""
+                            }
+   # Pinning to the same version as React.podspec.
+   spec.platforms = min_supported_versions
+end 

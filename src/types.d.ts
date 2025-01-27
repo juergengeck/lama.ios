@@ -1,15 +1,8 @@
-declare module 'react-device-detect' {
-    export const isIOS: boolean;
-    export const isMobile: boolean;
-    export const isSafari: boolean;
-    export const getUA: string;
-}
+/// <reference types="react" />
 
-declare module 'react-router-dom' {
-    export function useNavigate(): (path: string) => void;
-    export function Outlet(): JSX.Element;
-    export function Route(props: any): JSX.Element;
-    export function Routes(props: any): JSX.Element;
+declare module '@/utils/platform' {
+    export function isIOS(): boolean;
+    export function isMobile(): boolean;
 }
 
 declare module 'react-i18next' {
@@ -22,8 +15,18 @@ declare module 'react-i18next' {
     };
 }
 
+declare module 'react-native-svg' {
+    export interface SvgProps {
+        width?: number | string;
+        height?: number | string;
+        fill?: string;
+        stroke?: string;
+    }
+}
+
 declare module '*.svg' {
-    const content: string;
+    import type { SvgProps } from 'react-native-svg';
+    const content: React.FC<SvgProps>;
     export default content;
 }
 

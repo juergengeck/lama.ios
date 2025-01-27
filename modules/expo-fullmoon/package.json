@@ -1,46 +1,47 @@
 {
   "name": "expo-fullmoon",
   "version": "1.0.0",
-  "description": "Local LLM integration for Expo using MLX",
-  "main": "build/index.js",
-  "types": "build/index.d.ts",
-  "scripts": {
-    "build": "tsc",
-    "clean": "expo-module clean",
-    "test": "expo-module test",
-    "prepare": "expo-module prepare",
-    "prepublishOnly": "expo-module prepublishOnly",
-    "expo-module": "expo-module"
-  },
-  "keywords": [
-    "expo",
-    "react-native",
-    "llm",
-    "mlx",
-    "ai"
-  ],
-  "repository": {
-    "type": "git",
-    "url": "https://github.com/yourusername/expo-fullmoon.git"
-  },
-  "bugs": {
-    "url": "https://github.com/yourusername/expo-fullmoon/issues"
-  },
-  "author": "your-name",
+  "description": "Local LLM inference using MLX",
+  "main": "src/index",
   "license": "MIT",
+  "author": {
+    "name": "Refinio",
+    "email": "info@refin.io"
+  },
+  "homepage": "https://github.com/refinio/lama",
+  "scripts": {
+    "build": "expo-module build",
+    "build:direct": "tsc --project tsconfig.json",
+    "clean": "expo-module clean"
+  },
   "dependencies": {
-    "expo-modules-core": "^1.11.0"
+    "expo-constants": "^17.0.4",
+    "expo-modules-core": "~2.1.4"
   },
   "devDependencies": {
-    "@types/jest": "^29.5.14",
-    "@types/node": "^22.10.10",
-    "expo-module-scripts": "^3.4.0",
-    "expo-modules-core": "^1.11.0",
-    "typescript": "^5.3.3"
+    "@types/jest": "^29.5.0",
+    "@types/node": "^20.0.0",
+    "@types/react": "~18.2.14",
+    "@types/react-native": "^0.72.0",
+    "expo-module-scripts": "^3.1.0",
+    "typescript": "^5.0.0"
   },
   "peerDependencies": {
     "expo": "*",
     "react": "*",
     "react-native": "*"
+  },
+  "expo": {
+    "name": "expo-fullmoon",
+    "platforms": [
+      "ios"
+    ],
+    "ios": {
+      "modules": [
+        "ExpoFullmoon"
+      ],
+      "modulesPath": "ios",
+      "moduleType": "swift"
+    }
   }
 }

@@ -9,7 +9,10 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "types": ["jest", "node"]
+    "types": ["jest", "node"],
+    "paths": {
+      "@refinio/one.core/*": ["../../../one.core/*"]
+    }
   },
   "include": ["./src"],
   "exclude": ["**/__tests__/*", "**/__mocks__/*", "**/*.test.ts", "**/*.test.tsx"]
