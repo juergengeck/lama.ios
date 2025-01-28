@@ -36,6 +36,7 @@ import { useTranslation } from 'react-i18next';
 import i18n from '@src/i18n';
 import { useColorScheme } from 'react-native';
 import { closeInstance } from '@refinio/one.core/lib/instance.js';
+import { useTheme as useAppTheme } from '@src/providers/app/ThemeProvider';
 import { EventRegister } from 'react-native-event-listeners';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
 import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
@@ -44,6 +45,7 @@ import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel
 import { LanguageSelector } from '@src/components/settings/LanguageSelector';
 import { AISettings } from '@src/components/settings/AISettings';
 import { useAISettings } from '@src/hooks/ai/useAISettings';
+import { ModelSettings } from '@src/screens/settings/ModelSettings';
 
 interface Model extends BaseModel {
   settings: PropertyTreeStore;
@@ -70,8 +72,8 @@ export default function SettingsScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { instance } = useInstance() as { instance: Model | undefined };
-  const [isDarkMode, setIsDarkMode] = useState(false);
-  const [selectedLanguage, setSelectedLanguage] = useState('de');
+  const { isDarkMode, toggleTheme } = useAppTheme();
+  const [selectedLanguage, setSelectedLanguage] = useState('en');
   const [pinDialogVisible, setPinDialogVisible] = useState(false);
   const [pinInput, setPinInput] = useState('');
   const [currentPin, setCurrentPin] = useState('');
@@ -83,56 +85,29 @@ export default function SettingsScreen() {
       backgroundColor: theme.colors.background,
     },
     section: {
-      marginBottom: 8,
+      marginBottom: 16,
     },
     surfaceContainer: {
       marginHorizontal: 16,
-      borderRadius: 8,
+      borderRadius: 12,
       elevation: 1,
       shadowColor: theme.dark ? 'rgba(0, 0, 0, 0.3)' : 'rgba(0, 0, 0, 0.15)',
       shadowOffset: { width: 0, height: 1 },
       shadowOpacity: 1,
       shadowRadius: 2,
+      overflow: 'hidden',
     },
     surface: {
-      borderRadius: 8,
+      borderRadius: 12,
       backgroundColor: theme.colors.surface,
     },
     subheader: {
       color: theme.colors.onBackground,
       marginHorizontal: 16,
-      marginTop: 16,
+      marginTop: 24,
       marginBottom: 8,
       opacity: 0.7,
-    },
-    languageButtons: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      justifyContent: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      gap: 8,
-    },
-    languageButton: {
-      paddingHorizontal: 16,
-      paddingVertical: 8,
-      borderRadius: 8,
-      borderWidth: 1,
-      borderColor: theme.colors.primary,
-      minWidth: 48,
-      alignItems: 'center',
-      backgroundColor: theme.colors.surface,
-    },
-    selectedLanguage: {
-      backgroundColor: theme.colors.primary,
-      borderColor: theme.colors.primary,
-    },
-    languageText: {
-      color: theme.colors.primary,
-      fontWeight: '600',
-    },
-    selectedLanguageText: {
-      color: theme.colors.onPrimary,
+      fontSize: 16,
       fontWeight: '600',
     },
     modalContainer: {
@@ -173,50 +148,55 @@ export default function SettingsScreen() {
     input: {
       marginBottom: 16,
     },
-    progressContainer: {
-      marginTop: 8,
-    },
-    progressText: {
-      marginTop: 4,
-      textAlign: 'center',
-      color: theme.colors.onSurface,
-    },
-    title: {
-      fontSize: 20,
-      fontWeight: 'bold',
-      marginBottom: 16,
-      color: theme.colors.onSurface,
+    destructiveAction: {
+      color: theme.colors.error,
     },
   });
 
   useEffect(() => {
     if (!instance?.settings) return;
     const loadSettings = async () => {
-      const darkMode = instance.settings.getValue('darkMode') === 'true';
-      const language = instance.settings.getValue('language') || 'de';
-      setIsDarkMode(darkMode);
-      setSelectedLanguage(language);
-      await i18n.changeLanguage(language);
+      try {
+        const language = await instance.settings.getValue('language') || 'en';
+        setSelectedLanguage(language);
+        // Ensure i18n is in sync with stored setting
+        if (i18n.language !== language) {
+          await i18n.changeLanguage(language);
+        }
+      } catch (error) {
+        console.error('[Settings] Failed to load language setting:', error);
+      }
     };
     loadSettings();
   }, [instance?.settings]);
 
   const handleDarkModeToggle = useCallback(async () => {
-    if (!instance?.settings) return;
-    const newDarkMode = !isDarkMode;
-    // First emit the event to update the UI immediately
-    EventRegister.emit('changeTheme', newDarkMode);
-    // Then save the setting
-    await instance.settings.setValue('darkMode', newDarkMode.toString());
-    setIsDarkMode(newDarkMode);
-  }, [instance, isDarkMode]);
+    await toggleTheme();
+  }, [toggleTheme]);
 
   const handleLanguageChange = useCallback(async (language: string) => {
     if (!instance?.settings) return;
-    setSelectedLanguage(language);
-    await instance.settings.setValue('language', language);
-    await i18n.changeLanguage(language);
-  }, [instance]);
+    try {
+      // Update state first for immediate feedback
+      setSelectedLanguage(language);
+      // Save the setting
+      await instance.settings.setValue('language', language);
+      // Change the language
+      await i18n.changeLanguage(language);
+      // Force a re-render of components that depend on translations
+      EventRegister.emit('languageChanged', language);
+    } catch (error) {
+      console.error('[Settings] Failed to change language:', error);
+      // Revert to previous language on error
+      try {
+        const currentLanguage = await instance.settings.getValue('language') || 'en';
+        setSelectedLanguage(currentLanguage);
+        await i18n.changeLanguage(currentLanguage);
+      } catch (revertError) {
+        console.error('[Settings] Failed to revert language:', revertError);
+      }
+    }
+  }, [instance?.settings]);
 
   /**
    * Handles the logout process
@@ -309,6 +289,20 @@ export default function SettingsScreen() {
 
   return (
     <ScrollView style={styles.container}>
+      <Stack.Screen
+        options={{
+          title: t('settings.title'),
+          headerLeft: () => (
+            <MaterialCommunityIcons 
+              name="chevron-left" 
+              size={32} 
+              color={theme.colors.onBackground}
+              onPress={() => router.back()}
+            />
+          ),
+        }}
+      />
+
       {/* Profile Section */}
       <List.Section style={styles.section}>
         <Text variant="titleMedium" style={styles.subheader}>{t('settings.user')}</Text>
@@ -331,13 +325,10 @@ export default function SettingsScreen() {
           <Surface style={styles.surface}>
             <List.Item
               title={t('settings.darkMode')}
-              titleStyle={{ color: theme.colors.onSurface }}
-              left={props => <List.Icon {...props} icon="theme-light-dark" color={theme.colors.onSurface} />}
               right={() => (
                 <Switch
                   value={isDarkMode}
                   onValueChange={handleDarkModeToggle}
-                  color={theme.colors.primary}
                 />
               )}
             />
@@ -346,6 +337,31 @@ export default function SettingsScreen() {
               selectedLanguage={selectedLanguage}
               onLanguageChange={handleLanguageChange}
             />
+          </Surface>
+        </View>
+      </List.Section>
+
+      {/* AI Settings Section */}
+      <List.Section style={styles.section}>
+        <Text variant="titleMedium" style={styles.subheader}>{t('settings.aiSettings')}</Text>
+        <View style={styles.surfaceContainer}>
+          <Surface style={styles.surface}>
+            <AISettings
+              providerConfigs={providerConfigs}
+              summaryConfig={summaryConfig}
+              onUpdateProvider={updateProvider}
+              onUpdateSummary={updateSummary}
+            />
+          </Surface>
+        </View>
+      </List.Section>
+
+      {/* Model Management Section */}
+      <List.Section style={styles.section}>
+        <Text variant="titleMedium" style={styles.subheader}>{t('settings.modelManagement')}</Text>
+        <View style={styles.surfaceContainer}>
+          <Surface style={styles.surface}>
+            <ModelSettings />
           </Surface>
         </View>
       </List.Section>
@@ -378,21 +394,6 @@ export default function SettingsScreen() {
         </View>
       </List.Section>
 
-      {/* AI Settings Section */}
-      <List.Section style={styles.section}>
-        <Text variant="titleMedium" style={styles.subheader}>{t('settings.aiSettings')}</Text>
-        <View style={styles.surfaceContainer}>
-          <Surface style={styles.surface}>
-            <AISettings
-              providerConfigs={providerConfigs}
-              summaryConfig={summaryConfig}
-              onUpdateProvider={updateProvider}
-              onUpdateSummary={updateSummary}
-            />
-          </Surface>
-        </View>
-      </List.Section>
-
       {/* Account Actions Section */}
       <List.Section style={styles.section}>
         <Text variant="titleMedium" style={styles.subheader}>{t('settings.accountActions')}</Text>
@@ -400,14 +401,14 @@ export default function SettingsScreen() {
           <Surface style={styles.surface}>
             <List.Item
               title={t('settings.logout')}
-              titleStyle={{ color: theme.colors.error }}
+              titleStyle={styles.destructiveAction}
               left={props => <List.Icon {...props} icon="logout" color={theme.colors.error} />}
               onPress={handleLogout}
             />
             <Divider />
             <List.Item
               title={t('settings.reset')}
-              titleStyle={{ color: theme.colors.error }}
+              titleStyle={styles.destructiveAction}
               left={props => <List.Icon {...props} icon="refresh" color={theme.colors.error} />}
               onPress={handleReset}
             />

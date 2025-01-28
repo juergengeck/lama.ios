@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useOne } from '@/providers/app/OneProvider';
-import { AIAssistantModel } from '../../models/AIAssistantModel.js';
-import { useFullmoon } from './useFullmoon.js';
+import { AIAssistantModel } from '../../models/AIAssistantModel';
+import { useLLM } from './useLLM';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes';
-import type { GenerationProgressEvent } from 'expo-fullmoon';
+import type { GenerationProgressEvent } from '../../models/ai/types';
 import type { LocalAISettings } from '@/types/ai';
 
 interface UseAISummaryOptions {
@@ -18,7 +18,7 @@ function isLocalAISettings(settings: any): settings is LocalAISettings {
 export function useAISummary({ onError, onProgress }: UseAISummaryOptions = {}) {
   const { model } = useOne();
   const aiModel = model?.topicModel as unknown as AIAssistantModel;
-  const fullmoon = useFullmoon({ onError, onProgress });
+  const llm = useLLM({ onError, onProgress });
   const [generating, setGenerating] = useState(false);
 
   // Check if we need to generate a new summary
@@ -31,22 +31,22 @@ export function useAISummary({ onError, onProgress }: UseAISummaryOptions = {}) 
     // For now, we'll just generate summaries periodically
     // TODO: Implement proper summary interval tracking
     generateSummary([]).catch(console.error);
-  }, [aiModel, fullmoon, generating]);
+  }, [aiModel, llm, generating]);
 
   const generateSummary = useCallback(async (messages: ChatMessage[]) => {
-    if (!fullmoon.isInitialized || !aiModel) return;
+    if (!llm.isInitialized || !aiModel) return;
 
     try {
       setGenerating(true);
 
-      // Format messages for Fullmoon
+      // Format messages for LLM
       const formattedMessages = messages.map(msg => ({
         role: msg.sender === 'user' ? 'user' : 'assistant',
         content: msg.text
       }));
 
       // Generate summary
-      const response = await fullmoon.summarize(formattedMessages);
+      const response = await llm.summarize(formattedMessages);
 
       // Update provider config with summary
       const config = aiModel.getProviderConfig('local');
@@ -71,7 +71,7 @@ export function useAISummary({ onError, onProgress }: UseAISummaryOptions = {}) 
     } finally {
       setGenerating(false);
     }
-  }, [fullmoon, aiModel, onError]);
+  }, [llm, aiModel, onError]);
 
   const getCurrentSummary = useCallback(() => {
     if (!aiModel) return undefined;

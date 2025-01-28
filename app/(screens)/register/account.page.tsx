@@ -2,11 +2,12 @@ import React, {useState} from 'react';
 import type {ReactElement} from 'react';
 import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
-import {StyleSheet, View, Text, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform, ActivityIndicator} from 'react-native';
+import {StyleSheet, View, Text, TextInput, KeyboardAvoidingView, Platform, ActivityIndicator} from 'react-native';
 
 import StageIndicator from '@src/components/stageIndicator/StagesIndicator';
 import {useNotificationContext, NOTIFICATION} from '@src/components/notification/SnackbarNotification';
 import {useRegistration} from './_layout';
+import { Button } from '@src/components/Button';
 
 const emailValidationRegex: RegExp =
     /^(?=.{1,254}$)(?=.{1,64}@)[-!#$%&'*+/0-9=?A-Z^_`a-z{|}~]+(\.[-!#$%&'*+/0-9=?A-Z^_`a-z{|}~]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
@@ -14,17 +15,17 @@ const emailValidationRegex: RegExp =
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+    },
+    contentContainer: {
+        flex: 1,
         padding: 20,
+        maxWidth: 600,
+        alignSelf: 'center',
+        width: '100%',
     },
     header: {
         alignItems: 'center',
         marginBottom: 20,
-    },
-    contentContainer: {
-        flex: 1,
-        maxWidth: 600,
-        alignSelf: 'center',
-        width: '100%',
     },
     content: {
         marginVertical: 20,
@@ -38,26 +39,25 @@ const styles = StyleSheet.create({
     field: {
         marginBottom: 20,
     },
-    fieldLabel: {
-        marginBottom: 8,
+    label: {
         fontSize: 16,
-        fontWeight: '500',
+        marginBottom: 8,
     },
     input: {
-        width: '100%',
         height: 48,
         borderWidth: 1,
         borderColor: '#ccc',
         borderRadius: 4,
         paddingHorizontal: 12,
         fontSize: 16,
+        backgroundColor: '#fff',
     },
     inputError: {
         borderColor: '#d32f2f',
     },
     errorText: {
         color: '#d32f2f',
-        fontSize: 12,
+        fontSize: 14,
         marginTop: 4,
     },
     buttonContainer: {
@@ -66,23 +66,7 @@ const styles = StyleSheet.create({
         gap: 10,
         marginTop: 'auto',
         paddingBottom: 20,
-    },
-    button: {
-        backgroundColor: '#1976d2',
-        paddingVertical: 12,
-        paddingHorizontal: 24,
-        borderRadius: 4,
-        minWidth: 100,
-        alignItems: 'center',
-    },
-    buttonDisabled: {
-        backgroundColor: '#bdbdbd',
-    },
-    buttonText: {
-        color: '#ffffff',
-        fontSize: 16,
-        fontWeight: '500',
-    },
+    }
 });
 
 export default function RegisterAccount(): ReactElement {
@@ -146,7 +130,7 @@ export default function RegisterAccount(): ReactElement {
 
                 <View style={styles.content}>
                     <View style={styles.field}>
-                        <Text style={styles.fieldLabel}>
+                        <Text style={styles.label}>
                             {t('digionko_registration.register.account.email')}
                         </Text>
                         <TextInput
@@ -166,31 +150,18 @@ export default function RegisterAccount(): ReactElement {
                 </View>
 
                 <View style={styles.buttonContainer}>
-                    <TouchableOpacity
-                        style={[styles.button, isSubmitting && styles.buttonDisabled]}
+                    <Button
+                        title={t('next')}
                         onPress={handleNext}
                         disabled={isSubmitting}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('next')}
-                        </Text>
-                        {isSubmitting && (
-                            <ActivityIndicator
-                                size="small"
-                                color="#ffffff"
-                                style={{position: 'absolute'}}
-                            />
-                        )}
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={[styles.button, isSubmitting && styles.buttonDisabled]}
+                        loading={isSubmitting}
+                    />
+                    <Button
+                        title={t('back')}
                         onPress={handleBack}
                         disabled={isSubmitting}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('back')}
-                        </Text>
-                    </TouchableOpacity>
+                        mode="outlined"
+                    />
                 </View>
             </View>
         </KeyboardAvoidingView>

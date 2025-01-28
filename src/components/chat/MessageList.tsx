@@ -9,9 +9,10 @@ export interface MessageListProps {
   messages: ChatMessage[];
   onLoadMore?: () => Promise<void>;
   contentContainerStyle?: any;
+  isGenerating?: boolean;
 }
 
-export function MessageList({ messages, onLoadMore, contentContainerStyle }: MessageListProps) {
+export function MessageList({ messages, onLoadMore, contentContainerStyle, isGenerating = false }: MessageListProps) {
   const theme = useTheme();
   const { t } = useTranslation('navigation');
   const [isRefreshing, setIsRefreshing] = React.useState(false);
@@ -77,55 +78,65 @@ export function MessageList({ messages, onLoadMore, contentContainerStyle }: Mes
   }
 
   return (
-    <FlatList
-      data={messages}
-      keyExtractor={(item) => item.id}
-      renderItem={({ item }) => (
-        <Surface
-          style={[
-            styles.messageContainer,
-            item.sender === 'user' ? styles.userMessage : styles.aiMessage,
-            {
-              backgroundColor: item.sender === 'user' 
-                ? theme.colors.primaryContainer 
-                : theme.colors.surfaceVariant,
-            }
-          ]}
-          elevation={1}
-        >
-          <Markdown
-            style={markdownStyles}
-            onLinkPress={handleLinkPress}
-          >
-            {item.content}
-          </Markdown>
-          <Text 
-            variant="labelSmall" 
+    <View style={styles.container}>
+      <FlatList
+        data={messages}
+        keyExtractor={(item) => item.id}
+        renderItem={({ item }) => (
+          <Surface
             style={[
-              styles.timestamp,
-              { color: theme.colors.onSurfaceVariant }
+              styles.messageContainer,
+              item.sender === 'user' ? styles.userMessage : styles.aiMessage,
+              {
+                backgroundColor: item.sender === 'user' 
+                  ? theme.colors.primaryContainer 
+                  : theme.colors.surfaceVariant,
+              }
             ]}
+            elevation={1}
           >
-            {new Date(item.timestamp).toLocaleTimeString()}
-          </Text>
-        </Surface>
+            <Markdown
+              style={markdownStyles}
+              onLinkPress={handleLinkPress}
+            >
+              {item.content}
+            </Markdown>
+            <Text 
+              variant="labelSmall" 
+              style={[
+                styles.timestamp,
+                { color: theme.colors.onSurfaceVariant }
+              ]}
+            >
+              {new Date(item.timestamp).toLocaleTimeString()}
+            </Text>
+          </Surface>
+        )}
+        contentContainerStyle={[styles.list, contentContainerStyle]}
+        refreshControl={
+          onLoadMore ? (
+            <RefreshControl
+              refreshing={isRefreshing}
+              onRefresh={handleRefresh}
+              colors={[theme.colors.primary]}
+            />
+          ) : undefined
+        }
+        inverted
+      />
+      {isGenerating && (
+        <View style={styles.generatingContainer}>
+          <Text>Generating response...</Text>
+        </View>
       )}
-      contentContainerStyle={[styles.list, contentContainerStyle]}
-      refreshControl={
-        onLoadMore ? (
-          <RefreshControl
-            refreshing={isRefreshing}
-            onRefresh={handleRefresh}
-            colors={[theme.colors.primary]}
-          />
-        ) : undefined
-      }
-      inverted
-    />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
   list: {
     paddingHorizontal: 16,
     paddingVertical: 8,
@@ -153,5 +164,9 @@ const styles = StyleSheet.create({
     alignSelf: 'flex-end',
     marginTop: 4,
     opacity: 0.7,
+  },
+  generatingContainer: {
+    padding: 16,
+    alignItems: 'center',
   },
 }); 

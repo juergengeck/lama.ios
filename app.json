@@ -8,14 +8,14 @@
     "userInterfaceStyle": "light",
     "jsEngine": "hermes",
     "assetBundlePatterns": [
-      "**/*"
+      "src/assets/images/*"
     ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "one.refinio.lama",
       "buildNumber": "1",
       "newArchEnabled": false,
-      "minVersion": "15.0",
+      "minVersion": "15.1",
       "icon": "./src/assets/images/lama.one.png",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
@@ -56,6 +56,31 @@
     },
     "plugins": [
       "expo-router",
+      [
+        "expo-build-properties",
+        {
+          "ios": {
+            "useFrameworks": "static",
+            "deploymentTarget": "15.1",
+            "enableBitcode": false
+          },
+          "android": {
+            "compileSdkVersion": 33,
+            "targetSdkVersion": 33,
+            "buildToolsVersion": "33.0.0"
+          }
+        }
+      ],
+      [
+        "expo-asset",
+        {
+          "ios": {
+            "useFrameworks": "static"
+          }
+        }
+      ],
+      "expo-image-picker",
+      "expo-document-picker",
       "expo-secure-store",
       "expo-file-system",
       [
@@ -68,8 +93,7 @@
           ],
           "bluetoothAlwaysPermission": "Allow $(PRODUCT_NAME) to use Bluetooth"
         }
-      ],
-      "expo-fullmoon"
+      ]
     ],
     "scheme": "lama.one",
     "experiments": {

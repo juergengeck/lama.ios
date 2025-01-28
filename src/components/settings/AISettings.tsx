@@ -1,10 +1,9 @@
 import React from 'react';
 import { View, StyleSheet, Share, Alert } from 'react-native';
-import { List, Switch, TextInput, Portal, Dialog, ActivityIndicator, HelperText, IconButton, Button } from 'react-native-paper';
+import { List, Switch, TextInput, Portal, Dialog, ActivityIndicator, HelperText, IconButton, Button, Divider, Surface } from 'react-native-paper';
 import type { AIProviderConfig, AISummaryConfig } from '../../types/ai';
 import { AIProviderSettings } from './AIProviderSettings';
 import { exportSettings, importSettings } from '../../utils/validation';
-import { useFullmoonModel } from '@src/hooks/ai/useFullmoonModel';
 import { useTranslation } from 'react-i18next';
 
 interface AISettingsProps {
@@ -26,19 +25,11 @@ export function AISettings({
   onImportSettings
 }: AISettingsProps) {
   const { t } = useTranslation('settings');
-  const [selectedProvider, setSelectedProvider] = React.useState<string>();
+  const [expandedProvider, setExpandedProvider] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string>();
   const [importDialogVisible, setImportDialogVisible] = React.useState(false);
   const [importText, setImportText] = React.useState('');
-
-  const {
-    isSupported
-  } = useFullmoonModel({
-    onError: (error) => {
-      Alert.alert(t('error'), error.message);
-    }
-  });
 
   const handleUpdateProvider = async (
     providerId: string, 
@@ -103,7 +94,7 @@ export function AISettings({
   return (
     <View style={styles.container}>
       {loading && (
-        <ActivityIndicator style={styles.loading} />
+        <View style={styles.loading} />
       )}
       
       {error && (
@@ -112,45 +103,38 @@ export function AISettings({
         </HelperText>
       )}
 
-      <List.Section>
-        <View style={styles.header}>
-          <List.Subheader>{t('settings.aiProviders.title')}</List.Subheader>
-          <View style={styles.headerButtons}>
-            <IconButton
-              icon="export"
-              onPress={handleExport}
-              disabled={loading}
-            />
-            {onImportSettings && (
-              <IconButton
-                icon="import"
-                onPress={() => setImportDialogVisible(true)}
-                disabled={loading}
-              />
-            )}
-          </View>
-        </View>
-        {Object.values(providerConfigs).map(config => (
+      {/* AI Providers */}
+      {Object.values(providerConfigs).map(config => (
+        <Surface key={config.id} style={styles.surface}>
           <List.Item
-            key={config.id}
             title={config.name}
-            description={config.id === 'local' && isSupported ? t('settings.aiProviders.local.supported') : t('settings.aiProviders.local.configure')}
-            onPress={() => setSelectedProvider(config.id)}
+            description={t('settings.aiProviders.configure')}
+            onPress={() => setExpandedProvider(expandedProvider === config.id ? null : config.id)}
             right={() => (
               <Switch
                 value={config.enabled}
                 onValueChange={enabled => handleUpdateProvider(config.id, { enabled })}
-                disabled={loading || (config.id === 'local' && !isSupported)}
+                disabled={loading}
               />
             )}
           />
-        ))}
-      </List.Section>
+          {expandedProvider === config.id && (
+            <>
+              <Divider />
+              <AIProviderSettings
+                config={config}
+                onUpdate={updatedConfig => handleUpdateProvider(config.id, updatedConfig)}
+              />
+            </>
+          )}
+        </Surface>
+      ))}
 
-      <List.Section>
-        <List.Subheader>{t('settings.summarySettings.title')}</List.Subheader>
+      {/* Summary Settings */}
+      <Surface style={[styles.surface, styles.summarySection]}>
         <List.Item
-          title={t('settings.summarySettings.enable')}
+          title={t('settings.summarySettings.title')}
+          description={t('settings.summarySettings.description')}
           right={() => (
             <Switch
               value={summaryConfig.enabled}
@@ -161,11 +145,13 @@ export function AISettings({
         />
         {summaryConfig.enabled && (
           <>
+            <Divider />
             <List.Item
               title={t('settings.summarySettings.maxTokens.title')}
               description={t('settings.summarySettings.maxTokens.description')}
               right={() => (
                 <TextInput
+                  mode="outlined"
                   value={String(summaryConfig.maxTokens)}
                   onChangeText={text => {
                     const maxTokens = parseInt(text, 10);
@@ -184,6 +170,7 @@ export function AISettings({
               description={t('settings.summarySettings.temperature.description')}
               right={() => (
                 <TextInput
+                  mode="outlined"
                   value={String(summaryConfig.temperature)}
                   onChangeText={text => {
                     const temp = parseFloat(text);
@@ -253,7 +240,7 @@ export function AISettings({
             />
           </>
         )}
-      </List.Section>
+      </Surface>
 
       <Portal>
         <Dialog visible={importDialogVisible} onDismiss={() => setImportDialogVisible(false)}>
@@ -279,25 +266,6 @@ export function AISettings({
           </Dialog.Actions>
         </Dialog>
       </Portal>
-
-      <Portal>
-        <Dialog visible={!!selectedProvider} onDismiss={() => setSelectedProvider(undefined)}>
-          <Dialog.Title>{t('settings.providerSettings.title')}</Dialog.Title>
-          <Dialog.Content>
-            {selectedProvider && (
-              <AIProviderSettings
-                config={providerConfigs[selectedProvider]}
-                onUpdate={config => handleUpdateProvider(selectedProvider, config)}
-              />
-            )}
-          </Dialog.Content>
-          <Dialog.Actions>
-            <Button onPress={() => setSelectedProvider(undefined)}>
-              {t('common.close')}
-            </Button>
-          </Dialog.Actions>
-        </Dialog>
-      </Portal>
     </View>
   );
 }
@@ -312,8 +280,6 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
     backgroundColor: 'rgba(0, 0, 0, 0.1)',
     zIndex: 1,
   },
@@ -321,17 +287,16 @@ const styles = StyleSheet.create({
     marginHorizontal: 16,
     marginBottom: 8,
   },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingRight: 8,
+  surface: {
+    marginBottom: 8,
+    borderRadius: 12,
+    overflow: 'hidden',
   },
-  headerButtons: {
-    flexDirection: 'row',
+  summarySection: {
+    marginTop: 16,
   },
   numberInput: {
-    width: 80,
+    width: 100,
     height: 40,
     marginLeft: 8,
   },

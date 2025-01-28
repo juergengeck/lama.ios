@@ -5,11 +5,13 @@
  * Uses react-native-paper components and expo's image picker.
  */
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { IconButton, Menu } from 'react-native-paper';
+import { IconButton, Menu, Text } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
 import type { AiResult } from '@src/types/ai';
+import { AIAssistantModel } from '@src/models/AIAssistantModel';
+import { ModelManager } from '@src/models/ai/ModelManager';
 
 export interface Props {
   /**
@@ -17,6 +19,11 @@ export interface Props {
    */
   loading: boolean;
   
+  /**
+   * The AI assistant model instance
+   */
+  aiModel: AIAssistantModel;
+
   /**
    * Callback when image selection is complete
    */
@@ -28,9 +35,32 @@ export interface Props {
   onAiResult: (result: AiResult) => Promise<void>;
 }
 
-export default function ChatAiSelector({ loading, onImageSelected, onAiResult }: Props) {
+export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAiResult }: Props) {
   const [menuVisible, setMenuVisible] = useState(false);
   const [permission, requestPermission] = ImagePicker.useCameraPermissions();
+  const [enabledProvider, setEnabledProvider] = useState<string>();
+  const [hasModels, setHasModels] = useState(false);
+  const modelManager = new ModelManager();
+
+  useEffect(() => {
+    // Check for available models
+    modelManager.listModels().then(models => {
+      setHasModels(models.length > 0);
+    }).catch(error => {
+      console.error('Error checking available models:', error);
+      setHasModels(false);
+    });
+  }, []);
+
+  useEffect(() => {
+    // Get currently enabled provider
+    try {
+      const provider = aiModel.getEnabledAIProvider();
+      setEnabledProvider(provider);
+    } catch (error) {
+      console.error('Error getting enabled AI provider:', error);
+    }
+  }, [aiModel]);
 
   const openMenu = () => setMenuVisible(true);
   const closeMenu = () => setMenuVisible(false);
@@ -72,6 +102,16 @@ export default function ChatAiSelector({ loading, onImageSelected, onAiResult }:
     }
   };
 
+  const handleProviderToggle = async (providerId: string) => {
+    closeMenu();
+    try {
+      await aiModel.setProviderEnabled(providerId, true);
+      setEnabledProvider(providerId);
+    } catch (error) {
+      console.error('Error toggling AI provider:', error);
+    }
+  };
+
   return (
     <View style={styles.container}>
       <Menu
@@ -95,6 +135,20 @@ export default function ChatAiSelector({ loading, onImageSelected, onAiResult }:
           leadingIcon="camera"
           onPress={handleCameraCapture}
           title="Take & Analyze Photo"
+        />
+        {hasModels && (
+          <Menu.Item
+            leadingIcon="brain"
+            onPress={() => handleProviderToggle('local')}
+            title="Use Local AI"
+            trailingIcon={enabledProvider === 'local' ? 'check' : undefined}
+          />
+        )}
+        <Menu.Item
+          leadingIcon="cloud"
+          onPress={() => handleProviderToggle('cloud')}
+          title="Use Cloud AI"
+          trailingIcon={enabledProvider === 'cloud' ? 'check' : undefined}
         />
       </Menu>
     </View>

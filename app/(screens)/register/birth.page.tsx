@@ -2,26 +2,28 @@ import React, {useState} from 'react';
 import type {ReactElement} from 'react';
 import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
-import {StyleSheet, View, Text, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform} from 'react-native';
+import {StyleSheet, View, Text, TextInput, KeyboardAvoidingView, Platform} from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 
 import StageIndicator from '@src/components/stageIndicator/StagesIndicator';
 import {useNotificationContext, NOTIFICATION} from '@src/components/notification/SnackbarNotification';
 import {useRegistration} from './_layout';
+import { Button } from '@src/components/Button';
 
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+    },
+    contentContainer: {
+        flex: 1,
         padding: 20,
+        maxWidth: 600,
+        alignSelf: 'center',
+        width: '100%',
     },
     header: {
         alignItems: 'center',
         marginBottom: 20,
-    },
-    contentContainer: {
-        flex: 1,
-        maxWidth: 600,
-        alignSelf: 'center',
-        width: '100%',
     },
     content: {
         marginVertical: 20,
@@ -57,29 +59,16 @@ const styles = StyleSheet.create({
         fontSize: 12,
         marginTop: 4,
     },
+    datePickerContainer: {
+        marginTop: 16,
+    },
     buttonContainer: {
         flexDirection: 'row',
         justifyContent: 'center',
         gap: 10,
         marginTop: 'auto',
         paddingBottom: 20,
-    },
-    button: {
-        backgroundColor: '#1976d2',
-        paddingVertical: 12,
-        paddingHorizontal: 24,
-        borderRadius: 4,
-        minWidth: 100,
-        alignItems: 'center',
-    },
-    buttonDisabled: {
-        backgroundColor: '#bdbdbd',
-    },
-    buttonText: {
-        color: '#ffffff',
-        fontSize: 16,
-        fontWeight: '500',
-    },
+    }
 });
 
 export default function RegisterBirth(): ReactElement {
@@ -158,22 +147,15 @@ export default function RegisterBirth(): ReactElement {
                 </View>
 
                 <View style={styles.buttonContainer}>
-                    <TouchableOpacity
-                        style={styles.button}
+                    <Button
+                        title={t('next')}
                         onPress={handleNext}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('next')}
-                        </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={styles.button}
+                    />
+                    <Button
+                        title={t('back')}
                         onPress={handleBack}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('back')}
-                        </Text>
-                    </TouchableOpacity>
+                        mode="outlined"
+                    />
                 </View>
             </View>
         </KeyboardAvoidingView>

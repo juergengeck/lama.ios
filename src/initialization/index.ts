@@ -9,7 +9,6 @@
  * This module is the single source of truth for model and authenticator instances.
  */
 
-import { EventEmitter } from 'events';
 import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
 import { createMessageBus, type MessageHandlerCb } from '@refinio/one.core/lib/message-bus';
@@ -18,6 +17,8 @@ import * as expoCrypto from 'expo-crypto';
 import { AppModel } from '@src/models/AppModel';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
 import type { Model } from '@src/models/Model';
+import type { ModelManager } from '@src/models/ai/ModelManager';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 
 // Early debug logging - this should show up even if logger isn't initialized
 const earlyDebug = (msg: string) => {
@@ -47,6 +48,7 @@ import {
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
 import RecipesExperimental from '@refinio/one.models/lib/recipes/recipes-experimental';
 import { RoleCertificateRecipe, RoleCertificateReverseMap } from '@src/utils/RoleCertificate';
+import { ModelRegistryRecipe, ModelRegistryReverseMap } from '@src/models/ai/recipes';
 import { getInstanceName, getInstanceIdHash } from '@refinio/one.core/lib/instance';
 earlyDebug('All dependencies imported');
 
@@ -55,7 +57,7 @@ let model: Model | undefined;
 let authenticator: MultiUser | undefined;
 
 // Event emitter for initialization state
-export const initEvents = new EventEmitter();
+export const initEvents = new OEvent<(data: any) => void>();
 
 // Create message bus for crypto helpers
 const cryptoMessageBus = createMessageBus('crypto-helpers');
@@ -87,6 +89,22 @@ export async function initializePlatform() {
     }
   }
   
+  // Initialize expo-asset
+  try {
+    // Load assets after platform and crypto are ready
+    const { Asset } = require('expo-asset');
+    console.log('[Init] Starting asset loading');
+    
+    await Asset.loadAsync([
+      require('../assets/images/lama.one.png')
+    ]);
+    
+    console.log('[Init] Assets loaded successfully');
+  } catch (err: unknown) {
+    console.warn('[Init] Asset loading failed:', err);
+    // Continue initialization even if assets fail
+  }
+  
   console.log('[Init] Platform initialization complete');
 }
 
@@ -98,16 +116,36 @@ export async function initModel(auth: MultiUser): Promise<Model> {
   
   if (model) {
     earlyDebug('Returning existing model instance');
-    return model;
+    return model as Model;
   }
 
   try {
+    // Check if we have a valid instance owner
+    if (auth.authState.currentState !== 'logged_in') {
+      throw new Error('Cannot initialize model - user not logged in');
+    }
+
     earlyDebug('Creating new model instance');
     earlyDebug(`Using COMMSERVER_URL: ${COMMSERVER_URL}`);
-    model = new AppModel(COMMSERVER_URL);
+    const newModel = new AppModel(COMMSERVER_URL);
     earlyDebug('Model instance created, starting initialization');
-    await model.init();
+    
+    // Set auth before initialization
+    newModel.setAuth(auth);
+    earlyDebug('Auth set on model');
+    
+    await newModel.init();
+    
+    // Check if we have any models loaded
+    const modelManager = newModel.getModelManager();
+    const models = await modelManager.listModels();
+    if (models.length === 0) {
+      earlyDebug('No models found, emitting event');
+      initEvents.emit('no-models-found');
+    }
+    
     earlyDebug('Model initialized successfully');
+    model = newModel as Model;
     return model;
   } catch (err) {
     console.error('[Init] Failed to initialize model:', err);
@@ -166,18 +204,8 @@ function setupAuthStateHandler(auth: MultiUser): void {
         await clearModel();
       } else if (toState === 'logged_in') {
         console.log('[Init] Initializing model after login');
-        const instanceName = getInstanceName();
-        const instanceId = getInstanceIdHash();
-
-        console.log('[Init] Instance details:', { instanceName, instanceId });
-
-        if (!instanceName || !instanceId) {
-          console.error('[Init] Missing instance details:', { instanceName, instanceId });
-          throw new Error('Instance not initialized - missing name or id');
-        }
-
         await initModel(auth);
-      } else if (toState === 'logged_out') {
+      } else if (toState === 'logged_out' || toState === 'logging_out') {
         console.log('[Init] Cleaning up after logout');
         await clearModel();
       }
@@ -186,7 +214,8 @@ function setupAuthStateHandler(auth: MultiUser): void {
       if (err instanceof Error) {
         console.error('[Init] Error stack:', err.stack);
       }
-      throw err;
+      // Don't rethrow - we want to keep the auth state handler running
+      // Just log the error and continue
     }
   });
   
@@ -209,7 +238,7 @@ export async function createInstance(): Promise<MultiUser> {
     
     // Load recipes
     console.log('[Init] Loading recipes');
-    const recipes = [...RecipesStable, ...RecipesExperimental, RoleCertificateRecipe];
+    const recipes = [...RecipesStable, ...RecipesExperimental, RoleCertificateRecipe, ModelRegistryRecipe];
     console.log('[Init] Recipes loaded:', recipes.length);
     
     // Load reverse maps
@@ -217,7 +246,8 @@ export async function createInstance(): Promise<MultiUser> {
     const reverseMaps = new Map([
         ...ReverseMapsStable,
         ...ReverseMapsExperimental,
-        RoleCertificateReverseMap
+        RoleCertificateReverseMap,
+        ModelRegistryReverseMap
     ]);
     console.log('[Init] Reverse maps loaded:', reverseMaps.size);
     

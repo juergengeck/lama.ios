@@ -11,12 +11,11 @@
  */
 
 import React, { useState } from 'react';
-import { View, StyleSheet, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, StyleSheet, TextInput, KeyboardAvoidingView, Platform, TouchableOpacity } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { useOne } from '@src/providers/app/OneProvider';
 import { Text } from '@src/components/Themed';
-import { GestureResponderEvent } from 'react-native';
-import { ActivityIndicator } from 'react-native';
+import { Button } from '@src/components/Button';
 import { routes } from '@app/routes';
 
 // Demo credentials
@@ -42,8 +41,8 @@ export default function SignupPage() {
   const { authenticator } = useOne();
   const router = useRouter();
   const [formState, setFormState] = useState<SignupFormState>({
-    email: DEMO_EMAIL,
-    password: DEMO_PASSWORD,
+    email: '',
+    password: '',
     isLoading: false,
     error: null
   });
@@ -64,12 +63,8 @@ export default function SignupPage() {
 
   /**
    * Handles form submission
-   * 
-   * @param event - Form submission event
    */
-  const handleSubmit = async (event: GestureResponderEvent) => {
-    event.preventDefault();
-    
+  const handleSubmit = async () => {
     setFormState(prev => ({
       ...prev,
       isLoading: true,
@@ -77,20 +72,12 @@ export default function SignupPage() {
     }));
 
     try {
-      // First check if user exists
-      const exists = await authenticator.isRegistered(formState.email, 'default');
-      if (exists) {
-        throw new Error('User already exists. Please login instead.');
-      }
-
-      // Use loginOrRegister instead of separate register and login calls
       await authenticator.loginOrRegister(formState.email, formState.password, 'default');
-      
       router.replace(routes.tabs.journal);
     } catch (error) {
       setFormState(prev => ({
         ...prev,
-        error: error instanceof Error ? error : new Error('Registration failed')
+        error: error instanceof Error ? error : new Error('Signup failed')
       }));
     } finally {
       setFormState(prev => ({
@@ -136,22 +123,12 @@ export default function SignupPage() {
         )}
         
         <View style={styles.buttonContainer}>
-          <TouchableOpacity
-            style={[styles.button, formState.isLoading && styles.buttonDisabled]}
+          <Button
+            title="Sign Up"
             onPress={handleSubmit}
             disabled={formState.isLoading}
-          >
-            <Text style={styles.buttonText}>
-              Create Account
-            </Text>
-            {formState.isLoading && (
-              <ActivityIndicator
-                size="small"
-                color="#ffffff"
-                style={styles.buttonProgress}
-              />
-            )}
-          </TouchableOpacity>
+            loading={formState.isLoading}
+          />
         </View>
         
         <Link href="/(auth)/login" asChild>
@@ -207,25 +184,6 @@ const styles = StyleSheet.create({
   },
   buttonContainer: {
     marginVertical: 16,
-  },
-  button: {
-    backgroundColor: '#1976d2',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 4,
-    minWidth: 100,
-    alignItems: 'center'
-  },
-  buttonDisabled: {
-    backgroundColor: '#bdbdbd'
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '500'
-  },
-  buttonProgress: {
-    position: 'absolute'
   },
   link: {
     color: '#1976d2',

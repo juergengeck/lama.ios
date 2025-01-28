@@ -1,15 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, Alert, TouchableOpacity, ActivityIndicator, FlatList } from 'react-native';
-import { List, Switch, TextInput, useTheme, Button } from 'react-native-paper';
+import { View, StyleSheet, ScrollView, Alert, TouchableOpacity, ActivityIndicator, FlatList, Platform } from 'react-native';
+import { List, Switch, TextInput, useTheme, Surface, Text } from 'react-native-paper';
 import * as FileSystem from 'expo-file-system';
-import { ModelManager, type StoredModel } from '../../models/ai/ModelManager';
-import { FullmoonModel } from '../../models/ai/FullmoonModel';
+import { ModelManager } from '../../models/ai/ModelManager';
+import type { StoredModel } from '../../models/ai/ModelManager';
 import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
 import type { BLOB } from '@refinio/one.core/lib/recipes';
-import { needsMigration, migrateModelFile } from '../../utils/migration/migration';
-import type { ViewStyle, TextStyle } from 'react-native';
-import type { ThemeProp } from 'react-native-paper/lib/typescript/types';
-import type { ButtonProps } from 'react-native-paper';
+import { useOne } from '@/providers/app/OneProvider';
+import { AIAssistantModel } from '../../models/AIAssistantModel';
+import { Button } from '@/components/Button';
 
 interface ModelInfo {
   hash: SHA256Hash<BLOB>;
@@ -84,83 +83,92 @@ interface ModelCardProps {
 }
 
 function ModelCard({ model, onDelete, onDownload, downloading }: ModelCardProps) {
+  const theme = useTheme();
+  
   return (
-    <View style={styles.modelCard}>
+    <Surface style={[styles.modelCard, { backgroundColor: theme.colors.surfaceVariant }]} elevation={1}>
       <View style={styles.modelInfo}>
         {'downloadDate' in model ? (
           <>
-            <Text style={styles.modelHash}>{model.hash.slice(0, 8)}...</Text>
+            <Text style={[styles.modelHash, { color: theme.colors.onSurfaceVariant }]}>{model.hash.slice(0, 8)}...</Text>
             {model.metadata?.name && (
-              <Text style={styles.modelName}>{model.metadata.name}</Text>
+              <Text style={[styles.modelName, { color: theme.colors.onSurface }]}>{model.metadata.name}</Text>
             )}
-            <Text style={styles.modelSize}>Size: {formatSize(model.size)}</Text>
+            <Text style={[styles.modelSize, { color: theme.colors.onSurfaceVariant }]}>Size: {formatSize(model.size)}</Text>
             {model.metadata?.architecture && (
-              <Text style={styles.modelMeta}>
+              <Text style={[styles.modelMeta, { color: theme.colors.onSurfaceVariant }]}>
                 {model.metadata.architecture} ({model.metadata.quantization})
               </Text>
             )}
             {model.metadata?.parameters && (
-              <Text style={styles.modelMeta}>
+              <Text style={[styles.modelMeta, { color: theme.colors.onSurfaceVariant }]}>
                 Parameters: {formatNumber(model.metadata.parameters)}
               </Text>
             )}
             {model.metadata?.contextLength && (
-              <Text style={styles.modelMeta}>
+              <Text style={[styles.modelMeta, { color: theme.colors.onSurfaceVariant }]}>
                 Context: {formatNumber(model.metadata.contextLength)} tokens
               </Text>
             )}
-            <Text style={styles.modelDate}>
+            <Text style={[styles.modelDate, { color: theme.colors.onSurfaceVariant }]}>
               Downloaded: {model.downloadDate.toLocaleDateString()}
             </Text>
           </>
         ) : (
           <>
-            <Text style={styles.modelName}>{model.name}</Text>
-            <Text style={styles.modelSize}>{model.size}</Text>
+            <Text style={[styles.modelName, { color: theme.colors.onSurface }]}>{model.name}</Text>
+            <Text style={[styles.modelSize, { color: theme.colors.onSurfaceVariant }]}>Size: {formatSize(model.size)}</Text>
             {model.architecture && (
-              <Text style={styles.modelMeta}>
+              <Text style={[styles.modelMeta, { color: theme.colors.onSurfaceVariant }]}>
                 {model.architecture} ({model.quantization})
               </Text>
             )}
             {model.parameters && (
-              <Text style={styles.modelMeta}>
+              <Text style={[styles.modelMeta, { color: theme.colors.onSurfaceVariant }]}>
                 Parameters: {formatNumber(model.parameters)}
               </Text>
             )}
             {model.contextLength && (
-              <Text style={styles.modelMeta}>
+              <Text style={[styles.modelMeta, { color: theme.colors.onSurfaceVariant }]}>
                 Context: {formatNumber(model.contextLength)} tokens
               </Text>
             )}
           </>
         )}
       </View>
-      {onDelete && (
-        <TouchableOpacity
-          style={styles.deleteButton}
-          onPress={() => onDelete(model.hash as SHA256Hash<BLOB>)}
-        >
-          <Text style={styles.deleteButtonText}>Delete</Text>
-        </TouchableOpacity>
-      )}
-      {onDownload && model && !('downloadDate' in model) && (
-        <Button
-          mode="contained"
-          onPress={() => onDownload(model)}
-          disabled={downloading}
-          children="Download"
-        />
-      )}
-    </View>
+      <View style={styles.buttonContainer}>
+        {onDelete && (
+          <Button
+            mode="outlined"
+            onPress={() => onDelete(model.hash as SHA256Hash<BLOB>)}
+            style={[styles.button, styles.deleteButton]}
+            textColor={theme.colors.error}
+          >
+            Delete
+          </Button>
+        )}
+        {onDownload && model && !('downloadDate' in model) && (
+          <Button
+            mode="contained"
+            onPress={() => onDownload(model)}
+            loading={downloading}
+            disabled={downloading}
+            style={styles.button}
+          >
+            Download
+          </Button>
+        )}
+      </View>
+    </Surface>
   );
 }
 
 export function ModelSettings() {
   const theme = useTheme();
+  const { model } = useOne();
   const [models, setModels] = useState<StoredModel[]>([]);
   const [loading, setLoading] = useState(false);
   const [selectedModel, setSelectedModel] = useState<ModelInfo | null>(null);
-  const [metalSupport, setMetalSupport] = useState(false);
   const [customUrl, setCustomUrl] = useState('');
   const [downloading, setDownloading] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -207,6 +215,11 @@ export function ModelSettings() {
   };
 
   const downloadModel = async (modelInfo: ModelInfo) => {
+    if (!model) {
+      Alert.alert('Error', 'Model instance not available');
+      return;
+    }
+
     try {
       setDownloading(true);
       setProgress(0);
@@ -247,12 +260,26 @@ export function ModelSettings() {
 
       // Store in blob storage with metadata
       const modelBuffer = Uint8Array.from(atob(modelData), c => c.charCodeAt(0)).buffer;
+      
+      // Store model in ModelManager
       const result = await modelManager.storeModel(modelBuffer, {
         name: modelInfo.name,
         architecture: modelInfo.architecture,
         parameters: modelInfo.parameters,
         contextLength: modelInfo.contextLength,
         quantization: modelInfo.quantization
+      });
+
+      // Update AI provider config
+      const aiModel = model.topicModel as unknown as AIAssistantModel;
+      await aiModel.updateProviderConfig('local', {
+        enabled: true,
+        settings: {
+          modelBlobHash: result.hash,
+          threads: 4,
+          batchSize: 512,
+          temperature: 0.7
+        }
       });
 
       // Clean up temporary files
@@ -263,7 +290,7 @@ export function ModelSettings() {
 
       Alert.alert(
         'Success',
-        `Model downloaded and stored with hash: ${result.hash}`
+        'Model downloaded and stored successfully'
       );
 
     } catch (error) {
@@ -280,6 +307,11 @@ export function ModelSettings() {
   const downloadFromCustomUrl = async () => {
     if (!customUrl) {
       Alert.alert('Error', 'Please enter a URL');
+      return;
+    }
+
+    if (!model) {
+      Alert.alert('Error', 'Model instance not available');
       return;
     }
 
@@ -309,7 +341,21 @@ export function ModelSettings() {
       });
       
       const modelBuffer = Uint8Array.from(atob(modelData), c => c.charCodeAt(0)).buffer;
+      
+      // Store model in ModelManager
       const result = await modelManager.storeModel(modelBuffer);
+
+      // Update AI provider config
+      const aiModel = model.topicModel as unknown as AIAssistantModel;
+      await aiModel.updateProviderConfig('local', {
+        enabled: true,
+        settings: {
+          modelBlobHash: result.hash,
+          threads: 4,
+          batchSize: 512,
+          temperature: 0.7
+        }
+      });
 
       // Clean up
       await FileSystem.deleteAsync(downloadDir, { idempotent: true });
@@ -319,7 +365,7 @@ export function ModelSettings() {
 
       Alert.alert(
         'Success',
-        `Model downloaded and stored with hash: ${result.hash}`
+        'Model downloaded and stored successfully'
       );
 
     } catch (error) {
@@ -333,122 +379,66 @@ export function ModelSettings() {
     }
   };
 
-  const handleModelSelect = (model: ModelInfo) => {
-    setSelectedModel(model);
-  };
-
-  const handleImportModel = async () => {
-    // Implementation of handleImportModel
-  };
-
-  const handleDeleteModel = async (hash: SHA256Hash<BLOB>) => {
-    // Implementation of handleDeleteModel
-  };
-
   return (
-    <ScrollView style={styles.container}>
-      <List.Section children={
-        <>
-          <List.Subheader children="Available Models" />
-          <View>
-            {models.map((model) => (
-              <List.Item
-                key={model.hash}
-                title={model.metadata?.name || model.hash}
-                description={`${(model.size / 1024 / 1024).toFixed(1)} MB`}
-                onPress={() => handleModelSelect(model)}
-                right={(props) => (
-                  <List.Icon {...props} icon={selectedModel?.hash === model.hash ? 'check' : 'chevron-right'} />
-                )}
-              />
-            ))}
-          </View>
-        </>
-      } />
-
-      {selectedModel && (
-        <List.Section children={
-          <>
-            <List.Subheader children="Model Details" />
-            <View>
-              <List.Item
-                title="Architecture"
-                description={selectedModel.metadata?.architecture || 'Unknown'}
-              />
-              <List.Item
-                title="Parameters"
-                description={selectedModel.metadata?.parameters?.toLocaleString() || 'Unknown'}
-              />
-              <List.Item
-                title="Context Length"
-                description={selectedModel.metadata?.contextLength?.toLocaleString() || 'Unknown'}
-              />
-              <List.Item
-                title="Quantization"
-                description={selectedModel.metadata?.quantization || 'None'}
-              />
-            </View>
-          </>
-        } />
-      )}
-
-      <List.Section children={
-        <>
-          <List.Subheader children="Hardware Support" />
-          <View>
-            <List.Item
-              title="Metal Acceleration"
-              right={() => <Switch value={metalSupport} disabled />}
-            />
-          </View>
-        </>
-      } />
-
-      <View style={styles.actions}>
-        <Button
-          mode="contained"
-          onPress={handleImportModel}
-          loading={loading}
-          disabled={loading}
-          children="Import Model"
-        />
-        {selectedModel && (
-          <Button
-            mode="outlined"
-            onPress={() => handleDeleteModel(selectedModel.hash)}
-            disabled={loading}
-            style={{ marginTop: 8 }}
-            children="Delete Model"
+    <ScrollView style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <List.Section>
+        <Text variant="titleMedium" style={[styles.sectionTitle, { color: theme.colors.onBackground }]}>
+          Available Models
+        </Text>
+        {PREDEFINED_MODELS.map((model, index) => (
+          <ModelCard
+            key={index}
+            model={model as ModelInfo}
+            onDownload={downloadModel}
+            downloading={downloading}
           />
-        )}
-      </View>
+        ))}
+      </List.Section>
 
-      <View style={styles.customSection}>
-        <Text style={styles.subtitle}>Custom Model URL</Text>
-        <TextInput
-          style={styles.input}
-          value={customUrl}
-          onChangeText={setCustomUrl}
-          placeholder="Enter model URL"
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-        <Button
-          mode="contained"
-          onPress={downloadFromCustomUrl}
-          disabled={downloading}
-          children="Download Custom Model"
-        />
-      </View>
+      <List.Section>
+        <Text variant="titleMedium" style={[styles.sectionTitle, { color: theme.colors.onBackground }]}>
+          Stored Models
+        </Text>
+        {models.map((model, index) => (
+          <ModelCard
+            key={index}
+            model={model}
+            onDelete={deleteModel}
+          />
+        ))}
+      </List.Section>
 
-      {downloading && (
-        <View style={styles.progressContainer}>
-          <ActivityIndicator size="large" />
-          <Text style={styles.progressText}>
-            Downloading... {Math.round(progress * 100)}%
-          </Text>
-        </View>
-      )}
+      <List.Section>
+        <Text variant="titleMedium" style={[styles.sectionTitle, { color: theme.colors.onBackground }]}>
+          Download from URL
+        </Text>
+        <Surface style={[styles.urlSection, { backgroundColor: theme.colors.surfaceVariant }]} elevation={1}>
+          <TextInput
+            mode="outlined"
+            label="Model URL"
+            value={customUrl}
+            onChangeText={setCustomUrl}
+            disabled={downloading}
+            style={styles.input}
+          />
+          <Button
+            title="Download"
+            onPress={downloadFromCustomUrl}
+            loading={downloading}
+            disabled={downloading || !customUrl}
+            style={styles.button}
+            icon="download"
+          />
+          {downloading && (
+            <View style={styles.progressContainer}>
+              <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                Downloading: {Math.round(progress * 100)}%
+              </Text>
+              <ActivityIndicator color={theme.colors.primary} />
+            </View>
+          )}
+        </Surface>
+      </List.Section>
     </ScrollView>
   );
 }
@@ -456,76 +446,69 @@ export function ModelSettings() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  sectionTitle: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+  },
+  urlSection: {
+    margin: 16,
     padding: 16,
-  },
-  actions: {
-    marginTop: 16,
-    gap: 8,
-  },
-  customSection: {
-    marginTop: 30,
-  },
-  subtitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    marginBottom: 10,
+    borderRadius: 12,
   },
   input: {
-    borderWidth: 1,
-    borderColor: '#ddd',
-    borderRadius: 5,
-    padding: 10,
-    marginBottom: 10,
+    marginBottom: 16,
+  },
+  button: {
+    marginBottom: 8,
   },
   progressContainer: {
-    marginTop: 20,
+    flexDirection: 'row',
     alignItems: 'center',
-  },
-  progressText: {
-    marginTop: 10,
-    fontSize: 16,
+    justifyContent: 'space-between',
+    marginTop: 8,
   },
   modelCard: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 15,
-    marginBottom: 10,
-    backgroundColor: '#f5f5f5',
-    borderRadius: 10,
+    borderRadius: 12,
+    padding: 16,
+    marginBottom: 16,
+    marginHorizontal: 4,
   },
   modelInfo: {
     flex: 1,
+    marginBottom: 16,
+  },
+  modelHash: {
+    fontFamily: Platform.select({
+      ios: 'Menlo',
+      android: 'monospace',
+    }),
+    fontSize: 12,
+    marginBottom: 4,
   },
   modelName: {
     fontSize: 18,
-    fontWeight: '500',
+    fontWeight: '600',
+    marginBottom: 8,
   },
   modelSize: {
     fontSize: 14,
-    color: '#666',
-    fontWeight: '500',
-  },
-  modelHash: {
-    fontSize: 16,
-    fontFamily: 'monospace',
-  },
-  modelDate: {
-    fontSize: 14,
-    color: '#666',
-  },
-  deleteButton: {
-    backgroundColor: '#ff4444',
-    padding: 8,
-    borderRadius: 5,
-  },
-  deleteButtonText: {
-    color: '#fff',
-    fontWeight: '500',
+    marginBottom: 4,
   },
   modelMeta: {
     fontSize: 14,
-    color: '#666',
-    marginTop: 2,
+    marginBottom: 4,
+  },
+  modelDate: {
+    fontSize: 14,
+    marginTop: 8,
+  },
+  buttonContainer: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 12,
+  },
+  deleteButton: {
+    borderColor: 'transparent',
   },
 }); 

@@ -2,38 +2,27 @@ Current Status:
 
 iOS Implementation:
 ✓ Module Structure:
-  - ExpoFullmoonModule: Main Expo module implementation
-  - Clean separation between native and JS layers
-  - Proper event system using OEvent from one.models
-  - Type-safe interfaces for all operations
-  - Simple podspec configuration following ExpoModulesCore pattern:
-    * No manual module map management
-    * Let CocoaPods handle module structure
-    * Private headers in Sources/Private
-    * Standard Swift/Objective-C compatibility settings
-✓ CoreML Integration:
-  - Using Core ML for optimized on-device inference
-  - Block-wise Int4 quantization for model compression
-  - KV-cache optimization for faster token generation
-  - Metal acceleration with proper shader configuration
   - Frameworks: Metal, Accelerate, Foundation
 ✓ Core Features:
   - Model initialization and cleanup
   - Text generation with parameters
   - Token streaming with progress events
   - State management (load/save)
-  - Metal support detection
+  - Metal support detection with graceful fallback
   - Cache management
+  - Graceful handling of missing models
 ✓ Event System:
   - Generation progress events
   - Model state change events
   - Load progress events
   - Type-safe event forwarding
+  - Resource availability events
 ✓ Error Handling:
-  - Custom FullmoonError class
+  - Custom error handling with typed errors
   - Proper error codes and messages
   - Native error translation
   - Resource cleanup on errors
+  - Graceful degradation on missing resources
 
 Build Configuration:
 - iOS 16.0+ required (per Core ML requirement)
@@ -98,5 +87,14 @@ References:
 - Core ML On-Device Llama: https://machinelearning.apple.com/research/core-ml-on-device-llama
 - Expo Modules: https://docs.expo.dev/modules/overview/
 
-new:
-https://machinelearning.apple.com/research/core-ml-on-device-llama
+Changes:
+- Removed Fullmoon module and all related references
+- Removed useFullmoonModel hook from AISettings and AIProviderSettings
+- Removed Fullmoon-specific UI elements and logic
+- Cleaned up model management code to use one.core blob storage
+- Updated type definitions to remove Fullmoon dependencies
+- Integrated with one.core blob storage
+- Added support for model downloading and management
+- Implemented type-safe SHA256Hash<BLOB> handling
+- Added graceful failure handling for missing models
+- Implemented Metal support detection with CPU fallback

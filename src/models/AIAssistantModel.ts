@@ -3,17 +3,18 @@ import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js'
 import type { AIAssistantTopic, AIProviderConfig, AISummaryConfig, LocalAITopic, LocalAISettings, CloudAISettings } from '../types/ai.js'
 import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js'
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'
-import type { Person } from '@refinio/one.core/lib/recipes.js'
+import type { SHA256IdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js'
+import type { Person, BLOB } from '@refinio/one.core/lib/recipes.js'
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js'
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js'
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js'
-import type { ExpoFullmoon, FullmoonConfig, GenerateParams, GenerateResult } from '@refinio/expo-fullmoon'
-import type { BLOB } from '@refinio/one.core/lib/recipes.js'
 import { BlobDescriptorRecipe } from '@refinio/one.models/lib/recipes/BlobRecipes.js'
 import type { AIProcessingStatus, AIResponse, LocalAIConfig } from '../recipes/AIRecipes.js'
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js'
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js'
+import { LlamaModel } from './ai/LlamaModel';
+import type { GenerateParams, GenerateResult } from './ai/types';
+import { ModelManager } from './ai/ModelManager';
 
 interface MessageData {
   sender: string
@@ -70,7 +71,7 @@ export class AIAssistantModel {
   private currentTopic?: AIAssistantTopic
   private myPersonId?: SHA256IdHash<Person>
   private unsubscribe?: () => void
-  private fullmoonInstance?: ExpoFullmoon
+  private llamaInstance?: LlamaModel
 
   constructor(topicModel: TopicModel, leuteModel: LeuteModel, channelManager: ChannelManager) {
     this.topicModel = topicModel
@@ -86,56 +87,49 @@ export class AIAssistantModel {
     return 'endpoint' in settings && 'apiKey' in settings && 'maxTokens' in settings
   }
 
-  private async initializeFullmoon(settings: LocalAISettings): Promise<void> {
+  private async initializeLlama(settings: LocalAISettings): Promise<void> {
     if (!settings.modelBlobHash) {
       throw new Error('Model blob hash is required for local AI')
     }
 
-    const config: FullmoonConfig = {
-      modelPath: settings.modelBlobHash,
-      threads: settings.threads || 4,
-      batchSize: settings.batchSize || 512
-    }
-
-    this.fullmoonInstance = new ExpoFullmoon()
-    await this.fullmoonInstance.initialize(config)
+    this.llamaInstance = new LlamaModel(settings.modelBlobHash as SHA256Hash<BLOB>)
+    await this.llamaInstance.initialize()
   }
 
   private getLocalAISettings(): LocalAISettings | undefined {
     const config = this.getProviderConfig('local')
-    return config && this.isLocalSettings(config.settings) ? config.settings : undefined
+    if (!config?.enabled || !config.settings || !this.isLocalSettings(config.settings)) return undefined
+    return config.settings
   }
 
   async processLocalMessage(message: MessageData): Promise<AIResponse> {
-    const settings = this.getLocalAISettings()
-    if (!settings) {
-      throw new Error('Local AI settings not configured')
+    if (!this.llamaInstance) {
+      throw new Error('Local AI not initialized')
     }
 
-    // Initialize Fullmoon if needed
-    if (!this.fullmoonInstance) {
-      await this.initializeFullmoon(settings)
-    }
+    const startTime = Date.now()
 
     try {
-      const startTime = Date.now()
       const params: GenerateParams = {
         input: message.text,
-        temperature: settings.temperature || 0.7
+        maxTokens: 1024,
+        temperature: 0.7,
+        topP: 0.95,
+        stream: true
       }
-      const result = await this.fullmoonInstance!.generate(params)
-      
+
+      const result = await this.llamaInstance.generate(params)
+
       return {
         $type$: 'AIResponse',
-        messageId: Date.now().toString(), // Generate a message ID since we don't have one
+        messageId: Date.now().toString(),
         provider: 'local',
-        model: 'fullmoon',
+        model: 'llama.rn',
         tokens: result.tokens,
         processingTime: Date.now() - startTime,
         content: result.text
       }
     } catch (error) {
-      console.error('Local AI processing failed:', error)
       throw error
     }
   }
@@ -284,6 +278,15 @@ export class AIAssistantModel {
       throw new Error('Must enter a topic room first')
     }
 
+    // If enabling local provider, check if we have any models
+    if (enabled && providerId === 'local') {
+      const modelManager = new ModelManager();
+      const models = await modelManager.listModels();
+      if (models.length === 0) {
+        throw new Error('No local models available. Please download a model in Settings first.');
+      }
+    }
+
     // If enabling this provider, disable others
     const updatedProviders = enabled
       ? this.currentTopic.aiProviders.map(config => {
@@ -336,9 +339,9 @@ export class AIAssistantModel {
       throw new Error('Model blob hash is required for local AI')
     }
 
-    // Initialize Fullmoon if needed
-    if (!this.fullmoonInstance) {
-      await this.initializeFullmoon(settings)
+    // Initialize Llama if needed
+    if (!this.llamaInstance) {
+      await this.initializeLlama(settings)
     }
 
     // Create and store processing status
@@ -362,14 +365,14 @@ export class AIAssistantModel {
         input: message.data.text,
         temperature: settings.temperature || 0.7
       }
-      const result = await this.fullmoonInstance!.generate(params)
+      const result = await this.llamaInstance!.generate(params)
 
       // Create and store AI response
       const aiResponse: AIResponse = {
         $type$: 'AIResponse',
         messageId: message.channelEntryHash,
         provider: 'local',
-        model: 'fullmoon',
+        model: 'llama.rn',
         tokens: result.tokens,
         processingTime: Date.now() - startTime,
         content: result.text
@@ -387,7 +390,7 @@ export class AIAssistantModel {
         $type$: 'AIResponse',
         messageId: message.channelEntryHash,
         provider: 'local',
-        model: 'fullmoon',
+        model: 'llama.rn',
         tokens: 0,
         processingTime: 0,
         content: error instanceof Error ? error.message : 'Unknown error'

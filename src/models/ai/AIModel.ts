@@ -1,5 +1,5 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-import type { GenerateParams, GenerateResult, GenerationProgressEvent, ModelStateEvent, ModelLoadEvent } from 'expo-fullmoon';
+import type { GenerateParams, GenerateResult, GenerationProgressEvent, ModelStateEvent, ModelLoadEvent } from './types';
 
 /**
  * Provider capabilities
@@ -99,18 +99,6 @@ export class AIModel {
     if (!provider) {
       throw new Error(`Provider ${name} not found`);
     }
-
-    if (!provider.capabilities.isAvailable) {
-      throw new Error(`Provider ${name} is not available`);
-    }
-
-    // Clean up old provider if exists
-    if (this.activeProvider) {
-      await this.activeProvider.cleanup();
-    }
-
-    // Initialize new provider
-    await provider.initialize();
     this.activeProvider = provider;
   }
 
@@ -126,26 +114,17 @@ export class AIModel {
    */
   async generate(params: GenerateParams): Promise<GenerateResult> {
     if (!this.activeProvider) {
-      throw new Error('No active provider');
+      throw new Error('No active provider set');
     }
-
     return await this.activeProvider.generate(params);
   }
 
   /**
    * Clean up resources
    */
-  async shutdown(): Promise<void> {
-    if (this.activeProvider) {
-      await this.activeProvider.cleanup();
-      this.activeProvider = undefined;
-    }
-
-    // Clean up all providers
+  async cleanup(): Promise<void> {
     for (const provider of this.providers.values()) {
       await provider.cleanup();
     }
-
-    this.providers.clear();
   }
 } 

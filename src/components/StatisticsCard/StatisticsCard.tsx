@@ -1,6 +1,7 @@
 import React from 'react';
 import { MaterialIcons } from '@expo/vector-icons';
-import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet } from 'react-native';
+import { Button } from '../Button';
 
 interface StatisticsCardProps {
   onDetailsClick: () => void;
@@ -29,10 +30,11 @@ export const StatisticsCard: React.FC<StatisticsCardProps> = ({
             <Text style={styles.label}>Krebsrisiko:</Text>
             <Text style={styles.value}>{cancerRisk}</Text>
           </View>
-          <TouchableOpacity style={styles.button} onPress={onDetailsClick}>
-            <Text style={styles.buttonText}>Ausführliche Ergebnisse</Text>
-            <MaterialIcons name="chevron-right" size={24} color="#000" />
-          </TouchableOpacity>
+          <Button
+            title="Ausführliche Ergebnisse"
+            onPress={onDetailsClick}
+            mode="outlined"
+          />
         </View>
       </View>
     </View>
@@ -77,19 +79,6 @@ const styles = StyleSheet.create({
   value: {
     fontSize: 16,
     fontWeight: '500',
-    color: '#000',
-  },
-  button: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    padding: 8,
-    marginTop: 16,
-    backgroundColor: '#f5f5f5',
-    borderRadius: 4,
-  },
-  buttonText: {
-    fontSize: 16,
     color: '#000',
   },
 });

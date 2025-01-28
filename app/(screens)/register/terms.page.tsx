@@ -3,12 +3,13 @@ import type {ReactElement} from 'react';
 import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
 import {StyleSheet, View, TouchableOpacity, Modal, ScrollView, Text, Pressable} from 'react-native';
-import MaterialIcons from '@expo/vector-icons/MaterialIcons';
+import {MaterialIcons} from '@expo/vector-icons';
 
 import StageIndicator from '@src/components/stageIndicator/StagesIndicator';
 import {useNotificationContext, NOTIFICATION} from '@src/components/notification/SnackbarNotification';
 import {useRegistration} from './_layout';
-import Markdown from '@src/components/markdown/Markdown';
+import { Button } from '@src/components/Button';
+import MarkdownComponent from '@src/components/markdown/Markdown';
 
 const styles = StyleSheet.create({
     container: {
@@ -41,8 +42,7 @@ const styles = StyleSheet.create({
     checkboxContainer: {
         flexDirection: 'row',
         alignItems: 'flex-start',
-        marginBottom: 20,
-        paddingHorizontal: 8,
+        marginBottom: 16,
     },
     checkbox: {
         width: 24,
@@ -97,23 +97,7 @@ const styles = StyleSheet.create({
         gap: 10,
         marginTop: 'auto',
         paddingBottom: 20,
-    },
-    button: {
-        backgroundColor: '#1976d2',
-        paddingVertical: 12,
-        paddingHorizontal: 24,
-        borderRadius: 4,
-        minWidth: 100,
-        alignItems: 'center',
-    },
-    buttonDisabled: {
-        backgroundColor: '#bdbdbd',
-    },
-    buttonText: {
-        color: '#ffffff',
-        fontSize: 16,
-        fontWeight: '500',
-    },
+    }
 });
 
 export default function RegisterTerms(): ReactElement {
@@ -194,23 +178,16 @@ export default function RegisterTerms(): ReactElement {
                 </View>
 
                 <View style={styles.buttonContainer}>
-                    <TouchableOpacity
-                        style={[styles.button, !agreedTerms && styles.buttonDisabled]}
+                    <Button
+                        title={t('next')}
                         onPress={handleNext}
                         disabled={!agreedTerms}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('next')}
-                        </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={styles.button}
+                    />
+                    <Button
+                        title={t('back')}
                         onPress={handleBack}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('back')}
-                        </Text>
-                    </TouchableOpacity>
+                        mode="outlined"
+                    />
                 </View>
             </View>
 
@@ -232,7 +209,7 @@ export default function RegisterTerms(): ReactElement {
                         </TouchableOpacity>
                     </View>
                     <ScrollView style={styles.modalContent}>
-                        <Markdown content={termsContent} />
+                        <MarkdownComponent content={termsContent} />
                     </ScrollView>
                 </View>
             </Modal>
@@ -255,7 +232,7 @@ export default function RegisterTerms(): ReactElement {
                         </TouchableOpacity>
                     </View>
                     <ScrollView style={styles.modalContent}>
-                        <Markdown content={privacyContent} />
+                        <MarkdownComponent content={privacyContent} />
                     </ScrollView>
                 </View>
             </Modal>

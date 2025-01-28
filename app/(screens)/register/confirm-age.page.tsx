@@ -7,6 +7,7 @@ import {StyleSheet, View, Text, TouchableOpacity} from 'react-native';
 import StageIndicator from '@src/components/stageIndicator/StagesIndicator';
 import {useNotificationContext, NOTIFICATION} from '@src/components/notification/SnackbarNotification';
 import {useRegistration} from './_layout';
+import { Button } from '@src/components/Button';
 
 const styles = StyleSheet.create({
     container: {
@@ -69,23 +70,7 @@ const styles = StyleSheet.create({
         gap: 10,
         marginTop: 'auto',
         paddingBottom: 20,
-    },
-    button: {
-        backgroundColor: '#1976d2',
-        paddingVertical: 12,
-        paddingHorizontal: 24,
-        borderRadius: 4,
-        minWidth: 100,
-        alignItems: 'center',
-    },
-    buttonDisabled: {
-        backgroundColor: '#bdbdbd',
-    },
-    buttonText: {
-        color: '#ffffff',
-        fontSize: 16,
-        fontWeight: '500',
-    },
+    }
 });
 
 export default function RegisterConfirmAge(): ReactElement {
@@ -159,23 +144,16 @@ export default function RegisterConfirmAge(): ReactElement {
                 </View>
 
                 <View style={styles.buttonContainer}>
-                    <TouchableOpacity
-                        style={[styles.button, selectedValue === undefined && styles.buttonDisabled]}
+                    <Button
+                        title={t('buttons.common.next')}
                         onPress={handleNext}
                         disabled={selectedValue === undefined}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('buttons.common.next')}
-                        </Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={styles.button}
+                    />
+                    <Button
+                        title={t('buttons.common.back')}
                         onPress={handleBack}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('buttons.common.back')}
-                        </Text>
-                    </TouchableOpacity>
+                        mode="outlined"
+                    />
                 </View>
             </View>
         </View>

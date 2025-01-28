@@ -5,8 +5,8 @@
  */
 
 import React from 'react';
-import { View, StyleSheet, Platform } from 'react-native';
-import { Appbar, Text, Menu, Surface, useTheme } from 'react-native-paper';
+import { View, StyleSheet, Platform, TouchableOpacity } from 'react-native';
+import { Appbar, Text, Menu, Surface, useTheme, Avatar } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
 import type { Recipe, RecipeRule, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
@@ -43,6 +43,21 @@ export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected';
 
 export interface ChatHeaderProps {
   /**
+   * Topic name/title
+   */
+  topicName: string;
+
+  /**
+   * Topic description or last message preview
+   */
+  topicDescription?: string;
+
+  /**
+   * Number of participants
+   */
+  participantCount?: number;
+
+  /**
    * Currently selected model
    */
   selectedModel: Model;
@@ -71,16 +86,25 @@ export interface ChatHeaderProps {
    * Called when settings button is pressed
    */
   onSettings?: () => void;
+
+  /**
+   * Called when topic info is pressed
+   */
+  onTopicInfoPress?: () => void;
 }
 
-export const ChatHeader = ({
+export const ChatHeader: React.FC<ChatHeaderProps> = ({
+  topicName,
+  topicDescription,
+  participantCount,
   selectedModel,
   availableModels,
   onModelSelect,
   status,
   onBack,
   onSettings,
-}: ChatHeaderProps) => {
+  onTopicInfoPress,
+}) => {
   const theme = useTheme();
   const insets = useSafeAreaInsets();
   const [menuVisible, setMenuVisible] = React.useState(false);
@@ -103,41 +127,57 @@ export const ChatHeader = ({
         {onBack && (
           <Appbar.BackAction onPress={onBack} />
         )}
-        <Menu
-          visible={menuVisible}
-          onDismiss={() => setMenuVisible(false)}
-          anchor={
-            <Appbar.Action
-              icon="chevron-down"
-              onPress={() => setMenuVisible(true)}
-              style={styles.modelSelector}
-            />
-          }
+        
+        <TouchableOpacity 
+          style={styles.topicInfo}
+          onPress={onTopicInfoPress}
+          disabled={!onTopicInfoPress}
         >
-          {availableModels.map((model) => (
-            <Menu.Item
-              key={model.id}
-              onPress={() => {
-                onModelSelect(model);
-                setMenuVisible(false);
-              }}
-              title={t(model.description)}
-              leadingIcon={model.isLocal ? 'laptop' : 'cloud'}
-            />
-          ))}
-        </Menu>
-        <Appbar.Content
-          title={t(selectedModel.description)}
-          subtitle={getStatusText(status)}
-          titleStyle={styles.title}
-          subtitleStyle={[
-            styles.subtitle,
-            { color: status === 'connected' ? theme.colors.primary : theme.colors.error }
-          ]}
-        />
-        {onSettings && (
-          <Appbar.Action icon="cog" onPress={onSettings} />
-        )}
+          <View style={styles.topicContainer}>
+            <Text variant="titleMedium" numberOfLines={1} style={styles.topicName}>
+              {topicName}
+            </Text>
+            {topicDescription && (
+              <Text variant="bodySmall" numberOfLines={1} style={styles.topicDescription}>
+                {topicDescription}
+              </Text>
+            )}
+            {participantCount && (
+              <Text variant="labelSmall" style={styles.participants}>
+                {participantCount} participants
+              </Text>
+            )}
+          </View>
+        </TouchableOpacity>
+
+        <View style={styles.actions}>
+          <Menu
+            visible={menuVisible}
+            onDismiss={() => setMenuVisible(false)}
+            anchor={
+              <Appbar.Action
+                icon="chevron-down"
+                onPress={() => setMenuVisible(true)}
+              />
+            }
+          >
+            {availableModels.map((model) => (
+              <Menu.Item
+                key={model.id}
+                onPress={() => {
+                  onModelSelect(model);
+                  setMenuVisible(false);
+                }}
+                title={t(model.description)}
+                leadingIcon={model.isLocal ? 'laptop' : 'cloud'}
+              />
+            ))}
+          </Menu>
+          
+          {onSettings && (
+            <Appbar.Action icon="cog" onPress={onSettings} />
+          )}
+        </View>
       </Appbar.Header>
     </Surface>
   );
@@ -145,18 +185,30 @@ export const ChatHeader = ({
 
 const styles = StyleSheet.create({
   header: {
-    elevation: 0,
+    width: '100%',
   },
   appbar: {
-    elevation: 0,
+    backgroundColor: 'transparent',
   },
-  modelSelector: {
-    marginRight: 8,
+  topicInfo: {
+    flex: 1,
+    marginHorizontal: 16,
   },
-  title: {
-    fontSize: 16,
+  topicContainer: {
+    justifyContent: 'center',
   },
-  subtitle: {
+  topicName: {
+    fontWeight: '600',
+  },
+  topicDescription: {
+    opacity: 0.7,
+  },
+  participants: {
+    opacity: 0.5,
     marginTop: 2,
   },
+  actions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  }
 });

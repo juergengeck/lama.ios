@@ -7,6 +7,11 @@ import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import Notifications from '@refinio/one.models/lib/models/Notifications.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { JournalModel } from './journal/JournalModel';
+import { ModelManager } from './ai/ModelManager';
+import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
+import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
+import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
+import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 
 /**
  * The main application model that manages questionnaires and user data.
@@ -19,7 +24,11 @@ export class AppModel extends Model {
     public readonly topicModel: TopicModel;
     public readonly notifications: Notifications;
     public readonly journalModel: JournalModel;
+    public readonly modelManager: ModelManager;
     public profile!: ProfileModel;
+    public propertyTree!: PropertyTreeStore;
+    public authState!: StateMachine<AuthState, AuthEvent>;
+    private auth?: Authenticator;
 
     constructor(commServerUrl: string) {
         super();
@@ -29,9 +38,27 @@ export class AppModel extends Model {
         this.topicModel = new TopicModel(this.channelManager, this.leuteModel);
         this.notifications = new Notifications(this.channelManager);
         this.journalModel = new JournalModel([], this.channelManager);
+        this.modelManager = new ModelManager(this);
+    }
+
+    setAuth(auth: Authenticator) {
+        this.auth = auth;
+        this.propertyTree = auth.store;
+        this.authState = auth.authState;
+    }
+
+    /**
+     * Get the model manager instance
+     */
+    getModelManager(): ModelManager {
+        return this.modelManager;
     }
 
     async init(): Promise<void> {
+        if (!this.auth) {
+            throw new Error('Cannot initialize model - auth not set');
+        }
+
         // Initialize base models first
         await this.leuteModel.init();
         await this.channelManager.init();

@@ -11,13 +11,14 @@
  */
 
 import React, { useState } from 'react';
-import { View, StyleSheet, TextInput, TouchableOpacity, KeyboardAvoidingView, Platform } from 'react-native';
+import { View, StyleSheet, TextInput, KeyboardAvoidingView, Platform, TouchableOpacity } from 'react-native';
 import { Link, useRouter } from 'expo-router';
 import { useOne } from '@src/providers/app/OneProvider';
 import { Text } from '@src/components/Themed';
 import { GestureResponderEvent } from 'react-native';
 import { ActivityIndicator } from 'react-native';
 import { routes } from '@app/routes';
+import { Button } from '@src/components/Button';
 
 // Demo credentials
 const DEMO_EMAIL = 'demo@refinio.com';
@@ -64,12 +65,8 @@ export default function LoginPage() {
 
   /**
    * Handles form submission
-   * 
-   * @param event - Form submission event
    */
-  const handleSubmit = async (event: GestureResponderEvent) => {
-    event.preventDefault();
-    
+  const handleSubmit = async () => {
     setFormState(prev => ({
       ...prev,
       isLoading: true,
@@ -128,22 +125,12 @@ export default function LoginPage() {
         )}
         
         <View style={styles.buttonContainer}>
-          <TouchableOpacity
-            style={[styles.button, formState.isLoading && styles.buttonDisabled]}
+          <Button
+            title="Login"
             onPress={handleSubmit}
             disabled={formState.isLoading}
-          >
-            <Text style={styles.buttonText}>
-              Login
-            </Text>
-            {formState.isLoading && (
-              <ActivityIndicator
-                size="small"
-                color="#ffffff"
-                style={styles.buttonProgress}
-              />
-            )}
-          </TouchableOpacity>
+            loading={formState.isLoading}
+          />
         </View>
         
         <Link href="/(auth)/signup" asChild>
@@ -199,25 +186,6 @@ const styles = StyleSheet.create({
   },
   buttonContainer: {
     marginVertical: 16,
-  },
-  button: {
-    backgroundColor: '#1976d2',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 4,
-    minWidth: 100,
-    alignItems: 'center'
-  },
-  buttonDisabled: {
-    backgroundColor: '#bdbdbd'
-  },
-  buttonText: {
-    color: '#ffffff',
-    fontSize: 16,
-    fontWeight: '500'
-  },
-  buttonProgress: {
-    position: 'absolute'
   },
   link: {
     color: '#1976d2',

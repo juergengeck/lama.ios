@@ -14,6 +14,7 @@ import type { JournalModel } from './journal/JournalModel';
 import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 
 export interface Model extends BaseModel {
     questionnaireModel: QuestionnaireModel;
@@ -24,6 +25,7 @@ export interface Model extends BaseModel {
     profile: ProfileModel;
     propertyTree: PropertyTreeStore;
     authState: StateMachine<AuthState, AuthEvent>;
+    channelManager: ChannelManager;
     init(): Promise<void>;
     shutdown(): Promise<void>;
 } 

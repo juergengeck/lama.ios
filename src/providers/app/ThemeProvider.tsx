@@ -1,6 +1,13 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { EventRegister } from 'react-native-event-listeners';
 import { useInstance } from './useInstance';
+import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
+import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
+import { useColorScheme } from 'react-native';
+
+interface Model extends BaseModel {
+  settings: PropertyTreeStore;
+}
 
 type ThemeContextType = {
   isDarkMode: boolean;
@@ -26,36 +33,52 @@ interface ThemeProviderProps {
 
 export function ThemeProvider({ children }: ThemeProviderProps) {
   const [isDarkMode, setIsDarkMode] = useState(false);
-  const { instance } = useInstance();
+  const { instance } = useInstance() as { instance: Model | undefined };
+  const systemColorScheme = useColorScheme();
 
   useEffect(() => {
     // Load initial theme setting
     const loadTheme = async () => {
       if (!instance?.settings) return;
-      const darkMode = await instance.settings.getValue('darkMode');
-      if (typeof darkMode === 'string') {
-        setIsDarkMode(darkMode === 'true');
-      } else if (typeof darkMode === 'boolean') {
-        setIsDarkMode(darkMode);
+      try {
+        const darkMode = await instance.settings.getValue('darkMode');
+        // If no setting is saved, use system preference
+        const isDark = darkMode === null ? 
+          systemColorScheme === 'dark' : 
+          darkMode === true || darkMode === 'true';
+        setIsDarkMode(isDark);
+        // Emit initial theme to ensure app-wide consistency
+        EventRegister.emit('changeTheme', isDark);
+      } catch (error) {
+        console.error('[ThemeProvider] Failed to load theme setting:', error);
+        // Fallback to system preference on error
+        const isDark = systemColorScheme === 'dark';
+        setIsDarkMode(isDark);
+        EventRegister.emit('changeTheme', isDark);
       }
     };
     loadTheme();
-
-    // Listen for theme changes
-    const themeListener = EventRegister.addEventListener('changeTheme', (newDarkMode: boolean) => {
-      setIsDarkMode(newDarkMode);
-    }) as string; // EventRegister returns a string ID
-
-    return () => {
-      EventRegister.removeEventListener(themeListener);
-    };
-  }, [instance]);
+  }, [instance?.settings, systemColorScheme]);
 
   const toggleTheme = async () => {
     if (!instance?.settings) return;
-    const newDarkMode = !isDarkMode;
-    await instance.settings.setValue('darkMode', newDarkMode.toString());
-    EventRegister.emit('changeTheme', newDarkMode);
+    try {
+      const newDarkMode = !isDarkMode;
+      // Update state first for immediate feedback
+      setIsDarkMode(newDarkMode);
+      // Save the setting
+      await instance.settings.setValue('darkMode', newDarkMode);
+      // Notify the rest of the app
+      EventRegister.emit('changeTheme', newDarkMode);
+      // Force a re-render of themed components
+      EventRegister.emit('themeChanged', newDarkMode);
+    } catch (error) {
+      // Revert on error
+      console.error('[ThemeProvider] Failed to save theme setting:', error);
+      setIsDarkMode(isDarkMode);
+      EventRegister.emit('changeTheme', isDarkMode);
+      EventRegister.emit('themeChanged', isDarkMode);
+    }
   };
 
   return (

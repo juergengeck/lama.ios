@@ -2,11 +2,12 @@ import React, {useState} from 'react';
 import type {ReactElement} from 'react';
 import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
-import {StyleSheet, View, Text, TouchableOpacity, ActivityIndicator} from 'react-native';
+import {StyleSheet, View, Text} from 'react-native';
 
 import StageIndicator from '@src/components/stageIndicator/StagesIndicator';
 import {useNotificationContext, NOTIFICATION} from '@src/components/notification/SnackbarNotification';
 import {useRegistration} from './_layout';
+import { Button } from '@src/components/Button';
 
 const styles = StyleSheet.create({
     container: {
@@ -32,10 +33,10 @@ const styles = StyleSheet.create({
         textAlign: 'center',
         marginBottom: 16,
     },
-    info: {
+    description: {
         fontSize: 16,
         textAlign: 'center',
-        marginBottom: 16,
+        marginBottom: 24,
     },
     email: {
         fontSize: 18,
@@ -49,26 +50,7 @@ const styles = StyleSheet.create({
         gap: 10,
         marginTop: 'auto',
         paddingBottom: 20,
-    },
-    button: {
-        backgroundColor: '#1976d2',
-        paddingVertical: 12,
-        paddingHorizontal: 24,
-        borderRadius: 4,
-        minWidth: 100,
-        alignItems: 'center',
-    },
-    buttonDisabled: {
-        backgroundColor: '#bdbdbd',
-    },
-    buttonText: {
-        color: '#ffffff',
-        fontSize: 16,
-        fontWeight: '500',
-    },
-    buttonProgress: {
-        marginLeft: 8,
-    },
+    }
 });
 
 export default function RegisterEnd(): ReactElement {
@@ -108,7 +90,7 @@ export default function RegisterEnd(): ReactElement {
                 </Text>
 
                 <View style={styles.content}>
-                    <Text style={styles.info}>
+                    <Text style={styles.description}>
                         {t('digionko_registration.register.end.info')}
                     </Text>
                     <Text style={styles.email}>
@@ -117,31 +99,18 @@ export default function RegisterEnd(): ReactElement {
                 </View>
 
                 <View style={styles.buttonContainer}>
-                    <TouchableOpacity
-                        style={[styles.button, isSubmitting && styles.buttonDisabled]}
+                    <Button
+                        title={t('start')}
                         onPress={handleStart}
                         disabled={isSubmitting}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('start')}
-                        </Text>
-                        {isSubmitting && (
-                            <ActivityIndicator 
-                                size="small" 
-                                color="#FFFFFF"
-                                style={styles.buttonProgress} 
-                            />
-                        )}
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                        style={[styles.button, isSubmitting && styles.buttonDisabled]}
+                        loading={isSubmitting}
+                    />
+                    <Button
+                        title={t('back')}
                         onPress={handleBack}
                         disabled={isSubmitting}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('back')}
-                        </Text>
-                    </TouchableOpacity>
+                        mode="outlined"
+                    />
                 </View>
             </View>
         </View>

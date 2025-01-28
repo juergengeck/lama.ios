@@ -1,16 +1,20 @@
+import React from 'react';
 import type {ReactElement} from 'react';
 import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
-import {StyleSheet, View, Image, Text, TouchableOpacity} from 'react-native';
+import {StyleSheet, View, Image, Text} from 'react-native';
 
+import { Button } from '@src/components/Button';
 const headerImage = require('../../../src/assets/images/lama.one.png');
 
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+        padding: 20,
     },
     headerContainer: {
         alignItems: 'center',
+        marginBottom: 20,
     },
     headerImage: {
         width: '100%',
@@ -19,7 +23,6 @@ const styles = StyleSheet.create({
     },
     contentContainer: {
         flex: 1,
-        padding: 20,
         maxWidth: 600,
         alignSelf: 'center',
         width: '100%',
@@ -39,8 +42,7 @@ const styles = StyleSheet.create({
     description: {
         fontSize: 16,
         textAlign: 'center',
-        marginBottom: 8,
-        color: '#666',
+        marginBottom: 24,
     },
     buttonContainer: {
         flexDirection: 'row',
@@ -48,20 +50,7 @@ const styles = StyleSheet.create({
         gap: 10,
         marginTop: 'auto',
         paddingBottom: 20,
-    },
-    button: {
-        backgroundColor: '#1976d2',
-        paddingVertical: 12,
-        paddingHorizontal: 24,
-        borderRadius: 4,
-        minWidth: 100,
-        alignItems: 'center',
-    },
-    buttonText: {
-        color: '#ffffff',
-        fontSize: 16,
-        fontWeight: '500',
-    },
+    }
 });
 
 interface RegisterStartProps {
@@ -98,14 +87,10 @@ export default function RegisterStart({onNext}: RegisterStartProps): ReactElemen
                 </View>
 
                 <View style={styles.buttonContainer}>
-                    <TouchableOpacity
-                        style={styles.button}
+                    <Button
+                        title={t('buttons.common.start')}
                         onPress={handleNext}
-                    >
-                        <Text style={styles.buttonText}>
-                            {t('buttons.common.start')}
-                        </Text>
-                    </TouchableOpacity>
+                    />
                 </View>
             </View>
         </View>

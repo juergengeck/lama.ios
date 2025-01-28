@@ -10,70 +10,44 @@ const workspaceRoot = path.resolve(__dirname, '..');
 const isomorphicGeckoWorkspacePath = path.resolve(workspaceRoot, 'isomorphic-gecko');
 const hasWorkspaceIsomorphicGecko = fs.existsSync(isomorphicGeckoWorkspacePath);
 
-const config = getDefaultConfig(projectRoot);
+const defaultConfig = getDefaultConfig(__dirname);
 
-// 1. Watch all files in the monorepo
-config.watchFolders = [
-  projectRoot,
-  path.resolve(workspaceRoot, 'one.core'),
-  path.resolve(workspaceRoot, 'one.models'),
-  path.resolve(workspaceRoot, 'one.leute'),
-  // Only add workspace isomorphic-gecko if it exists
-  ...(hasWorkspaceIsomorphicGecko ? [isomorphicGeckoWorkspacePath] : [])
-];
-
-// 2. Configure module resolution paths
-config.resolver.nodeModulesPaths = [
-  path.resolve(projectRoot, 'node_modules'),
-  path.resolve(workspaceRoot, 'one.core/node_modules'),
-  path.resolve(workspaceRoot, 'one.models/node_modules'),
-  path.resolve(workspaceRoot, 'one.leute/node_modules'),
-  workspaceRoot
-];
-
-// 3. Configure module aliases and resolution
-config.resolver.extraNodeModules = {
-  '@app': path.resolve(projectRoot, 'app'),
-  '@src': path.resolve(projectRoot, 'src'),
-  '@': path.resolve(projectRoot, 'src'),
-  '@refinio/one.core': path.resolve(workspaceRoot, 'one.core'),
-  '@refinio/one.models': path.resolve(workspaceRoot, 'one.models'),
-  '@refinio/one.leute': path.resolve(workspaceRoot, 'one.leute'),
-  // Use workspace version if available, otherwise fall back to node_modules
-  'isomorphic-gecko': hasWorkspaceIsomorphicGecko 
-    ? isomorphicGeckoWorkspacePath 
-    : path.resolve(projectRoot, 'node_modules/isomorphic-gecko')
-};
-
-// 4. Enable symlinks and package exports
-config.resolver.unstable_enableSymlinks = true;
-config.resolver.unstable_enablePackageExports = true;
-
-// 5. Custom resolver for handling relative paths
-config.resolver.resolveRequest = (context, moduleName, platform) => {
-  // Handle relative paths to isomorphic-gecko
-  if (moduleName.includes('isomorphic-gecko')) {
-    const targetPath = hasWorkspaceIsomorphicGecko
-      ? isomorphicGeckoWorkspacePath
-      : path.resolve(projectRoot, 'node_modules/isomorphic-gecko');
-      
-    // Handle both relative and absolute paths
-    const relativePath = moduleName.includes('../../../../../isomorphic-gecko')
-      ? moduleName.replace('../../../../../isomorphic-gecko', targetPath)
-      : moduleName.includes('isomorphic-gecko/node')
-        ? path.resolve(targetPath, 'node')
-        : null;
-        
-    if (relativePath) {
-      return {
-        filePath: relativePath,
-        type: 'sourceFile',
-      };
-    }
+module.exports = {
+  ...defaultConfig,
+  watchFolders: [
+    projectRoot,
+    path.resolve(workspaceRoot, 'one.core'),
+    path.resolve(workspaceRoot, 'one.models'),
+    path.resolve(workspaceRoot, 'one.leute'),
+    path.resolve(projectRoot, 'node_modules/llama.rn'),
+    ...(hasWorkspaceIsomorphicGecko ? [isomorphicGeckoWorkspacePath] : [])
+  ],
+  resolver: {
+    ...defaultConfig.resolver,
+    sourceExts: [...defaultConfig.resolver.sourceExts, 'json'],
+    extraNodeModules: {
+      '@app': path.resolve(projectRoot, 'app'),
+      '@src': path.resolve(projectRoot, 'src'),
+      '@': path.resolve(projectRoot, 'src'),
+      '@refinio/one.core': path.resolve(workspaceRoot, 'one.core'),
+      '@refinio/one.models': path.resolve(workspaceRoot, 'one.models'),
+      '@refinio/one.leute': path.resolve(workspaceRoot, 'one.leute'),
+      'expo-asset': path.resolve(projectRoot, 'node_modules/expo-asset'),
+      'isomorphic-gecko': hasWorkspaceIsomorphicGecko 
+        ? isomorphicGeckoWorkspacePath 
+        : path.resolve(projectRoot, 'node_modules/isomorphic-gecko'),
+      'entities/lib/maps/entities.json': path.resolve(__dirname, 'node_modules/entities/lib/maps/entities.json'),
+      'llama.rn': path.resolve(projectRoot, 'node_modules/llama.rn'),
+    },
+    nodeModulesPaths: [
+      path.resolve(projectRoot, 'node_modules'),
+      path.resolve(workspaceRoot, 'one.core/node_modules'),
+      path.resolve(workspaceRoot, 'one.models/node_modules'),
+      path.resolve(workspaceRoot, 'one.leute/node_modules'),
+      workspaceRoot
+    ],
+    unstable_enableSymlinks: true,
+    unstable_enablePackageExports: true,
+    disableHierarchicalLookup: true
   }
-  
-  // Let Metro handle other cases
-  return context.resolveRequest(context, moduleName, platform);
 };
-
-module.exports = config;

@@ -1,7 +1,7 @@
 {
   "name": "lamaone",
   "version": "1.0.0",
-  "main": "expo-router/entry",
+  "main": "index.js",
   "scripts": {
     "start": "expo start --dev-client",
     "android": "expo run:android",
@@ -10,14 +10,14 @@
     "prebuild": "expo prebuild",
     "build:ios": "npm run prebuild && npx pod-install ios && expo run:ios",
     "build:android": "npm run prebuild && expo run:android",
-    "build:fullmoon": "bash scripts/modules/build-fullmoon.sh",
     "clean": "rm -rf ios/Pods android/app/build",
     "clean:pods": "rm -rf ios/Pods && npm run pod-install",
     "pod-install": "cd ios && pod install && cd ..",
     "simulator": "npm run prebuild && npx expo run:ios --simulator 'iPhone 15'",
     "test": "jest",
     "test:watch": "jest --watch",
-    "test:coverage": "jest --coverage"
+    "test:coverage": "jest --coverage",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@babel/plugin-transform-export-namespace-from": "^7.23.4",
@@ -35,24 +35,26 @@
     "@refinio/one.models": "file:../one.models",
     "@rneui/base": "^4.0.0-rc.7",
     "date-fns": "^3.3.1",
+    "entities": "2.1.0",
     "expo": "~52.0.26",
     "expo-asset": "~11.0.2",
+    "expo-av": "~15.0.2",
     "expo-background-fetch": "~13.0.4",
     "expo-build-properties": "^0.13.2",
     "expo-camera": "~16.0.12",
     "expo-clipboard": "~7.0.1",
-    "expo-constants": "^17.0.4",
+    "expo-constants": "~17.0.4",
     "expo-crypto": "~14.0.2",
+    "expo-dev-client": "~5.0.10",
     "expo-document-picker": "~13.0.2",
     "expo-file-system": "~18.0.7",
-    "expo-fullmoon": "file:modules/expo-fullmoon",
     "expo-haptics": "~14.0.1",
     "expo-image-manipulator": "~13.0.6",
     "expo-image-picker": "~16.0.4",
     "expo-linear-gradient": "~14.0.2",
     "expo-linking": "~7.0.4",
     "expo-localization": "~16.0.1",
-    "expo-modules-core": "~2.1.4",
+    "expo-modules-core": "~2.2.0",
     "expo-router": "~4.0.17",
     "expo-screen-orientation": "~8.0.4",
     "expo-secure-store": "~14.0.1",
@@ -64,10 +66,11 @@
     "i18next-icu": "^2.3.0",
     "ics": "^3.5.0",
     "isomorphic-gecko": "^5.0.1",
+    "llama.rn": "^0.1.5",
     "metro-react-native-babel-transformer": "^0.77.0",
     "react": "18.3.1",
     "react-i18next": "^14.0.1",
-    "react-native": "0.76.6",
+    "react-native": "^0.76.6",
     "react-native-ble-plx": "^3.4.0",
     "react-native-calendars": "^1.1300.0",
     "react-native-event-listeners": "^1.0.7",
@@ -92,6 +95,7 @@
     "@react-native-async-storage/async-storage": "1.23.1",
     "@react-native-community/cli": "^12.3.5",
     "@types/jest": "^29.5.14",
+    "@types/node": "^22.10.10",
     "@types/react": "~18.3.12",
     "@types/react-native": "^0.72.8",
     "@types/react-test-renderer": "^18.0.7",
@@ -115,8 +119,7 @@
             "newArchitectureEnabled": true
           }
         }
-      ],
-      "expo-fullmoon"
+      ]
     ]
   }
 }
