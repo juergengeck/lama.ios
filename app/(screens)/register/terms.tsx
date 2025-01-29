@@ -2,103 +2,15 @@ import React, {useState, useCallback} from 'react';
 import type {ReactElement} from 'react';
 import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
-import {StyleSheet, View, TouchableOpacity, Modal, ScrollView, Text, Pressable} from 'react-native';
+import {StyleSheet, View, TouchableOpacity, Modal, ScrollView, Pressable} from 'react-native';
 import {MaterialIcons} from '@expo/vector-icons';
+import { Text, useTheme } from 'react-native-paper';
 
 import StageIndicator from '@src/components/stageIndicator/StagesIndicator';
 import {useNotificationContext, NOTIFICATION} from '@src/components/notification/SnackbarNotification';
 import {useRegistration} from './_layout';
 import { Button } from '@src/components/Button';
 import MarkdownComponent from '@src/components/markdown/Markdown';
-
-const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        padding: 20,
-    },
-    header: {
-        alignItems: 'center',
-        marginBottom: 20,
-    },
-    contentContainer: {
-        flex: 1,
-        maxWidth: 600,
-        alignSelf: 'center',
-        width: '100%',
-    },
-    content: {
-        marginVertical: 20,
-    },
-    title: {
-        fontSize: 24,
-        fontWeight: 'bold',
-        textAlign: 'center',
-        marginBottom: 16,
-    },
-    info: {
-        marginBottom: 20,
-        fontSize: 16,
-    },
-    checkboxContainer: {
-        flexDirection: 'row',
-        alignItems: 'flex-start',
-        marginBottom: 16,
-    },
-    checkbox: {
-        width: 24,
-        height: 24,
-        borderRadius: 4,
-        borderWidth: 2,
-        borderColor: '#1976d2',
-        marginRight: 12,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    checkboxChecked: {
-        backgroundColor: '#1976d2',
-    },
-    checkboxLabel: {
-        flex: 1,
-        flexDirection: 'row',
-        flexWrap: 'wrap',
-        alignItems: 'center',
-    },
-    link: {
-        color: '#1976d2',
-        textDecorationLine: 'underline',
-        marginHorizontal: 4,
-    },
-    modal: {
-        flex: 1,
-        backgroundColor: '#ffffff',
-    },
-    modalHeader: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        padding: 16,
-        borderBottomWidth: 1,
-        borderBottomColor: '#e0e0e0',
-    },
-    modalTitle: {
-        fontSize: 20,
-        fontWeight: 'bold',
-        flex: 1,
-    },
-    modalClose: {
-        padding: 8,
-    },
-    modalContent: {
-        flex: 1,
-        padding: 16,
-    },
-    buttonContainer: {
-        flexDirection: 'row',
-        justifyContent: 'center',
-        gap: 10,
-        marginTop: 'auto',
-        paddingBottom: 20,
-    }
-});
 
 export default function RegisterTerms(): ReactElement {
     const {t} = useTranslation();
@@ -107,6 +19,97 @@ export default function RegisterTerms(): ReactElement {
     const [agreedTerms, setAgreedTermsLocal] = useState(false);
     const [showTerms, setShowTerms] = useState(false);
     const [showPrivacy, setShowPrivacy] = useState(false);
+    const theme = useTheme();
+
+    const styles = StyleSheet.create({
+        container: {
+            flex: 1,
+            padding: 20,
+            backgroundColor: theme.colors.background,
+        },
+        header: {
+            alignItems: 'center',
+            marginBottom: 20,
+        },
+        contentContainer: {
+            flex: 1,
+            maxWidth: 600,
+            alignSelf: 'center',
+            width: '100%',
+        },
+        content: {
+            marginVertical: 20,
+        },
+        title: {
+            marginBottom: 16,
+            textAlign: 'center',
+        },
+        info: {
+            marginBottom: 20,
+            fontSize: 16,
+            color: theme.colors.onBackground,
+        },
+        checkboxContainer: {
+            flexDirection: 'row',
+            alignItems: 'flex-start',
+            marginBottom: 16,
+        },
+        checkbox: {
+            width: 24,
+            height: 24,
+            borderRadius: 4,
+            borderWidth: 2,
+            borderColor: theme.colors.primary,
+            marginRight: 12,
+            justifyContent: 'center',
+            alignItems: 'center',
+        },
+        checkboxChecked: {
+            backgroundColor: theme.colors.primary,
+        },
+        checkboxLabel: {
+            flex: 1,
+            flexDirection: 'row',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+        },
+        checkboxText: {
+            color: theme.colors.onBackground,
+        },
+        link: {
+            color: theme.colors.primary,
+            textDecorationLine: 'underline',
+            marginHorizontal: 4,
+        },
+        modal: {
+            flex: 1,
+            backgroundColor: theme.colors.background,
+        },
+        modalHeader: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            padding: 16,
+            borderBottomWidth: 1,
+            borderBottomColor: theme.colors.surfaceVariant,
+        },
+        modalTitle: {
+            flex: 1,
+        },
+        modalClose: {
+            padding: 8,
+        },
+        modalContent: {
+            flex: 1,
+            padding: 16,
+        },
+        buttonContainer: {
+            flexDirection: 'row',
+            justifyContent: 'center',
+            gap: 10,
+            marginTop: 'auto',
+            paddingBottom: 20,
+        }
+    });
 
     const handleCheckboxChange = useCallback(() => {
         setAgreedTermsLocal(!agreedTerms);
@@ -127,7 +130,7 @@ export default function RegisterTerms(): ReactElement {
             return;
         }
         setAgreedTerms(agreedTerms);
-        router.push('/(screens)/register/account.page');
+        router.push('/(screens)/register/account');
     }, [agreedTerms, setAgreedTerms, setNotificationMessage, setNotificationType]);
 
     const handleBack = () => {
@@ -141,7 +144,7 @@ export default function RegisterTerms(): ReactElement {
             </View>
 
             <View style={styles.contentContainer}>
-                <Text style={styles.title}>
+                <Text variant="headlineMedium" style={styles.title}>
                     {t('digionko_registration.register.header')}
                 </Text>
 
@@ -156,23 +159,23 @@ export default function RegisterTerms(): ReactElement {
                             onPress={handleCheckboxChange}
                         >
                             {agreedTerms && (
-                                <MaterialIcons name="check" size={20} color="#ffffff" />
+                                <MaterialIcons name="check" size={20} color={theme.colors.onPrimary} />
                             )}
                         </Pressable>
                         <View style={styles.checkboxLabel}>
-                            <Text>{t('digionko_registration.register.legal.agreement.start')}</Text>
+                            <Text style={styles.checkboxText}>{t('digionko_registration.register.legal.agreement.start')}</Text>
                             <TouchableOpacity onPress={toggleTerms}>
                                 <Text style={styles.link}>
                                     {t('digionko_registration.register.legal.termsofuse')}
                                 </Text>
                             </TouchableOpacity>
-                            <Text>{t('digionko_registration.register.legal.agreement.middle')}</Text>
+                            <Text style={styles.checkboxText}>{t('digionko_registration.register.legal.agreement.middle')}</Text>
                             <TouchableOpacity onPress={togglePrivacy}>
                                 <Text style={styles.link}>
                                     {t('digionko_registration.register.legal.privacy')}
                                 </Text>
                             </TouchableOpacity>
-                            <Text>{t('digionko_registration.register.legal.agreement.end')}</Text>
+                            <Text style={styles.checkboxText}>{t('digionko_registration.register.legal.agreement.end')}</Text>
                         </View>
                     </View>
                 </View>
@@ -198,14 +201,14 @@ export default function RegisterTerms(): ReactElement {
             >
                 <View style={styles.modal}>
                     <View style={styles.modalHeader}>
-                        <Text style={styles.modalTitle}>
+                        <Text variant="titleLarge" style={styles.modalTitle}>
                             {t('digionko_registration.register.legal.termsofuse')}
                         </Text>
                         <TouchableOpacity
                             style={styles.modalClose}
                             onPress={toggleTerms}
                         >
-                            <MaterialIcons name="close" size={24} color="#000000" />
+                            <MaterialIcons name="close" size={24} color={theme.colors.onBackground} />
                         </TouchableOpacity>
                     </View>
                     <ScrollView style={styles.modalContent}>
@@ -221,14 +224,14 @@ export default function RegisterTerms(): ReactElement {
             >
                 <View style={styles.modal}>
                     <View style={styles.modalHeader}>
-                        <Text style={styles.modalTitle}>
+                        <Text variant="titleLarge" style={styles.modalTitle}>
                             {t('digionko_registration.register.legal.privacy')}
                         </Text>
                         <TouchableOpacity
                             style={styles.modalClose}
                             onPress={togglePrivacy}
                         >
-                            <MaterialIcons name="close" size={24} color="#000000" />
+                            <MaterialIcons name="close" size={24} color={theme.colors.onBackground} />
                         </TouchableOpacity>
                     </View>
                     <ScrollView style={styles.modalContent}>

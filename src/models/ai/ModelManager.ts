@@ -1,28 +1,34 @@
 import { storeArrayBufferAsBlob, readBlobAsArrayBuffer } from '@refinio/one.core/lib/storage-blob';
-import { getInstanceDirectory } from '@refinio/one.core/lib/instance';
+import { deleteFile, getStorageDir } from '@refinio/one.core/lib/system/storage-base';
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import type { BLOB, Recipe, VersionNode } from '@refinio/one.core/lib/recipes';
-import type { Model } from '@src/models/Model';
-import { storeVersionedObject, getObjectByIdHash, getObjectByIdObj } from '@refinio/one.core/lib/storage-versioned-objects';
+import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects';
 import { getOnlyLatestReferencingObjsHashAndId } from '@refinio/one.core/lib/reverse-map-query';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
+import { createError } from '@refinio/one.core/lib/errors';
+import { AIModelMetadataRecipe } from './recipes';
 
 // Register with ONE's type system
 declare module '@OneObjectInterfaces' {
   export interface OneVersionedObjectInterfaces {
-    ModelMetadataStorage: ModelMetadataStorage;
-    ModelRegistry: ModelRegistry;
+    AIModelMetadata: AIModelMetadata;
   }
 
   export interface OneIdObjectInterfaces {
-    ModelRegistry: Pick<ModelRegistry, 'id' | '$type$'>;
+    AIModelMetadata: Pick<AIModelMetadata, '$type$' | 'weightHash'>;
   }
 }
 
 /**
- * Model metadata domain type
+ * Metadata for an AI model stored in the system
  */
-export interface ModelMetadata {
+export interface AIModelMetadata {
+  $type$: 'AIModelMetadata';
+  weightHash: SHA256Hash<BLOB>;
+  /** When the model was downloaded/created */
+  createdAt: string;
+  /** Size in bytes */
+  size: number;
   /** Model name for display */
   name?: string;
   /** Model architecture (e.g. 'llama', 'mistral') */
@@ -30,141 +36,39 @@ export interface ModelMetadata {
   /** Number of model parameters */
   parameters?: number;
   /** Maximum context length in tokens */
-  contextLength?: number;
+  contextLength: number;
+  /** Number of threads to use for inference */
+  threads: number;
   /** Quantization method used */
   quantization?: string;
+  /** When the model was last used */
+  lastUsed: string;
+  /** Number of times the model has been used */
+  usageCount: number;
 }
 
 /**
- * Model metadata storage type
- */
-export interface ModelMetadataStorage {
-  $type$: 'ModelMetadataStorage';
-  /** Reference to the unversioned model blob */
-  blobHash: SHA256Hash<BLOB>;
-  /** When the model was downloaded/created */
-  createdAt: string;
-  /** Size in bytes */
-  size: number;
-  /** Model metadata */
-  metadata: ModelMetadata;
-}
-
-/**
- * Central registry for tracking all models
+ * Simple in-memory registry for tracking model metadata references
  */
 export interface ModelRegistry {
-  $type$: 'ModelRegistry';
-  $versionHash$?: SHA256Hash<VersionNode>;
-  id: 'ModelRegistry';
-  /** Map of blob hash to metadata storage hash */
-  models: Map<string, SHA256IdHash<ModelMetadataStorage>>;
+  /** Map of blob hash to metadata hash */
+  models: Record<string, SHA256IdHash<AIModelMetadata>>;
 }
-
-/**
- * Recipe for ModelMetadataStorage type
- */
-export const ModelMetadataStorageRecipe: Recipe = {
-  $type$: 'Recipe',
-  name: 'ModelMetadataStorage',
-  rule: [
-    {
-      itemprop: 'blobHash',
-      itemtype: { type: 'referenceToBlob' },
-      isId: true
-    },
-    {
-      itemprop: 'createdAt',
-      itemtype: { type: 'string' }
-    },
-    {
-      itemprop: 'size',
-      itemtype: { type: 'number' }
-    },
-    {
-      itemprop: 'metadata',
-      itemtype: { 
-        type: 'object',
-        rules: [
-          {
-            itemprop: 'name',
-            itemtype: { type: 'string' },
-            optional: true
-          },
-          {
-            itemprop: 'architecture',
-            itemtype: { type: 'string' },
-            optional: true
-          },
-          {
-            itemprop: 'parameters',
-            itemtype: { type: 'number' },
-            optional: true
-          },
-          {
-            itemprop: 'contextLength',
-            itemtype: { type: 'number' },
-            optional: true
-          },
-          {
-            itemprop: 'quantization',
-            itemtype: { type: 'string' },
-            optional: true
-          }
-        ]
-      }
-    }
-  ]
-};
-
-/**
- * Recipe for ModelRegistry type
- */
-export const ModelRegistryRecipe: Recipe = {
-  $type$: 'Recipe',
-  name: 'ModelRegistry',
-  rule: [
-    {
-      itemprop: 'id',
-      isId: true,
-      itemtype: { type: 'string', regexp: /^ModelRegistry$/ }
-    },
-    {
-      itemprop: 'models',
-      itemtype: {
-        type: 'map',
-        key: { type: 'string' },
-        value: { type: 'referenceToId', allowedTypes: new Set(['ModelMetadataStorage']) }
-      }
-    }
-  ]
-};
 
 /**
  * All recipes for AI models
  */
 export const ModelRecipes: Recipe[] = [
-  ModelMetadataStorageRecipe,
-  ModelRegistryRecipe
+  AIModelMetadataRecipe
 ];
 
 /**
- * Stored model information returned by listModels
- */
-export interface StoredModel {
-  hash: SHA256Hash<BLOB>;
-  path: string;
-  downloadDate: Date;
-  size: number;
-  metadata: ModelMetadata;
-}
-
-/**
- * Manages AI model storage and metadata
+ * Manages AI model storage and metadata using ONE platform patterns
  */
 export class ModelManager {
-  private static readonly REGISTRY_ID = 'ModelRegistry';
-  private static instance: ModelManager;
+  private static instance: ModelManager | null = null;
+  private registry: ModelRegistry = { models: {} };
+  private initialized: boolean = false;
 
   private constructor() {}
 
@@ -174,173 +78,168 @@ export class ModelManager {
   public static async getInstance(): Promise<ModelManager> {
     if (!ModelManager.instance) {
       ModelManager.instance = new ModelManager();
-      await ModelManager.createRegistryIfNotExist();
+      await ModelManager.instance.loadRegistry();
     }
     return ModelManager.instance;
   }
 
   /**
-   * Store a model file with metadata
-   * @param model The model file as ArrayBuffer
-   * @param metadata Optional model metadata
-   * @returns The stored model's blob hash
-   * @throws {Error} If storing fails
+   * Clear the singleton instance and registry
+   * This should be called during logout or cleanup
    */
-  async storeModel(model: ArrayBuffer, metadata: ModelMetadata = {}): Promise<SHA256Hash<BLOB>> {
+  public static clearInstance(): void {
+    ModelManager.instance = null;
+  }
+
+  /**
+   * Reset the registry to empty state
+   * This is useful when needing to rebuild from storage
+   */
+  public async resetRegistry(): Promise<void> {
+    this.registry = { models: {} };
+    await this.loadRegistry();
+  }
+
+  /**
+   * Load the model registry by querying ONE storage
+   */
+  private async loadRegistry(): Promise<void> {
+    if (this.initialized) {
+      return;
+    }
+
+    try {
+      // Get all AIModelMetadata objects
+      const modelIdHash = await calculateIdHashOfObj<AIModelMetadata>({
+        $type$: 'AIModelMetadata',
+        weightHash: '' as SHA256Hash<BLOB>,
+        createdAt: '',
+        size: 0,
+        contextLength: 0,
+        threads: 0,
+        lastUsed: '',
+        usageCount: 0
+      });
+      const models = await getOnlyLatestReferencingObjsHashAndId<'AIModelMetadata'>(modelIdHash, 'AIModelMetadata');
+
+      // Build registry from results
+      this.registry = { models: {} };
+      for (const model of models) {
+        const metadata = await getObjectByIdHash<AIModelMetadata>(model.idHash);
+        this.registry.models[metadata.obj.weightHash] = model.idHash;
+      }
+      this.initialized = true;
+    } catch (error) {
+      console.warn('Failed to load model registry:', error);
+      this.registry = { models: {} };
+      // Don't set initialized=true on error so we can retry later
+    }
+  }
+
+  /**
+   * Store a new model or update an existing one
+   */
+  async storeModel(
+    model: ArrayBuffer,
+    config: Partial<Omit<AIModelMetadata, '$type$' | 'weightHash' | 'createdAt' | 'size' | 'lastUsed' | 'usageCount'>> = {}
+  ): Promise<SHA256Hash<BLOB>> {
     try {
       // Store the model file as blob
       const blobResult = await storeArrayBufferAsBlob(model);
-      const blobHash = blobResult.hash;
+      const weightHash = blobResult.hash;
 
-      // Create and store metadata
-      const modelMetadata: ModelMetadataStorage = {
-        $type$: 'ModelMetadataStorage',
-        blobHash,
+      // Create or update model metadata
+      const modelObj: AIModelMetadata = {
+        $type$: 'AIModelMetadata',
+        weightHash,
         createdAt: new Date().toISOString(),
         size: model.byteLength,
-        metadata
+        contextLength: config.contextLength ?? 2048,
+        threads: config.threads ?? 4,
+        lastUsed: new Date().toISOString(),
+        usageCount: 0,
+        ...config
       };
-      const metadataResult = await storeVersionedObject(modelMetadata);
-      const metadataIdHash = await calculateIdHashOfObj(metadataResult.obj);
 
+      // Store metadata and get its ID hash
+      await storeVersionedObject(modelObj);
+      const idHash = await calculateIdHashOfObj(modelObj);
+      
       // Update registry
-      const registry = await getObjectByIdObj<ModelRegistry>({
-        $type$: 'ModelRegistry',
-        id: ModelManager.REGISTRY_ID,
-        models: new Map()
-      });
-      registry.obj.models.set(blobHash, metadataIdHash);
-      await ModelManager.updateRegistry(registry.obj.models);
+      this.registry.models[weightHash] = idHash;
 
-      return blobHash;
+      return weightHash;
     } catch (error) {
-      throw new Error(`Failed to store model: ${error}`);
+      throw createError('MODEL-STORE', { error: String(error) });
     }
   }
 
   /**
-   * Delete a model and its metadata
-   * @param hash The model's blob hash
-   * @throws {Error} If deletion fails
+   * Load a model's data
    */
-  async deleteModel(hash: SHA256Hash<BLOB>): Promise<void> {
+  async loadModel(weightHash: SHA256Hash<BLOB>): Promise<{ data: ArrayBuffer; metadata: AIModelMetadata }> {
     try {
-      // Update registry to remove model
-      const registry = await getObjectByIdObj<ModelRegistry>({
-        $type$: 'ModelRegistry',
-        id: ModelManager.REGISTRY_ID,
-        models: new Map()
-      });
-      registry.obj.models.delete(hash);
-      await ModelManager.updateRegistry(registry.obj.models);
+      const idHash = this.registry.models[weightHash];
+      if (!idHash) {
+        throw new Error('Model not found in registry');
+      }
 
-      // Create empty metadata to mark as deleted
-      const emptyMetadata: ModelMetadataStorage = {
-        $type$: 'ModelMetadataStorage',
-        blobHash: hash,
-        createdAt: new Date().toISOString(),
-        size: 0,
-        metadata: {}
+      const [data, metadata] = await Promise.all([
+        readBlobAsArrayBuffer(weightHash),
+        getObjectByIdHash<AIModelMetadata>(idHash)
+      ]);
+
+      // Update usage stats
+      const updatedMetadata = {
+        ...metadata.obj,
+        lastUsed: new Date().toISOString(),
+        usageCount: metadata.obj.usageCount + 1
       };
-      await storeVersionedObject(emptyMetadata);
+      await storeVersionedObject(updatedMetadata);
+
+      return { data, metadata: updatedMetadata };
     } catch (error) {
-      throw new Error(`Failed to delete model: ${error}`);
+      throw createError('MODEL-LOAD', { error: String(error) });
     }
   }
 
   /**
-   * Load a model from blob storage
-   * @param hash The blob's SHA256 hash
-   * @returns The model file as ArrayBuffer
-   * @throws {Error} If loading fails
+   * List all stored models
    */
-  async loadModel(hash: SHA256Hash<BLOB>): Promise<ArrayBuffer> {
+  async listModels(): Promise<AIModelMetadata[]> {
     try {
-      return await readBlobAsArrayBuffer(hash);
+      return Promise.all(
+        Object.values(this.registry.models).map(async idHash => {
+          const result = await getObjectByIdHash<AIModelMetadata>(idHash);
+          return result.obj;
+        })
+      );
     } catch (error) {
-      throw new Error(`Failed to load model: ${error}`);
+      throw createError('MODEL-LIST', { error: String(error) });
     }
   }
 
   /**
-   * List all stored models with their metadata
-   * @returns Array of stored model information
+   * Delete a model and its associated data
    */
-  async listModels(): Promise<StoredModel[]> {
+  async deleteModel(weightHash: SHA256Hash<BLOB>): Promise<void> {
     try {
-      const models: StoredModel[] = [];
+      // Delete the model blob
+      await deleteFile(weightHash, 'objects');
       
-      // Get all models from registry
-      const registry = await getObjectByIdObj<ModelRegistry>({
-        $type$: 'ModelRegistry',
-        id: ModelManager.REGISTRY_ID,
-        models: new Map()
-      });
-      
-      for (const [blobHash, metadataIdHash] of registry.obj.models.entries()) {
-        try {
-          const result = await getObjectByIdHash<ModelMetadataStorage>(metadataIdHash);
-          if (result && result.obj.size > 0) { // Skip deleted models
-            models.push({
-              hash: result.obj.blobHash,
-              path: this.getModelPath(result.obj.blobHash),
-              downloadDate: new Date(result.obj.createdAt),
-              size: result.obj.size,
-              metadata: result.obj.metadata
-            });
-          }
-        } catch (error) {
-          console.warn(`Failed to get metadata for hash ${metadataIdHash}:`, error);
-          // Continue with next model instead of failing completely
-        }
-      }
-
-      return models;
+      // Remove from registry
+      delete this.registry.models[weightHash];
     } catch (error) {
-      throw new Error(`Failed to list models: ${error}`);
+      throw createError('MODEL-DELETE', { error: String(error) });
     }
   }
 
   /**
-   * Get the filesystem path for a model
-   * @param hash The model's blob hash
-   * @returns The model's path in the instance directory
+   * Get the filesystem path for a model file
+   * This is needed for native module access
    */
-  private getModelPath(hash: SHA256Hash<BLOB>): string {
-    return `${getInstanceDirectory()}/blobs/${hash}`;
-  }
-
-  /**
-   * Create the model registry if it doesn't exist
-   */
-  private static async createRegistryIfNotExist(): Promise<void> {
-    try {
-      await getObjectByIdObj<ModelRegistry>({
-        $type$: 'ModelRegistry',
-        id: ModelManager.REGISTRY_ID,
-        models: new Map()
-      });
-    } catch (error) {
-      if (error instanceof Error && error.name === 'FileNotFoundError') {
-        await storeVersionedObject<ModelRegistry>({
-          $type$: 'ModelRegistry',
-          id: ModelManager.REGISTRY_ID,
-          models: new Map()
-        });
-      } else {
-        throw error;
-      }
-    }
-  }
-
-  /**
-   * Update the model registry
-   */
-  private static async updateRegistry(models: ModelRegistry['models']): Promise<void> {
-    await storeVersionedObject<ModelRegistry>({
-      $type$: 'ModelRegistry',
-      id: ModelManager.REGISTRY_ID,
-      models
-    });
+  getModelPath(weightHash: SHA256Hash<BLOB>): string {
+    const storageDir = getStorageDir('objects');
+    return `${storageDir}/${weightHash}`;
   }
 } 

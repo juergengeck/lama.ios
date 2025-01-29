@@ -11,132 +11,99 @@
  */
 
 import React, { useState } from 'react';
-import { View, StyleSheet, TextInput, KeyboardAvoidingView, Platform, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { Text, TextInput, useTheme, Button } from 'react-native-paper';
 import { Link, useRouter } from 'expo-router';
-import { useOne } from '@src/providers/app/OneProvider';
-import { Text } from '@src/components/Themed';
-import { GestureResponderEvent } from 'react-native';
-import { ActivityIndicator } from 'react-native';
+import { useAuth } from '@src/providers/app/AuthProvider';
 import { routes } from '@app/routes';
-import { Button } from '@src/components/Button';
+import { AuthLogo } from '@src/components/auth/AuthLogo';
 
 // Demo credentials
-const DEMO_EMAIL = 'demo@refinio.com';
+const DEMO_USERNAME = 'demo';
 const DEMO_PASSWORD = 'demo123';
-
-/**
- * Login form state interface
- */
-interface LoginFormState {
-  email: string;
-  password: string;
-  isLoading: boolean;
-  error: Error | null;
-}
 
 /**
  * Login Page Component
  * 
  * @returns {JSX.Element} Login page component
  */
-export default function LoginPage() {
-  const { authenticator } = useOne();
+export default function LoginScreen() {
+  const [username, setUsername] = useState(DEMO_USERNAME);
+  const [password, setPassword] = useState(DEMO_PASSWORD);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const { authenticator } = useAuth();
+  const theme = useTheme();
   const router = useRouter();
-  const [formState, setFormState] = useState<LoginFormState>({
-    email: DEMO_EMAIL,
-    password: DEMO_PASSWORD,
-    isLoading: false,
-    error: null
-  });
 
-  /**
-   * Handles form field changes
-   * 
-   * @param field - Field name to update
-   * @param value - New value for the field
-   */
-  const handleFieldChange = (field: keyof LoginFormState, value: string) => {
-    setFormState(prev => ({
-      ...prev,
-      [field]: value,
-      error: null
-    }));
-  };
-
-  /**
-   * Handles form submission
-   */
-  const handleSubmit = async () => {
-    setFormState(prev => ({
-      ...prev,
-      isLoading: true,
-      error: null
-    }));
+  const handleLogin = async () => {
+    if (loading) return;
+    setLoading(true);
+    setError('');
 
     try {
-      await authenticator.loginOrRegister(formState.email, formState.password, 'default');
+      await authenticator.loginOrRegister(username, password, 'default');
       router.replace(routes.tabs.journal);
-    } catch (error) {
-      setFormState(prev => ({
-        ...prev,
-        error: error instanceof Error ? error : new Error('Login failed')
-      }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
-      setFormState(prev => ({
-        ...prev,
-        isLoading: false
-      }));
+      setLoading(false);
     }
   };
 
   return (
     <KeyboardAvoidingView 
-      style={styles.container}
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.content}>
-        <Text style={styles.title}>Welcome Back</Text>
-        
-        <View style={styles.field}>
-          <TextInput
-            style={[styles.input, formState.error && styles.inputError]}
-            placeholder="Email"
-            value={formState.email}
-            onChangeText={(value: string) => handleFieldChange('email', value)}
-            autoCapitalize="none"
-            keyboardType="email-address"
-            editable={!formState.isLoading}
-          />
-        </View>
-        
-        <View style={styles.field}>
-          <TextInput
-            style={[styles.input, formState.error && styles.inputError]}
-            placeholder="Password"
-            value={formState.password}
-            onChangeText={(value: string) => handleFieldChange('password', value)}
-            secureTextEntry
-            editable={!formState.isLoading}
-          />
-        </View>
-        
-        {formState.error && (
-          <Text style={styles.errorText}>{formState.error.message}</Text>
-        )}
-        
-        <View style={styles.buttonContainer}>
-          <Button
-            title="Login"
-            onPress={handleSubmit}
-            disabled={formState.isLoading}
-            loading={formState.isLoading}
-          />
-        </View>
-        
-        <Link href="/(auth)/signup" asChild>
-          <TouchableOpacity>
-            <Text style={styles.link}>Need an account? Sign Up</Text>
-          </TouchableOpacity>
+      <View style={styles.logoContainer}>
+        <AuthLogo fillHeight />
+      </View>
+      <View style={styles.formContainer}>
+        <TextInput
+          mode="flat"
+          label="Username"
+          value={username}
+          onChangeText={setUsername}
+          autoCapitalize="none"
+          autoComplete="username"
+          disabled={loading}
+          error={!!error}
+          style={styles.input}
+        />
+
+        <TextInput
+          mode="flat"
+          label="Password"
+          value={password}
+          onChangeText={setPassword}
+          secureTextEntry
+          autoComplete="password"
+          disabled={loading}
+          error={!!error}
+          style={styles.input}
+        />
+
+        {error ? (
+          <Text variant="bodySmall" style={[styles.errorText, { color: theme.colors.error }]}>
+            {error}
+          </Text>
+        ) : null}
+
+        <Button
+          mode="contained"
+          onPress={handleLogin}
+          loading={loading}
+          disabled={loading || !username || !password}
+          style={[styles.button, { borderRadius: 8 }]}
+        >
+          Login
+        </Button>
+
+        <Link href={routes.auth.signup} asChild>
+          <Text style={[styles.link, { color: theme.colors.primary }]}>
+            Don't have an account? Sign up
+          </Text>
         </Link>
       </View>
     </KeyboardAvoidingView>
@@ -146,51 +113,30 @@ export default function LoginPage() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5'
   },
-  content: {
+  logoContainer: {
     flex: 1,
-    padding: 20,
-    justifyContent: 'center',
-    maxWidth: 600,
-    alignSelf: 'center',
-    width: '100%'
+    justifyContent: 'flex-end',
+    marginBottom: 32,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 24,
-    textAlign: 'center'
-  },
-  field: {
-    marginBottom: 20,
+  formContainer: {
+    padding: 16,
+    paddingBottom: 48,
   },
   input: {
-    height: 48,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 4,
-    paddingHorizontal: 12,
-    fontSize: 16,
-    backgroundColor: '#fff',
-    width: '100%'
+    backgroundColor: 'transparent',
+    marginBottom: 24,
   },
-  inputError: {
-    borderColor: '#d32f2f'
+  button: {
+    marginBottom: 24,
   },
   errorText: {
-    color: '#d32f2f',
-    fontSize: 14,
+    textAlign: 'center',
     marginBottom: 16,
-    textAlign: 'center'
-  },
-  buttonContainer: {
-    marginVertical: 16,
   },
   link: {
-    color: '#1976d2',
     textAlign: 'center',
-    marginTop: 16,
-    fontSize: 16
+    fontSize: 16,
+    paddingVertical: 8,
   }
 }); 

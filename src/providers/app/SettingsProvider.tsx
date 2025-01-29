@@ -1,0 +1,262 @@
+import React, { createContext, useContext, useCallback, useState, useEffect } from 'react';
+import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
+import type { SettingStoreApi } from '@refinio/one.core/lib/storage-base-common.js';
+import type { AIProviderConfig, AISummaryConfig } from '@src/types/ai';
+import { useInstance } from './useInstance';
+import i18n from '@src/i18n/config';
+
+interface Model extends BaseModel {
+  propertyTree: {
+    getValue: (key: string) => Promise<string | null>;
+    setValue: (key: string, value: string) => Promise<void>;
+  };
+}
+
+interface SettingsContextType {
+  // General settings
+  language: string;
+  setLanguage: (lang: string) => Promise<void>;
+  
+  // AI settings
+  providerConfigs: Record<string, AIProviderConfig>;
+  summaryConfig: AISummaryConfig;
+  updateProvider: (providerId: string, config: Partial<AIProviderConfig>) => Promise<void>;
+  updateSummary: (config: Partial<AISummaryConfig>) => Promise<void>;
+  
+  // Loading states
+  isLoading: boolean;
+  error: string | null;
+  
+  // Import/Export
+  importSettings: (settings: any) => Promise<void>;
+  exportSettings: () => Promise<string>;
+}
+
+const SettingsContext = createContext<SettingsContextType | null>(null);
+
+export const useSettings = () => {
+  const context = useContext(SettingsContext);
+  if (!context) {
+    throw new Error('useSettings must be used within a SettingsProvider');
+  }
+  return context;
+};
+
+interface SettingsProviderProps {
+  children: React.ReactNode;
+}
+
+// Default configurations
+const defaultProviderConfigs: Record<string, AIProviderConfig> = {
+  local: {
+    $type$: 'AIProviderConfig',
+    id: 'local',
+    name: 'Local AI',
+    enabled: false,
+    settings: {
+      modelBlobHash: '',
+      modelName: '',
+      architecture: '',
+      threads: 4,
+      batchSize: 512,
+      temperature: 0.7,
+      nGpuLayers: 0
+    },
+    lastUpdated: Date.now(),
+    rule: []
+  },
+  cloud: {
+    $type$: 'AIProviderConfig',
+    id: 'cloud',
+    name: 'Cloud AI',
+    enabled: false,
+    settings: {
+      endpoint: '',
+      apiKey: '',
+      maxTokens: 2048,
+      temperature: 0.7
+    },
+    lastUpdated: Date.now(),
+    rule: []
+  }
+};
+
+const defaultSummaryConfig: AISummaryConfig = {
+  enabled: false,
+  maxTokens: 100,
+  temperature: 0.7,
+  topP: 1,
+  frequencyPenalty: 0,
+  presencePenalty: 0,
+};
+
+export function SettingsProvider({ children }: SettingsProviderProps) {
+  const { instance } = useInstance() as { instance: Model | undefined };
+  const [isLoading, setIsLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  
+  // Settings state
+  const [language, setLanguageState] = useState('en');
+  const [providerConfigs, setProviderConfigs] = useState<Record<string, AIProviderConfig>>(defaultProviderConfigs);
+  const [summaryConfig, setSummaryConfig] = useState<AISummaryConfig>(defaultSummaryConfig);
+
+  // Update i18n language when language state changes
+  useEffect(() => {
+    i18n.changeLanguage(language).catch(err => {
+      console.error('[Settings] Failed to update i18n language:', err);
+    });
+  }, [language]);
+
+  // Load initial settings
+  useEffect(() => {
+    if (!instance?.propertyTree) return;
+
+    const loadSettings = async () => {
+      setIsLoading(true);
+      setError(null);
+      
+      try {
+        // Load language
+        const savedLanguage = await instance.propertyTree.getValue('language') ?? 'en';
+        setLanguageState(savedLanguage);
+        
+        // Load AI settings
+        const savedProviderConfigs = await instance.propertyTree.getValue('aiProviders');
+        if (savedProviderConfigs) {
+          setProviderConfigs(JSON.parse(savedProviderConfigs));
+        }
+        
+        const savedSummaryConfig = await instance.propertyTree.getValue('aiSummary');
+        if (savedSummaryConfig) {
+          setSummaryConfig(JSON.parse(savedSummaryConfig));
+        }
+      } catch (err) {
+        console.error('[Settings] Failed to load settings:', err);
+        setError(err instanceof Error ? err.message : 'Failed to load settings');
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    loadSettings();
+  }, [instance?.propertyTree]);
+
+  // Settings handlers
+  const setLanguage = useCallback(async (lang: string) => {
+    if (!instance?.propertyTree) return;
+    
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      await instance.propertyTree.setValue('language', lang);
+      setLanguageState(lang);
+      await i18n.changeLanguage(lang);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update language');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [instance?.propertyTree]);
+
+  const updateProvider = useCallback(async (
+    providerId: string, 
+    config: Partial<AIProviderConfig>
+  ) => {
+    if (!instance?.propertyTree) return;
+    
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      const newConfigs = {
+        ...providerConfigs,
+        [providerId]: {
+          ...providerConfigs[providerId],
+          ...config,
+        },
+      };
+      
+      await instance.propertyTree.setValue('aiProviders', JSON.stringify(newConfigs));
+      setProviderConfigs(newConfigs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update provider');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [instance?.propertyTree, providerConfigs]);
+
+  const updateSummary = useCallback(async (config: Partial<AISummaryConfig>) => {
+    if (!instance?.propertyTree) return;
+    
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      const newConfig = {
+        ...summaryConfig,
+        ...config,
+      };
+      
+      await instance.propertyTree.setValue('aiSummary', JSON.stringify(newConfig));
+      setSummaryConfig(newConfig);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update summary config');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [instance?.propertyTree, summaryConfig]);
+
+  const importSettings = useCallback(async (settings: any) => {
+    if (!instance?.propertyTree) return;
+    
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      if (settings.providerConfigs) {
+        await instance.propertyTree.setValue('aiProviders', JSON.stringify(settings.providerConfigs));
+        setProviderConfigs(settings.providerConfigs);
+      }
+      
+      if (settings.summaryConfig) {
+        await instance.propertyTree.setValue('aiSummary', JSON.stringify(settings.summaryConfig));
+        setSummaryConfig(settings.summaryConfig);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to import settings');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [instance?.propertyTree]);
+
+  const exportSettings = useCallback(async () => {
+    return JSON.stringify({
+      providerConfigs,
+      summaryConfig,
+    }, null, 2);
+  }, [providerConfigs, summaryConfig]);
+
+  const value = {
+    language,
+    setLanguage,
+    providerConfigs,
+    summaryConfig,
+    updateProvider,
+    updateSummary,
+    isLoading,
+    error,
+    importSettings,
+    exportSettings,
+  };
+
+  return (
+    <SettingsContext.Provider value={value}>
+      {children}
+    </SettingsContext.Provider>
+  );
+} 

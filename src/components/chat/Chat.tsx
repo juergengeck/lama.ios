@@ -300,7 +300,7 @@ export function Chat({
         }}
         status={aiModel ? 'connected' : 'connecting'}
         onBack={() => router.back()}
-        onSettings={() => router.push('/settings')}
+        onSettings={() => router.push('/(screens)/settings')}
         onTopicInfoPress={() => {
           // TODO: Implement topic info modal/screen
         }}

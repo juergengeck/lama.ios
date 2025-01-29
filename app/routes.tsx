@@ -15,6 +15,16 @@ type Routes = {
   questionnaire: string;
   screens: {
     welcome: string;
+    settings: string;
+    dataManagement: string;
+    consent: string;
+    health: string;
+    tasks: string;
+    editProfile: string;
+    languageSelection: string;
+    about: string;
+    chat: string;
+    inquiriesAndStudies: string;
   };
 };
 
@@ -26,12 +36,22 @@ export const routes: Routes = {
   tabs: {
     journal: '/(tabs)/journal',
     profile: '/(tabs)/profile',
-    settings: '/(tabs)/settings',
+    settings: '/(screens)/settings',
   },
   onboarding: '/(onboarding)',
   questionnaire: '/questionnaire',
   screens: {
-    welcome: '/(screens)/welcome.page',
+    welcome: '/(screens)/welcome',
+    settings: '/(screens)/settings',
+    dataManagement: '/(screens)/data-management',
+    consent: '/(screens)/consent',
+    health: '/(screens)/health',
+    tasks: '/(screens)/tasks',
+    editProfile: '/(screens)/edit-profile',
+    languageSelection: '/(screens)/language-selection',
+    about: '/(screens)/about',
+    chat: '/(screens)/chat',
+    inquiriesAndStudies: '/(screens)/inquiries-and-studies',
   },
 };
 

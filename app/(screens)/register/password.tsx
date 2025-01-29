@@ -142,7 +142,7 @@ export default function RegisterPassword(): ReactElement {
         setIsSubmitting(true);
         try {
             setPassword(password);
-            router.push('/(screens)/register/end.page');
+            router.push('/(screens)/register/end');
         } catch (error) {
             console.error('Failed to set password:', error);
             setNotificationMessage('digionko_registration.register.password.error.failed');

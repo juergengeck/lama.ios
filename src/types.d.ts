@@ -22,6 +22,12 @@ declare module 'react-native-svg' {
         fill?: string;
         stroke?: string;
     }
+    
+    export interface SvgXmlProps extends SvgProps {
+        xml: string;
+    }
+    
+    export const SvgXml: React.FC<SvgXmlProps>;
 }
 
 declare module '*.svg' {

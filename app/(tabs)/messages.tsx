@@ -57,11 +57,12 @@ export default function MessagesScreen() {
         keyboardVerticalOffset={Platform.OS === 'ios' ? 44 + insets.top : 0}
       >
         <ChatHeader
+          topicName={t('tabs.messages')}
           selectedModel={selectedModel}
           availableModels={DEFAULT_MODELS}
           onModelSelect={setSelectedModel}
           status={connectionStatus}
-          onSettings={() => router.push('/settings')}
+          onSettings={() => router.push('/(screens)/settings')}
         />
         
         <MessageList

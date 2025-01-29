@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import { Text } from 'react-native-paper';
+import { Text, useTheme } from 'react-native-paper';
 
 interface StageIndicatorProps {
   stage: number;
@@ -8,51 +8,56 @@ interface StageIndicatorProps {
 }
 
 export default function StageIndicator({ stage, max }: StageIndicatorProps) {
+  const theme = useTheme();
+  const dots = Array.from({ length: max }, (_, i) => i + 1);
+
+  const styles = StyleSheet.create({
+    container: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginVertical: 16,
+    },
+    dotContainer: {
+      alignItems: 'center',
+      marginHorizontal: 8,
+    },
+    dot: {
+      width: 12,
+      height: 12,
+      borderRadius: 6,
+      marginBottom: 4,
+    },
+    inactiveDot: {
+      backgroundColor: theme.colors.surfaceVariant,
+    },
+    activeDot: {
+      backgroundColor: theme.colors.primary,
+    },
+    completedDot: {
+      backgroundColor: theme.colors.primary,
+    },
+    stageText: {
+      fontSize: 12,
+      color: theme.colors.onSurfaceVariant,
+    }
+  });
+
   return (
     <View style={styles.container}>
-      <View style={styles.dots}>
-        {Array.from({ length: max }, (_, i) => (
+      {dots.map((i) => (
+        <View key={i} style={styles.dotContainer}>
           <View
-            key={i}
             style={[
               styles.dot,
-              i < stage && styles.dotCompleted,
-              i === stage - 1 && styles.dotCurrent,
+              i < stage ? styles.completedDot :
+              i === stage ? styles.activeDot :
+              styles.inactiveDot
             ]}
           />
-        ))}
-      </View>
-      <Text style={styles.text}>
-        {stage} / {max}
-      </Text>
+          <Text style={styles.stageText}>{i}</Text>
+        </View>
+      ))}
     </View>
   );
-}
-
-const styles = StyleSheet.create({
-  container: {
-    alignItems: 'center',
-  },
-  dots: {
-    flexDirection: 'row',
-    gap: 8,
-    marginBottom: 8,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#e0e0e0',
-  },
-  dotCompleted: {
-    backgroundColor: '#1976d2',
-  },
-  dotCurrent: {
-    backgroundColor: '#1976d2',
-    transform: [{ scale: 1.5 }],
-  },
-  text: {
-    fontSize: 12,
-    color: '#666',
-  },
-}); 
+} 

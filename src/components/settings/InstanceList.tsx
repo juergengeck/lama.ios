@@ -32,7 +32,7 @@ export function InstanceList({ leuteModel }: InstanceListProps) {
   const [myInstances, otherInstances] = useInstancesList(leuteModel);
 
   const handleInstancePress = React.useCallback((instance: InstanceListItemType) => {
-    router.push(`/settings/${instance.mainProfile.personId}`);
+    router.push(`/(screens)/settings/${instance.mainProfile.personId}`);
   }, [router]);
 
   return (

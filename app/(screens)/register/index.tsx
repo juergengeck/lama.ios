@@ -61,7 +61,7 @@ export default function RegisterStart({onNext}: RegisterStartProps): ReactElemen
     const {t} = useTranslation();
 
     const handleNext = () => {
-        router.push('/(screens)/register/confirm-age.page');
+        router.push('/(screens)/register/confirm-age');
     };
 
     return (

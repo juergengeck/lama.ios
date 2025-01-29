@@ -11,22 +11,22 @@
  */
 
 import React, { useState } from 'react';
-import { View, StyleSheet, TextInput, KeyboardAvoidingView, Platform, TouchableOpacity } from 'react-native';
+import { View, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
+import { Text, TextInput, useTheme, Button } from 'react-native-paper';
 import { Link, useRouter } from 'expo-router';
 import { useOne } from '@src/providers/app/OneProvider';
-import { Text } from '@src/components/Themed';
-import { Button } from '@src/components/Button';
 import { routes } from '@app/routes';
+import { AuthLogo } from '@src/components/auth/AuthLogo';
 
 // Demo credentials
-const DEMO_EMAIL = 'demo@refinio.com';
+const DEMO_USERNAME = 'demo';
 const DEMO_PASSWORD = 'demo123';
 
 /**
  * Signup form state interface
  */
 interface SignupFormState {
-  email: string;
+  username: string;
   password: string;
   isLoading: boolean;
   error: Error | null;
@@ -40,9 +40,10 @@ interface SignupFormState {
 export default function SignupPage() {
   const { authenticator } = useOne();
   const router = useRouter();
+  const theme = useTheme();
   const [formState, setFormState] = useState<SignupFormState>({
-    email: '',
-    password: '',
+    username: DEMO_USERNAME,
+    password: DEMO_PASSWORD,
     isLoading: false,
     error: null
   });
@@ -72,7 +73,7 @@ export default function SignupPage() {
     }));
 
     try {
-      await authenticator.loginOrRegister(formState.email, formState.password, 'default');
+      await authenticator.loginOrRegister(formState.username, formState.password, 'default');
       router.replace(routes.tabs.journal);
     } catch (error) {
       setFormState(prev => ({
@@ -89,52 +90,57 @@ export default function SignupPage() {
 
   return (
     <KeyboardAvoidingView 
-      style={styles.container}
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
-      <View style={styles.content}>
-        <Text style={styles.title}>Create Account</Text>
-        
-        <View style={styles.field}>
-          <TextInput
-            style={[styles.input, formState.error && styles.inputError]}
-            placeholder="Email"
-            value={formState.email}
-            onChangeText={(value: string) => handleFieldChange('email', value)}
-            autoCapitalize="none"
-            keyboardType="email-address"
-            editable={!formState.isLoading}
-          />
-        </View>
-        
-        <View style={styles.field}>
-          <TextInput
-            style={[styles.input, formState.error && styles.inputError]}
-            placeholder="Password"
-            value={formState.password}
-            onChangeText={(value: string) => handleFieldChange('password', value)}
-            secureTextEntry
-            editable={!formState.isLoading}
-          />
-        </View>
+      <View style={styles.logoContainer}>
+        <AuthLogo fillHeight />
+      </View>
+      <View style={styles.formContainer}>
+        <TextInput
+          mode="flat"
+          label="Username"
+          value={formState.username}
+          onChangeText={(value: string) => handleFieldChange('username', value)}
+          autoCapitalize="none"
+          autoComplete="username"
+          disabled={formState.isLoading}
+          error={!!formState.error}
+          style={styles.input}
+        />
+
+        <TextInput
+          mode="flat"
+          label="Password"
+          value={formState.password}
+          onChangeText={(value: string) => handleFieldChange('password', value)}
+          secureTextEntry
+          autoComplete="password"
+          disabled={formState.isLoading}
+          error={!!formState.error}
+          style={styles.input}
+        />
         
         {formState.error && (
-          <Text style={styles.errorText}>{formState.error.message}</Text>
+          <Text variant="bodySmall" style={[styles.errorText, { color: theme.colors.error }]}>
+            {formState.error.message}
+          </Text>
         )}
         
-        <View style={styles.buttonContainer}>
-          <Button
-            title="Sign Up"
-            onPress={handleSubmit}
-            disabled={formState.isLoading}
-            loading={formState.isLoading}
-          />
-        </View>
+        <Button
+          mode="contained"
+          onPress={handleSubmit}
+          loading={formState.isLoading}
+          disabled={formState.isLoading || !formState.username || !formState.password}
+          style={[styles.button, { borderRadius: 8 }]}
+        >
+          Sign Up
+        </Button>
         
         <Link href="/(auth)/login" asChild>
-          <TouchableOpacity>
-            <Text style={styles.link}>Already have an account? Login</Text>
-          </TouchableOpacity>
+          <Text style={[styles.link, { color: theme.colors.primary }]}>
+            Already have an account? Login
+          </Text>
         </Link>
       </View>
     </KeyboardAvoidingView>
@@ -144,51 +150,30 @@ export default function SignupPage() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5'
   },
-  content: {
+  logoContainer: {
     flex: 1,
-    padding: 20,
-    justifyContent: 'center',
-    maxWidth: 600,
-    alignSelf: 'center',
-    width: '100%'
+    justifyContent: 'flex-end',
+    marginBottom: 32,
   },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 24,
-    textAlign: 'center'
-  },
-  field: {
-    marginBottom: 20,
+  formContainer: {
+    padding: 16,
+    paddingBottom: 48,
   },
   input: {
-    height: 48,
-    borderWidth: 1,
-    borderColor: '#ccc',
-    borderRadius: 4,
-    paddingHorizontal: 12,
-    fontSize: 16,
-    backgroundColor: '#fff',
-    width: '100%'
+    backgroundColor: 'transparent',
+    marginBottom: 24,
   },
-  inputError: {
-    borderColor: '#d32f2f'
+  button: {
+    marginBottom: 24,
   },
   errorText: {
-    color: '#d32f2f',
-    fontSize: 14,
+    textAlign: 'center',
     marginBottom: 16,
-    textAlign: 'center'
-  },
-  buttonContainer: {
-    marginVertical: 16,
   },
   link: {
-    color: '#1976d2',
     textAlign: 'center',
-    marginTop: 16,
-    fontSize: 16
+    fontSize: 16,
+    paddingVertical: 8,
   }
 }); 

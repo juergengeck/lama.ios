@@ -2,50 +2,101 @@
   "settings": {
     "title": "Einstellungen",
     "welcome": "Willkommen",
-    "user": "Benutzer",
-    "profile": {
-      "edit": "Profil bearbeiten"
+    "user": {
+      "title": "Benutzer",
+      "profile": {
+        "edit": "Profil bearbeiten"
+      },
+      "logout": "Abmelden",
+      "reset": "App zurücksetzen"
     },
-    "appearance": "Erscheinungsbild",
-    "darkMode": "Dunkelmodus",
+    "appearance": {
+      "title": "Erscheinungsbild",
+      "darkMode": {
+        "title": "Dunkelmodus",
+        "description": "Dunkles Erscheinungsbild aktivieren"
+      }
+    },
     "language": {
       "title": "Sprache",
       "current": "Aktuelle Sprache",
-      "de": "Deutsch",
       "en": "Englisch",
+      "de": "Deutsch",
       "fr": "Französisch"
     },
-    "dataManagement": "Datenverwaltung",
-    "importData": {
-      "title": "Unterhaltungen importieren",
-      "description": "Importieren Sie Ihre Unterhaltungshistorie aus einer Sicherungsdatei"
-    },
-    "exportData": {
-      "title": "Unterhaltungen exportieren",
-      "description": "Speichern Sie Ihre Unterhaltungshistorie in einer Sicherungsdatei"
-    },
-    "aiSettings": "KI-Einstellungen",
-    "aiProviders": {
-      "title": "KI-Anbieter",
-      "status": {
-        "connected": "Verbunden",
-        "connecting": "Verbinde...",
-        "disconnected": "Nicht verbunden"
+    "dataManagement": {
+      "title": "Datenverwaltung",
+      "import": {
+        "title": "Daten importieren",
+        "description": "Importieren Sie Ihre Daten aus einer Sicherungsdatei",
+        "error": {
+          "failed": "Fehler beim Importieren der Daten"
+        }
       },
-      "local": {
-        "title": "Lokale KI",
-        "description": "Lokales KI-Modell für Offline-Nutzung",
-        "supported": "Lokale KI wird unterstützt",
-        "configure": "Tippen zum Konfigurieren"
+      "export": {
+        "title": "Daten exportieren",
+        "description": "Speichern Sie Ihre Daten in einer Sicherungsdatei",
+        "error": {
+          "failed": "Fehler beim Exportieren der Daten"
+        }
+      }
+    },
+    "ai": {
+      "title": "KI-Einstellungen",
+      "models": {
+        "title": "KI-Modelle",
+        "available": "Verfügbare Modelle",
+        "stored": "Gespeicherte Modelle",
+        "hash": "Hash",
+        "size": "Größe",
+        "delete": "Löschen",
+        "download": {
+          "title": "Modell herunterladen",
+          "url": "Modell-URL",
+          "button": "Herunterladen",
+          "progress": "Wird heruntergeladen: {{progress}}%"
+        }
       },
-      "cloud": {
-        "title": "Cloud KI",
-        "description": "Cloud-basiertes KI-Modell",
-        "configure": "Tippen zum Konfigurieren"
+      "providers": {
+        "title": "KI-Anbieter",
+        "status": {
+          "connected": "Verbunden",
+          "connecting": "Verbinde...",
+          "disconnected": "Nicht verbunden"
+        },
+        "local": {
+          "title": "Lokale KI",
+          "description": "Lokales KI-Modell für Offline-Nutzung",
+          "supported": "Lokale KI wird unterstützt",
+          "configure": "Tippen zum Konfigurieren",
+          "threads": {
+            "title": "CPU-Threads",
+            "description": "Anzahl der CPU-Threads für die Inferenz"
+          },
+          "enabled": "Lokale KI aktivieren"
+        },
+        "cloud": {
+          "title": "Cloud KI",
+          "description": "Cloud-basiertes KI-Modell",
+          "configure": "Tippen zum Konfigurieren",
+          "apiKey": {
+            "title": "API-Schlüssel",
+            "description": "Ihr API-Schlüssel für Cloud-Dienste"
+          },
+          "maxTokens": {
+            "title": "Maximale Token",
+            "description": "Maximale Anzahl zu generierender Token"
+          },
+          "enabled": "Cloud KI aktivieren"
+        },
+        "error": {
+          "updateFailed": "Fehler beim Aktualisieren der Anbietereinstellungen"
+        }
       }
     },
     "summarySettings": {
-      "title": "Zusammenfassungen",
+      "title": "Zusammenfassungseinstellungen",
+      "description": "Konfigurieren Sie, wie die KI Zusammenfassungen generiert",
       "enable": "Zusammenfassungen aktivieren",
       "maxTokens": {
         "title": "Maximale Token",
@@ -53,49 +104,68 @@
       },
       "temperature": {
         "title": "Temperatur",
-        "description": "Kreativität der KI (0.0 - 1.0)"
-      }
-    },
-    "accountActions": "Konto-Aktionen",
-    "logout": "Abmelden",
-    "reset": "App zurücksetzen",
-    "resetTitle": "Zurücksetzen bestätigen",
-    "resetMessage": "Um die App zurückzusetzen, geben Sie bitte diese PIN ein: {{pin}}\nDies löscht alle Ihre Daten!",
-    "enterPin": "PIN eingeben",
-    "enterPinMessage": "Bitte geben Sie die PIN aus dem vorherigen Dialog ein",
-    "error": "Fehler",
-    "wrongPin": "Falsche PIN. Zurücksetzen abgebrochen.",
-    "modelManagement": "KI-Modelle",
-    "addModel": "Modell hinzufügen",
-    "modelName": "Modellname",
-    "modelUrl": "Modell-URL",
-    "invalidModelInput": "Bitte geben Sie einen Namen und eine URL für das Modell ein",
-    "downloadFailed": "Download fehlgeschlagen",
-    "deleteFailed": "Löschen fehlgeschlagen",
-    "models": {
-      "llama2": {
-        "description": "Lokales Llama 2 Modell optimiert für Apple Silicon"
+        "description": "KI-Kreativität (0.0 - 1.0)"
       },
-      "claude": {
-        "description": "Schnelles und effizientes Modell von Anthropic"
+      "topP": {
+        "title": "Top P",
+        "description": "Nucleus-Sampling-Schwellenwert"
+      },
+      "frequencyPenalty": {
+        "title": "Frequenz-Strafe",
+        "description": "Häufig verwendete Token bestrafen (-2.0 bis 2.0)"
+      },
+      "presencePenalty": {
+        "title": "Präsenz-Strafe",
+        "description": "Token basierend auf Präsenz bestrafen (-2.0 bis 2.0)"
+      },
+      "error": {
+        "updateFailed": "Fehler beim Aktualisieren der Zusammenfassungseinstellungen"
       }
     }
   },
-  "common": {
-    "cancel": "Abbrechen",
-    "confirm": "Bestätigen"
-  },
-  "notifications": {
-    "title": "Benachrichtigungen",
-    "enable": "Benachrichtigungen aktivieren",
-    "sound": "Ton",
-    "vibration": "Vibration"
+  "modelManagement": "KI-Modelle",
+  "addModel": "Modell hinzufügen",
+  "modelName": "Modellname",
+  "modelUrl": "Modell-URL",
+  "modelDescription": "Lokale KI-Modelle herunterladen und verwalten",
+  "modelUrlPlaceholder": "Modell-URL eingeben",
+  "modelNamePlaceholder": "Modellnamen eingeben",
+  "downloading": "Wird heruntergeladen...",
+  "invalidModelInput": "Bitte geben Sie einen Namen und eine URL für das Modell ein",
+  "downloadFailed": "Download fehlgeschlagen",
+  "deleteFailed": "Löschen fehlgeschlagen",
+  "accountActions": "Konto-Aktionen",
+  "resetTitle": "Zurücksetzen bestätigen",
+  "resetMessage": "Um die App zurückzusetzen, geben Sie bitte diese PIN ein: {{pin}}\nDies löscht alle Ihre Daten!",
+  "enterPin": "PIN eingeben",
+  "enterPinMessage": "Bitte geben Sie die PIN aus dem vorherigen Dialog ein",
+  "error": "Fehler",
+  "wrongPin": "Falsche PIN. Zurücksetzen abgebrochen.",
+  "models": {
+    "llama2": {
+      "description": "Lokales Llama 2 Modell optimiert für Apple Silicon"
+    },
+    "claude": {
+      "description": "Schnelles und effizientes Modell von Anthropic"
+    }
   },
   "theme": {
     "title": "Design",
     "light": "Hell",
     "dark": "Dunkel",
     "system": "System"
+  },
+  "common": {
+    "back": "Zurück",
+    "cancel": "Abbrechen",
+    "confirm": "Bestätigen",
+    "error": "Fehler"
+  },
+  "notifications": {
+    "title": "Benachrichtigungen",
+    "enable": "Benachrichtigungen aktivieren",
+    "sound": "Ton",
+    "vibration": "Vibration"
   },
   "account": {
     "title": "Konto",

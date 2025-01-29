@@ -1,86 +1,87 @@
 import React from 'react';
+import { View, StyleSheet } from 'react-native';
+import { Text, Surface, useTheme } from 'react-native-paper';
 import { MaterialIcons } from '@expo/vector-icons';
-import { View, Text, StyleSheet } from 'react-native';
-import { Button } from '../Button';
 
 interface StatisticsCardProps {
-  onDetailsClick: () => void;
-  activityLevel?: string;
-  cancerRisk?: string;
+    title: string;
+    value: string | number;
+    icon?: keyof typeof MaterialIcons.glyphMap;
+    description?: string;
 }
 
-export const StatisticsCard: React.FC<StatisticsCardProps> = ({ 
-  onDetailsClick,
-  activityLevel,
-  cancerRisk
-}) => {
-  return (
-    <View style={styles.section}>
-      <Text style={styles.title}>Statistik</Text>
-      <View style={styles.card}>
-        <View style={styles.header}>
-          <MaterialIcons name="person" size={24} color="#000" />
-        </View>
-        <View style={styles.content}>
-          <View style={styles.statisticItem}>
-            <Text style={styles.label}>Ihr Aktivitätslevel:</Text>
-            <Text style={styles.value}>{activityLevel}</Text>
-          </View>
-          <View style={styles.statisticItem}>
-            <Text style={styles.label}>Krebsrisiko:</Text>
-            <Text style={styles.value}>{cancerRisk}</Text>
-          </View>
-          <Button
-            title="Ausführliche Ergebnisse"
-            onPress={onDetailsClick}
-            mode="outlined"
-          />
-        </View>
-      </View>
-    </View>
-  );
-};
+/**
+ * A card component that displays statistics with an icon and description
+ * 
+ * @component
+ */
+export default function StatisticsCard({
+    title,
+    value,
+    icon = 'trending-up',
+    description
+}: StatisticsCardProps) {
+    const theme = useTheme();
 
-const styles = StyleSheet.create({
-  section: {
-    padding: 16,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    marginBottom: 16,
-  },
-  card: {
-    backgroundColor: '#fff',
-    borderRadius: 8,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 2,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  content: {
-    flex: 1,
-  },
-  statisticItem: {
-    marginBottom: 12,
-  },
-  label: {
-    fontSize: 14,
-    color: '#666',
-    marginBottom: 4,
-  },
-  value: {
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#000',
-  },
-});
+    const styles = StyleSheet.create({
+        container: {
+            margin: 8,
+            borderRadius: 12,
+            overflow: 'hidden',
+        },
+        surface: {
+            padding: 16,
+            backgroundColor: theme.colors.surface,
+            elevation: 1,
+        },
+        header: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            marginBottom: 12,
+        },
+        iconContainer: {
+            width: 40,
+            height: 40,
+            borderRadius: 20,
+            backgroundColor: theme.colors.primaryContainer,
+            justifyContent: 'center',
+            alignItems: 'center',
+            marginRight: 12,
+        },
+        title: {
+            fontSize: 14,
+            color: theme.colors.onSurfaceVariant,
+        },
+        value: {
+            fontSize: 24,
+            fontWeight: '600',
+            color: theme.colors.onSurface,
+            marginBottom: 4,
+        },
+        description: {
+            fontSize: 12,
+            color: theme.colors.onSurfaceVariant,
+        },
+    });
 
-export default StatisticsCard;
+    return (
+        <View style={styles.container}>
+            <Surface style={styles.surface}>
+                <View style={styles.header}>
+                    <View style={styles.iconContainer}>
+                        <MaterialIcons
+                            name={icon}
+                            size={24}
+                            color={theme.colors.primary}
+                        />
+                    </View>
+                    <Text style={styles.title}>{title}</Text>
+                </View>
+                <Text style={styles.value}>{value}</Text>
+                {description && (
+                    <Text style={styles.description}>{description}</Text>
+                )}
+            </Surface>
+        </View>
+    );
+}

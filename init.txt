@@ -577,3 +577,8 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
    - Ensure proper initialization sequence
    - Handle splash screen based on complete initialization
    - Add error boundaries 
+
+
+   ---
+
+    wait for objectEvents.init()

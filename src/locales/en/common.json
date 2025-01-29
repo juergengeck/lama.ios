@@ -28,5 +28,18 @@
     "inactive": "Inactive",
     "pending": "Pending",
     "completed": "Completed"
+  },
+  "screens": {
+    "journal": {
+      "title": "Journal",
+      "tab": "Journal",
+      "noEntries": "No entries yet",
+      "loading": "Loading journal...",
+      "notAuthenticated": "Please sign in to view your journal"
+    },
+    "settings": {
+      "title": "Settings",
+      "tab": "Settings"
+    }
   }
 } 

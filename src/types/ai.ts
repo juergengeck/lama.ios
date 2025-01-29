@@ -172,6 +172,46 @@ export interface AiResult {
   type?: 'text' | 'image' | 'file';
 }
 
+/**
+ * Represents a Large Language Model (LLM) that can be loaded and used for inference
+ */
+export interface LLMDefinition {
+  /** Unique identifier for the model */
+  id: string;
+  /** Display name of the model */
+  name: string;
+  /** Size of the model in bytes */
+  size: number;
+  /** Number of parameters in the model */
+  parameters: number;
+  /** Model architecture type (e.g., 'llama', 'mistral') */
+  architecture: string;
+  /** Model version */
+  version: string;
+  /** Whether the model is currently loaded */
+  isLoaded: boolean;
+  /** Model capabilities */
+  capabilities: string[];
+  /** Model metadata */
+  metadata: Record<string, unknown>;
+}
+
+/**
+ * Manages loading, unloading, and lifecycle of Large Language Models (LLMs)
+ */
+export interface LLMManager {
+  /** List all available language models */
+  listModels: () => LLMDefinition[];
+  /** Load a language model by ID */
+  loadModel: (id: string) => BLOB | undefined;
+  /** Delete a language model by ID */
+  deleteModel: (id: string) => void;
+  /** Import a language model from a file */
+  importFromFile: (file: BLOB) => Promise<LLMDefinition>;
+  /** Import a language model from a URL */
+  importFromUrl: (url: string) => Promise<LLMDefinition>;
+}
+
 // Recipe type declarations for ONE system
 declare module '@refinio/one.core' {
   interface RecipeTypes {

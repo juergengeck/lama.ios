@@ -1,24 +1,23 @@
 import React from 'react';
-import { StyleSheet, TouchableOpacity, Text, View, ActivityIndicator, type StyleProp, type ViewStyle, type TextStyle } from 'react-native';
-import { Colors } from '@/constants/Colors';
-import { useTheme } from '@/providers/app/ThemeProvider';
+import { StyleSheet, TouchableOpacity, View, ActivityIndicator, type StyleProp, type ViewStyle, type TextStyle } from 'react-native';
+import { Text, useTheme } from 'react-native-paper';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 type IconName = React.ComponentProps<typeof MaterialCommunityIcons>['name'];
 
 interface ButtonProps {
-  onPress: () => void;
-  title: string;
-  disabled?: boolean;
-  style?: StyleProp<ViewStyle>;
-  textStyle?: StyleProp<TextStyle>;
-  loading?: boolean;
-  mode?: 'contained' | 'outlined';
-  icon?: IconName;
-  iconPosition?: 'left' | 'right';
-  iconSize?: number;
-  iconColor?: string;
-  contentContainerStyle?: StyleProp<ViewStyle>;
+    onPress: () => void;
+    title: string;
+    disabled?: boolean;
+    style?: StyleProp<ViewStyle>;
+    textStyle?: StyleProp<TextStyle>;
+    loading?: boolean;
+    mode?: 'contained' | 'outlined';
+    icon?: IconName;
+    iconPosition?: 'left' | 'right';
+    iconSize?: number;
+    iconColor?: string;
+    contentContainerStyle?: StyleProp<ViewStyle>;
 }
 
 /**
@@ -30,125 +29,111 @@ interface ButtonProps {
  * - Customizable text and icon styling
  * - Flexible content layout
  */
-export function Button({ 
-  onPress, 
-  title, 
-  disabled = false, 
-  style,
-  textStyle,
-  loading = false,
-  mode = 'contained',
-  icon,
-  iconPosition = 'left',
-  iconSize = 20,
-  iconColor,
-  contentContainerStyle
-}: ButtonProps) {
-  const { isDarkMode } = useTheme();
-  const theme = isDarkMode ? 'dark' : 'light';
-  const primaryColor = Colors[theme].primary;
-  const defaultIconColor = mode === 'contained' ? '#FFFFFF' : primaryColor;
-
-  const buttonStyles = [
-    styles.button,
-    mode === 'contained' ? { backgroundColor: primaryColor } : { borderColor: primaryColor, borderWidth: 1 },
-    disabled && styles.buttonDisabled,
-    style
-  ];
-
-  const textStyles = [
-    styles.buttonText,
-    mode === 'outlined' && { color: primaryColor },
-    disabled && styles.buttonTextDisabled,
-    textStyle
-  ];
-
-  const contentStyles = [
-    styles.contentContainer,
-    iconPosition === 'right' && styles.contentReverse,
+export function Button({
+    onPress,
+    title,
+    disabled = false,
+    style,
+    textStyle,
+    loading = false,
+    mode = 'contained',
+    icon,
+    iconPosition = 'left',
+    iconSize = 20,
+    iconColor,
     contentContainerStyle
-  ];
+}: ButtonProps) {
+    const theme = useTheme();
 
-  const renderIcon = () => {
-    if (!icon) return null;
+    const styles = StyleSheet.create({
+        button: {
+            minHeight: 48,
+            borderRadius: 8,
+            paddingHorizontal: 16,
+            paddingVertical: 8,
+            justifyContent: 'center',
+            alignItems: 'center',
+            opacity: disabled ? 0.5 : 1,
+        },
+        buttonContained: {
+            backgroundColor: theme.colors.primary,
+        },
+        buttonOutlined: {
+            backgroundColor: 'transparent',
+            borderWidth: 1,
+            borderColor: theme.colors.primary,
+        },
+        contentContainer: {
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+        },
+        icon: {
+            marginRight: iconPosition === 'left' ? 8 : 0,
+            marginLeft: iconPosition === 'right' ? 8 : 0,
+        },
+        text: {
+            fontSize: 16,
+            fontWeight: '500',
+            textAlign: 'center',
+        },
+        textContained: {
+            color: theme.colors.onPrimary,
+        },
+        textOutlined: {
+            color: theme.colors.primary,
+        },
+    });
+
+    const buttonStyles = [
+        styles.button,
+        mode === 'contained' ? styles.buttonContained : styles.buttonOutlined,
+        style,
+    ];
+
+    const textStyles = [
+        styles.text,
+        mode === 'contained' ? styles.textContained : styles.textOutlined,
+        textStyle,
+    ];
+
+    const defaultIconColor = mode === 'contained' ? theme.colors.onPrimary : theme.colors.primary;
+
     return (
-      <MaterialCommunityIcons
-        name={icon}
-        size={iconSize}
-        color={iconColor || defaultIconColor}
-        style={[
-          styles.icon,
-          iconPosition === 'right' ? styles.iconRight : styles.iconLeft
-        ]}
-      />
+        <TouchableOpacity
+            onPress={onPress}
+            disabled={disabled || loading}
+            style={buttonStyles}
+        >
+            <View style={[styles.contentContainer, contentContainerStyle]}>
+                {loading ? (
+                    <ActivityIndicator
+                        color={mode === 'contained' ? theme.colors.onPrimary : theme.colors.primary}
+                    />
+                ) : (
+                    <>
+                        {icon && iconPosition === 'left' && (
+                            <MaterialCommunityIcons
+                                name={icon}
+                                size={iconSize}
+                                color={iconColor || defaultIconColor}
+                                style={styles.icon}
+                            />
+                        )}
+                        <Text style={textStyles}>{title}</Text>
+                        {icon && iconPosition === 'right' && (
+                            <MaterialCommunityIcons
+                                name={icon}
+                                size={iconSize}
+                                color={iconColor || defaultIconColor}
+                                style={styles.icon}
+                            />
+                        )}
+                    </>
+                )}
+            </View>
+        </TouchableOpacity>
     );
-  };
-
-  return (
-    <TouchableOpacity
-      style={buttonStyles}
-      onPress={onPress}
-      disabled={disabled || loading}
-    >
-      {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator color={mode === 'contained' ? '#FFFFFF' : primaryColor} />
-        </View>
-      ) : (
-        <View style={contentStyles}>
-          {iconPosition === 'left' && renderIcon()}
-          <Text style={textStyles}>{title}</Text>
-          {iconPosition === 'right' && renderIcon()}
-        </View>
-      )}
-    </TouchableOpacity>
-  );
 }
-
-const styles = StyleSheet.create({
-  button: {
-    minHeight: 44,
-    minWidth: 44,
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    borderRadius: 6,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  buttonDisabled: {
-    opacity: 0.5,
-  },
-  buttonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '500',
-    textAlign: 'center',
-  },
-  buttonTextDisabled: {
-    opacity: 0.7,
-  },
-  loadingContainer: {
-    minHeight: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  contentContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  contentReverse: {
-    flexDirection: 'row-reverse',
-  },
-  icon: {
-    opacity: 0.9,
-  },
-  iconLeft: {
-    marginRight: 8,
-  },
-  iconRight: {
-    marginLeft: 8,
-  }
-});
 
 export default Button; 

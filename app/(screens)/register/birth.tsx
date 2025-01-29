@@ -2,15 +2,13 @@ import React, {useState} from 'react';
 import type {ReactElement} from 'react';
 import {useTranslation} from 'react-i18next';
 import {router} from 'expo-router';
-import {StyleSheet, View, Text, TextInput, KeyboardAvoidingView, Platform, ActivityIndicator} from 'react-native';
+import {StyleSheet, View, Text, TextInput, KeyboardAvoidingView, Platform} from 'react-native';
+import DateTimePicker from '@react-native-community/datetimepicker';
 
 import StageIndicator from '@src/components/stageIndicator/StagesIndicator';
 import {useNotificationContext, NOTIFICATION} from '@src/components/notification/SnackbarNotification';
 import {useRegistration} from './_layout';
 import { Button } from '@src/components/Button';
-
-const emailValidationRegex: RegExp =
-    /^(?=.{1,254}$)(?=.{1,64}@)[-!#$%&'*+/0-9=?A-Z^_`a-z{|}~]+(\.[-!#$%&'*+/0-9=?A-Z^_`a-z{|}~]+)*@[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/;
 
 const styles = StyleSheet.create({
     container: {
@@ -39,26 +37,30 @@ const styles = StyleSheet.create({
     field: {
         marginBottom: 20,
     },
-    label: {
-        fontSize: 16,
+    fieldLabel: {
         marginBottom: 8,
+        fontSize: 16,
+        fontWeight: '500',
     },
     input: {
+        width: '100%',
         height: 48,
         borderWidth: 1,
         borderColor: '#ccc',
         borderRadius: 4,
         paddingHorizontal: 12,
         fontSize: 16,
-        backgroundColor: '#fff',
     },
     inputError: {
         borderColor: '#d32f2f',
     },
     errorText: {
         color: '#d32f2f',
-        fontSize: 14,
+        fontSize: 12,
         marginTop: 4,
+    },
+    datePickerContainer: {
+        marginTop: 16,
     },
     buttonContainer: {
         flexDirection: 'row',
@@ -69,44 +71,41 @@ const styles = StyleSheet.create({
     }
 });
 
-export default function RegisterAccount(): ReactElement {
+export default function RegisterBirth(): ReactElement {
     const {t} = useTranslation();
     const {setNotificationMessage, setNotificationType} = useNotificationContext();
-    const {setEmail} = useRegistration();
-    const [email, setEmailLocal] = useState('');
-    const [isSubmitting, setIsSubmitting] = useState(false);
+    const {setBirthYear} = useRegistration();
+    const [birthYear, setBirthYearLocal] = useState('');
     const [error, setError] = useState('');
 
-    const handleEmailChange = (text: string) => {
-        setEmailLocal(text);
+    const handleBirthYearChange = (text: string) => {
+        // Only allow numbers
+        const numericValue = text.replace(/[^0-9]/g, '');
+        setBirthYearLocal(numericValue);
         setError('');
     };
 
-    const handleNext = async () => {
-        if (isSubmitting) return;
+    const handleNext = () => {
+        const year = parseInt(birthYear, 10);
+        const currentYear = new Date().getFullYear();
 
-        const trimmedEmail = email.trim();
-
-        if (!trimmedEmail) {
-            setError(t('digionko_registration.register.account.error.required'));
+        if (!birthYear) {
+            setError(t('digionko_registration.register.birth.error.required'));
             return;
         }
 
-        if (!emailValidationRegex.test(trimmedEmail)) {
-            setError(t('digionko_registration.register.account.error.invalid'));
+        if (isNaN(year) || year < 1900 || year > currentYear) {
+            setError(t('digionko_registration.register.birth.error.invalid'));
             return;
         }
 
-        setIsSubmitting(true);
         try {
-            setEmail(trimmedEmail);
-            router.push('/(screens)/register/password.page');
+            setBirthYear(year);
+            router.push('/(screens)/register/terms');
         } catch (error) {
-            console.error('Failed to set email:', error);
-            setNotificationMessage('digionko_registration.register.account.error.failed');
+            console.error('Failed to set birth year:', error);
+            setNotificationMessage('digionko_registration.register.birth.error.failed');
             setNotificationType(NOTIFICATION.Error);
-        } finally {
-            setIsSubmitting(false);
         }
     };
 
@@ -120,7 +119,7 @@ export default function RegisterAccount(): ReactElement {
             behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         >
             <View style={styles.header}>
-                <StageIndicator stage={4} max={6} />
+                <StageIndicator stage={2} max={6} />
             </View>
 
             <View style={styles.contentContainer}>
@@ -130,18 +129,16 @@ export default function RegisterAccount(): ReactElement {
 
                 <View style={styles.content}>
                     <View style={styles.field}>
-                        <Text style={styles.label}>
-                            {t('digionko_registration.register.account.email')}
+                        <Text style={styles.fieldLabel}>
+                            {t('digionko_registration.register.birth.birthYear')}
                         </Text>
                         <TextInput
                             style={[styles.input, error && styles.inputError]}
-                            value={email}
-                            onChangeText={handleEmailChange}
-                            placeholder={t('digionko_registration.register.account.placeholder')}
-                            keyboardType="email-address"
-                            autoCapitalize="none"
-                            autoComplete="email"
-                            autoCorrect={false}
+                            value={birthYear}
+                            onChangeText={handleBirthYearChange}
+                            placeholder={t('digionko_registration.register.birth.placeholder')}
+                            keyboardType="numeric"
+                            maxLength={4}
                         />
                         {error && (
                             <Text style={styles.errorText}>{error}</Text>
@@ -153,13 +150,10 @@ export default function RegisterAccount(): ReactElement {
                     <Button
                         title={t('next')}
                         onPress={handleNext}
-                        disabled={isSubmitting}
-                        loading={isSubmitting}
                     />
                     <Button
                         title={t('back')}
                         onPress={handleBack}
-                        disabled={isSubmitting}
                         mode="outlined"
                     />
                 </View>

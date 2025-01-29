@@ -29,5 +29,3 @@ https://github.com/mainframecomputer/fullmoon-ios
 we should create a model for local ai logic, and 
 another for antropic's 
 https://github.com/modelcontextprotocol/servers
-
-

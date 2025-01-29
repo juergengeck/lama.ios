@@ -1,39 +1,77 @@
-import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
+import type { Recipe, VersionNode, BLOB, OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
+import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
+import type { AIModelMetadata } from './ModelManager';
 
 /**
- * Model registry interface
+ * Recipe for versioned AI model metadata object
+ * The weight hash serves as the immutable identifier between versions
+ * Other parameters (context size, threads, etc) can vary between versions
  */
-export interface ModelRegistry {
-    $type$: 'ModelRegistry';
-    id: string;
-    models: string[];
-}
-
-/**
- * Model registry recipe
- */
-export const ModelRegistryRecipe: Recipe = {
+export const AIModelMetadataRecipe: Recipe = {
     $type$: 'Recipe',
-    name: 'ModelRegistry',
+    name: 'AIModelMetadata',
     rule: [
         {
-            itemprop: 'id',
-            itemtype: { type: 'string' },
+            itemprop: 'weightHash',
+            itemtype: { type: 'referenceToBlob' },
             isId: true
         },
         {
-            itemprop: 'models',
-            itemtype: { type: 'array', item: { type: 'string' } }
+            itemprop: 'createdAt',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'size',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'name',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'architecture',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'parameters',
+            itemtype: { type: 'number' },
+            optional: true
+        },
+        {
+            itemprop: 'contextLength',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'threads',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'quantization',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'lastUsed',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'usageCount',
+            itemtype: { type: 'number' }
         }
     ]
 };
 
-// Map ModelRegistry type
-export const ModelRegistryReverseMap: [OneObjectTypeNames, Set<string>] = [
-    'ModelRegistry',
-    new Set(['id', 'models'])
+/**
+ * Reverse maps for model types
+ * Maps type names to the set of properties that should have reverse maps
+ */
+export const AIModelMetadataReverseMap: [OneObjectTypeNames, Set<string>] = [
+    'AIModelMetadata' as OneObjectTypeNames,
+    new Set(['weightHash'])
 ];
 
-// Export recipe as array to match one.models pattern
-const recipes = [ModelRegistryRecipe];
+// Export recipes as array to match one.models pattern
+export const recipes = [AIModelMetadataRecipe];
 export default recipes; 

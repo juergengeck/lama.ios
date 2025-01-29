@@ -93,7 +93,7 @@ export default function RegisterConfirmAge(): ReactElement {
         }
 
         setLegalAge(selectedValue);
-        router.push('/(screens)/register/birth.page');
+        router.push('/(screens)/register/birth');
     };
 
     const handleBack = () => {

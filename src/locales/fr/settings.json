@@ -2,80 +2,155 @@
   "settings": {
     "title": "Paramètres",
     "welcome": "Bienvenue",
-    "user": "Utilisateur",
-    "profile": {
-      "edit": "Modifier le profil"
+    "user": {
+      "title": "Utilisateur",
+      "profile": {
+        "edit": "Modifier le profil"
+      },
+      "logout": "Se déconnecter",
+      "reset": "Réinitialiser l'application"
     },
-    "appearance": "Apparence",
-    "darkMode": "Mode sombre",
+    "appearance": {
+      "title": "Apparence",
+      "darkMode": {
+        "title": "Mode sombre",
+        "description": "Activer le mode sombre"
+      }
+    },
     "language": {
       "title": "Langue",
       "current": "Langue actuelle",
-      "de": "Allemand",
       "en": "Anglais",
+      "de": "Allemand",
       "fr": "Français"
     },
-    "dataManagement": "Gestion des données",
-    "importData": {
-      "title": "Importer les conversations",
-      "description": "Importer votre historique de conversations depuis un fichier de sauvegarde"
-    },
-    "exportData": {
-      "title": "Exporter les conversations",
-      "description": "Sauvegarder votre historique de conversations dans un fichier de sauvegarde"
-    },
-    "accountActions": "Actions du compte",
-    "logout": "Se déconnecter",
-    "reset": "Réinitialiser",
-    "resetTitle": "Réinitialiser l'application",
-    "resetMessage": "Pour confirmer la réinitialisation, veuillez entrer le code PIN: {{pin}}\nCela supprimera toutes vos données!",
-    "enterPin": "Entrer le code PIN",
-    "enterPinMessage": "Veuillez entrer le code PIN pour confirmer",
-    "error": "Erreur",
-    "wrongPin": "Code PIN incorrect",
-    "modelManagement": "Modèles IA",
-    "addModel": "Ajouter un modèle",
-    "modelName": "Nom du modèle",
-    "modelUrl": "URL du modèle",
-    "invalidModelInput": "Veuillez entrer un nom et une URL pour le modèle",
-    "downloadFailed": "Échec du téléchargement",
-    "deleteFailed": "Échec de la suppression",
-    "aiProviders": {
-      "title": "Fournisseurs IA",
-      "status": {
-        "connected": "Connecté",
-        "connecting": "Connexion...",
-        "disconnected": "Déconnecté"
+    "dataManagement": {
+      "title": "Gestion des données",
+      "import": {
+        "title": "Importer les données",
+        "description": "Importer vos données depuis un fichier de sauvegarde",
+        "error": {
+          "failed": "Échec de l'importation des données"
+        }
       },
-      "local": {
-        "title": "IA Locale",
-        "description": "Modèle IA local pour une utilisation hors ligne",
-        "supported": "IA locale prise en charge",
-        "configure": "Appuyez pour configurer"
-      },
-      "cloud": {
-        "title": "IA Cloud",
-        "description": "Modèle IA basé sur le cloud",
-        "configure": "Appuyez pour configurer"
+      "export": {
+        "title": "Exporter les données",
+        "description": "Sauvegarder vos données dans un fichier de sauvegarde",
+        "error": {
+          "failed": "Échec de l'exportation des données"
+        }
       }
     },
-    "models": {
-      "llama2": {
-        "description": "Modèle Llama 2 local optimisé pour Apple Silicon"
+    "ai": {
+      "title": "Paramètres IA",
+      "models": {
+        "title": "Modèles IA",
+        "available": "Modèles disponibles",
+        "stored": "Modèles stockés",
+        "hash": "Hash",
+        "size": "Taille",
+        "delete": "Supprimer",
+        "download": {
+          "title": "Télécharger un modèle",
+          "url": "URL du modèle",
+          "button": "Télécharger",
+          "progress": "Téléchargement : {{progress}}%"
+        }
       },
-      "claude": {
-        "description": "Modèle rapide et efficace d'Anthropic"
+      "providers": {
+        "title": "Fournisseurs IA",
+        "status": {
+          "connected": "Connecté",
+          "connecting": "Connexion...",
+          "disconnected": "Déconnecté"
+        },
+        "local": {
+          "title": "IA Locale",
+          "description": "Modèle IA local pour une utilisation hors ligne",
+          "supported": "IA locale prise en charge",
+          "configure": "Appuyez pour configurer",
+          "threads": {
+            "title": "Threads CPU",
+            "description": "Nombre de threads CPU pour l'inférence"
+          },
+          "enabled": "Activer l'IA locale"
+        },
+        "cloud": {
+          "title": "IA Cloud",
+          "description": "Modèle IA basé sur le cloud",
+          "configure": "Appuyez pour configurer",
+          "apiKey": {
+            "title": "Clé API",
+            "description": "Votre clé API pour les services cloud"
+          },
+          "maxTokens": {
+            "title": "Tokens maximum",
+            "description": "Nombre maximum de tokens à générer"
+          },
+          "enabled": "Activer l'IA cloud"
+        },
+        "error": {
+          "updateFailed": "Échec de la mise à jour des paramètres du fournisseur"
+        }
+      }
+    },
+    "summarySettings": {
+      "title": "Paramètres de résumé",
+      "description": "Configurer la génération des résumés",
+      "enable": "Activer les résumés",
+      "maxTokens": {
+        "title": "Tokens maximum",
+        "description": "Longueur maximale des résumés générés"
+      },
+      "temperature": {
+        "title": "Température",
+        "description": "Créativité de l'IA (0.0 - 1.0)"
+      },
+      "topP": {
+        "title": "Top P",
+        "description": "Seuil d'échantillonnage nucleus"
+      },
+      "frequencyPenalty": {
+        "title": "Pénalité de fréquence",
+        "description": "Pénaliser les tokens fréquents (-2.0 à 2.0)"
+      },
+      "presencePenalty": {
+        "title": "Pénalité de présence",
+        "description": "Pénaliser les tokens selon leur présence (-2.0 à 2.0)"
+      },
+      "error": {
+        "updateFailed": "Échec de la mise à jour des paramètres de résumé"
       }
     }
   },
+  "accountActions": "Actions du compte",
+  "logout": "Se déconnecter",
+  "reset": "Réinitialiser",
+  "resetTitle": "Réinitialiser l'application",
+  "resetMessage": "Pour confirmer la réinitialisation, veuillez entrer le code PIN: {{pin}}\nCela supprimera toutes vos données!",
+  "enterPin": "Entrer le code PIN",
+  "enterPinMessage": "Veuillez entrer le code PIN pour confirmer",
+  "error": "Erreur",
+  "wrongPin": "Code PIN incorrect",
+  "modelManagement": "Modèles IA",
+  "addModel": "Ajouter un modèle",
+  "modelName": "Nom du modèle",
+  "modelUrl": "URL du modèle",
+  "invalidModelInput": "Veuillez entrer un nom et une URL pour le modèle",
+  "downloadFailed": "Échec du téléchargement",
+  "deleteFailed": "Échec de la suppression",
+  "models": {
+    "llama2": {
+      "description": "Modèle Llama 2 local optimisé pour Apple Silicon"
+    },
+    "claude": {
+      "description": "Modèle rapide et efficace d'Anthropic"
+    }
+  },
   "common": {
+    "back": "Retour",
     "cancel": "Annuler",
     "confirm": "Confirmer"
-  },
-  "title": "Paramètres",
-  "language": {
-    "title": "Langue",
-    "current": "Langue actuelle"
   },
   "notifications": {
     "title": "Notifications",

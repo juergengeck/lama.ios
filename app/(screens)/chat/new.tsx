@@ -1,16 +1,21 @@
 import React, { useState } from 'react';
-import { View, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
-import { TextInput, Text } from 'react-native-paper';
+import { View, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
+import { TextInput, Surface, IconButton } from 'react-native-paper';
 import { router } from 'expo-router';
 import { useModel } from '@/hooks/model';
 import { Button } from '@/components/Button';
 import { useNotificationContext, NOTIFICATION } from '@/components/notification/SnackbarNotification';
+import { useTheme } from '@src/providers/app/AppTheme';
+import { useTranslation } from 'react-i18next';
+import { Stack } from 'expo-router';
 
 export default function NewTopic() {
   const { model } = useModel();
   const [name, setName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { setNotificationMessage, setNotificationType } = useNotificationContext();
+  const { theme } = useTheme();
+  const { t } = useTranslation();
 
   const handleSubmit = async () => {
     if (!model?.topicModel) {
@@ -44,37 +49,54 @@ export default function NewTopic() {
 
   return (
     <KeyboardAvoidingView 
-      style={styles.container}
+      style={[styles.container, { backgroundColor: theme.colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
+      <Stack.Screen
+        options={{
+          title: t('chat.newTopic'),
+          headerLeft: () => (
+            <IconButton
+              icon="chevron-left"
+              onPress={handleBack}
+              style={styles.backButton}
+            />
+          ),
+        }}
+      />
+      
       <View style={styles.content}>
-        <Text style={styles.title}>Create New Topic</Text>
-        
-        <View style={styles.field}>
-          <TextInput
-            label="Topic Name"
-            value={name}
-            onChangeText={setName}
-            style={styles.input}
-            disabled={isSubmitting}
-            autoFocus
-          />
-        </View>
+        <Surface style={[styles.section, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <View style={styles.sectionContent}>
+            <TextInput
+              label={t('chat.topicName')}
+              value={name}
+              onChangeText={setName}
+              style={[styles.input, { backgroundColor: theme.colors.surface }]}
+              disabled={isSubmitting}
+              autoFocus
+            />
+          </View>
+        </Surface>
 
-        <View style={styles.buttonContainer}>
-          <Button
-            title="Create"
-            onPress={handleSubmit}
-            disabled={isSubmitting || !name.trim()}
-            loading={isSubmitting}
-          />
-          <Button
-            title="Cancel"
-            onPress={handleBack}
-            disabled={isSubmitting}
-            mode="outlined"
-          />
-        </View>
+        <Surface style={[styles.section, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <View style={styles.sectionContent}>
+            <View style={styles.buttonContainer}>
+              <Button
+                title={t('common.create')}
+                onPress={handleSubmit}
+                disabled={isSubmitting || !name.trim()}
+                loading={isSubmitting}
+              />
+              <Button
+                title={t('common.cancel')}
+                onPress={handleBack}
+                disabled={isSubmitting}
+                mode="outlined"
+              />
+            </View>
+          </View>
+        </Surface>
       </View>
     </KeyboardAvoidingView>
   );
@@ -83,32 +105,31 @@ export default function NewTopic() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5'
   },
   content: {
     flex: 1,
-    padding: 20,
+    padding: 16,
     maxWidth: 600,
     alignSelf: 'center',
-    width: '100%'
+    width: '100%',
   },
-  title: {
-    fontSize: 24,
-    fontWeight: 'bold',
-    marginBottom: 24,
-    textAlign: 'center'
+  section: {
+    marginBottom: 16,
+    borderRadius: 12,
   },
-  field: {
-    marginBottom: 20,
+  sectionContent: {
+    overflow: 'hidden',
+    padding: 16,
   },
   input: {
-    backgroundColor: '#fff',
+    marginBottom: 8,
   },
   buttonContainer: {
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 10,
-    marginTop: 'auto',
-    paddingBottom: 20,
-  }
+  },
+  backButton: {
+    marginLeft: -4,
+  },
 }); 

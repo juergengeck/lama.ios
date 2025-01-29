@@ -1,18 +1,18 @@
 import React, { useState } from 'react';
-import { StyleSheet, View, ScrollView, Alert, Platform } from 'react-native';
-import { Text, Button, ActivityIndicator } from 'react-native-paper';
+import { View, Platform, Alert, StyleSheet } from 'react-native';
+import { Text, Button, Surface, IconButton } from 'react-native-paper';
 import { Stack, useRouter } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { useTheme } from 'react-native-paper';
+import { useTheme } from '@src/providers/app/AppTheme';
 
 export default function DataManagementScreen() {
   const { t } = useTranslation('settings');
   const router = useRouter();
-  const theme = useTheme();
+  const { theme } = useTheme();
   const [loading, setLoading] = useState(false);
 
   async function handleImport() {
@@ -89,127 +89,106 @@ export default function DataManagementScreen() {
   }
 
   return (
-    <ScrollView style={styles.container}>
+    <>
       <Stack.Screen
         options={{
           title: t('settings.dataManagement'),
-          headerLargeTitle: true,
           headerLeft: () => (
-            <MaterialCommunityIcons 
-              name="chevron-left" 
-              size={32} 
-              color={theme.colors.onBackground}
+            <IconButton
+              icon="chevron-left"
               onPress={() => router.back()}
+              style={styles.backButton}
             />
           ),
         }}
       />
 
-      {loading ? (
-        <View style={styles.loadingContainer}>
-          <ActivityIndicator size="large" />
-          <Text style={styles.loadingText}>{t('common.loading')}</Text>
-        </View>
-      ) : (
-        <View style={styles.content}>
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <MaterialCommunityIcons name="database-import" size={24} color={theme.colors.primary} />
-              <Text variant="titleLarge" style={styles.sectionTitle}>{t('settings.importData.title')}</Text>
-            </View>
-            <Text style={styles.description}>
-              {t('settings.importData.description')}
-            </Text>
-            <Button
-              mode="contained"
-              onPress={handleImport}
-              style={styles.button}
-              icon="database-import"
-            >
-              {t('settings.importData.title')}
-            </Button>
+      <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+        <Surface style={[styles.section, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <View style={styles.sectionHeader}>
+            <MaterialCommunityIcons name="database-import" size={24} color={theme.colors.primary} />
+            <Text variant="titleLarge" style={styles.sectionHeaderText}>{t('settings.importData.title')}</Text>
           </View>
+          <Text style={[styles.description, { color: theme.colors.onSurfaceVariant }]}>
+            {t('settings.importData.description')}
+          </Text>
+          <Button
+            mode="contained"
+            onPress={handleImport}
+            style={styles.button}
+            icon="database-import"
+            loading={loading}
+          >
+            {t('settings.importData.title')}
+          </Button>
+        </Surface>
 
-          <View style={styles.section}>
-            <View style={styles.sectionHeader}>
-              <MaterialCommunityIcons name="database-export" size={24} color={theme.colors.primary} />
-              <Text variant="titleLarge" style={styles.sectionTitle}>{t('settings.exportData.title')}</Text>
-            </View>
-            <Text style={styles.description}>
-              {t('settings.exportData.description')}
-            </Text>
-            <Button
-              mode="contained"
-              onPress={handleExport}
-              style={styles.button}
-              icon="database-export"
-            >
-              {t('settings.exportData.title')}
-            </Button>
+        <Surface style={[styles.section, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <View style={styles.sectionHeader}>
+            <MaterialCommunityIcons name="database-export" size={24} color={theme.colors.primary} />
+            <Text variant="titleLarge" style={styles.sectionHeaderText}>{t('settings.exportData.title')}</Text>
           </View>
+          <Text style={[styles.description, { color: theme.colors.onSurfaceVariant }]}>
+            {t('settings.exportData.description')}
+          </Text>
+          <Button
+            mode="contained"
+            onPress={handleExport}
+            style={styles.button}
+            icon="database-export"
+            loading={loading}
+          >
+            {t('settings.exportData.title')}
+          </Button>
+        </Surface>
 
-          <View style={styles.infoSection}>
+        <Surface style={[styles.section, { backgroundColor: theme.colors.surfaceVariant }]}>
+          <View style={styles.infoContainer}>
             <MaterialCommunityIcons name="information" size={20} color={theme.colors.onSurfaceVariant} />
             <Text style={[styles.infoText, { color: theme.colors.onSurfaceVariant }]}>
               {t('settings.dataManagement.info')}
             </Text>
           </View>
-        </View>
-      )}
-    </ScrollView>
+        </Surface>
+      </View>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
-    paddingTop: 16,
-  },
-  content: {
     padding: 16,
-  },
-  loadingContainer: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 300,
-  },
-  loadingText: {
-    marginTop: 16,
-    color: '#666',
   },
   section: {
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
     marginBottom: 16,
+    borderRadius: 12,
+    overflow: 'hidden',
+    padding: 16,
   },
   sectionHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     marginBottom: 12,
   },
-  sectionTitle: {
+  sectionHeaderText: {
     marginLeft: 8,
   },
   description: {
-    color: '#666',
     marginBottom: 16,
   },
   button: {
     marginTop: 8,
   },
-  infoSection: {
+  infoContainer: {
     flexDirection: 'row',
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 16,
-    marginTop: 8,
+    alignItems: 'flex-start',
   },
   infoText: {
     flex: 1,
     marginLeft: 12,
-    color: '#666',
+  },
+  backButton: {
+    marginLeft: -4,
   },
 }); 

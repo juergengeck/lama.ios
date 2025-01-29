@@ -23,4 +23,59 @@ declare module '@OneModelsTypes' {
         OneObjectTypes: OneObjectTypes;
         SHA256IdHash: SHA256IdHash;
     }
+}
+
+declare module '@refinio/one.models/lib/models/Model.js' {
+  export class Model {
+    id: string;
+    name: string;
+    created: number;
+    modified: number;
+  }
+}
+
+declare module '@refinio/one.models/lib/models/ai/AIModel.js' {
+  import { Model } from '@refinio/one.models/lib/models/Model.js';
+
+  export interface AIModel extends Model {
+    size: number;
+    parameters: number;
+    hash: string;
+    metadata: Record<string, any>;
+  }
+}
+
+declare module '@refinio/one.models/lib/models/ai/ModelManager.js' {
+  import { AIModel } from '@refinio/one.models/lib/models/ai/AIModel.js';
+
+  export interface ModelManager {
+    listModels(): AIModel[];
+    loadModel(id: string): ArrayBuffer | null;
+    deleteModel(id: string): void;
+    importModel(data: ArrayBuffer, metadata: Record<string, any>): AIModel;
+    importModelFromUrl(url: string, metadata: Record<string, any>): Promise<AIModel>;
+  }
+}
+
+declare module '@refinio/one.models/lib/misc/StateMachine.js' {
+  export type StateMachine<TState, TEvent> = {
+    state: TState;
+    canTransition: (event: TEvent) => boolean;
+    transition: (event: TEvent) => void;
+  };
+}
+
+declare module '@refinio/one.models/lib/models/Authenticator/Authenticator.js' {
+  export type AuthState = 'initial' | 'authenticating' | 'authenticated' | 'error';
+  export type AuthEvent = 'login' | 'logout' | 'error';
+}
+
+declare module '@refinio/one.models/lib/models/SettingsModel.js' {
+  export default interface PropertyTreeStore {
+    get(key: string): any;
+    set(key: string, value: any): void;
+    delete(key: string): void;
+    has(key: string): boolean;
+    clear(): void;
+  }
 } 

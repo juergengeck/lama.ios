@@ -26,5 +26,32 @@
         "success": "Erfolgreich",
         "error": "Fehler",
         "empty": "Keine Ergebnisse"
+    },
+    "screens": {
+        "settings": {
+            "title": "Einstellungen",
+            "sections": {
+                "user": {
+                    "title": "BENUTZER",
+                    "editProfile": "Profil bearbeiten"
+                },
+                "appearance": {
+                    "title": "ERSCHEINUNGSBILD",
+                    "darkMode": "Dunkelmodus",
+                    "darkModeDescription": "Dunkles Erscheinungsbild aktivieren"
+                },
+                "language": {
+                    "title": "SPRACHE",
+                    "current": "Sprache: Deutsch",
+                    "description": "languageDescription"
+                },
+                "ai": {
+                    "title": "KI-EINSTELLUNGEN",
+                    "localAI": "Lokale KI",
+                    "localAIDescription": "Lokales KI-Modell für Offline-Nutzung",
+                    "cloudAI": "Cloud KI"
+                }
+            }
+        }
     }
 } 

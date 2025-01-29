@@ -2,138 +2,213 @@
   "settings": {
     "title": "Settings",
     "welcome": "Welcome",
-    "user": "User",
-    "profile": {
-      "edit": "Edit Profile"
+    "user": {
+      "title": "Account",
+      "profile": {
+        "edit": "Edit Profile"
+      },
+      "logout": "Log Out",
+      "logoutDescription": "Sign out of your account",
+      "reset": "Reset App",
+      "resetDescription": "Delete all data and start fresh",
+      "confirmLogout": "Are you sure you want to log out?",
+      "confirmReset": "Are you sure you want to reset? This will delete all your data!"
     },
-    "appearance": "Appearance",
-    "darkMode": "Dark Mode",
+    "appearance": {
+      "title": "Appearance",
+      "darkMode": {
+        "title": "Dark Mode",
+        "description": "Enable dark appearance"
+      }
+    },
     "language": {
       "title": "Language",
       "current": "Current Language",
-      "de": "German",
       "en": "English",
+      "de": "German",
       "fr": "French"
     },
-    "dataManagement": "Data Management",
-    "importData": {
-      "title": "Import Data",
-      "description": "Import your data from a backup file"
-    },
-    "exportData": {
-      "title": "Export Data",
-      "description": "Save your data to a backup file"
-    },
-    "modelManagement": "AI Models",
-    "addModel": "Add Model",
-    "modelName": "Model Name",
-    "modelUrl": "Model URL",
-    "modelDescription": "Download and manage local AI models",
-    "modelUrlPlaceholder": "Enter model URL",
-    "modelNamePlaceholder": "Enter model name",
-    "downloading": "Downloading...",
-    "invalidModelInput": "Please enter both name and URL for the model",
-    "downloadFailed": "Failed to download model",
-    "deleteFailed": "Failed to delete model",
-    "accountActions": "Account Actions",
-    "logout": "Logout",
-    "reset": "Reset",
-    "resetTitle": "Reset Confirmation",
-    "resetMessage": "To reset the app, please enter this PIN: {{pin}}\nThis will delete all your data!",
-    "enterPin": "Enter PIN",
-    "enterPinMessage": "Please enter the PIN shown in the previous dialog",
-    "error": "Error",
-    "wrongPin": "Wrong PIN. Reset cancelled.",
-    "aiSettings": "AI Settings",
-    "aiProviders": {
-      "title": "AI Providers",
-      "status": {
-        "connected": "Connected",
-        "connecting": "Connecting...",
-        "disconnected": "Disconnected"
+    "dataManagement": {
+      "title": "Data Management",
+      "import": {
+        "title": "Import Data",
+        "description": "Import your data from a backup file",
+        "success": "Data imported successfully",
+        "error": {
+          "failed": "Failed to import data",
+          "invalidFile": "Invalid backup file",
+          "noFile": "No file selected"
+        }
       },
-      "local": {
-        "title": "Local LLM",
-        "description": "Local AI model for offline use",
-        "supported": "Local AI (supported)",
-        "configure": "Tap to configure"
+      "export": {
+        "title": "Export Data",
+        "description": "Save your data to a backup file",
+        "success": "Data exported successfully",
+        "error": {
+          "failed": "Failed to export data"
+        }
+      }
+    },
+    "ai": {
+      "title": "AI Settings",
+      "models": {
+        "title": "AI Models",
+        "available": "Available Models",
+        "stored": "Stored Models",
+        "hash": "Hash",
+        "size": "Size",
+        "parameters": "Parameters",
+        "created": "Created",
+        "delete": "Delete",
+        "noModelManager": "Model manager not available",
+        "noModels": "No models available",
+        "error": {
+          "listFailed": "Failed to list models",
+          "loadFailed": "Failed to load model",
+          "deleteFailed": "Failed to delete model",
+          "importFailed": "Failed to import model",
+          "noModelsDescription": "No AI models are currently installed. Import a model to get started."
+        },
+        "download": {
+          "title": "Download Model",
+          "url": "Model URL",
+          "button": "Download",
+          "progress": "Downloading: {{progress}}%"
+        },
+        "import": {
+          "title": "Import Model",
+          "fromFile": "Import from File",
+          "fromUrl": "Import from URL",
+          "success": "Model imported successfully",
+          "error": {
+            "failed": "Failed to import model",
+            "invalidFile": "Invalid model file",
+            "noFile": "No file selected"
+          }
+        }
       },
-      "cloud": {
-        "title": "Cloud LLM",
-        "description": "Cloud-based AI model",
-        "configure": "Tap to configure"
+      "providers": {
+        "title": "AI Providers",
+        "status": {
+          "connected": "Connected",
+          "connecting": "Connecting...",
+          "disconnected": "Disconnected"
+        },
+        "local": {
+          "title": "Local AI",
+          "description": "Local AI model for offline use",
+          "supported": "Local AI supported",
+          "configure": "Tap to configure",
+          "threads": {
+            "title": "CPU Threads",
+            "description": "Number of CPU threads to use for inference"
+          },
+          "enabled": "Enable Local AI"
+        },
+        "cloud": {
+          "title": "Cloud AI",
+          "description": "Cloud-based AI model",
+          "configure": "Tap to configure",
+          "apiKey": {
+            "title": "API Key",
+            "description": "Your API key for cloud services"
+          },
+          "maxTokens": {
+            "title": "Max Tokens",
+            "description": "Maximum number of tokens to generate"
+          },
+          "enabled": "Enable Cloud AI"
+        },
+        "error": {
+          "updateFailed": "Failed to update provider settings"
+        }
       }
     },
     "summarySettings": {
       "title": "Summary Settings",
-      "enable": "Enable Summaries",
+      "description": "Configure how AI generates summaries",
+      "enable": "Enable summaries",
       "maxTokens": {
-        "title": "Max Tokens",
-        "description": "Maximum number of tokens in response"
+        "title": "Maximum Tokens",
+        "description": "Maximum length of generated summaries"
       },
       "temperature": {
         "title": "Temperature",
-        "description": "Controls randomness (0-1)"
+        "description": "AI creativity (0.0 - 1.0)"
       },
       "topP": {
         "title": "Top P",
-        "description": "Nucleus sampling threshold (0-1)"
+        "description": "Nucleus sampling threshold"
       },
       "frequencyPenalty": {
         "title": "Frequency Penalty",
-        "description": "Penalize frequent tokens (-2 to 2)"
+        "description": "Penalize frequently used tokens (-2.0 to 2.0)"
       },
       "presencePenalty": {
         "title": "Presence Penalty",
-        "description": "Penalize token presence (-2 to 2)"
-      }
-    },
-    "providerSettings": {
-      "title": "Provider Settings",
-      "models": {
-        "title": "Models",
-        "noModels": "No models installed",
-        "addModel": "Click + to add a model",
-        "invalidInput": "Please enter both name and URL",
-        "downloadFailed": "Failed to download model",
-        "deleteFailed": "Failed to delete model",
-        "loadFailed": "Failed to load models"
+        "description": "Penalize tokens based on presence (-2.0 to 2.0)"
       },
-      "settings": {
-        "title": "Settings",
-        "threads": {
-          "title": "Thread Count",
-          "description": "Number of inference threads"
-        },
-        "batchSize": {
-          "title": "Batch Size",
-          "description": "Inference batch size"
-        },
-        "temperature": {
-          "title": "Temperature",
-          "description": "Model temperature (0.1-2.0)"
-        },
-        "apiKey": {
-          "title": "API Key",
-          "description": "Your Anthropic API key"
-        },
-        "maxTokens": {
-          "title": "Max Tokens",
-          "description": "Maximum response length"
-        }
-      }
-    },
-    "models": {
-      "llama2": {
-        "description": "Local Llama 2 model optimized for Apple Silicon"
-      },
-      "claude": {
-        "description": "Fast and efficient model from Anthropic"
+      "error": {
+        "updateFailed": "Failed to update summary settings"
       }
     }
   },
   "common": {
+    "back": "Back",
     "cancel": "Cancel",
-    "confirm": "Confirm"
+    "confirm": "Confirm",
+    "error": "Error",
+    "success": "Success",
+    "save": "Save",
+    "delete": "Delete",
+    "edit": "Edit",
+    "loading": "Loading..."
+  },
+  "modelManagement": "AI Models",
+  "addModel": "Add Model",
+  "modelName": "Model Name",
+  "modelUrl": "Model URL",
+  "modelDescription": "Download and manage local AI models",
+  "modelUrlPlaceholder": "Enter model URL",
+  "modelNamePlaceholder": "Enter model name",
+  "downloading": "Downloading...",
+  "invalidModelInput": "Please enter both name and URL for the model",
+  "downloadFailed": "Failed to download model",
+  "deleteFailed": "Failed to delete model",
+  "accountActions": "Account Actions",
+  "logout": "Logout",
+  "reset": "Reset App",
+  "resetTitle": "Confirm Reset",
+  "resetMessage": "To reset the app, please enter this PIN: {{pin}}\nThis will delete all your data!",
+  "enterPin": "Enter PIN",
+  "enterPinMessage": "Please enter the PIN from the previous dialog",
+  "wrongPin": "Wrong PIN. Reset cancelled.",
+  "theme": {
+    "title": "Theme",
+    "dark": "Dark Mode",
+    "description": "Enable dark appearance"
+  },
+  "backup": {
+    "title": "Backup",
+    "export": {
+      "title": "Export Settings",
+      "description": "Save your settings to a file"
+    },
+    "import": {
+      "title": "Import Settings",
+      "description": "Load settings from a file"
+    }
+  },
+  "account": {
+    "title": "Account",
+    "logout": "Log Out",
+    "reset": "Reset App"
+  },
+  "resetPin": {
+    "title": "Confirm Reset",
+    "message": "To reset the app, please enter this PIN: {{pin}}\nThis will delete all your data!",
+    "enterPin": "Enter PIN",
+    "enterPinMessage": "Please enter the PIN shown above",
+    "wrongPin": "Wrong PIN. Reset cancelled."
   }
 } 

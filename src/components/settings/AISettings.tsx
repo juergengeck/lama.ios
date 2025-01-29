@@ -1,14 +1,15 @@
-import React from 'react';
-import { View, StyleSheet, Share, Alert } from 'react-native';
-import { List, Switch, TextInput, Portal, Dialog, ActivityIndicator, HelperText, IconButton, Button, Divider, Surface } from 'react-native-paper';
+import React, { useState } from 'react';
+import { View, Share } from 'react-native';
+import { List, Switch, TextInput, Portal, Dialog, ActivityIndicator, HelperText, IconButton, Divider, Text } from 'react-native-paper';
 import type { AIProviderConfig, AISummaryConfig } from '../../types/ai';
 import { AIProviderSettings } from './AIProviderSettings';
 import { exportSettings, importSettings } from '../../utils/validation';
 import { useTranslation } from 'react-i18next';
+import { useTheme } from '@src/providers/app/AppTheme';
 
 interface AISettingsProps {
-  providerConfigs: Record<string, AIProviderConfig>;
-  summaryConfig: AISummaryConfig;
+  providerConfigs?: Record<string, AIProviderConfig>;
+  summaryConfig?: AISummaryConfig;
   onUpdateProvider: (providerId: string, config: Partial<AIProviderConfig>) => Promise<void>;
   onUpdateSummary: (config: Partial<AISummaryConfig>) => Promise<void>;
   onImportSettings?: (settings: { 
@@ -17,30 +18,71 @@ interface AISettingsProps {
   }) => Promise<void>;
 }
 
+// Default configurations
+const defaultProviderConfigs: Record<string, AIProviderConfig> = {
+  local: {
+    $type$: 'AIProviderConfig',
+    id: 'local',
+    name: 'Local AI',
+    enabled: false,
+    settings: {
+      modelBlobHash: '',
+      modelName: '',
+      architecture: '',
+      threads: 4,
+      batchSize: 512,
+      temperature: 0.7,
+      nGpuLayers: 0
+    },
+    lastUpdated: Date.now(),
+    rule: []
+  },
+  cloud: {
+    $type$: 'AIProviderConfig',
+    id: 'cloud',
+    name: 'Cloud AI',
+    enabled: false,
+    settings: {
+      endpoint: '',
+      apiKey: '',
+      maxTokens: 2048,
+      temperature: 0.7
+    },
+    lastUpdated: Date.now(),
+    rule: []
+  }
+};
+
+const defaultSummaryConfig: AISummaryConfig = {
+  enabled: false,
+  maxTokens: 100,
+  temperature: 0.7,
+  topP: 1,
+  frequencyPenalty: 0,
+  presencePenalty: 0
+};
+
 export function AISettings({ 
-  providerConfigs, 
-  summaryConfig, 
+  providerConfigs = defaultProviderConfigs, 
+  summaryConfig = defaultSummaryConfig, 
   onUpdateProvider, 
   onUpdateSummary,
   onImportSettings
 }: AISettingsProps) {
   const { t } = useTranslation('settings');
-  const [expandedProvider, setExpandedProvider] = React.useState<string | null>(null);
-  const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState<string>();
-  const [importDialogVisible, setImportDialogVisible] = React.useState(false);
-  const [importText, setImportText] = React.useState('');
+  const { theme, styles } = useTheme();
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string>();
+  const [importDialogVisible, setImportDialogVisible] = useState(false);
+  const [importText, setImportText] = useState('');
 
-  const handleUpdateProvider = async (
-    providerId: string, 
-    config: Partial<AIProviderConfig>
-  ) => {
+  const handleUpdateProvider = async (providerId: string, config: Partial<AIProviderConfig>) => {
     try {
       setLoading(true);
       setError(undefined);
       await onUpdateProvider(providerId, config);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('providerSettings.error.updateFailed'));
+      setError(err instanceof Error ? err.message : t('settings.ai.providers.error.updateFailed'));
     } finally {
       setLoading(false);
     }
@@ -52,7 +94,7 @@ export function AISettings({
       setError(undefined);
       await onUpdateSummary(config);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('summarySettings.error.updateFailed'));
+      setError(err instanceof Error ? err.message : t('settings.summarySettings.error.updateFailed'));
     } finally {
       setLoading(false);
     }
@@ -65,10 +107,10 @@ export function AISettings({
       const json = exportSettings(providerConfigs, summaryConfig);
       await Share.share({
         message: json,
-        title: t('exportData.title')
+        title: t('settings.dataManagement.export.title')
       });
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('exportData.error.failed'));
+      setError(err instanceof Error ? err.message : t('settings.dataManagement.export.error.failed'));
     } finally {
       setLoading(false);
     }
@@ -85,16 +127,22 @@ export function AISettings({
       setImportDialogVisible(false);
       setImportText('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('importData.error.failed'));
+      setError(err instanceof Error ? err.message : t('settings.dataManagement.import.error.failed'));
     } finally {
       setLoading(false);
     }
   };
 
+  if (!theme) {
+    return null;
+  }
+
   return (
-    <View style={styles.container}>
+    <>
       {loading && (
-        <View style={styles.loading} />
+        <View style={styles.loadingOverlay}>
+          <ActivityIndicator size="large" color={theme.colors.primary} />
+        </View>
       )}
       
       {error && (
@@ -104,203 +152,178 @@ export function AISettings({
       )}
 
       {/* AI Providers */}
-      {Object.values(providerConfigs).map(config => (
-        <Surface key={config.id} style={styles.surface}>
-          <List.Item
-            title={config.name}
-            description={t('settings.aiProviders.configure')}
-            onPress={() => setExpandedProvider(expandedProvider === config.id ? null : config.id)}
-            right={() => (
-              <Switch
-                value={config.enabled}
-                onValueChange={enabled => handleUpdateProvider(config.id, { enabled })}
-                disabled={loading}
-              />
-            )}
-          />
-          {expandedProvider === config.id && (
-            <>
-              <Divider />
-              <AIProviderSettings
-                config={config}
-                onUpdate={updatedConfig => handleUpdateProvider(config.id, updatedConfig)}
-              />
-            </>
-          )}
-        </Surface>
-      ))}
+      <View style={styles.settingsSection}>
+        <AIProviderSettings
+          config={providerConfigs.local}
+          onUpdate={config => handleUpdateProvider('local', config)}
+        />
+      </View>
+
+      <View style={styles.settingsSection}>
+        <AIProviderSettings
+          config={providerConfigs.cloud}
+          onUpdate={config => handleUpdateProvider('cloud', config)}
+        />
+      </View>
 
       {/* Summary Settings */}
-      <Surface style={[styles.surface, styles.summarySection]}>
+      {summaryConfig && (
+        <>
+          <Text variant="bodySmall" style={styles.settingsSectionTitle}>
+            {t('settings.summarySettings.title')}
+          </Text>
+          <View style={styles.settingsSection}>
+            <List.Item
+              title={t('settings.summarySettings.title')}
+              description={t('settings.summarySettings.description')}
+              style={styles.settingsItem}
+              right={() => (
+                <Switch
+                  value={summaryConfig.enabled}
+                  onValueChange={enabled => handleUpdateSummary({ enabled })}
+                  disabled={loading}
+                  color={theme.colors.primary}
+                />
+              )}
+            />
+            {summaryConfig.enabled && (
+              <>
+                <Divider style={styles.settingsDivider} />
+                <List.Item
+                  title={t('settings.summarySettings.maxTokens.title')}
+                  description={t('settings.summarySettings.maxTokens.description')}
+                  style={styles.settingsItem}
+                  right={() => (
+                    <TextInput
+                      mode="outlined"
+                      value={String(summaryConfig.maxTokens)}
+                      onChangeText={text => {
+                        const maxTokens = parseInt(text, 10);
+                        if (!isNaN(maxTokens)) {
+                          handleUpdateSummary({ maxTokens });
+                        }
+                      }}
+                      keyboardType="number-pad"
+                      style={{ width: 80 }}
+                      disabled={loading}
+                    />
+                  )}
+                />
+                <Divider style={styles.settingsDivider} />
+                <List.Item
+                  title={t('settings.summarySettings.temperature.title')}
+                  description={t('settings.summarySettings.temperature.description')}
+                  style={styles.settingsItem}
+                  right={() => (
+                    <TextInput
+                      mode="outlined"
+                      value={String(summaryConfig.temperature)}
+                      onChangeText={text => {
+                        const temperature = parseFloat(text);
+                        if (!isNaN(temperature)) {
+                          handleUpdateSummary({ temperature });
+                        }
+                      }}
+                      keyboardType="decimal-pad"
+                      style={{ width: 80 }}
+                      disabled={loading}
+                    />
+                  )}
+                />
+                <Divider style={styles.settingsDivider} />
+                <List.Item
+                  title={t('settings.summarySettings.topP.title')}
+                  description={t('settings.summarySettings.topP.description')}
+                  style={[styles.settingsItem, styles.settingsItemLast]}
+                  right={() => (
+                    <TextInput
+                      mode="outlined"
+                      value={String(summaryConfig.topP)}
+                      onChangeText={text => {
+                        const topP = parseFloat(text);
+                        if (!isNaN(topP)) {
+                          handleUpdateSummary({ topP });
+                        }
+                      }}
+                      keyboardType="decimal-pad"
+                      style={{ width: 80 }}
+                      disabled={loading}
+                    />
+                  )}
+                />
+              </>
+            )}
+          </View>
+        </>
+      )}
+
+      {/* Data Management */}
+      <Text variant="bodySmall" style={styles.settingsSectionTitle}>
+        {t('settings.dataManagement.title')}
+      </Text>
+      <View style={styles.settingsSection}>
         <List.Item
-          title={t('settings.summarySettings.title')}
-          description={t('settings.summarySettings.description')}
+          title={t('settings.dataManagement.export.title')}
+          description={t('settings.dataManagement.export.description')}
+          style={styles.settingsItem}
           right={() => (
-            <Switch
-              value={summaryConfig.enabled}
-              onValueChange={enabled => handleUpdateSummary({ enabled })}
+            <IconButton
+              icon="share"
+              iconColor={theme.colors.primary}
+              onPress={handleExport}
               disabled={loading}
             />
           )}
         />
-        {summaryConfig.enabled && (
+        {onImportSettings && (
           <>
-            <Divider />
+            <Divider style={styles.settingsDivider} />
             <List.Item
-              title={t('settings.summarySettings.maxTokens.title')}
-              description={t('settings.summarySettings.maxTokens.description')}
+              title={t('settings.dataManagement.import.title')}
+              description={t('settings.dataManagement.import.description')}
+              style={[styles.settingsItem, styles.settingsItemLast]}
               right={() => (
-                <TextInput
-                  mode="outlined"
-                  value={String(summaryConfig.maxTokens)}
-                  onChangeText={text => {
-                    const maxTokens = parseInt(text, 10);
-                    if (!isNaN(maxTokens)) {
-                      handleUpdateSummary({ maxTokens });
-                    }
-                  }}
-                  keyboardType="number-pad"
-                  style={styles.numberInput}
-                  disabled={loading}
-                />
-              )}
-            />
-            <List.Item
-              title={t('settings.summarySettings.temperature.title')}
-              description={t('settings.summarySettings.temperature.description')}
-              right={() => (
-                <TextInput
-                  mode="outlined"
-                  value={String(summaryConfig.temperature)}
-                  onChangeText={text => {
-                    const temp = parseFloat(text);
-                    if (!isNaN(temp) && temp >= 0 && temp <= 1) {
-                      handleUpdateSummary({ temperature: temp });
-                    }
-                  }}
-                  keyboardType="decimal-pad"
-                  style={styles.numberInput}
-                  disabled={loading}
-                />
-              )}
-            />
-            <List.Item
-              title={t('settings.summarySettings.topP.title')}
-              description={t('settings.summarySettings.topP.description')}
-              right={() => (
-                <TextInput
-                  value={String(summaryConfig.topP)}
-                  onChangeText={text => {
-                    const topP = parseFloat(text);
-                    if (!isNaN(topP) && topP >= 0 && topP <= 1) {
-                      handleUpdateSummary({ topP });
-                    }
-                  }}
-                  keyboardType="decimal-pad"
-                  style={styles.numberInput}
-                  disabled={loading}
-                />
-              )}
-            />
-            <List.Item
-              title={t('settings.summarySettings.frequencyPenalty.title')}
-              description={t('settings.summarySettings.frequencyPenalty.description')}
-              right={() => (
-                <TextInput
-                  value={String(summaryConfig.frequencyPenalty)}
-                  onChangeText={text => {
-                    const penalty = parseFloat(text);
-                    if (!isNaN(penalty) && penalty >= -2 && penalty <= 2) {
-                      handleUpdateSummary({ frequencyPenalty: penalty });
-                    }
-                  }}
-                  keyboardType="decimal-pad"
-                  style={styles.numberInput}
-                  disabled={loading}
-                />
-              )}
-            />
-            <List.Item
-              title={t('settings.summarySettings.presencePenalty.title')}
-              description={t('settings.summarySettings.presencePenalty.description')}
-              right={() => (
-                <TextInput
-                  value={String(summaryConfig.presencePenalty)}
-                  onChangeText={text => {
-                    const penalty = parseFloat(text);
-                    if (!isNaN(penalty) && penalty >= -2 && penalty <= 2) {
-                      handleUpdateSummary({ presencePenalty: penalty });
-                    }
-                  }}
-                  keyboardType="decimal-pad"
-                  style={styles.numberInput}
+                <IconButton
+                  icon="download"
+                  iconColor={theme.colors.primary}
+                  onPress={() => setImportDialogVisible(true)}
                   disabled={loading}
                 />
               )}
             />
           </>
         )}
-      </Surface>
+      </View>
 
+      {/* Import Dialog */}
       <Portal>
         <Dialog visible={importDialogVisible} onDismiss={() => setImportDialogVisible(false)}>
-          <Dialog.Title>{t('settings.importData.title')}</Dialog.Title>
+          <Dialog.Title>{t('settings.dataManagement.import.title')}</Dialog.Title>
           <Dialog.Content>
             <TextInput
+              mode="outlined"
               value={importText}
               onChangeText={setImportText}
               multiline
               numberOfLines={4}
-              style={styles.importInput}
-              placeholder={t('settings.importData.placeholder')}
-              disabled={loading}
+              placeholder={t('settings.dataManagement.import.placeholder')}
             />
           </Dialog.Content>
           <Dialog.Actions>
-            <Button onPress={() => setImportDialogVisible(false)} disabled={loading}>
-              {t('common.cancel')}
-            </Button>
-            <Button onPress={handleImport} disabled={loading || !importText.trim()}>
-              {t('common.confirm')}
-            </Button>
+            <IconButton
+              icon="close"
+              iconColor={theme.colors.error}
+              onPress={() => setImportDialogVisible(false)}
+            />
+            <IconButton
+              icon="check"
+              iconColor={theme.colors.primary}
+              onPress={handleImport}
+              disabled={!importText.trim()}
+            />
           </Dialog.Actions>
         </Dialog>
       </Portal>
-    </View>
+    </>
   );
-}
-
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  loading: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.1)',
-    zIndex: 1,
-  },
-  error: {
-    marginHorizontal: 16,
-    marginBottom: 8,
-  },
-  surface: {
-    marginBottom: 8,
-    borderRadius: 12,
-    overflow: 'hidden',
-  },
-  summarySection: {
-    marginTop: 16,
-  },
-  numberInput: {
-    width: 100,
-    height: 40,
-    marginLeft: 8,
-  },
-  importInput: {
-    marginTop: 8,
-  },
-}); 
+} 
