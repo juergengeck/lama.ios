@@ -7,13 +7,12 @@ import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import Notifications from '@refinio/one.models/lib/models/Notifications.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { JournalModel } from './journal/JournalModel';
-import { ModelManager } from './ai/ModelManager';
+import { AIModelManager } from './ai/AIModelManager';
 import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
-import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform.js';
-import PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 import { getInstanceIdHash } from '@refinio/one.core/lib/instance.js';
+import PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 
 /**
  * The main application model that manages questionnaires and user data.
@@ -26,11 +25,13 @@ export class AppModel extends Model {
     public readonly topicModel: TopicModel;
     public readonly notifications: Notifications;
     public readonly journalModel: JournalModel;
-    private _modelManager?: ModelManager;
+    private _modelManager?: AIModelManager;
     public profile!: ProfileModel;
     private _propertyTree?: PropertyTreeStore;
     public authState!: StateMachine<AuthState, AuthEvent>;
     private auth?: Authenticator;
+    public readonly onModelManagerReady = new OEvent<() => void>();
+    private _isModelManagerReady = false;
 
     constructor(commServerUrl: string) {
         super();
@@ -45,9 +46,6 @@ export class AppModel extends Model {
     setAuth(auth: Authenticator) {
         this.auth = auth;
         this.authState = auth.authState;
-        
-        // Ensure platform is loaded before accessing settings
-        ensurePlatformLoaded();
         
         // Initialize property tree with instance ID
         const instanceId = getInstanceIdHash();
@@ -83,7 +81,6 @@ export class AppModel extends Model {
 
     /**
      * Get the current dark mode setting
-     * @returns Promise<boolean | null> The current dark mode setting, or null if not set
      */
     public async getDarkMode(): Promise<boolean | null> {
         if (!this._propertyTree) {
@@ -95,7 +92,6 @@ export class AppModel extends Model {
 
     /**
      * Set the dark mode setting
-     * @param value The dark mode value to set
      */
     public async setDarkMode(value: boolean): Promise<void> {
         if (!this._propertyTree) {
@@ -115,67 +111,114 @@ export class AppModel extends Model {
     }
 
     /**
-     * Get the model manager instance
+     * Check if AIModelManager is ready for use
      */
-    getModelManager(): ModelManager {
+    public isModelManagerReady(): boolean {
+        return this._isModelManagerReady;
+    }
+
+    /**
+     * Get the AIModelManager instance
+     */
+    getModelManager(): AIModelManager {
         if (!this._modelManager) {
-            throw new Error('ModelManager not initialized');
+            throw new Error('AIModelManager not initialized');
         }
         return this._modelManager;
     }
 
-    async init(): Promise<void> {
-        if (!this.auth) {
-            throw new Error('Cannot initialize model - auth not set');
-        }
-
-        // Initialize base models first
-        await this.leuteModel.init();
-        
-        // Wait for LeuteModel to be fully initialized
-        await new Promise<void>((resolve) => {
-            const checkReady = () => {
-                if (this.leuteModel.state.currentState === 'Initialised') {
-                    resolve();
-                } else {
-                    setTimeout(checkReady, 100);
-                }
-            };
-            checkReady();
-        });
-        
-        // Initialize ModelManager
-        this._modelManager = await ModelManager.getInstance();
-        
-        await this.channelManager.init();
-        
-        // Then initialize dependent models
-        await this.questionnaireModel.init();
-        await this.topicModel.init();
-        await this.journalModel.init();
-        
-        // Get profile after ensuring leute model is fully ready
-        const me = await this.leuteModel.me();
-        this.profile = await me.mainProfile();
-        
-        // Finally trigger state change
-        this.state.triggerEvent('init');
-        this.onUpdated.emit();
+    /**
+     * Set the AIModelManager instance
+     */
+    setModelManager(manager: AIModelManager) {
+        this._modelManager = manager;
+        this._isModelManagerReady = true;
+        this.onModelManagerReady.emit();
     }
 
-    async shutdown(): Promise<void> {
-        // Shutdown in reverse order
-        await this.journalModel.shutdown();
-        await this.topicModel.shutdown();
-        await this.questionnaireModel.shutdown();
-        await this.channelManager.shutdown();
-        await this.leuteModel.shutdown();
-        
-        // Clear model manager and property tree
-        this._modelManager = undefined;
-        this._propertyTree = undefined;
-        
-        // Finally trigger state change
-        this.state.triggerEvent('shutdown');
+    /**
+     * Initialize the app model
+     */
+    public async init(): Promise<void> {
+        console.log('[AppModel] Starting initialization');
+
+        try {
+            if (!this.auth) {
+                throw new Error('Cannot initialize app model - auth not set');
+            }
+
+            console.log('[AppModel] Checking instance context');
+            const instanceId = getInstanceIdHash();
+            if (!instanceId) {
+                throw new Error('Instance ID not available');
+            }
+
+            // Initialize base models first
+            await this.leuteModel.init();
+            
+            // Wait for LeuteModel to be fully initialized
+            await new Promise<void>((resolve) => {
+                const checkReady = () => {
+                    if (this.leuteModel.state.currentState === 'Initialised') {
+                        resolve();
+                    } else {
+                        setTimeout(checkReady, 100);
+                    }
+                };
+                checkReady();
+            });
+            
+            // Initialize dependent models in sequence
+            await this.channelManager.init();
+            await this.questionnaireModel.init();
+            await this.topicModel.init();
+            await this.journalModel.init();
+            
+            // Get profile after ensuring leute model is fully ready
+            const me = await this.leuteModel.me();
+            this.profile = await me.mainProfile();
+
+            // Finally trigger state change
+            this.state.triggerEvent('init');
+            this.onUpdated.emit();
+
+        } catch (error) {
+            console.error('[AppModel] Initialization failed:', error);
+            if (error instanceof Error) {
+                console.error('[AppModel] Error stack:', error.stack);
+            }
+            throw error;
+        }
+    }
+
+    /**
+     * Shutdown the app model
+     */
+    public async shutdown(): Promise<void> {
+        console.log('[AppModel] Starting shutdown');
+        try {
+            // Shutdown in reverse order
+            await this.journalModel.shutdown();
+            await this.topicModel.shutdown();
+            await this.questionnaireModel.shutdown();
+            await this.channelManager.shutdown();
+            await this.leuteModel.shutdown();
+
+            // Clear model manager and property tree
+            this._modelManager = undefined;
+            this._isModelManagerReady = false;
+            this._propertyTree = undefined;
+            
+            // Finally trigger state change
+            this.state.triggerEvent('shutdown');
+            console.log('[AppModel] Shutdown complete');
+
+        } catch (error) {
+            console.error('[AppModel] Shutdown failed:', error);
+            if (error instanceof Error) {
+                console.error('[AppModel] Error stack:', error.stack);
+            }
+            throw error;
+        }
     }
 } 

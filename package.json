@@ -17,7 +17,8 @@
     "test": "jest",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "postinstall": "patch-package"
+    "postinstall": "patch-package",
+    "prestart": "node init-dev.mjs"
   },
   "dependencies": {
     "@babel/plugin-transform-export-namespace-from": "^7.23.4",

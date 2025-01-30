@@ -4,13 +4,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from 'react-native-paper';
+import { Namespaces } from '@src/i18n/namespaces';
 
 console.log('=== LOADING TABS LAYOUT ===');
 
 export default function TabsLayout() {
-  console.warn('=== RENDERING TABS LAYOUT ===');
   const insets = useSafeAreaInsets();
-  const { t } = useTranslation();
+  const { t } = useTranslation(Namespaces.NAVIGATION);
   const theme = useTheme();
   const router = useRouter();
   
@@ -46,28 +46,28 @@ export default function TabsLayout() {
       <Tabs.Screen 
         name="index" 
         options={{
-          title: t('screens.home.title'),
-          tabBarLabel: t('screens.home.tab'),
+          title: t('tabs.home'),
+          tabBarLabel: t('tabs.home'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="home" size={size} color={color} />
           ),
         }}
       />
       <Tabs.Screen 
-        name="tasks" 
+        name="contacts" 
         options={{
-          title: t('screens.tasks.title'),
-          tabBarLabel: t('screens.tasks.tab'),
+          title: t('tabs.contacts'),
+          tabBarLabel: t('tabs.contacts'),
           tabBarIcon: ({ color, size }) => (
-            <MaterialCommunityIcons name="format-list-checks" size={size} color={color} />
+            <MaterialCommunityIcons name="account-group" size={size} color={color} />
           ),
         }}
       />
       <Tabs.Screen 
         name="journal" 
         options={{
-          title: t('screens.journal.title'),
-          tabBarLabel: t('screens.journal.tab'),
+          title: t('tabs.journal'),
+          tabBarLabel: t('tabs.journal'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="notebook" size={size} color={color} />
           ),
@@ -76,8 +76,8 @@ export default function TabsLayout() {
       <Tabs.Screen 
         name="calendar" 
         options={{
-          title: t('screens.calendar.title'),
-          tabBarLabel: t('screens.calendar.tab'),
+          title: t('tabs.calendar'),
+          tabBarLabel: t('tabs.calendar'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="calendar" size={size} color={color} />
           ),
@@ -86,8 +86,8 @@ export default function TabsLayout() {
       <Tabs.Screen 
         name="messages" 
         options={{
-          title: t('screens.messages.title'),
-          tabBarLabel: t('screens.messages.tab'),
+          title: t('tabs.messages'),
+          tabBarLabel: t('tabs.messages'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="message" size={size} color={color} />
           ),

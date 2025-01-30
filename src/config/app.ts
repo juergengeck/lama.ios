@@ -44,14 +44,21 @@ earlyDebug('AUTH_CONFIG loaded');
 // Server configuration
 export const COMMSERVER_URL = process.env.NODE_ENV === 'development'
     ? 'ws://localhost:8080'
-    : 'wss://comm.lama.com/';
+    : 'wss://comm10.dev.refinio.one/';
+
+// Glue channel configuration
+export const GLUE_CHANNEL = process.env.NODE_ENV === 'development'
+    ? 'ws://localhost:8080/glue'
+    : 'wss://comm10.dev.refinio.one/glue';
 
 earlyDebug(`COMM_SERVER_URL set to: ${COMMSERVER_URL}`);
+earlyDebug(`GLUE_CHANNEL set to: ${GLUE_CHANNEL}`);
 
 // Export configuration object
 export const CONFIG = {
   ...APP_CONFIG,
   COMMSERVER_URL,
+  GLUE_CHANNEL,
 } as const;
 
 earlyDebug('CONFIG object created');

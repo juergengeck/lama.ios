@@ -32,57 +32,35 @@ interface OneProviderProps {
 }
 
 export function OneProvider({ authenticator, children }: OneProviderProps) {
-  const [modelState, setModelState] = React.useState<Model | undefined>(undefined);
+  const [model, setModel] = React.useState<Model | undefined>(getModel());
   const [isInitializing, setIsInitializing] = React.useState(true);
-  
-  // Initialize model state
+
+  // Update model state when it changes
   React.useEffect(() => {
-    console.log('[OneProvider] Initial model state check');
-    console.log('[OneProvider] Current auth state:', authenticator?.authState?.currentState);
-    
+    const unsubscribe = authenticator.authState.onStateChange(() => {
+      setIsInitializing(true);
+      const model = getModel();
+      setModel(model);
+      setIsInitializing(false);
+    });
+    return unsubscribe;
+  }, [authenticator]);
+
+  // Initial setup
+  React.useEffect(() => {
     const model = getModel();
-    console.log('[OneProvider] Initial model:', model ? 'present' : 'undefined');
-    
-    setModelState(model);
+    setModel(model);
     setIsInitializing(false);
   }, []);
 
-  // Subscribe to auth state changes to update model state
-  React.useEffect(() => {
-    console.log('[OneProvider] Setting up auth state listener');
-    console.log('[OneProvider] Initial auth state:', authenticator?.authState?.currentState);
-    
-    let isMounted = true;
-    
-    const unsubscribe = authenticator.authState.onStateChange((fromState, toState) => {
-      console.log(`[OneProvider] Auth state changed: ${fromState} -> ${toState}`);
-      
-      // Set initializing state while we wait for model changes
-      setIsInitializing(true);
-      
-      if (isMounted) {
-        const model = getModel();
-        console.log('[OneProvider] Updating model after auth change:', model ? 'present' : 'undefined');
-        setModelState(model);
-        setIsInitializing(false);
-      }
-    });
-
-    return () => {
-      console.log('[OneProvider] Cleaning up auth state listener');
-      isMounted = false;
-      unsubscribe();
-    };
-  }, [authenticator]);
-
-  const contextValue = React.useMemo(() => ({
+  const value = React.useMemo(() => ({
     authenticator,
-    model: modelState,
+    model,
     isInitializing
-  }), [authenticator, modelState, isInitializing]);
+  }), [authenticator, model, isInitializing]);
 
   return (
-    <OneContext.Provider value={contextValue}>
+    <OneContext.Provider value={value}>
       {children}
     </OneContext.Provider>
   );

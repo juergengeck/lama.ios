@@ -126,7 +126,7 @@ export const AIProviderConfigRecipe: Recipe = {
     { itemprop: 'name', itemtype: { type: 'string' } },
     { itemprop: 'enabled', itemtype: { type: 'boolean' } },
     { itemprop: 'settings', itemtype: { type: 'object', rules: [
-      { itemprop: 'modelBlobHash', itemtype: { type: 'referenceToBlob' }, optional: true },
+      { itemprop: 'modelPath', itemtype: { type: 'string' }, optional: true },
       { itemprop: 'threads', itemtype: { type: 'integer' }, optional: true },
       { itemprop: 'batchSize', itemtype: { type: 'integer' }, optional: true },
       { itemprop: 'temperature', itemtype: { type: 'number' }, optional: true }
@@ -134,16 +134,6 @@ export const AIProviderConfigRecipe: Recipe = {
     { itemprop: 'lastUpdated', itemtype: { type: 'integer' } }
   ]
 };
-
-// Type declarations for ONE system
-declare module '@OneObjectInterfaces' {
-  interface OneUnversionedObjectInterfaces {
-    AIProcessingStatus: AIProcessingStatus;
-    AIResponse: AIResponse;
-    LocalAIConfig: LocalAIConfig;
-    AIProviderConfig: AIProviderConfig;
-  }
-}
 
 /**
  * Interface for AI processing status

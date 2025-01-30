@@ -11,20 +11,19 @@ import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.j
 import type { ChatMessage as OneChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
 
-export interface ChatMessage {
-  hash: string;
-  authorIdHash: SHA256IdHash<Person>;
-  timestamp: number;
-  content: string;
-  attachments?: any[];
-}
-
 interface ChannelSelectionOptions {
   id?: string;
 }
 
+interface MessageWithMetadata extends OneChatMessage {
+  _metadata?: {
+    creationTime: Date;
+    channelEntryHash: string;
+  };
+}
+
 /**
- * Hook for managing chat messages
+ * Hook for managing chat messages using leute.one's data types
  * @param channelId ID of the channel to load messages from
  * @param leuteModel LeuteModel instance
  * @param channelManager ChannelManager instance
@@ -34,8 +33,8 @@ export function useChatMessages(
   channelId: string | undefined,
   leuteModel: LeuteModel,
   channelManager: ChannelManager
-): [ChatMessage[], () => Promise<void>, boolean, () => Promise<void>, SHA256IdHash<Person> | undefined] {
-  const [messages, setMessages] = useState<ChatMessage[]>([]);
+): [MessageWithMetadata[], () => Promise<void>, boolean, () => Promise<void>, SHA256IdHash<Person> | undefined] {
+  const [messages, setMessages] = useState<MessageWithMetadata[]>([]);
   const [hasNewMessages, setHasNewMessages] = useState(false);
   const [channelOwner, setChannelOwner] = useState<SHA256IdHash<Person>>();
   
@@ -88,11 +87,15 @@ export function useChatMessages(
     });
     
     setMessages(messageList.map(msg => ({
-      hash: msg.channelEntryHash,
-      authorIdHash: msg.data.sender,
-      timestamp: msg.creationTime.getTime(),
-      content: msg.data.text,
-      attachments: msg.data.attachments
+      $type$: 'ChatMessage' as const,
+      text: msg.data.text,
+      sender: msg.data.sender,
+      status: 'sent' as const,
+      attachments: msg.data.attachments,
+      _metadata: {
+        creationTime: msg.creationTime,
+        channelEntryHash: msg.channelEntryHash
+      }
     })));
     setHasNewMessages(false);
   };
@@ -112,17 +115,21 @@ export function useChatMessages(
     const olderMessages = await channelManager.getObjectsWithType('ChatMessage', {
       channelId,
       orderBy: Order.Descending,
-      to: new Date(oldestMessage.timestamp)
+      to: oldestMessage._metadata?.creationTime
     });
     
     setMessages([
       ...messages,
       ...olderMessages.map(msg => ({
-        hash: msg.channelEntryHash,
-        authorIdHash: msg.data.sender,
-        timestamp: msg.creationTime.getTime(),
-        content: msg.data.text,
-        attachments: msg.data.attachments
+        $type$: 'ChatMessage' as const,
+        text: msg.data.text,
+        sender: msg.data.sender,
+        status: 'sent' as const,
+        attachments: msg.data.attachments,
+        _metadata: {
+          creationTime: msg.creationTime,
+          channelEntryHash: msg.channelEntryHash
+        }
       }))
     ]);
   };

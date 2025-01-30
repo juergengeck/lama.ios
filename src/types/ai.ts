@@ -1,6 +1,56 @@
-import type { Recipe, BLOB } from '@refinio/one.core/lib/recipes.js';
+import type { Recipe, BLOB, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { Topic, ChatMessage as Message } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { AIModelMetadata } from '../models/ai/AIModelManager';
+import type { Recipe as BaseModel } from '@refinio/one.core/lib/recipes.js';
+
+/**
+ * Core interaction type that unifies messages, meetings, and journal entries
+ */
+export interface Interaction extends Recipe {
+  $type$: 'Recipe';
+  type: 'Interaction';
+  id: string;
+  name: OneObjectTypeNames;
+  participants: {
+    id: string;
+    role: 'human' | 'ai' | 'system';
+    capabilities?: string[];
+  }[];
+  content: {
+    text?: string;
+    attachments?: Array<{
+      type: string;
+      url: string;
+      metadata?: Record<string, unknown>;
+    }>;
+  };
+  metadata: {
+    topic?: string;
+    timestamp: number;
+    type: 'message' | 'meeting' | 'note' | 'task';
+    status?: 'scheduled' | 'completed' | 'cancelled';
+    ai?: {
+      model: string;
+      capabilities: string[];
+      processingMetadata?: {
+        startTime: number;
+        endTime?: number;
+        tokens?: number;
+        error?: string;
+      };
+    };
+  };
+  context?: {
+    previousInteractions?: string[];
+    thread?: string;
+    aiContext?: {
+      relevantMessages: string[];
+      metadata: Record<string, unknown>;
+    };
+  };
+  rule: [];
+}
 
 /**
  * Base interface for AI capabilities
@@ -41,8 +91,8 @@ export interface AIMessage extends Message {
  * Configuration options for AI providers
  */
 export interface LocalAISettings {
-  /** Model blob hash in one.core storage */
-  modelBlobHash?: string;
+  /** Path to model file in filesystem */
+  modelPath?: string;
   /** Model name for display */
   modelName?: string;
   /** Model architecture (e.g. 'llama', 'mistral') */
@@ -69,14 +119,51 @@ export interface CloudAISettings {
   apiKey: string;
 }
 
-export interface AIProviderConfig {
-  $type$: 'AIProviderConfig'
-  id: string
-  name: string
-  enabled: boolean
-  settings: LocalAISettings | CloudAISettings
-  lastUpdated: number
-  rule: []
+/**
+ * Model display names for AI assistants
+ */
+export const AI_MODEL_NAMES: Record<string, string> = {
+  'gpt-3.5-turbo': 'Claude',
+  'gpt-4': 'Claude Pro',
+  'llama2': 'DeepSeek',
+  'mistral': 'Mistral',
+  'local': 'Local Assistant'
+} as const;
+
+/**
+ * AI Participant type that extends Recipe
+ */
+export interface AIParticipant extends Recipe {
+  $type$: 'Recipe';
+  type: 'AIParticipant';
+  id: string;
+  name: OneObjectTypeNames;
+  modelId: string;
+  capabilities: string[];
+  displayName: string;
+  avatar?: string;
+  context?: {
+    specialization?: string;
+    memory?: string[];
+    lastInteraction?: number;
+  };
+  rule: [];
+}
+
+/**
+ * AI Provider configuration
+ */
+export interface AIProviderConfig extends Recipe {
+  $type$: 'Recipe';
+  type: 'AIProviderConfig';
+  id: string;
+  name: OneObjectTypeNames;
+  model: string;
+  capabilities: string[];
+  enabled: boolean;
+  settings: LocalAISettings | CloudAISettings;
+  lastUpdated: number;
+  rule: [];
 }
 
 /**
@@ -200,27 +287,41 @@ export interface LLMDefinition {
  * Manages loading, unloading, and lifecycle of Large Language Models (LLMs)
  */
 export interface LLMManager {
-  /** List all available language models */
-  listModels: () => LLMDefinition[];
-  /** Load a language model by ID */
-  loadModel: (id: string) => BLOB | undefined;
-  /** Delete a language model by ID */
-  deleteModel: (id: string) => void;
-  /** Import a language model from a file */
-  importFromFile: (file: BLOB) => Promise<LLMDefinition>;
-  /** Import a language model from a URL */
-  importFromUrl: (url: string) => Promise<LLMDefinition>;
+  listModels(): Promise<AIModelMetadata[]>;
+  deleteModel(filename: string): Promise<void>;
+  getModelPath(filename: string): Promise<string>;
+  storeModel(modelBuffer: ArrayBuffer): Promise<string>;
+}
+
+/**
+ * AI Model type
+ */
+export interface AIModel extends Recipe {
+  $type$: 'Recipe';
+  type: 'AIModel';
+  id: string;
+  name: OneObjectTypeNames;
+  description: string;
+  isLocal: boolean;
+  capabilities: string[];
+  rule: [];
 }
 
 // Recipe type declarations for ONE system
 declare module '@refinio/one.core' {
   interface RecipeTypes {
-    'ai-capability': AICapability;
-    'ai-context': AIContext;
-    'ai-message': AIMessage;
-    'ai-assistant-topic': AIAssistantTopic;
-    'local-ai-topic': LocalAITopic;
-    'cloud-ai-topic': CloudAITopic;
+    'Interaction': Interaction;
+    'AIParticipant': AIParticipant;
     'AIProviderConfig': AIProviderConfig;
+    'AIModel': AIModel;
+  }
+}
+
+declare module '@refinio/one.core/lib/recipes.js' {
+  interface OneObjectTypeNames {
+    'Local AI': 'Local AI';
+    'Cloud AI': 'Cloud AI';
+    'DeepSeek': 'DeepSeek';
+    'AIProviderConfig': 'AIProviderConfig';
   }
 } 

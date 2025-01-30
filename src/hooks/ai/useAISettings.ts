@@ -1,11 +1,13 @@
 import { useInstance } from '@src/providers/app/useInstance';
 import { useEffect, useState } from 'react';
-import type { AIProviderConfig, AISummaryConfig } from '@src/types/ai';
+import type { AIProviderConfig, AISummaryConfig, AIAssistantTopic } from '@src/types/ai';
 import type { Model } from '@refinio/one.models/lib/models/Model.js';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import { AIAssistantModel } from '@src/models/AIAssistantModel';
+import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 
 interface ExtendedModel extends Model {
   topicModel: TopicModel;
@@ -15,28 +17,34 @@ interface ExtendedModel extends Model {
 
 const DEFAULT_PROVIDER_CONFIGS: Record<string, AIProviderConfig> = {
   local: {
+    $type$: 'AIProviderConfig',
     id: 'local',
     name: 'Local LLM',
     enabled: false,
     settings: {
       modelPath: '',
+      modelName: '',
+      architecture: '',
       threads: 4,
       batchSize: 512,
       temperature: 0.7
     },
-    lastUpdated: Date.now()
+    lastUpdated: Date.now(),
+    rule: []
   },
   cloud: {
+    $type$: 'AIProviderConfig',
     id: 'cloud',
     name: 'Cloud LLM',
     enabled: false,
     settings: {
       endpoint: '',
+      apiKey: '',
       maxTokens: 2048,
-      temperature: 0.7,
-      apiKey: ''
+      temperature: 0.7
     },
-    lastUpdated: Date.now()
+    lastUpdated: Date.now(),
+    rule: []
   }
 };
 
@@ -58,74 +66,120 @@ export function useAISettings() {
   const [topicId, setTopicId] = useState<string>();
   const [providerConfigs, setProviderConfigs] = useState<Record<string, AIProviderConfig>>(DEFAULT_PROVIDER_CONFIGS);
   const [summaryConfig, setSummaryConfig] = useState<AISummaryConfig>(DEFAULT_SUMMARY_CONFIG);
+  const [error, setError] = useState<string | null>(null);
+  const [isInitializing, setIsInitializing] = useState(false);
 
   useEffect(() => {
-    if (!instance?.topicModel || !instance?.leuteModel || !instance?.channelManager) return;
+    if (!instance?.topicModel || !instance?.leuteModel || !instance?.channelManager) {
+      console.log('[useAISettings] Missing required models');
+      return;
+    }
+
+    // Wait for platform to be ready
+    if (instance.state.currentState !== 'Initialised') {
+      console.log('[useAISettings] Platform not ready yet, state:', instance.state.currentState);
+      return;
+    }
 
     const initAI = async () => {
-      const model = new AIAssistantModel(
-        instance.topicModel, 
-        instance.leuteModel,
-        instance.channelManager
-      );
-      const id = await model.createNewTopic('AI Assistant');
-      await model.enterTopicRoom(id);
-      setTopicId(id);
-      setAiModel(model);
-
-      // Initialize with default configs if none exist
-      const localConfig = model.getProviderConfig('local');
-      const cloudConfig = model.getProviderConfig('cloud');
+      if (isInitializing) return;
+      setIsInitializing(true);
+      setError(null);
       
-      if (!localConfig) {
-        await model.updateProviderConfig('local', DEFAULT_PROVIDER_CONFIGS.local);
-      }
-      if (!cloudConfig) {
-        await model.updateProviderConfig('cloud', DEFAULT_PROVIDER_CONFIGS.cloud);
-      }
+      try {
+        // Create model instance
+        const model = new AIAssistantModel(
+          instance.topicModel, 
+          instance.leuteModel,
+          instance.channelManager
+        );
+        
+        setAiModel(model);
+        console.log('[useAISettings] AI model initialized');
 
-      // Update state with current configs
-      setProviderConfigs({
-        local: model.getProviderConfig('local') || DEFAULT_PROVIDER_CONFIGS.local,
-        cloud: model.getProviderConfig('cloud') || DEFAULT_PROVIDER_CONFIGS.cloud
-      });
+      } catch (err) {
+        console.error('[useAISettings] Failed to initialize AI:', err);
+        setError(err instanceof Error ? err.message : 'Failed to initialize AI');
+        setAiModel(undefined);
+      } finally {
+        setIsInitializing(false);
+      }
     };
 
     initAI();
   }, [instance]);
 
   const updateProvider = async (providerId: string, config: Partial<AIProviderConfig>) => {
-    if (!aiModel) return;
-    await aiModel.updateProviderConfig(providerId, config);
+    console.log('[useAISettings] Updating provider:', { providerId, config });
+    if (!aiModel) {
+      console.log('[useAISettings] No AI model available yet');
+      return;
+    }
     
-    // Update local state
-    setProviderConfigs(prev => ({
-      ...prev,
-      [providerId]: {
-        ...prev[providerId],
-        ...config,
-        settings: {
-          ...prev[providerId].settings,
-          ...config.settings
-        },
-        lastUpdated: Date.now()
+    try {
+      setError(null);
+
+      // For Local AI, just update the config for now
+      if (providerId === 'local') {
+        console.log('[useAISettings] Updating Local AI config:', config);
+        setProviderConfigs(prev => ({
+          ...prev,
+          local: {
+            ...prev.local,
+            ...config,
+            settings: {
+              ...prev.local.settings,
+              ...config.settings
+            },
+            lastUpdated: Date.now()
+          }
+        }));
+        return;
       }
-    }));
+
+      // For cloud provider, same simple update
+      if (providerId === 'cloud') {
+        console.log('[useAISettings] Updating Cloud AI config:', config);
+        setProviderConfigs(prev => ({
+          ...prev,
+          cloud: {
+            ...prev.cloud,
+            ...config,
+            settings: {
+              ...prev.cloud.settings,
+              ...config.settings
+            },
+            lastUpdated: Date.now()
+          }
+        }));
+      }
+
+    } catch (err) {
+      console.error('[useAISettings] Failed to update provider:', err);
+      setError(err instanceof Error ? err.message : 'Failed to update provider settings');
+    }
   };
 
   const updateSummary = async (config: Partial<AISummaryConfig>) => {
     if (!aiModel) return;
     
-    // For now, we'll just update the local state since summary config
-    // is not directly supported by AIAssistantModel
-    setSummaryConfig(prev => ({
-      ...prev,
-      ...config
-    }));
+    try {
+      setError(null);
+      
+      // Update the local state
+      setSummaryConfig(prev => ({
+        ...prev,
+        ...config
+      }));
 
-    // If summary is being enabled/disabled, update the local provider
-    if (typeof config.enabled !== 'undefined') {
-      await aiModel.setProviderEnabled('local', config.enabled);
+      // If summary is being enabled/disabled, update the local provider
+      if (typeof config.enabled !== 'undefined') {
+        await aiModel.setProviderEnabled('local', config.enabled);
+      }
+    } catch (err) {
+      console.error('[useAISettings] Failed to update summary config:', err);
+      setError(err instanceof Error ? err.message : 'Failed to update summary settings');
+      throw err;
     }
   };
 
@@ -133,6 +187,7 @@ export function useAISettings() {
     providerConfigs,
     summaryConfig,
     updateProvider,
-    updateSummary
+    updateSummary,
+    error
   };
 } 

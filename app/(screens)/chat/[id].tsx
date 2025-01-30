@@ -2,46 +2,51 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useLocalSearchParams } from 'expo-router';
 import { Text, ActivityIndicator } from 'react-native-paper';
-import StartChat from '@src/components/chat/StartChat';
+import { Chat } from '@src/components/chat/Chat';
 import { useInstance } from '@src/providers/app';
+import { Stack } from 'expo-router';
+import { useTranslation } from 'react-i18next';
 
 /**
- * Chat screen component that integrates our mobile-optimized StartChat component
- * with LLM capabilities.
+ * Dynamic chat route component that handles individual chat rooms
+ * Accepts a topic ID parameter and renders the chat interface
  */
-export default function ChatScreen() {
-  const { topicId } = useLocalSearchParams();
+export default function ChatRoom() {
+  const { id } = useLocalSearchParams();
   const { instance, isAuthenticated } = useInstance();
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
+  const { t } = useTranslation();
 
   React.useEffect(() => {
-    async function initModels() {
+    async function initChat() {
       try {
         if (!instance) {
           throw new Error('Instance not available');
         }
         
-        // Ensure models are initialized
-        await instance.init();
+        // Check if models are ready instead of initializing
+        if (instance.state.currentState !== 'Initialised') {
+          throw new Error('Instance not initialized');
+        }
         
         setIsLoading(false);
       } catch (err) {
-        console.error('[ChatScreen] Error initializing models:', err);
+        console.error('[ChatRoom] Error initializing chat:', err);
         setError(err instanceof Error ? err.message : 'Failed to initialize chat');
         setIsLoading(false);
       }
     }
 
     if (isAuthenticated) {
-      initModels();
+      initChat();
     }
   }, [instance, isAuthenticated]);
 
   if (!isAuthenticated) {
     return (
       <View style={styles.container}>
-        <Text>Please log in to access chat.</Text>
+        <Text>{t('common.errors.unauthorized')}</Text>
       </View>
     );
   }
@@ -50,7 +55,7 @@ export default function ChatScreen() {
     return (
       <View style={styles.container}>
         <ActivityIndicator size="large" />
-        <Text style={styles.loadingText}>Initializing chat...</Text>
+        <Text style={styles.loadingText}>{t('common.status.loading')}</Text>
       </View>
     );
   }
@@ -63,26 +68,31 @@ export default function ChatScreen() {
     );
   }
 
-  // Get models from instance
+  // Get required models from instance
   const leuteModel = instance?.leuteModel;
   const topicModel = instance?.topicModel;
+  const channelManager = instance?.channelManager;
   const notifications = instance?.notifications;
-  const profile = instance?.profile;
 
-  if (!leuteModel || !topicModel || !profile) {
+  if (!leuteModel || !topicModel || !channelManager || !notifications) {
     return (
       <View style={styles.container}>
-        <Text style={styles.errorText}>Required models not available</Text>
+        <Text style={styles.errorText}>{t('common.errors.modelsNotAvailable')}</Text>
       </View>
     );
   }
 
   return (
     <View style={styles.container}>
-      <StartChat
-        leuteModel={leuteModel}
+      <Stack.Screen
+        options={{
+          headerShown: false,
+        }}
+      />
+      <Chat
         topicModel={topicModel}
-        receiverProfile={profile}
+        leuteModel={leuteModel}
+        channelManager={channelManager}
         notifications={notifications}
       />
     </View>
@@ -93,9 +103,6 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#fff',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
   },
   loadingText: {
     marginTop: 16,

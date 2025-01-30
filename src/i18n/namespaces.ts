@@ -6,7 +6,9 @@ export const Namespaces = {
   COMMON: 'common',
   NAVIGATION: 'navigation',
   SETTINGS: 'settings',
-  TASKS: 'tasks',
+  JOURNAL: 'journal',
+  MESSAGES: 'messages',
+  CONTACTS: 'contacts',
   UI: {
     BUTTONS: 'buttons'
   },

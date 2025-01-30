@@ -47,7 +47,14 @@ function isAISummaryConfig(value: unknown): value is AISummaryConfig {
  * Validates local AI (Fullmoon) settings
  */
 export function validateLocalAISettings(settings: Record<string, unknown>): ValidationResult {
-  const { threads, batchSize, temperature } = settings;
+  const { modelPath, threads, batchSize, temperature } = settings;
+
+  if (typeof modelPath !== 'undefined' && typeof modelPath !== 'string') {
+    return {
+      isValid: false,
+      error: 'Model path must be a string'
+    };
+  }
 
   if (typeof threads !== 'undefined') {
     const threadCount = Number(threads);

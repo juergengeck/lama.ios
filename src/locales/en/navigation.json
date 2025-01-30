@@ -1,10 +1,10 @@
 {
   "tabs": {
+    "home": "Home",
+    "contacts": "Contacts",
     "journal": "Journal",
-    "questions": "Questions",
-    "messages": "Messages",
     "calendar": "Calendar",
-    "tasks": "Tasks"
+    "messages": "Messages"
   },
   "messages": {
     "empty": "No messages yet",
@@ -14,7 +14,8 @@
   "journal": {
     "noEntries": "No entries yet",
     "addEntry": "Add Entry",
-    "loading": "Loading entries..."
+    "loading": "Loading entries...",
+    "notAuthenticated": "Please sign in to view your journal"
   },
   "questionnaires": {
     "noQuestionnaires": "No questionnaires available",

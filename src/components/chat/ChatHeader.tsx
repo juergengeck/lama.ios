@@ -9,7 +9,7 @@ import { View, StyleSheet, Platform, TouchableOpacity } from 'react-native';
 import { Appbar, Text, Menu, Surface, useTheme, Avatar } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import type { Recipe, RecipeRule, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
+import type { AIModel } from '@src/types/ai';
 
 export interface Model extends Recipe {
   id: string;
@@ -41,7 +41,7 @@ export const DEFAULT_MODELS: Model[] = [
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected';
 
-export interface ChatHeaderProps {
+interface ChatHeaderProps {
   /**
    * Topic name/title
    */
@@ -60,17 +60,17 @@ export interface ChatHeaderProps {
   /**
    * Currently selected model
    */
-  selectedModel: Model;
+  selectedModel?: AIModel | null;
   
   /**
    * Available models
    */
-  availableModels: Model[];
+  availableModels?: AIModel[];
   
   /**
    * Called when a model is selected
    */
-  onModelSelect: (model: Model) => void;
+  onModelSelect?: (model: AIModel) => void;
   
   /**
    * Connection status
@@ -142,7 +142,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 {topicDescription}
               </Text>
             )}
-            {participantCount && (
+            {participantCount !== undefined && (
               <Text variant="labelSmall" style={styles.participants}>
                 {participantCount} participants
               </Text>
@@ -155,17 +155,23 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             visible={menuVisible}
             onDismiss={() => setMenuVisible(false)}
             anchor={
-              <Appbar.Action
-                icon="chevron-down"
-                onPress={() => setMenuVisible(true)}
-              />
+              <TouchableOpacity onPress={() => setMenuVisible(true)}>
+                <View style={styles.modelStatus}>
+                  <Text variant="bodySmall" style={styles.modelName}>
+                    {selectedModel?.name}
+                  </Text>
+                  <Text variant="labelSmall" style={styles.status}>
+                    {getStatusText(status)}
+                  </Text>
+                </View>
+              </TouchableOpacity>
             }
           >
-            {availableModels.map((model) => (
+            {availableModels?.map((model) => (
               <Menu.Item
                 key={model.id}
                 onPress={() => {
-                  onModelSelect(model);
+                  onModelSelect?.(model);
                   setMenuVisible(false);
                 }}
                 title={t(model.description)}
@@ -186,29 +192,49 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 const styles = StyleSheet.create({
   header: {
     width: '100%',
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(0,0,0,0.1)',
   },
   appbar: {
     backgroundColor: 'transparent',
+    height: 56,
   },
   topicInfo: {
     flex: 1,
-    marginHorizontal: 16,
+    marginHorizontal: 8,
   },
   topicContainer: {
     justifyContent: 'center',
+    height: 40,
   },
   topicName: {
     fontWeight: '600',
+    fontSize: 16,
   },
   topicDescription: {
     opacity: 0.7,
+    fontSize: 12,
   },
   participants: {
-    opacity: 0.5,
-    marginTop: 2,
+    display: 'none',
   },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
+    paddingHorizontal: 4,
+  },
+  modelStatus: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 4,
+  },
+  modelName: {
+    fontWeight: '600',
+    fontSize: 12,
+  },
+  status: {
+    opacity: 0.5,
+    marginLeft: 4,
+    fontSize: 12,
   }
 });

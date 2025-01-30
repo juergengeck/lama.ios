@@ -1,130 +1,89 @@
-import type { Recipe } from '@refinio/one.core/lib/recipes';
-import type { ChatMessage, ChatSession, Model } from './types';
-import { DEFAULT_MODELS } from './types';
+import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import { transformToOneMessage, transformToUIMessage, type UIMessage } from './transformers';
+import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 
 /**
- * Chat model for managing chat sessions and messages using ONE's Recipe system
+ * ChatModel manages the chat UI state and interactions with the leute.one backend
  */
 export class ChatModel {
-  private instance: Recipe;
-  private sessions: Map<string, ChatSession>;
-  private currentSessionId?: string;
+  private currentTopicRoom: TopicRoom | null = null;
+  private messages = new Map<string, UIMessage[]>();
+  private topicModel: TopicModel;
+  private channelManager: ChannelManager;
+  private leuteModel: LeuteModel;
+  public onMessagesUpdate = new OEvent<() => void>();
 
-  constructor(instance: Recipe) {
-    this.instance = instance;
-    this.sessions = new Map();
+  constructor(topicModel: TopicModel, channelManager: ChannelManager, leuteModel: LeuteModel) {
+    this.topicModel = topicModel;
+    this.channelManager = channelManager;
+    this.leuteModel = leuteModel;
+
+    // Subscribe to channel updates
+    this.channelManager.onUpdated(() => this.refreshMessages());
   }
 
   /**
-   * Initialize the chat model and load sessions from ONE storage
+   * Enter a topic room to start chatting
    */
-  async initialize(): Promise<void> {
-    // TODO: Load sessions from ONE storage
-    const defaultSession: ChatSession = {
-      id: 'default',
-      model: DEFAULT_MODELS[0],
-      messages: [
-        {
-          id: '1',
-          content: 'Hello! I am your AI assistant. How can I help you today?',
-          isUser: false,
-          timestamp: new Date(),
-          status: 'seen',
-        },
-      ],
-      createdAt: new Date(),
-      updatedAt: new Date(),
-    };
-
-    this.sessions.set(defaultSession.id, defaultSession);
-    this.currentSessionId = defaultSession.id;
+  async enterTopicRoom(topicId: string) {
+    this.currentTopicRoom = await this.topicModel.enterTopicRoom(topicId);
+    await this.refreshMessages();
   }
 
   /**
-   * Get the current chat session
+   * Get the current topic room ID
    */
-  getCurrentSession(): ChatSession | undefined {
-    return this.currentSessionId ? this.sessions.get(this.currentSessionId) : undefined;
+  getCurrentTopicRoom(): string | null {
+    return this.currentTopicRoom?.topic.id || null;
   }
 
   /**
-   * Add a message to the current session
+   * Get messages for the current topic room
    */
-  async addMessage(message: Omit<ChatMessage, 'id' | 'timestamp'>): Promise<ChatMessage> {
-    const session = this.getCurrentSession();
-    if (!session) {
-      throw new Error('No active chat session');
-    }
-
-    const newMessage: ChatMessage = {
-      ...message,
-      id: Date.now().toString(),
-      timestamp: new Date(),
-    };
-
-    session.messages.push(newMessage);
-    session.updatedAt = new Date();
-
-    // TODO: Save to ONE storage
-    this.sessions.set(session.id, session);
-
-    return newMessage;
+  getMessages(): UIMessage[] {
+    if (!this.currentTopicRoom) return [];
+    return this.messages.get(this.currentTopicRoom.topic.id) || [];
   }
 
   /**
-   * Update a message in the current session
+   * Send a message in the current topic room
    */
-  async updateMessage(messageId: string, updates: Partial<ChatMessage>): Promise<ChatMessage> {
-    const session = this.getCurrentSession();
-    if (!session) {
-      throw new Error('No active chat session');
-    }
+  async sendMessage(text: string) {
+    if (!this.currentTopicRoom) return;
 
-    const messageIndex = session.messages.findIndex(m => m.id === messageId);
-    if (messageIndex === -1) {
-      throw new Error('Message not found');
-    }
-
-    const updatedMessage = {
-      ...session.messages[messageIndex],
-      ...updates,
-    };
-
-    session.messages[messageIndex] = updatedMessage;
-    session.updatedAt = new Date();
-
-    // TODO: Save to ONE storage
-    this.sessions.set(session.id, session);
-
-    return updatedMessage;
+    const myId = await this.leuteModel.myMainIdentity();
+    await this.currentTopicRoom.sendMessage(text.trim(), myId);
+    await this.refreshMessages();
   }
 
   /**
-   * Change the model for the current session
+   * Send a message with attachments in the current topic room
    */
-  async setModel(model: Model): Promise<void> {
-    const session = this.getCurrentSession();
-    if (!session) {
-      throw new Error('No active chat session');
-    }
+  async sendMessageWithAttachments(text: string, attachmentHashes: SHA256Hash[]) {
+    if (!this.currentTopicRoom) return;
 
-    session.model = model;
-    session.updatedAt = new Date();
-
-    // TODO: Save to ONE storage
-    this.sessions.set(session.id, session);
+    const myId = await this.leuteModel.myMainIdentity();
+    await this.currentTopicRoom.sendMessageWithAttachmentAsHash(text.trim(), attachmentHashes, myId);
+    await this.refreshMessages();
   }
 
   /**
-   * Load more messages from history
+   * Refresh messages for the current topic room
    */
-  async loadMoreMessages(): Promise<ChatMessage[]> {
-    const session = this.getCurrentSession();
-    if (!session) {
-      throw new Error('No active chat session');
-    }
+  private async refreshMessages() {
+    if (!this.currentTopicRoom) return;
 
-    // TODO: Load from ONE storage
-    return [];
+    const messages = await this.currentTopicRoom.retrieveAllMessages();
+    const myId = await this.leuteModel.myMainIdentity();
+
+    this.messages.set(
+      this.currentTopicRoom.topic.id,
+      messages.map(msg => transformToUIMessage(msg.data, myId))
+    );
+    this.onMessagesUpdate.emit();
   }
 } 

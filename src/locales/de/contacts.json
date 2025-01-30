@@ -1,0 +1,10 @@
+{
+  "new": {
+    "title": "Kontakt hinzufügen",
+    "identifier": "Kontakt-ID oder E-Mail",
+    "add": "Kontakt hinzufügen"
+  },
+  "error": {
+    "addFailed": "Kontakt konnte nicht hinzugefügt werden"
+  }
+} 

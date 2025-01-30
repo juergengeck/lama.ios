@@ -5,102 +5,103 @@
  * Provides OneProvider context to child routes.
  */
 
-import { useEffect, useState } from 'react';
-import { Stack } from 'expo-router';
-import { View } from 'react-native';
-import * as SplashScreen from 'expo-splash-screen';
-import * as expoCrypto from 'expo-crypto';
-import { AppState } from 'react-native';
+import { AppState, View, StyleSheet } from 'react-native';
 import '@refinio/one.core/lib/system/load-expo';
 import { initializePlatform, createInstance } from '@src/initialization';
 import { OneProvider } from '@src/providers/app';
 import { AppThemeProvider } from '@src/providers/app/AppTheme';
 import { SettingsProvider } from '@src/providers/app/SettingsProvider';
+import { NotificationProvider } from '@src/components/notification/SnackbarNotification';
+import { useRouter, Slot, SplashScreen } from 'expo-router';
+import { useState, useEffect } from 'react';
 import type MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
-import '@src/i18n/config'; // Import i18n configuration
 
-// Keep the splash screen visible while we initialize
+// Prevent auto-hiding of splash screen
 SplashScreen.preventAutoHideAsync();
 
-/**
- * Ensures crypto is ready by attempting to use it
- */
-async function ensureCryptoReady(): Promise<void> {
-  try {
-    await expoCrypto.getRandomValues(new Uint8Array(1));
-  } catch (err) {
-    console.error('[Layout] Crypto not ready:', err);
-    throw err;
-  }
-}
-
 export default function RootLayout() {
-  const [isReady, setIsReady] = useState(false);
   const [authenticator, setAuthenticator] = useState<MultiUser | null>(null);
+  const [isReady, setIsReady] = useState(false);
+  const router = useRouter();
 
+  // Initialize the app
   useEffect(() => {
-    async function initialize() {
-      try {
-        console.log('[Layout] Starting initialization');
-        
-        // Wait for app to be active
-        if (AppState.currentState !== 'active') {
-          await new Promise<void>((resolve) => {
-            const subscription = AppState.addEventListener('change', (nextState) => {
-              if (nextState === 'active') {
-                subscription.remove();
-                resolve();
-              }
-            });
-          });
-        }
-        console.log('[Layout] App is active');
+    let mounted = true;
 
-        // Ensure crypto is ready
-        await ensureCryptoReady();
-        console.log('[Layout] expo-crypto ready');
-        
-        // Initialize platform and wait for crypto
+    async function init() {
+      try {
+        // Initialize platform
         await initializePlatform();
         console.log('[Layout] Platform initialized');
-        
+
         // Create authenticator instance
         const auth = await createInstance();
-        console.log('[Layout] Authenticator created');
-        
-        // Store authenticator in state
-        setAuthenticator(auth);
-        
-        // Hide splash screen now that we're ready
-        await SplashScreen.hideAsync();
-        setIsReady(true);
-      } catch (err) {
-        console.error('[Layout] Initialization failed:', err);
-        if (err instanceof Error) {
-          console.error('[Layout] Error stack:', err.stack);
+        if (mounted) {
+          setAuthenticator(auth);
+          console.log('[Layout] Authenticator created');
+          setIsReady(true);
+          // Hide splash screen after everything is ready
+          await SplashScreen.hideAsync();
         }
-        throw err;
+      } catch (error) {
+        console.error('[Layout] Initialization failed:', error);
+        if (error instanceof Error) {
+          console.error('[Layout] Error stack:', error.stack);
+        }
+        setIsReady(true);
+        await SplashScreen.hideAsync();
       }
     }
 
-    initialize();
+    init();
+    return () => {
+      mounted = false;
+    };
   }, []);
 
-  if (!isReady || !authenticator) {
-    return <View />; // Blank view while loading
+  // Handle auth state changes
+  useEffect(() => {
+    if (!authenticator || !isReady) return;
+
+    const unsubscribe = authenticator.authState.onStateChange((_fromState, toState) => {
+      if (toState === 'logged_in') {
+        router.replace('/(tabs)');
+      } else {
+        router.replace('/(auth)');
+      }
+    });
+
+    // Initial auth check
+    const currentState = authenticator.authState.currentState;
+    if (currentState === 'logged_in') {
+      router.replace('/(tabs)');
+    } else {
+      router.replace('/(auth)');
+    }
+
+    return () => unsubscribe();
+  }, [authenticator, isReady]);
+
+  if (!authenticator || !isReady) {
+    return <View style={styles.container} />; // Clean loading state
   }
 
   return (
     <OneProvider authenticator={authenticator}>
       <AppThemeProvider>
         <SettingsProvider>
-          <Stack 
-            screenOptions={{
-              headerShown: false,
-            }}
-          />
+          <NotificationProvider>
+            <Slot />
+          </NotificationProvider>
         </SettingsProvider>
       </AppThemeProvider>
     </OneProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#000' // Match your splash screen color
+  }
+});

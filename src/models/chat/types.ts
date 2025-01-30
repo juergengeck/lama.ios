@@ -1,5 +1,7 @@
 import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
-import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import type { Topic, ChatMessage as OneChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 /**
  * Model type extending ONE's Recipe system
@@ -12,14 +14,13 @@ export interface Model extends Recipe {
 }
 
 /**
- * Chat message in ONE's object model
+ * Chat message extending ONE's ChatMessage type
  */
-export interface ChatMessage {
-  id: string;
-  content: string;
+export interface ChatMessage extends OneChatMessage {
+  authorIdHash: SHA256IdHash<Person>;
   timestamp: number;
-  sender: string;
-  status?: 'sending' | 'sent' | 'error';
+  content: string;
+  attachments?: any[];
 }
 
 /**
@@ -29,8 +30,8 @@ export interface ChatSession {
   id: string;
   model: Model;
   messages: ChatMessage[];
-  createdAt: Date;
-  updatedAt: Date;
+  createdAt: number;
+  updatedAt: number;
 }
 
 /**
@@ -63,6 +64,9 @@ export const DEFAULT_MODELS: Model[] = [
   },
 ];
 
+/**
+ * Chat state for UI components
+ */
 export interface ChatState {
   messages: ChatMessage[];
   topic?: Topic;
@@ -70,6 +74,9 @@ export interface ChatState {
   error: Error | null;
 }
 
+/**
+ * Chat context for React components
+ */
 export interface ChatContextType {
   state: ChatState;
   sendMessage: (content: string) => Promise<void>;

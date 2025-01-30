@@ -26,7 +26,7 @@ const defaultProviderConfigs: Record<string, AIProviderConfig> = {
     name: 'Local AI',
     enabled: false,
     settings: {
-      modelBlobHash: '',
+      modelPath: '',
       modelName: '',
       architecture: '',
       threads: 4,

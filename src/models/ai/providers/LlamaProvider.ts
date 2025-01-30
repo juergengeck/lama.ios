@@ -28,8 +28,8 @@ export class LlamaProvider implements AIProvider {
    */
   public readonly onLoadProgress = new OEvent<(event: ModelLoadEvent) => void>();
 
-  constructor(modelBlobHash: SHA256Hash<BLOB>) {
-    this.modelPath = modelBlobHash;
+  constructor(modelPath: string) {
+    this.modelPath = modelPath;
   }
 
   /**
@@ -128,30 +128,30 @@ export class LlamaProvider implements AIProvider {
   }
 
   /**
-   * Load model session state from a blob hash
+   * Load model session state from a file path
    */
-  async loadSession(sessionBlobHash: SHA256Hash<BLOB>): Promise<void> {
+  async loadSession(sessionPath: string): Promise<void> {
     if (!this.model) {
       throw new Error('Model not initialized');
     }
 
     // We need to reinitialize the model with the session state
     await this.cleanup();
-    this.modelPath = sessionBlobHash;
+    this.modelPath = sessionPath;
     await this.initialize();
   }
 
   /**
-   * Save model session state to a blob hash
+   * Save model session state to a file path
    */
-  async saveSession(sessionBlobHash: SHA256Hash<BLOB>): Promise<void> {
+  async saveSession(sessionPath: string): Promise<void> {
     if (!this.model) {
       throw new Error('Model not initialized');
     }
 
     // The session state is just the model path for now
     // In the future we could save more state like KV cache
-    this.modelPath = sessionBlobHash;
+    this.modelPath = sessionPath;
   }
 
   /**

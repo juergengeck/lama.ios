@@ -14,17 +14,16 @@ import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus';
 import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
+import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { AppModel } from '@src/models/AppModel';
-import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
-import type { Model } from '@src/models/Model';
-import { ModelManager } from '@src/models/ai/ModelManager';
+import { AIModelManager } from '@src/models/ai/AIModelManager';
 import { recipes as AIModelRecipes } from '@src/models/ai/recipes';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { Instance, Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors';
 import { APP_CONFIG, COMMSERVER_URL } from '@src/config/app';
-import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
+import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { onUnversionedObj } from '@refinio/one.core/lib/storage-unversioned-objects';
@@ -40,24 +39,19 @@ import { AIModelMetadataReverseMap } from '@src/models/ai/recipes';
 // Create message bus for crypto helpers
 const cryptoMessageBus = createMessageBus('crypto-helpers');
 
-// Global state
-let model: Model | undefined;
+// Global state with initialization tracking
+let model: AppModel | undefined;
 let authenticator: MultiUser | undefined;
 let platformInitialized = false;
+let objectEventsInitialized = false;
+let initializationInProgress = false;
 
-// Early debug logging - this should show up even if logger isn't initialized
+// Early debug logging
 const earlyDebug = (msg: string) => {
   console.log(`[INIT_EARLY] ${msg}`);
-  // @ts-ignore - __DEV__ is defined by React Native
-  if (global.__DEV__) {
-    console.warn(`[INIT_EARLY] ${msg}`); // Warnings show up more reliably in dev
-  }
 };
 
 earlyDebug('Loading initialization module');
-
-// Initialize object event dispatcher
-let objectEventsInitialized = false;
 
 /**
  * Initialize the platform environment
@@ -65,13 +59,21 @@ let objectEventsInitialized = false;
  */
 export async function initializePlatform(): Promise<void> {
   if (platformInitialized) {
+    earlyDebug('Platform already initialized');
     return;
   }
+
+  if (initializationInProgress) {
+    earlyDebug('Platform initialization already in progress');
+    return;
+  }
+
+  initializationInProgress = true;
 
   try {
     earlyDebug('Starting platform initialization');
     
-    // Initialize object events first
+    // Initialize object events first if not already initialized
     if (!objectEventsInitialized) {
       earlyDebug('Initializing object events');
       await objectEvents.init();
@@ -96,7 +98,15 @@ export async function initializePlatform(): Promise<void> {
     earlyDebug('Platform initialization complete');
   } catch (err) {
     console.error('[Init] Platform initialization failed:', err);
+    if (err instanceof Error) {
+      console.error('[Init] Error stack:', err.stack);
+    }
+    // Reset flags on error to allow retry
+    platformInitialized = false;
+    objectEventsInitialized = false;
     throw err;
+  } finally {
+    initializationInProgress = false;
   }
 }
 
@@ -117,28 +127,35 @@ export async function initModel(auth: MultiUser): Promise<Model> {
       throw new Error('Cannot initialize model - user not logged in');
     }
 
+    // Initialize AIModelManager first
+    console.log('[Init] Initializing AIModelManager');
+    const modelManager = await AIModelManager.getInstance();
+    console.log('[Init] AIModelManager initialized');
+
     earlyDebug('Creating new model instance');
     earlyDebug(`Using COMMSERVER_URL: ${COMMSERVER_URL}`);
     const newModel = new AppModel(COMMSERVER_URL);
     earlyDebug('Model instance created, starting initialization');
     
-    // Set auth before initialization
+    // Set auth and AIModelManager before initialization
     newModel.setAuth(auth);
-    earlyDebug('Auth set on model');
+    newModel.setModelManager(modelManager);
+    earlyDebug('Auth and AIModelManager set on model');
     
+    // Initialize the model
     await newModel.init();
+    earlyDebug('Model initialized');
     
     // Check if we have any models loaded
-    const modelManager = newModel.getModelManager();
     const models = await modelManager.listModels();
     if (models.length === 0) {
       earlyDebug('No models found');
-      // Just log the state - consumers can listen to model changes through ModelManager
-      console.warn('[Init] No models available in ModelManager');
+      // Just log the state - consumers can listen to model changes through AIModelManager
+      console.warn('[Init] No models available in AIModelManager');
     }
     
     earlyDebug('Model initialized successfully');
-    model = newModel as Model;
+    model = newModel as AppModel;
     return model;
   } catch (err) {
     console.error('[Init] Failed to initialize model:', err);
@@ -146,14 +163,17 @@ export async function initModel(auth: MultiUser): Promise<Model> {
       console.error('[Init] Error stack:', err.stack);
     }
     throw err;
+  } finally {
+    // Clear AIModelManager instance
+    AIModelManager.clearInstance();
   }
 }
 
 /**
  * Gets the current model instance
  */
-export function getModel(): Model | undefined {
-  console.log('[Init] Getting model instance:', model ? 'exists' : 'null');
+export function getModel(): AppModel | undefined {
+  console.log('[Init] Getting app model instance:', model ? 'exists' : 'null');
   return model;
 }
 
@@ -161,27 +181,27 @@ export function getModel(): Model | undefined {
  * Safely shuts down and clears the model
  */
 export async function clearModel(): Promise<void> {
-  console.log('[Init] Clearing model');
+  console.log('[Init] Clearing app model');
   if (model) {
     try {
-      console.log('[Init] Shutting down existing model');
+      console.log('[Init] Shutting down existing app model');
       await model.shutdown();
-      // Clear ModelManager instance
-      ModelManager.clearInstance();
+      // Clear AIModelManager instance
+      AIModelManager.clearInstance();
       model = undefined;
-      console.log('[Init] Model cleared successfully');
+      console.log('[Init] App model cleared successfully');
     } catch (err) {
-      console.error('[Init] Error clearing model:', err);
+      console.error('[Init] Error clearing app model:', err);
       if (err instanceof Error) {
         console.error('[Init] Error stack:', err.stack);
       }
       // Still clear the references even if shutdown fails
-      ModelManager.clearInstance();
+      AIModelManager.clearInstance();
       model = undefined;
       throw err;
     }
   } else {
-    console.log('[Init] No model to clear');
+    console.log('[Init] No app model to clear');
   }
 }
 
@@ -199,7 +219,7 @@ function setupAuthStateHandler(auth: MultiUser): void {
         console.log('[Init] Cleaning up before login');
         await clearModel();
       } else if (toState === 'logged_in') {
-        console.log('[Init] Initializing model after login');
+        console.log('[Init] Initializing app model after login');
         await initModel(auth);
       } else if (toState === 'logged_out' || toState === 'logging_out') {
         console.log('[Init] Cleaning up after logout');
@@ -230,7 +250,7 @@ export async function createInstance(): Promise<MultiUser> {
   }
 
   try {
-    // Load recipes
+    // Load recipes first
     console.log('[Init] Loading recipes');
     const recipes = [
       ...RecipesStable,
@@ -242,65 +262,27 @@ export async function createInstance(): Promise<MultiUser> {
 
     // Register recipes with runtime
     console.log('[Init] Registering recipes with runtime');
-    recipes.forEach(recipe => {
-      try {
-        addRecipeToRuntime(recipe);
-      } catch (err) {
-        // Log but don't fail if recipe is already registered
-        console.warn('[Init] Error registering recipe:', err);
+    for (const recipe of recipes) {
+      if (!hasRecipe(recipe.name)) {
+        await addRecipeToRuntime(recipe);
       }
-    });
+    }
+    console.log('[Init] Recipes registered');
 
-    // Create new instance
+    // Create MultiUser instance
+    console.log('[Init] Creating MultiUser instance');
     authenticator = new MultiUser({
       directory: APP_CONFIG.name,
       recipes
     });
-
-    // Wait for recipes to be registered
-    await new Promise<void>((resolve, reject) => {
-      let attempts = 0;
-      const maxAttempts = 50; // 5 seconds max
-      
-      const checkRecipes = () => {
-        try {
-          attempts++;
-          console.log('[Init] Checking for Profile recipe (attempt ' + attempts + ')');
-          
-          // Check if Profile recipe is available
-          const hasProfile = hasRecipe('Profile');
-          if (hasProfile) {
-            console.log('[Init] Profile recipe registered successfully');
-            resolve();
-          } else if (attempts >= maxAttempts) {
-            console.error('[Init] Timed out waiting for Profile recipe');
-            reject(new Error('Timed out waiting for Profile recipe'));
-          } else {
-            console.log('[Init] Profile recipe not yet available, waiting...');
-            setTimeout(checkRecipes, 100);
-          }
-        } catch (err) {
-          console.warn('[Init] Error checking recipes:', err);
-          if (attempts >= maxAttempts) {
-            reject(err);
-          } else {
-            setTimeout(checkRecipes, 100);
-          }
-        }
-      };
-      
-      // Start checking after a short delay to allow MultiUser to initialize
-      setTimeout(checkRecipes, 100);
-    });
     
-    // Set up auth state handler - this will manage model initialization
+    // Set up auth state handler
     setupAuthStateHandler(authenticator);
     
     console.log('[Init] MultiUser instance created successfully');
-    
     return authenticator;
   } catch (err) {
-    console.error('[Init] Error creating authenticator:', err);
+    console.error('[Init] Failed to create instance:', err);
     if (err instanceof Error) {
       console.error('[Init] Error stack:', err.stack);
     }

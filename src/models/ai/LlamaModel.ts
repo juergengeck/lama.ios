@@ -4,6 +4,7 @@ import type { BLOB } from '@refinio/one.core/lib/recipes';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import { LlamaModel as LlamaRN } from 'llama.rn';
 import type { GenerationProgressEvent, ModelStateEvent, ModelLoadEvent, GenerateParams, GenerateResult } from './types';
+import type { LLMManager } from '../../types/ai';
 
 /**
  * Model for managing local LLM inference using llama.rn
@@ -11,6 +12,7 @@ import type { GenerationProgressEvent, ModelStateEvent, ModelLoadEvent, Generate
 export class LlamaModel implements AIProvider {
   private model: LlamaRN | null = null;
   private readonly modelPath: string;
+  private readonly llmManager: LLMManager;
 
   /**
    * Event emitted during text generation
@@ -27,8 +29,9 @@ export class LlamaModel implements AIProvider {
    */
   public readonly onLoadProgress = new OEvent<(event: ModelLoadEvent) => void>();
 
-  constructor(modelBlobHash: SHA256Hash<BLOB>) {
-    this.modelPath = modelBlobHash;
+  constructor(modelPath: string, llmManager: LLMManager) {
+    this.modelPath = modelPath;
+    this.llmManager = llmManager;
   }
 
   /**

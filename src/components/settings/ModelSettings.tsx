@@ -1,8 +1,32 @@
-import React, { useState, useCallback } from 'react';
-import { View, StyleSheet } from 'react-native';
-import { Text, List, IconButton, useTheme } from 'react-native-paper';
+/**
+ * ModelSettings Component
+ * 
+ * Manages AI model storage and settings:
+ * - Lists installed models
+ * - Shows model details (size, parameters, etc)
+ * - Allows deleting models
+ * - Shows model usage stats
+ */
+
+import React, { useState, useCallback, useEffect } from 'react';
+import { View, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform } from 'react-native';
+import { Text, List, IconButton, useTheme, Surface, TextInput, Appbar, HelperText } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
-import { useInstance } from '../../providers/app/useInstance';
+import { useOne } from '@/providers/app/OneProvider';
+import { PREDEFINED_MODELS } from '../../models/ai/predefinedModels';
+import * as FileSystem from 'expo-file-system';
+import * as DocumentPicker from 'expo-document-picker';
+import { AIAssistantModel } from '../../models/AIAssistantModel';
+import type { AppModel } from '@/models/AppModel';
+import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
+import { useNavigation } from '@react-navigation/native';
+import { Asset } from 'expo-asset';
+import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob';
+import { getStorageDir } from '@refinio/one.core/lib/system/storage-base';
+import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
+import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
+import { AIModelManager } from '@src/models/ai/AIModelManager';
+import type { AIModelMetadata } from '@src/models/ai/AIModelManager';
 
 // Types
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
@@ -35,40 +59,313 @@ function formatNumber(num: number): string {
 
 export function ModelSettings() {
   const { t } = useTranslation('settings');
-  const theme = useTheme();
-  const { instance } = useInstance() as { instance: Model | undefined };
+  const { theme } = useAppTheme();
+  const navigation = useNavigation();
+  const [models, setModels] = useState<AIModelMetadata[]>([]);
+  const [downloading, setDownloading] = useState<string | null>(null);
+  const [downloadProgress, setDownloadProgress] = useState(0);
+  const [modelUrl, setModelUrl] = useState('');
+  const context = useOne();
+  const appModel = context.model as AppModel | undefined;
+  const modelManager = appModel?.getModelManager();
   const [error, setError] = useState<string | null>(null);
+  const [importingFromFile, setImportingFromFile] = useState(false);
+  const [importingFromAsset, setImportingFromAsset] = useState(false);
+  const [importProgress, setImportProgress] = useState(0);
+  const [importingFile, setImportingFile] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [aiModel, setAiModel] = useState<AIAssistantModel>();
 
-  const modelManager = instance?.getModelManager();
+  useEffect(() => {
+    if (appModel?.topicModel && appModel?.leuteModel && appModel?.channelManager) {
+      const model = new AIAssistantModel(
+        appModel.topicModel,
+        appModel.leuteModel,
+        appModel.channelManager
+      );
+
+      // Create and enter AI topic if needed
+      const initAI = async () => {
+        try {
+          // Create a new topic for AI if none exists
+          const topicId = await model.createNewTopic('AI Assistant');
+          await model.enterTopicRoom(topicId);
+          setAiModel(model);
+        } catch (err) {
+          console.error('[ModelSettings] Failed to initialize AI:', err);
+          setError(err instanceof Error ? err.message : 'Failed to initialize AI');
+        }
+      };
+
+      initAI();
+    }
+  }, [appModel]);
+
+  useEffect(() => {
+    loadModels();
+  }, [modelManager]);
+
+  const loadModels = async () => {
+    if (!modelManager) return;
+    
+    try {
+      setLoading(true);
+      setError(null);
+      const modelList = await modelManager.listModels();
+      setModels(modelList);
+    } catch (err) {
+      console.error('[ModelSettings] Failed to load models:', err);
+      setError(t('settings.ai.models.error.loadFailed'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <View style={styles.loadingContainer}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+        <Text style={{ marginTop: 10 }}>{t('settings.ai.models.loading')}</Text>
+      </View>
+    );
+  }
+
   if (!modelManager) {
     return (
       <List.Item
-        title={t('settings.ai.models.noModelManager')}
-        description={t('settings.ai.models.error.noModelManagerDescription')}
-        titleStyle={{ color: theme.colors.onSurfaceVariant }}
+        title={t('settings.ai.models.error.noAIModelManager')}
+        description={t('settings.ai.models.error.noAIModelManagerDescription')}
+        titleStyle={{ color: theme.colors.error }}
       />
     );
   }
 
-  let models: LLMDefinition[] = [];
-  try {
-    const modelList = modelManager.listModels();
-    if (Array.isArray(modelList)) {
-      models = modelList;
+  const handleDownload = async (model: LLMDefinition) => {
+    if (typeof model.metadata.downloadUrl !== 'string') {
+      setError(t('settings.ai.models.error.invalidUrl'));
+      return;
     }
-  } catch (err) {
-    console.error('[ModelSettings] Failed to list models:', err);
-    setError(t('settings.ai.models.error.listFailed'));
-  }
+
+    try {
+      setDownloading(model.id);
+      setError(null);
+      await modelManager.importFromUrl(model.metadata.downloadUrl);
+      await loadModels();
+    } catch (err) {
+      console.error('[ModelSettings] Failed to download model:', err);
+      setError(t('settings.ai.models.error.importFailed'));
+    } finally {
+      setDownloading(null);
+    }
+  };
+
+  const handleDelete = async (filename: string) => {
+    try {
+      setLoading(true);
+      setError(null);
+      await modelManager.deleteModel(filename);
+      await loadModels();
+    } catch (err) {
+      console.error('[ModelSettings] Failed to delete model:', err);
+      setError(t('settings.ai.models.error.deleteFailed'));
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleFileImport = async () => {
+    try {
+      setImportingFromFile(true);
+      setImportProgress(0);
+      setError(null);
+      
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['application/octet-stream', '*/*'],
+        copyToCacheDirectory: false
+      });
+
+      if (result.canceled) {
+        return;
+      }
+
+      // Set the importing filename
+      const fileName = result.assets[0].name;
+      setImportingFile(fileName);
+
+      // Get file info for progress tracking
+      const fileUri = result.assets[0].uri;
+      const fileInfo = await FileSystem.getInfoAsync(fileUri, { size: true });
+      if (!fileInfo.exists || !('size' in fileInfo)) {
+        throw new Error('Selected file does not exist or size unknown');
+      }
+
+      console.log('[ModelSettings] Starting import of file:', fileName, 'size:', fileInfo.size);
+
+      // Import the model
+      const metadata = {
+        name: fileName,
+        architecture: 'unknown',
+        contextLength: 2048,
+        threads: 4,
+        parameters: 0,
+        quantization: 'unknown'
+      };
+
+      setImportProgress(0.1); // Started copying
+      const filename = await modelManager.importFromFile(fileUri, metadata);
+      setImportProgress(1); // Done
+
+      console.log('[ModelSettings] Model imported with filename:', filename);
+
+      // Refresh model list
+      await loadModels();
+    } catch (error) {
+      console.error('[ModelSettings] Failed to import model:', error);
+      setError(t('settings.ai.models.error.importFailed'));
+    } finally {
+      setImportingFromFile(false);
+      setImportProgress(0);
+      setImportingFile(null);
+    }
+  };
+
+  const handleAssetImport = async () => {
+    try {
+      setImportingFromAsset(true);
+      setError(null);
+      
+      // First, ensure the model directory exists
+      const modelDir = `${getStorageDir(STORAGE.PRIVATE)}/AIModels`;
+      await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+      
+      const filename = 'DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf';
+      const destPath = `${modelDir}/${filename}`;
+      console.log('[ModelSettings] Target model path:', destPath);
+      
+      // Try to read directly from the app bundle
+      const bundlePath = Platform.select({
+        ios: FileSystem.bundleDirectory + 'ios/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf',
+        android: 'file:///android_asset/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf'
+      });
+      
+      if (!bundlePath) {
+        throw new Error('Unsupported platform');
+      }
+      
+      console.log('[ModelSettings] Reading from bundle path:', bundlePath);
+      
+      // Read the file in chunks
+      const fileInfo = await FileSystem.getInfoAsync(bundlePath, { size: true });
+      if (!fileInfo.exists) {
+        console.error('[ModelSettings] File not found at:', bundlePath);
+        throw new Error('Model file not found in bundle');
+      }
+      
+      // Copy file to documents directory
+      await FileSystem.copyAsync({
+        from: bundlePath,
+        to: destPath
+      });
+
+      // Create metadata
+      const metadata: AIModelMetadata = {
+        $type$: 'AIModelMetadata',
+        filename,
+        deleted: false,
+        createdAt: new Date().toISOString(),
+        size: fileInfo.size,
+        name: 'DeepSeek Distill Qwen 1.5B',
+        architecture: 'qwen2',
+        parameters: 1_500_000_000,
+        contextLength: 4096,
+        threads: 4,
+        quantization: 'Q4_K_M',
+        lastUsed: new Date().toISOString(),
+        usageCount: 0
+      };
+
+      // Store metadata
+      await storeVersionedObject(metadata);
+
+      // Update provider config if we have an AI model instance
+      if (aiModel) {
+        const config = aiModel.getProviderConfig('local');
+        if (config) {
+          await aiModel.updateProviderConfig('local', {
+            settings: {
+              ...config.settings,
+              modelPath: filename,
+              modelName: metadata.name,
+              architecture: metadata.architecture
+            }
+          });
+          
+          // Enable the local provider
+          await aiModel.setProviderEnabled('local', true);
+        }
+      }
+
+      // Reload models list
+      await loadModels();
+    } catch (error) {
+      console.error('[ModelSettings] Import failed:', error);
+      setError(error instanceof Error ? error.message : 'Failed to import model');
+    } finally {
+      setImportingFromAsset(false);
+    }
+  };
 
   return (
-    <>
+    <ScrollView style={styles.container}>
       {error && (
-        <List.Item
-          title={error}
-          titleStyle={{ color: theme.colors.error }}
-        />
+        <HelperText type="error" style={styles.error}>
+          {error}
+        </HelperText>
       )}
+
+      <Text variant="bodySmall" style={[styles.sectionTitle, { color: theme.colors.onSurfaceVariant }]}>
+        {t('settings.ai.models.installed')}
+      </Text>
+
+      {PREDEFINED_MODELS.map((model) => {
+        const isInstalled = models.some(m => m.name === model.name);
+        return (
+          <List.Item
+            key={model.id}
+            title={model.name}
+            description={`${formatSize(model.size)} • ${formatNumber(model.parameters)} parameters\n${model.metadata.description}`}
+            descriptionNumberOfLines={2}
+            right={props => (
+              <View style={styles.actions}>
+                {downloading === model.id ? (
+                  <ActivityIndicator size="small" color={theme.colors.primary} />
+                ) : isInstalled ? (
+                  <IconButton
+                    icon="delete"
+                    iconColor={theme.colors.error}
+                    onPress={() => {
+                      const installedModel = models.find(m => m.name === model.name);
+                      if (installedModel) {
+                        handleDelete(installedModel.filename);
+                      }
+                    }}
+                  />
+                ) : (
+                  <IconButton
+                    icon="download"
+                    iconColor={theme.colors.primary}
+                    onPress={() => handleDownload(model)}
+                  />
+                )}
+              </View>
+            )}
+          />
+        );
+      })}
+
+      <Text variant="bodySmall" style={[styles.sectionTitle, { color: theme.colors.onSurfaceVariant }]}>
+        {t('settings.ai.models.stored')}
+      </Text>
 
       {models.length === 0 ? (
         <List.Item
@@ -77,39 +374,20 @@ export function ModelSettings() {
           titleStyle={{ color: theme.colors.onSurfaceVariant }}
         />
       ) : (
-        models.map((model: LLMDefinition) => (
+        models.map((model) => (
           <List.Item
-            key={model.id}
-            title={model.name}
-            description={`${formatSize(model.size)} • ${formatNumber(model.parameters)} parameters`}
+            key={model.filename}
+            title={model.name || 'Unnamed Model'}
+            description={`${formatSize(model.size)} • ${formatNumber(model.parameters || 0)} parameters
+Last used: ${new Date(model.lastUsed).toLocaleString()}
+Times used: ${model.usageCount}`}
+            descriptionNumberOfLines={3}
             right={props => (
               <View style={styles.actions}>
                 <IconButton
                   icon="delete"
                   iconColor={theme.colors.error}
-                  onPress={() => {
-                    try {
-                      modelManager.deleteModel(model.id);
-                    } catch (err) {
-                      console.error('[ModelSettings] Failed to delete model:', err);
-                      setError(t('settings.ai.models.error.deleteFailed'));
-                    }
-                  }}
-                />
-                <IconButton
-                  icon="download"
-                  iconColor={theme.colors.primary}
-                  onPress={() => {
-                    try {
-                      const modelFile = modelManager.loadModel(model.id);
-                      if (modelFile) {
-                        // Download logic here
-                      }
-                    } catch (err) {
-                      console.error('[ModelSettings] Failed to load model:', err);
-                      setError(t('settings.ai.models.error.loadFailed'));
-                    }
-                  }}
+                  onPress={() => handleDelete(model.filename)}
                 />
               </View>
             )}
@@ -117,22 +395,53 @@ export function ModelSettings() {
         ))
       )}
 
+      <Text variant="bodySmall" style={[styles.sectionTitle, { color: theme.colors.onSurfaceVariant }]}>
+        {t('settings.ai.models.import.title')}
+      </Text>
+
+      <List.Item
+        title="Import Bundled Model"
+        description="Import the DeepSeek Distilled 1.5B model from assets"
+        right={props => (
+          importingFromAsset ? (
+            <ActivityIndicator size="small" color={theme.colors.primary} />
+          ) : (
+            <IconButton
+              icon="package-variant"
+              iconColor={theme.colors.primary}
+              onPress={handleAssetImport}
+              disabled={importingFromAsset || importingFromFile}
+            />
+          )
+        )}
+      />
+
       <List.Item
         title={t('settings.ai.models.import.fromFile')}
-        description={t('settings.ai.models.import.error.noFile')}
+        description={importingFile || error || t('settings.ai.models.import.error.noFile')}
         right={props => (
-          <IconButton
-            icon="file-upload"
-            iconColor={theme.colors.primary}
-            onPress={() => {
-              // Handle model import from file
-            }}
-          />
+          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+            {importingFromFile ? (
+              <>
+                <Text style={{ marginRight: 8, color: theme.colors.onSurfaceVariant }}>
+                  {Math.min(Math.round(importProgress * 100), 100)}%
+                </Text>
+                <ActivityIndicator size="small" color={theme.colors.primary} />
+              </>
+            ) : (
+              <IconButton
+                icon="file-upload"
+                iconColor={theme.colors.primary}
+                onPress={handleFileImport}
+                disabled={importingFromAsset || importingFromFile}
+              />
+            )}
+          </View>
         )}
       />
       <List.Item
         title={t('settings.ai.models.import.fromUrl')}
-        description={t('settings.ai.models.import.error.failed')}
+        description="No model selected yet"
         right={props => (
           <IconButton
             icon="link"
@@ -143,13 +452,32 @@ export function ModelSettings() {
           />
         )}
       />
-    </>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 20,
+  },
+  error: {
+    marginHorizontal: 16,
+    marginTop: 8,
+  },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  sectionTitle: {
+    paddingHorizontal: 16,
+    paddingTop: 16,
+    paddingBottom: 8,
+    textTransform: 'uppercase',
   },
 }); 

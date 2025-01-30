@@ -27,6 +27,17 @@ interface ModelInfo {
 
 const PREDEFINED_MODELS: ModelInfo[] = [
   {
+    name: 'DeepSeek 7B',
+    size: 4_000_000_000, // ~4GB in bytes
+    hash: 'deepseek-ai/deepseek-coder-7b-instruct' as SHA256Hash<BLOB>,
+    architecture: 'DeepSeek',
+    parameters: 7_000_000_000,
+    contextLength: 8192,
+    quantization: 'Q4_0',
+    path: 'models/deepseek-coder-7b-instruct.gguf',
+    downloadUrl: 'https://huggingface.co/TheBloke/deepseek-coder-7B-instruct-GGUF/resolve/main/deepseek-coder-7b-instruct.Q4_0.gguf'
+  },
+  {
     name: 'Tiny Llama 1.1B',
     size: 1_000_000_000, // ~1GB in bytes
     hash: 'TinyLlama-1.1B-Chat-v1.0' as SHA256Hash<BLOB>,

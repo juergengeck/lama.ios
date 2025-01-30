@@ -8,7 +8,7 @@ import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Platform } from 'react-native';
 
-console.log('[ScreensLayout] Starting to load screens layout');
+console.log('[ScreensLayout] Rendering screens layout');
 
 interface ScreenLayoutProps {
   children: React.ReactNode;
@@ -46,7 +46,6 @@ function ScreenLayout({ children, loading = false, scrollable = true }: ScreenLa
 }
 
 export default function ScreensLayout() {
-    console.log('[ScreensLayout] Rendering screens layout');
     const { t } = useTranslation();
     const { theme } = useTheme() || {};
     const router = useRouter();
@@ -209,15 +208,19 @@ export default function ScreensLayout() {
                 }}
             />
 
-            {/* Chat */}
+            {/* Chat - handled by chat/_layout.tsx */}
             <Stack.Screen
-                name="chat/new"
+                name="chat"
                 options={{
-                    headerTitle: 'New Chat',
-                    headerShown: true,
-                    headerStyle: defaultHeaderStyle,
-                    headerTitleStyle: defaultHeaderTitleStyle,
-                    headerTintColor: colors.primary,
+                    headerShown: false
+                }}
+            />
+
+            {/* Register */}
+            <Stack.Screen
+                name="register"
+                options={{
+                    headerShown: false
                 }}
             />
         </Stack>

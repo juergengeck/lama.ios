@@ -1,20 +1,21 @@
 {
   "tabs": {
+    "home": "Accueil",
+    "contacts": "Contacts",
     "journal": "Journal",
-    "questions": "Questions",
-    "messages": "Messages",
     "calendar": "Calendrier",
-    "tasks": "Tâches"
+    "messages": "Messages"
   },
   "messages": {
     "empty": "Pas encore de messages",
     "loading": "Chargement des messages...",
-    "error": "Échec du chargement des messages"
+    "error": "Erreur lors du chargement des messages"
   },
   "journal": {
-    "noEntries": "Aucune entrée",
+    "noEntries": "Pas encore d'entrées",
     "addEntry": "Ajouter une entrée",
-    "loading": "Chargement des entrées..."
+    "loading": "Chargement des entrées...",
+    "notAuthenticated": "Veuillez vous connecter pour voir votre journal"
   },
   "questionnaires": {
     "noQuestionnaires": "Aucun questionnaire disponible",

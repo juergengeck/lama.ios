@@ -1,8 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, FlatList, StyleSheet } from 'react-native';
-import { Text } from 'react-native-paper';
+import { View, FlatList, StyleSheet, Platform } from 'react-native';
+import { Text, useTheme } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
-import { Colors } from '@src/constants/Colors';
 import { useTranslation } from 'react-i18next';
 import type { JournalModel, JournalEventData, JournalEntry } from '@src/models/journal/JournalModel';
 import LoadingView from '@src/components/LoadingView';
@@ -16,7 +15,8 @@ const debug = (method: string, message: string, data?: any) => {
 export default function JournalScreen() {
     debug('render', 'Component rendering');
     const { instance, isAuthenticated } = useInstance();
-    const { t } = useTranslation();
+    const { t } = useTranslation('journal');
+    const theme = useTheme();
     
     debug('render', 'Initial state', {
         hasInstance: !!instance,
@@ -81,37 +81,36 @@ export default function JournalScreen() {
     }, [instance?.journalModel, handleJournalEvent, handleJournalError]);
 
     const renderItem = ({ item }: { item: JournalEntry }) => (
-        <View style={styles.entryContainer}>
-            <Text style={styles.entryTitle}>{item.type}</Text>
-            <Text style={styles.entryTimestamp}>
+        <View style={[styles.entryContainer, { 
+            backgroundColor: theme.colors.surface,
+            shadowColor: theme.dark ? 'transparent' : '#000'
+        }]}>
+            <Text style={[styles.entryTitle, { color: theme.colors.onSurface }]}>
+                {item.type}
+            </Text>
+            <Text style={[styles.entryTimestamp, { color: theme.colors.onSurfaceVariant }]}>
                 {new Date(item.timestamp).toLocaleString()}
             </Text>
-            <Text style={styles.entryData}>
+            <Text style={[styles.entryData, { color: theme.colors.onSurface }]}>
                 {JSON.stringify(item.data, null, 2)}
             </Text>
         </View>
     );
 
     if (!isAuthenticated) {
-        return (
-            <LoadingView message={t('journal.notAuthenticated')} />
-        );
+        return <LoadingView message={t('notAuthenticated')} />;
     }
 
     if (!instance?.journalModel) {
-        return (
-            <LoadingView message={t('journal.loading')} />
-        );
+        return <LoadingView message={t('loading')} />;
     }
 
     if (error) {
-        return (
-            <ErrorView error={error} onRetry={() => setError(null)} />
-        );
+        return <ErrorView error={error} onRetry={() => setError(null)} />;
     }
 
     return (
-        <View style={styles.container}>
+        <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
             <FlatList
                 data={entries}
                 renderItem={renderItem}
@@ -119,8 +118,8 @@ export default function JournalScreen() {
                 contentContainerStyle={styles.listContent}
                 ListEmptyComponent={
                     <View style={styles.emptyContainer}>
-                        <Text style={styles.emptyText}>
-                            {t('journal.noEntries')}
+                        <Text style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}>
+                            {t('noEntries')}
                         </Text>
                     </View>
                 }
@@ -133,7 +132,6 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         padding: 16,
-        backgroundColor: Colors.light.background,
     },
     listContent: {
         flexGrow: 1,
@@ -142,23 +140,22 @@ const styles = StyleSheet.create({
         padding: 16,
         marginBottom: 8,
         borderRadius: 8,
-        backgroundColor: Colors.light.card,
         elevation: 2,
-        shadowColor: '#000',
         shadowOffset: { width: 0, height: 2 },
         shadowOpacity: 0.1,
         shadowRadius: 4,
     },
     entryTitle: {
-        color: Colors.light.text,
         marginBottom: 8,
     },
     entryTimestamp: {
-        color: Colors.light.textSecondary,
         marginBottom: 4,
     },
     entryData: {
-        color: Colors.light.text,
+        fontFamily: Platform.select({
+            ios: 'Menlo',
+            android: 'monospace',
+        }),
     },
     emptyContainer: {
         flex: 1,
@@ -168,6 +165,5 @@ const styles = StyleSheet.create({
     },
     emptyText: {
         textAlign: 'center',
-        color: Colors.light.textSecondary,
     },
 }); 

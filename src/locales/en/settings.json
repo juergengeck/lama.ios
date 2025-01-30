@@ -67,7 +67,9 @@
           "loadFailed": "Failed to load model",
           "deleteFailed": "Failed to delete model",
           "importFailed": "Failed to import model",
-          "noModelsDescription": "No AI models are currently installed. Import a model to get started."
+          "noAIModelsDescription": "No AI models are currently installed. Import a model to get started.",
+          "noAIModelManager": "AI model manager not available",
+          "noAIModelManagerDescription": "The AI model manager is not initialized. Please try again later."
         },
         "download": {
           "title": "Download Model",

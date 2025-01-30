@@ -1,7 +1,7 @@
 import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js'
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js'
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js'
-import type { AIAssistantTopic, AIProviderConfig, AISummaryConfig, LocalAITopic, LocalAISettings, CloudAISettings } from '../types/ai.js'
+import type { AIAssistantTopic, AIProviderConfig, AISummaryConfig, LocalAISettings, CloudAISettings } from '../types/ai.js'
 import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js'
 import type { SHA256IdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js'
 import type { Person, BLOB } from '@refinio/one.core/lib/recipes.js'
@@ -14,7 +14,9 @@ import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversione
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js'
 import { LlamaModel } from './ai/LlamaModel';
 import type { GenerateParams, GenerateResult } from './ai/types';
-import { ModelManager } from './ai/ModelManager';
+import { AIModelManager } from './ai/AIModelManager';
+import { AIProviderConfigRecipe } from '../recipes/AIRecipes.js';
+import { OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 
 interface MessageData {
   sender: string
@@ -31,33 +33,69 @@ const DEFAULT_SUMMARY_CONFIG: AISummaryConfig = {
 }
 
 const DEFAULT_LOCAL_CONFIG: AIProviderConfig = {
-  $type$: 'AIProviderConfig',
+  $type$: 'Recipe',
+  $versionHash$: undefined,
+  type: 'AIProviderConfig',
   id: 'local',
-  name: 'Local AI',
-  enabled: false,
+  name: 'Local AI' as OneObjectTypeNames,
+  model: 'llama2',
+  capabilities: ['chat', 'code', 'summarize'],
+  enabled: true,
   settings: {
+    modelPath: 'models/local',
+    modelName: 'Llama 2',
+    architecture: 'llama',
     threads: 4,
     batchSize: 512,
     temperature: 0.7
   },
   lastUpdated: Date.now(),
   rule: []
-}
+};
 
 const DEFAULT_CLOUD_CONFIG: AIProviderConfig = {
-  $type$: 'AIProviderConfig',
+  $type$: 'Recipe',
+  $versionHash$: undefined,
+  type: 'AIProviderConfig',
   id: 'cloud',
-  name: 'Cloud AI',
-  enabled: false,
+  name: 'Cloud AI' as OneObjectTypeNames,
+  model: 'gpt-4',
+  capabilities: ['chat', 'code', 'summarize'],
+  enabled: true,
   settings: {
     endpoint: 'https://api.anthropic.com/v1',
-    maxTokens: 1024,
+    maxTokens: 4096,
     temperature: 0.7,
     apiKey: ''
   },
   lastUpdated: Date.now(),
   rule: []
-}
+};
+
+const DEFAULT_DEEPSEEK_CONFIG: AIProviderConfig = {
+  $type$: 'Recipe',
+  $versionHash$: undefined,
+  type: 'AIProviderConfig',
+  id: 'deepseek',
+  name: 'DeepSeek' as OneObjectTypeNames,
+  model: 'deepseek-coder-33b-instruct',
+  capabilities: ['chat', 'code', 'summarize'],
+  enabled: true,
+  settings: {
+    endpoint: 'https://api.deepseek.com/v1',
+    maxTokens: 4096,
+    temperature: 0.7,
+    apiKey: process.env.DEEPSEEK_API_KEY || ''
+  },
+  lastUpdated: Date.now(),
+  rule: []
+};
+
+const AVAILABLE_PROVIDERS = [
+  DEFAULT_LOCAL_CONFIG,
+  DEFAULT_CLOUD_CONFIG,
+  DEFAULT_DEEPSEEK_CONFIG
+] as const;
 
 /**
  * Model for managing AI assistant functionality
@@ -80,7 +118,7 @@ export class AIAssistantModel {
   }
 
   private isLocalSettings(settings: LocalAISettings | CloudAISettings): settings is LocalAISettings {
-    return 'modelBlobHash' in settings && 'threads' in settings && 'batchSize' in settings
+    return 'modelPath' in settings && 'threads' in settings && 'batchSize' in settings;
   }
 
   private isCloudSettings(settings: LocalAISettings | CloudAISettings): settings is CloudAISettings {
@@ -88,12 +126,14 @@ export class AIAssistantModel {
   }
 
   private async initializeLlama(settings: LocalAISettings): Promise<void> {
-    if (!settings.modelBlobHash) {
-      throw new Error('Model blob hash is required for local AI')
+    if (!settings.modelPath) {
+      throw new Error('Model path is required for local AI');
     }
 
-    this.llamaInstance = new LlamaModel(settings.modelBlobHash as SHA256Hash<BLOB>)
-    await this.llamaInstance.initialize()
+    const modelManager = await AIModelManager.getInstance();
+    const modelPath = await modelManager.getModelPath(settings.modelPath);
+    this.llamaInstance = new LlamaModel(modelPath, modelManager);
+    await this.llamaInstance.initialize();
   }
 
   private getLocalAISettings(): LocalAISettings | undefined {
@@ -135,20 +175,21 @@ export class AIAssistantModel {
   }
 
   /**
-   * Store a model file in ONE's blob storage and update provider config
+   * Store a model file in the filesystem and update provider config
    */
   async storeModel(modelBuffer: ArrayBuffer): Promise<void> {
-    const { hash: modelBlobHash } = await storeArrayBufferAsBlob(modelBuffer)
+    const modelManager = await AIModelManager.getInstance();
+    const modelPath = await modelManager.storeModel(modelBuffer);
     
-    // Update provider config with new model hash
-    const config = this.getProviderConfig('local')
+    // Update provider config with new model path
+    const config = this.getProviderConfig('local');
     if (config && this.isLocalSettings(config.settings)) {
       await this.updateProviderConfig('local', {
         settings: {
           ...config.settings,
-          modelBlobHash
+          modelPath
         }
-      })
+      });
     }
   }
 
@@ -232,25 +273,26 @@ export class AIAssistantModel {
     let providerConfig: AIProviderConfig
     if (index === -1) {
       // Add new provider if it doesn't exist
-      const defaultConfig = providerId === 'local' 
-        ? DEFAULT_LOCAL_CONFIG 
-        : DEFAULT_CLOUD_CONFIG
+      const defaultConfig = AVAILABLE_PROVIDERS.find(p => p.id === providerId) || DEFAULT_CLOUD_CONFIG;
 
-      const { $type$, ...configWithoutType } = config
+      const { $type$: _type1, ...configWithoutType } = config
       providerConfig = {
         ...defaultConfig,
         ...configWithoutType,
+        $type$: 'Recipe',
+        type: 'AIProviderConfig',
         lastUpdated: Date.now()
       }
       this.currentTopic.aiProviders.push(providerConfig)
     } else {
       // Update existing provider
-      const { $type$, ...configWithoutType } = config
-      const { $type$: _, ...existingWithoutType } = this.currentTopic.aiProviders[index]
+      const { $type$: _type2, ...configWithoutType } = config
+      const { $type$: _type3, ...existingWithoutType } = this.currentTopic.aiProviders[index]
       providerConfig = {
-        $type$: 'AIProviderConfig',
         ...existingWithoutType,
         ...configWithoutType,
+        $type$: 'Recipe',
+        type: 'AIProviderConfig',
         settings: {
           ...existingWithoutType.settings,
           ...configWithoutType.settings
@@ -274,26 +316,36 @@ export class AIAssistantModel {
    * Enable or disable a specific AI provider
    */
   async setProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
+    console.log('[AIAssistantModel] Setting provider enabled:', { providerId, enabled });
+    
     if (!this.currentTopic || !this.currentRoom || !this.myPersonId) {
+      console.error('[AIAssistantModel] No current topic/room/person');
       throw new Error('Must enter a topic room first')
     }
 
     // If enabling local provider, check if we have any models
     if (enabled && providerId === 'local') {
-      const modelManager = new ModelManager();
-      const models = await modelManager.listModels();
+      console.log('[AIAssistantModel] Checking for local models...');
+      const modelManager = await AIModelManager.getInstance()
+      const models = await modelManager.listModels()
+      console.log('[AIAssistantModel] Available models:', models);
       if (models.length === 0) {
-        throw new Error('No local models available. Please download a model in Settings first.');
+        console.error('[AIAssistantModel] No models available');
+        throw new Error('No local models available. Please import a model in Settings first.')
       }
     }
+
+    console.log('[AIAssistantModel] Current providers:', this.currentTopic.aiProviders);
 
     // If enabling this provider, disable others
     const updatedProviders = enabled
       ? this.currentTopic.aiProviders.map(config => {
-          const { $type$: _, ...configWithoutType } = config
+          console.log('[AIAssistantModel] Updating provider:', { id: config.id, enabled: config.id === providerId });
+          const { $type$: _type4, ...configWithoutType } = config
           const newConfig: AIProviderConfig = {
-            $type$: 'AIProviderConfig',
             ...configWithoutType,
+            $type$: 'Recipe',
+            type: 'AIProviderConfig',
             enabled: config.id === providerId,
             lastUpdated: Date.now(),
             rule: []
@@ -302,10 +354,12 @@ export class AIAssistantModel {
         })
       : this.currentTopic.aiProviders.map(config => {
           if (config.id !== providerId) return config
-          const { $type$: _, ...configWithoutType } = config
+          console.log('[AIAssistantModel] Disabling provider:', config.id);
+          const { $type$: _type5, ...configWithoutType } = config
           const newConfig: AIProviderConfig = {
-            $type$: 'AIProviderConfig',
             ...configWithoutType,
+            $type$: 'Recipe',
+            type: 'AIProviderConfig',
             enabled: false,
             lastUpdated: Date.now(),
             rule: []
@@ -313,20 +367,30 @@ export class AIAssistantModel {
           return newConfig
         })
 
+    console.log('[AIAssistantModel] Updated providers:', updatedProviders);
+
     // Store and send updated configs
-    const configHashes = await Promise.all(
-      updatedProviders.map(config => storeUnversionedObject(config))
-    )
+    try {
+      const configHashes = await Promise.all(
+        updatedProviders.map(config => storeUnversionedObject(config))
+      )
+      console.log('[AIAssistantModel] Stored provider configs:', configHashes);
 
-    await this.currentRoom.sendMessageWithAttachmentAsHash(
-      enabled 
-        ? `Enabled ${providerId} provider`
-        : `Disabled ${providerId} provider`,
-      configHashes.map(result => result.hash),
-      this.myPersonId
-    )
+      await this.currentRoom.sendMessageWithAttachmentAsHash(
+        enabled 
+          ? `Enabled ${providerId} provider`
+          : `Disabled ${providerId} provider`,
+        configHashes.map(result => result.hash),
+        this.myPersonId
+      )
+      console.log('[AIAssistantModel] Sent message with updated configs');
 
-    this.currentTopic.aiProviders = updatedProviders
+      this.currentTopic.aiProviders = updatedProviders
+      console.log('[AIAssistantModel] Updated topic providers');
+    } catch (error) {
+      console.error('[AIAssistantModel] Failed to update providers:', error);
+      throw error;
+    }
   }
 
   /**
@@ -335,8 +399,8 @@ export class AIAssistantModel {
   private async handleLocalMessage(message: ObjectData<ChatMessage>, settings: LocalAISettings): Promise<void> {
     if (!this.currentRoom || !this.myPersonId) return
 
-    if (!settings.modelBlobHash) {
-      throw new Error('Model blob hash is required for local AI')
+    if (!settings.modelPath) {
+      throw new Error('Model path is required for local AI')
     }
 
     // Initialize Llama if needed
@@ -535,5 +599,277 @@ export class AIAssistantModel {
     )
 
     return topic.id
+  }
+
+  /**
+   * Process a message and get AI response
+   */
+  async processMessage(message: MessageData): Promise<AIResponse> {
+    const provider = this.getEnabledAIProvider()
+    
+    switch (provider) {
+      case 'local':
+        return this.processLocalMessage(message)
+      case 'cloud':
+        return this.processCloudMessage(message)
+      case 'deepseek':
+        return this.processDeepSeekMessage(message)
+      default:
+        throw new Error('No AI provider enabled')
+    }
+  }
+
+  private async processDeepSeekMessage(message: MessageData): Promise<AIResponse> {
+    const config = this.getProviderConfig('deepseek')
+    if (!config?.enabled || !config.settings || !this.isCloudSettings(config.settings)) {
+      throw new Error('DeepSeek not configured')
+    }
+
+    const startTime = Date.now()
+    const settings = config.settings
+
+    try {
+      const response = await fetch(settings.endpoint + '/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${settings.apiKey}`
+        },
+        body: JSON.stringify({
+          model: 'deepseek-coder-33b-instruct',
+          messages: [{
+            role: 'user',
+            content: message.text
+          }],
+          max_tokens: settings.maxTokens,
+          temperature: settings.temperature,
+          stream: true
+        })
+      })
+
+      if (!response.ok) {
+        throw new Error(`DeepSeek API error: ${response.statusText}`)
+      }
+
+      const reader = response.body?.getReader()
+      if (!reader) {
+        throw new Error('No response stream')
+      }
+
+      let text = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        
+        // Parse SSE data
+        const chunk = new TextDecoder().decode(value)
+        const lines = chunk.split('\n')
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const data = JSON.parse(line.slice(5))
+            if (data.choices?.[0]?.delta?.content) {
+              text += data.choices[0].delta.content
+            }
+          }
+        }
+      }
+
+      return {
+        $type$: 'AIResponse',
+        messageId: Date.now().toString(),
+        provider: 'deepseek',
+        model: 'deepseek-coder-33b-instruct',
+        tokens: Math.ceil(text.length / 4), // Approximate
+        processingTime: Date.now() - startTime,
+        content: text
+      }
+    } catch (error) {
+      console.error('DeepSeek error:', error)
+      throw error
+    }
+  }
+
+  private async processCloudMessage(message: MessageData): Promise<AIResponse> {
+    const config = this.getProviderConfig('cloud')
+    if (!config?.enabled || !config.settings || !this.isCloudSettings(config.settings)) {
+      throw new Error('Cloud AI not configured')
+    }
+
+    const startTime = Date.now()
+    const settings = config.settings
+
+    try {
+      const response = await fetch(settings.endpoint + '/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${settings.apiKey}`
+        },
+        body: JSON.stringify({
+          model: 'gpt-4',
+          messages: [{
+            role: 'user',
+            content: message.text
+          }],
+          max_tokens: settings.maxTokens,
+          temperature: settings.temperature,
+          stream: true
+        })
+      })
+
+      if (!response.ok) {
+        throw new Error(`Cloud API error: ${response.statusText}`)
+      }
+
+      const reader = response.body?.getReader()
+      if (!reader) {
+        throw new Error('No response stream')
+      }
+
+      let text = ''
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        
+        // Parse SSE data
+        const chunk = new TextDecoder().decode(value)
+        const lines = chunk.split('\n')
+        for (const line of lines) {
+          if (line.startsWith('data: ')) {
+            const data = JSON.parse(line.slice(5))
+            if (data.choices?.[0]?.delta?.content) {
+              text += data.choices[0].delta.content
+            }
+          }
+        }
+      }
+
+      return {
+        $type$: 'AIResponse',
+        messageId: Date.now().toString(),
+        provider: 'cloud',
+        model: 'gpt-4',
+        tokens: Math.ceil(text.length / 4), // Approximate
+        processingTime: Date.now() - startTime,
+        content: text
+      }
+    } catch (error) {
+      console.error('Cloud AI error:', error)
+      throw error
+    }
+  }
+
+  /**
+   * Initialize topics for all available AI models
+   * Creates topics if they don't exist, updates if they do
+   */
+  async initializeAITopics(): Promise<void> {
+    if (!this.myPersonId) {
+      const me = await this.leuteModel.me();
+      this.myPersonId = await me.mainIdentity();
+    }
+
+    // Create or update topics for each provider
+    for (const provider of AVAILABLE_PROVIDERS) {
+      const topicId = `ai-${provider.id}`;
+      let topic;
+
+      try {
+        // Try to enter existing topic
+        topic = await this.topicModel.enterTopicRoom(topicId);
+      } catch {
+        // Create new topic if it doesn't exist
+        topic = await this.createAITopic(provider);
+      }
+
+      // Update provider config if needed
+      if (topic) {
+        const currentConfig = await this.getProviderConfig(provider.id);
+        if (!currentConfig || currentConfig.lastUpdated < provider.lastUpdated) {
+          await this.updateProviderConfig(provider.id, provider);
+        }
+      }
+    }
+  }
+
+  /**
+   * Create a new AI topic for a provider
+   */
+  private async createAITopic(provider: AIProviderConfig): Promise<TopicRoom> {
+    if (!this.myPersonId) {
+      throw new Error('No person ID available');
+    }
+
+    const topicName = provider.name.toString();
+    if (!topicName) {
+      throw new Error('Topic name is required');
+    }
+
+    const topic: AIAssistantTopic = {
+      $type$: 'Topic',
+      type: 'ai-assistant',
+      id: `ai-${provider.id}`,
+      name: topicName,
+      capabilities: provider.capabilities,
+      routing: {
+        localFirst: provider.id === 'local',
+        preferredProvider: provider.id
+      },
+      summary: {
+        config: DEFAULT_SUMMARY_CONFIG
+      },
+      aiProviders: [provider],
+      channel: await this.channelManager.createChannel(this.myPersonId)
+    };
+
+    await this.topicModel.createGroupTopic(
+      topicName,
+      topic.id,
+      this.myPersonId
+    );
+
+    return await this.topicModel.enterTopicRoom(topic.id);
+  }
+
+  /**
+   * Get all available AI topics
+   */
+  async getAvailableAITopics(): Promise<AIAssistantTopic[]> {
+    const topics: AIAssistantTopic[] = [];
+    
+    for (const provider of AVAILABLE_PROVIDERS) {
+      try {
+        const room = await this.topicModel.enterTopicRoom(`ai-${provider.id}`);
+        const aiTopic = room.topic as AIAssistantTopic;
+        if (aiTopic.type === 'ai-assistant') {
+          topics.push(aiTopic);
+        }
+      } catch {
+        // Topic doesn't exist yet
+        continue;
+      }
+    }
+
+    return topics;
+  }
+
+  /**
+   * Set the DeepSeek API key
+   */
+  async setDeepSeekApiKey(apiKey: string): Promise<void> {
+    const config = this.getProviderConfig('deepseek');
+    if (!config) {
+      throw new Error('DeepSeek provider not found');
+    }
+
+    await this.updateProviderConfig('deepseek', {
+      settings: {
+        ...config.settings,
+        apiKey
+      }
+    });
+
+    // Enable DeepSeek provider
+    await this.setProviderEnabled('deepseek', true);
   }
 } 

@@ -11,7 +11,7 @@ import { IconButton, Menu, Text } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
 import type { AiResult } from '@src/types/ai';
 import { AIAssistantModel } from '@src/models/AIAssistantModel';
-import { ModelManager } from '@src/models/ai/ModelManager';
+import { AIModelManager } from '@src/models/ai/AIModelManager';
 
 export interface Props {
   /**
@@ -40,16 +40,19 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
   const [permission, requestPermission] = ImagePicker.useCameraPermissions();
   const [enabledProvider, setEnabledProvider] = useState<string>();
   const [hasModels, setHasModels] = useState(false);
-  const modelManager = new ModelManager();
 
   useEffect(() => {
-    // Check for available models
-    modelManager.listModels().then(models => {
-      setHasModels(models.length > 0);
-    }).catch(error => {
-      console.error('Error checking available models:', error);
-      setHasModels(false);
-    });
+    async function checkModels() {
+      try {
+        const modelManager = await AIModelManager.getInstance();
+        const models = await modelManager.listModels();
+        setHasModels(models.length > 0);
+      } catch (error) {
+        console.error('Failed to check models:', error);
+        setHasModels(false);
+      }
+    }
+    checkModels();
   }, []);
 
   useEffect(() => {

@@ -1,0 +1,29 @@
+{
+  "title": "Chat",
+  "newTopic": "Neuer Chat",
+  "topicName": "Chat-Name",
+  "noTopics": "Noch keine Chats",
+  "participantCount": "{{count}} Teilnehmer",
+  "participantCount_one": "{{count}} Teilnehmer",
+  "loading": "Chats werden geladen...",
+  "error": {
+    "failed": "Fehler beim Laden der Chats",
+    "unauthorized": "Bitte melden Sie sich an, um den Chat zu nutzen",
+    "modelsNotAvailable": "Erforderliche Modelle nicht verfügbar"
+  },
+  "input": {
+    "placeholder": "Nachricht eingeben...",
+    "send": "Senden"
+  },
+  "ai": {
+    "status": {
+      "connected": "KI verbunden",
+      "connecting": "KI wird verbunden...",
+      "disconnected": "KI nicht verbunden"
+    },
+    "models": {
+      "local": "Lokale KI",
+      "cloud": "Cloud KI"
+    }
+  }
+} 

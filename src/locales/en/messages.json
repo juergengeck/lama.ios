@@ -1,0 +1,11 @@
+{
+  "title": "Messages",
+  "topics": {
+    "title": "Topics",
+    "empty": "No topics yet",
+    "add": "Add Topic"
+  },
+  "empty": "No messages yet",
+  "loading": "Loading messages...",
+  "error": "Failed to load messages"
+} 

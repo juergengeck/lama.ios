@@ -2,7 +2,6 @@ import React from 'react';
 import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform } from 'react-native';
 import { Text, Surface, useTheme, TouchableRipple } from 'react-native-paper';
 import Markdown from 'react-native-markdown-display';
-import { useTranslation } from 'react-i18next';
 import type { ChatMessage } from '@src/models/chat/types';
 
 export interface MessageListProps {
@@ -10,11 +9,19 @@ export interface MessageListProps {
   onLoadMore?: () => Promise<void>;
   contentContainerStyle?: any;
   isGenerating?: boolean;
+  emptyMessage: string;
+  loadingMessage: string;
 }
 
-export function MessageList({ messages, onLoadMore, contentContainerStyle, isGenerating = false }: MessageListProps) {
+export function MessageList({ 
+  messages, 
+  onLoadMore, 
+  contentContainerStyle, 
+  isGenerating = false,
+  emptyMessage,
+  loadingMessage
+}: MessageListProps) {
   const theme = useTheme();
-  const { t } = useTranslation('navigation');
   const [isRefreshing, setIsRefreshing] = React.useState(false);
 
   const handleRefresh = React.useCallback(async () => {
@@ -69,19 +76,16 @@ export function MessageList({ messages, onLoadMore, contentContainerStyle, isGen
     },
   }), [theme.colors]);
 
-  if (!messages.length) {
-    return (
-      <View style={[styles.emptyContainer, contentContainerStyle]}>
-        <Text variant="bodyLarge">{t('messages.empty')}</Text>
-      </View>
-    );
-  }
-
   return (
     <View style={styles.container}>
       <FlatList
         data={messages}
         keyExtractor={(item) => item.id}
+        ListEmptyComponent={
+          <View style={styles.centerContainer}>
+            <Text>{emptyMessage}</Text>
+          </View>
+        }
         renderItem={({ item }) => (
           <Surface
             style={[
@@ -126,7 +130,7 @@ export function MessageList({ messages, onLoadMore, contentContainerStyle, isGen
       />
       {isGenerating && (
         <View style={styles.generatingContainer}>
-          <Text>Generating response...</Text>
+          <Text>{loadingMessage}</Text>
         </View>
       )}
     </View>
@@ -140,11 +144,6 @@ const styles = StyleSheet.create({
   list: {
     paddingHorizontal: 16,
     paddingVertical: 8,
-  },
-  emptyContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
   },
   messageContainer: {
     padding: 12,
@@ -168,5 +167,11 @@ const styles = StyleSheet.create({
   generatingContainer: {
     padding: 16,
     alignItems: 'center',
+  },
+  centerContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 16,
   },
 }); 

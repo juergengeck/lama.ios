@@ -21,17 +21,33 @@ interface AIProviderSettingsProps {
 
 export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps) {
   const { t } = useTranslation('settings');
-  const { theme, styles } = useTheme();
+  const { theme, styles: baseStyles } = useTheme();
   const [loading, setLoading] = React.useState(false);
   const [error, setError] = React.useState<string>();
 
+  const styles = React.useMemo(() => ({
+    ...baseStyles,
+    numberInput: {
+      width: 80,
+      textAlign: 'right' as const,
+      backgroundColor: theme?.colors.background
+    }
+  }), [baseStyles, theme]);
+
   const handleUpdate = async (update: Partial<AIProviderConfig>) => {
+    console.log('[AIProviderSettings] Handling update:', { providerId: config.id, update });
     try {
       setLoading(true);
       setError(undefined);
       await onUpdate(update);
+      console.log('[AIProviderSettings] Update successful');
     } catch (err) {
+      console.error('[AIProviderSettings] Update failed:', err);
       setError(err instanceof Error ? err.message : t('settings.ai.providers.error.updateFailed'));
+      // Reset switch state on error if this was an enable/disable attempt
+      if ('enabled' in update) {
+        onUpdate({ enabled: !update.enabled }).catch(console.error);
+      }
     } finally {
       setLoading(false);
     }
@@ -44,6 +60,11 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
   // Local AI Settings
   if (config.id === 'local') {
     const settings = config.settings as LocalAISettings;
+    console.log('[AIProviderSettings] Rendering Local AI settings:', { enabled: config.enabled, settings });
+    
+    const hasModelConfigured = settings.modelPath && settings.modelPath.length > 0;
+    const switchDisabled = loading || (config.enabled === false && !hasModelConfigured);
+    
     return (
       <>
         {loading && (
@@ -51,44 +72,83 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
             <ActivityIndicator size="large" color={theme.colors.primary} />
           </View>
         )}
-        {error && <HelperText type="error" style={styles.error}>{error}</HelperText>}
+        {error && (
+          <HelperText type="error" style={styles.error}>
+            {error}
+          </HelperText>
+        )}
 
         <List.Item
           title={t('settings.ai.providers.local.title')}
-          description={t('settings.ai.providers.local.description')}
+          description={error || (!hasModelConfigured ? t('settings.ai.providers.local.noModel') : t('settings.ai.providers.local.description'))}
           style={styles.settingsItem}
           right={() => (
             <Switch
               value={config.enabled}
-              onValueChange={enabled => handleUpdate({ enabled })}
-              disabled={loading}
+              onValueChange={enabled => {
+                console.log('[AIProviderSettings] Switch toggled:', { enabled });
+                handleUpdate({ enabled });
+              }}
+              disabled={switchDisabled}
               color={theme.colors.primary}
             />
           )}
         />
-
+        
+        {hasModelConfigured && (
+          <List.Item
+            title={t('settings.ai.providers.local.model')}
+            description={settings.modelName || settings.modelPath}
+            style={styles.settingsItem}
+          />
+        )}
+        
         {config.enabled && (
           <>
-            <Divider style={styles.settingsDivider} />
             <List.Item
-              title={t('settings.ai.providers.local.threads.title')}
-              description={t('settings.ai.providers.local.threads.description')}
-              style={[styles.settingsItem, styles.settingsItemLast]}
+              title={t('settings.ai.providers.local.threads')}
+              description={t('settings.ai.providers.local.threadsDescription')}
+              style={styles.settingsItem}
               right={() => (
                 <TextInput
-                  mode="outlined"
-                  value={String(settings.threads)}
-                  onChangeText={text => {
-                    const threads = parseInt(text, 10);
-                    if (!isNaN(threads)) {
-                      handleUpdate({ 
-                        settings: { ...settings, threads } 
+                  value={settings.threads.toString()}
+                  onChangeText={value => {
+                    const threads = parseInt(value, 10);
+                    if (!isNaN(threads) && threads > 0) {
+                      handleUpdate({
+                        settings: {
+                          ...settings,
+                          threads
+                        }
                       });
                     }
                   }}
-                  keyboardType="number-pad"
-                  style={{ width: 80 }}
-                  disabled={loading}
+                  keyboardType="numeric"
+                  style={styles.numberInput}
+                />
+              )}
+            />
+            
+            <List.Item
+              title={t('settings.ai.providers.local.temperature')}
+              description={t('settings.ai.providers.local.temperatureDescription')}
+              style={styles.settingsItem}
+              right={() => (
+                <TextInput
+                  value={settings.temperature.toString()}
+                  onChangeText={value => {
+                    const temperature = parseFloat(value);
+                    if (!isNaN(temperature) && temperature >= 0 && temperature <= 1) {
+                      handleUpdate({
+                        settings: {
+                          ...settings,
+                          temperature
+                        }
+                      });
+                    }
+                  }}
+                  keyboardType="numeric"
+                  style={styles.numberInput}
                 />
               )}
             />

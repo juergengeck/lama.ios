@@ -153,11 +153,21 @@ interface ChatAPI {
 
 ### 3. Model Management
 ```typescript
-interface ModelManager {
-  downloadModel(url: string): Promise<void>;
-  deleteModel(id: string): Promise<void>;
-  listModels(): Promise<Model[]>;
-  getCurrentModel(): Promise<Model | null>;
+interface AIModelManager {
+  // Model lifecycle management
+  importFromUrl(url: string, knownModelId?: string): Promise<LLMDefinition>;
+  importFromFile(fileUri: string, metadata: Partial<AIModelMetadata>): Promise<SHA256Hash<BLOB>>;
+  deleteModel(filename: string): Promise<void>;
+  
+  // Model discovery and validation
+  listModels(): Promise<AIModelMetadata[]>;
+  getModelPath(filename: string): Promise<string>;
+  getKnownModels(): KnownModelDefinition[];
+  findKnownModel(id: string): KnownModelDefinition | undefined;
+  
+  // Model loading and validation
+  loadModel(weightHash: SHA256Hash<BLOB>): Promise<{ data: ArrayBuffer; metadata: AIModelMetadata }>;
+  validateAgainstKnown(metadata: AIModelMetadata): { valid: boolean; knownModel?: KnownModelDefinition; issues: string[] };
 }
 ```
 

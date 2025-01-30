@@ -13,6 +13,10 @@ Core Components
   * Microdata HTML storage format
   * Virtual ID object system for efficient hashing
   * No cyclic dependencies in core modules
+  * Event-driven architecture with OEvent system
+  * Versioned object storage with CRDT support
+  * Federated sync capabilities
+  * Local-first data sovereignty
 
 2. Chat Implementation (from one.leute)
 - Using existing chat components from one.models:
@@ -25,10 +29,58 @@ Core Components
   * Built-in CRDT support for conflict resolution
   * Existing versioning system for messages
   * Identity and access management
+  * Real-time sync capabilities
+  * Offline-first operation
+  * End-to-end encryption support
+  * Multi-device synchronization
 
-3. AI Model Architecture
------------------------
+3. Extended Data Models
+----------------------
+A. ExtendedTopic
+- Purpose: Enriches Topic with temporal and relationship metadata
+- Key additions:
+  * Context: Rich metadata about the topic's purpose and relationships
+  * Participants: Extended participant tracking with roles and context
+  * Temporal markers: Start time, duration, recurrence
+  * Related topics: Links to parent/child/related topics
+  * AI context: Specialized metadata for AI interactions
+- Storage patterns:
+  * Versioned with CRDT support
+  * Efficient partial loading
+  * Context-aware caching
+  * Federated sync support
 
+B. TopicLink
+- Purpose: Manages relationships between entities and their topics
+- Key components:
+  * Definition topic: First interaction/creation event
+  * Participating topics: Complete interaction history
+  * Milestones: Important events in the relationship
+  * Recent topics: Quick access to latest interactions
+  * Context: Relationship metadata and AI hints
+- Storage considerations:
+  * Efficient graph traversal
+  * Partial loading support
+  * CRDT-based conflict resolution
+  * Cache management for recent topics
+
+C. Journal
+- Purpose: Owner's personal history and relationship tracking
+- Features:
+  * Event recurrence patterns
+  * Rich participant tracking
+  * Enhanced introductions
+  * Expanded group tracking
+  * Quick access to important topics
+  * AI-assisted context management
+- Implementation:
+  * Efficient temporal indexing
+  * Partial loading by time range
+  * Cache management for recent events
+  * CRDT support for multi-device sync
+
+4. AI Integration Architecture
+----------------------------
 A. Core AI Model (AIModel)
 - Purpose: High-level AI interaction management
 - Default Topic: "AI Assistant"
@@ -52,36 +104,26 @@ A. Core AI Model (AIModel)
   * Provider configuration
   * Model preferences
 
-B. Fullmoon Model (FullmoonModel)
-- Purpose: Local LLM management via Core ML
+B. Local Model (llama.rn)
+- Purpose: Local LLM integration via llama.rn
 - Default Topic: "Local AI"
-  * Optimized for on-device processing with Core ML
-  * Block-wise Int4 quantization for model compression
-  * KV-cache optimization for faster token generation
-  * Metal acceleration with proper shader configuration
-  * Focuses on privacy-sensitive tasks
-  * Provides offline capabilities
+  * Primary interface for on-device inference
+  * Handles local model loading and management
+  * Provides efficient inference capabilities
+  * Manages model state and resources
 - Key responsibilities:
-  * Local model lifecycle management
-  * Core ML model conversion and optimization
-  * State management (load/save)
-  * KV-cache optimization
-  * Metal acceleration support
-  * Cache management
-- Recipe structure:
-  * LocalModel: Defines model metadata and Core ML configuration
-  * ModelVersion: Tracks model versions and quantization settings
-  * InferenceConfig: Stores inference and Metal settings
-  * ModelCache: Manages KV-cache and model storage
-- Storage patterns:
-  * Model file management with one.core blob storage
-  * KV-cache optimization
+  * Model lifecycle management
+  * Efficient inference pipeline
+  * Memory and resource management
   * State persistence
-  * Performance metrics
-- Requirements:
-  * iOS 16.0+ for Core ML support
-  * Metal-capable device for GPU acceleration
-  * Swift 5.9+ runtime
+- Recipe structure:
+  * LocalModel: Defines model configuration and state
+  * InferenceConfig: Manages inference settings
+  * ModelState: Handles model loading and resources
+- Storage patterns:
+  * Model file management
+  * State persistence
+  * Resource cleanup
 
 C. Anthropic Model (AnthropicModel)
 - Purpose: Cloud model integration via modelcontextprotocol
@@ -138,15 +180,11 @@ Integration Strategy
 3. AI Layer Integration
 - Model initialization order:
   1. AIModel (core capabilities)
-  2. FullmoonModel (Core ML initialization)
-    * Model conversion and optimization
-    * Metal acceleration setup
-    * KV-cache initialization
-    * Event system configuration
+  2. llama.rn (local model)
   3. AnthropicModel (if API configured)
 - Cross-model communication:
   * AIModel coordinates all AI interactions
-  * FullmoonModel and AnthropicModel implement provider interface
+  * llama.rn and AnthropicModel implement provider interface
   * Message flow managed by AIModel
   * Context shared across providers when needed
   * Type-safe event system using OEvent
@@ -169,12 +207,32 @@ Architecture Considerations
   * Instance ID hash based directory structure
   * Support for encrypted storage
   * Proper initialization order handling
+- Advanced caching strategies:
+  * LRU cache for recent topics
+  * Partial loading of large topics
+  * Efficient graph traversal caching
+  * Memory-sensitive cache eviction
+- Sync considerations:
+  * CRDT-based conflict resolution
+  * Partial sync support
+  * Bandwidth-efficient delta updates
+  * Offline-first operation
 
 2. Privacy & Local Processing
 - Follows ONE's local-first principle
 - LLM inference happens on device when possible
 - Federated sync capabilities for sharing fine-tuned models
 - Clear separation of local and cloud data
+- End-to-end encryption:
+  * Per-topic encryption keys
+  * Key rotation policies
+  * Secure key storage
+  * Zero-knowledge sync
+- Data sovereignty:
+  * User-controlled storage location
+  * Explicit sharing controls
+  * Data export capabilities
+  * Storage quota management
 
 3. Integration Points
 - React Native UI components
@@ -182,31 +240,374 @@ Architecture Considerations
 - ONE platform -> Data management & federation
 - Anthropic protocol -> Cloud model access
 
-Next Steps
+4. Performance Optimization
+- Memory management:
+  * Efficient partial loading
+  * Cache eviction strategies
+  * Memory pressure handling
+  * Resource cleanup
+- CPU optimization:
+  * Background processing
+  * Task prioritization
+  * Efficient data structures
+  * Lazy evaluation
+- Network efficiency:
+  * Delta updates
+  * Compression
+  * Batch operations
+  * Priority queue for sync
+
+5. Error Handling & Recovery
+- Robust error handling:
+  * Type-safe error system
+  * Graceful degradation
+  * Automatic recovery
+  * Error reporting
+- Data integrity:
+  * Consistency checks
+  * Automatic repair
+  * Version conflict resolution
+  * Backup strategies
+
+6. AI Memory Management
+- Topic-based organization:
+  * Summary generation and linking
+  * Cross-AI memory sharing
+  * Context preservation
+  * Source tracking
+- Journal integration:
+  * Automatic Topic tracking
+  * Relevance rating system
+  * Cross-Journal sharing
+  * Memory context management
+- Performance considerations:
+  * Efficient Topic referencing
+  * Memory context optimization
+  * Cross-AI sharing efficiency
+  * Storage optimization
+
+Type System
 ----------
+1. Core Types
+- ONE Object Types:
+  * Topic
+  * Someone
+  * Group
+  * Message
+  * Channel
+- Extended Types:
+  * ExtendedTopic
+  * TopicLink
+  * Timeline
+  * AIContext
+  * AICapability
+
+2. Type Extensions
+- Declaration merging:
+  * Safe extension of ONE types
+  * No breaking changes
+  * Version compatibility
+  * Type safety
+
+3. CRDT Support
+- Operation types:
+  * Add
+  * Remove
+  * Update
+  * Reorder
+- Conflict resolution:
+  * Last-writer-wins
+  * Multi-value registers
+  * Ordered lists
+  * Set operations
+
+Implementation Priorities
+-----------------------
+1. Core Infrastructure
+- Type system integration
+- Storage layer
+- CRDT implementation
+- Event system
+
+2. Basic Functionality
+- Topic management
+- Relationship tracking
+- Timeline views
+- Basic AI integration
+
+3. Advanced Features
+- Rich context management
+- Advanced AI capabilities
+- Performance optimization
+- Enhanced privacy features
+
+4. Polish & Optimization
+- UI refinement
+- Performance tuning
+- Documentation
+- Testing
+
+5. AI Memory & Interaction
+- Summary generation system
+- Journal management
+- Cross-AI communication
+- Memory context handling
+
+Migration Strategy
+----------------
+1. Phase 1: Compatibility
+- Maintain one.leute compatibility
+- Add extended types
+- Basic CRDT support
+- Simple views
+
+2. Phase 2: Enhancement
+- Rich Topic metadata
+- Advanced relationships
+- Timeline features
+- AI integration
+
+3. Phase 3: Optimization
+- Performance tuning
+- Advanced caching
+- Enhanced privacy
+- Rich UI
+
+4. Phase 4: Federation
+- Multi-device sync
+- Sharing features
+- Backup system
+- Admin tools
+
+Testing Strategy
+--------------
+1. Unit Tests
+- Type system
+- CRDT operations
+- Core functionality
+- AI integration
+
+2. Integration Tests
+- Cross-model interaction
+- Storage operations
+- Sync behavior
+- Error handling
+
+3. Performance Tests
+- Memory usage
+- CPU utilization
+- Network efficiency
+- Storage optimization
+
+4. Security Tests
+- Encryption
+- Access control
+- Privacy features
+- Data integrity
+
+Documentation
+------------
+1. API Documentation
+- Type definitions
+- Function signatures
+- Usage examples
+- Best practices
+
+2. Implementation Guide
+- Architecture overview
+- Integration patterns
+- Extension points
+- Migration guide
+
+3. User Guide
+- Feature overview
+- UI documentation
+- Privacy controls
+- Troubleshooting
+
+4. Developer Guide
+- Setup instructions
+- Development workflow
+- Testing guide
+- Release process
+
+Dependencies
+-----------
+```json
+{
+  "dependencies": {
+    "@refinio/one.leute": "file:../one.leute"
+  }
+}
+```
+
+Note: one.leute has peer dependencies on:
+- @mui/material and related packages
+- @refinio/one.core
+- @refinio/one.models
+- react & react-dom
+- i18next
+These are already satisfied by our current package.json. 
+
+Implementation Notes
+------------------
+1. Recipe System Usage
+- Models and messages must be defined as ONE recipes
+- Each recipe needs proper type definitions
+- Must avoid cyclic dependencies in core modules
+- Should use declaration merging for type extensions
+
+2. Instance Management
+- Single instance per runtime limitation
+- Instance ID hash used for storage organization
+- Support for encrypted storage when needed
+- Event-based state management
+
+3. Storage Patterns
+- Microdata HTML format for object storage
+- Virtual ID objects for efficient hashing
+- Support for versioned and unversioned objects
+- CRDT operations for conflict resolution
+
+4. Chat Integration
+- Use one.leute's Model class as reference
+- Initialize required models in correct order:
+  * LeuteModel for identity
+  * ChannelManager for communication
+  * TopicModel for chat
+  * ConnectionsModel for user connections
+- Handle events properly:
+  * Login/logout events
+  * Message events
+  * Connection events
+  * Channel events
+
+Core Concepts:
+
+1. Everything is a Topic
+   - Topics are the fundamental unit of organization
+   - They represent both events in time and relationships between entities
+   - A Topic can be:
+     * A conversation/meeting
+     * A project
+     * A relationship milestone
+     * A life event
+     * A group formation
+     * An AI-generated summary
+     * A collection of related summaries
+     * A memory shared between AIs
+     * An AI-to-AI interaction thread
+
+2. Temporal Organization
+   - Past: Journal entries, completed interactions, AI-generated summaries
+   - Present: Active conversations and ongoing projects
+   - Future: Calendar events, scheduled meetings
+   - All of these are Topics, just at different points in time
+
+3. Entity Relationships
+   - Someone (person) is defined by their first meeting Topic
+   - Groups are defined by their formation Topic
+   - Each entity (human or AI) has:
+     * A TopicLink tracking interactions and relationships
+     * A personal Journal of relevant Topics
+     * AI-specific capabilities and memory context
+   - Each entity has a TopicLink that tracks:
+     * When/how we first met (definitionTopic)
+     * All interactions over time (participatingTopics)
+     * Key milestones in the relationship
+     * Recent/important interactions
+
+4. Views are Filters
+   - Topics view: Group by subject/thread
+   - Contacts view: Group by person
+   - Calendar view: Group by time
+   - Journal view: Personal timeline with all contexts
+   - Journals tab: Access to all entity journals (AI and human)
+   - All views show the same underlying data, just organized differently
+
+5. AI Integration
+   - AIs are first-class participants (Someone objects)
+   - Each AI has:
+     * A display name (e.g., Claude, DeepSeek)
+     * Capabilities list
+     * Context/memory management
+     * Specialization hints
+     * Personal Journal of Topics
+     * Summary generation abilities
+     * Inter-AI communication capabilities
+
+6. Journals & Memory
+   - Every entity (human/AI) has a personal Journal
+   - Journal features:
+     * Automatic Topic tracking on visit/interaction
+     * 1-3 star relevance rating system
+     * Relevance-based filtering
+     * Topic copying between Journals
+     * AI memory integration
+   - Implementation:
+     * Efficient Topic reference system
+     * Automatic relevance tracking
+     * Cross-Journal Topic sharing
+     * AI memory context management
+
+7. AI Summaries & Knowledge
+   - AI can generate Topics from Summaries
+   - Summary features:
+     * Topic title generation
+     * Related Topic grouping
+     * Cross-source information synthesis
+     * Temporal context preservation
+   - Knowledge sharing:
+     * Topic-based memory organization
+     * Cross-AI information exchange
+     * Temporal context preservation
+     * Source attribution
+
+8. AI-to-AI Interaction
+   - Structured as Group Topics
+   - Features:
+     * Sequential Topic organization
+     * Individual Journal entries for each AI
+     * Cross-AI memory sharing
+     * Context preservation
+   - Implementation:
+     * Group chat infrastructure
+     * Topic sequence management
+     * Journal synchronization
+     * Memory context sharing
+
+Current Implementation:
+1. Extending one.leute without modifying it
+2. Using Topics as the linking mechanism
+3. Adding extended interfaces:
+   - ExtendedTopic: Adds temporal and relationship metadata
+   - TopicLink: Connects Someone/Group to their Topics
+   - Timeline: Owner's life events and relationships
+
+Next Steps
+---------
 1. Create Core AI Model
    - Define base recipes
    - Implement provider interface
    - Set up context management
    - Create capability system
 
-2. Implement Fullmoon Integration
-   - Create native bridge
-   - Implement model management
-   - Set up inference pipeline
-   - Add caching system
-
-3. Build Anthropic Integration
+2. Build Anthropic Integration
    - Implement protocol client
    - Set up API management
    - Create streaming handler
    - Add usage tracking
 
-4. Document Integration Patterns
+3. Document Integration Patterns
    - Model management
    - Provider coordination
    - Error handling
    - Performance optimization
+
+4. Implement comprehensive testing
+5. Create detailed documentation
+6. Set up CI/CD pipeline
+7. Plan release strategy
 
 UI Components To Build
 ---------------------
@@ -247,6 +648,14 @@ Open Questions
 2. Integration strategy for MLX Swift within our React Native setup?
 3. Optimal storage pattern for LLM context windows?
 4. Federation strategy for fine-tuned models?
+5. Optimal testing strategy for CRDT operations
+6. Best practices for AI context management
+7. Backup and restore procedures
+8. Release and versioning strategy
+9. Optimal strategy for cross-AI memory sharing
+10. Performance implications of automatic Journal updates
+11. Storage optimization for AI-generated summaries
+12. Relevance rating system implementation details
 
 Dependencies to Add
 ------------------
@@ -298,3 +707,337 @@ Implementation Notes
   * Message events
   * Connection events
   * Channel events
+
+Core Concepts:
+
+1. Everything is a Topic
+   - Topics are the fundamental unit of organization
+   - They represent both events in time and relationships between entities
+   - A Topic can be:
+     * A conversation/meeting
+     * A project
+     * A relationship milestone
+     * A life event
+     * A group formation
+     * An AI-generated summary
+     * A collection of related summaries
+     * A memory shared between AIs
+     * An AI-to-AI interaction thread
+
+2. Temporal Organization
+   - Past: Journal entries, completed interactions, AI-generated summaries
+   - Present: Active conversations and ongoing projects
+   - Future: Calendar events, scheduled meetings
+   - All of these are Topics, just at different points in time
+
+3. Entity Relationships
+   - Someone (person) is defined by their first meeting Topic
+   - Groups are defined by their formation Topic
+   - Each entity (human or AI) has:
+     * A TopicLink tracking interactions and relationships
+     * A personal Journal of relevant Topics
+     * AI-specific capabilities and memory context
+   - Each entity has a TopicLink that tracks:
+     * When/how we first met (definitionTopic)
+     * All interactions over time (participatingTopics)
+     * Key milestones in the relationship
+     * Recent/important interactions
+
+4. Views are Filters
+   - Topics view: Group by subject/thread
+   - Contacts view: Group by person
+   - Calendar view: Group by time
+   - Journal view: Personal timeline with all contexts
+   - Journals tab: Access to all entity journals (AI and human)
+   - All views show the same underlying data, just organized differently
+
+5. AI Integration
+   - AIs are first-class participants (Someone objects)
+   - Each AI has:
+     * A display name (e.g., Claude, DeepSeek)
+     * Capabilities list
+     * Context/memory management
+     * Specialization hints
+     * Personal Journal of Topics
+     * Summary generation abilities
+     * Inter-AI communication capabilities
+
+6. Journals & Memory
+   - Every entity (human/AI) has a personal Journal
+   - Journal features:
+     * Automatic Topic tracking on visit/interaction
+     * 1-3 star relevance rating system
+     * Relevance-based filtering
+     * Topic copying between Journals
+     * AI memory integration
+   - Implementation:
+     * Efficient Topic reference system
+     * Automatic relevance tracking
+     * Cross-Journal Topic sharing
+     * AI memory context management
+
+7. AI Summaries & Knowledge
+   - AI can generate Topics from Summaries
+   - Summary features:
+     * Topic title generation
+     * Related Topic grouping
+     * Cross-source information synthesis
+     * Temporal context preservation
+   - Knowledge sharing:
+     * Topic-based memory organization
+     * Cross-AI information exchange
+     * Temporal context preservation
+     * Source attribution
+
+8. AI-to-AI Interaction
+   - Structured as Group Topics
+   - Features:
+     * Sequential Topic organization
+     * Individual Journal entries for each AI
+     * Cross-AI memory sharing
+     * Context preservation
+   - Implementation:
+     * Group chat infrastructure
+     * Topic sequence management
+     * Journal synchronization
+     * Memory context sharing
+
+Current Implementation:
+1. Extending one.leute without modifying it
+2. Using Topics as the linking mechanism
+3. Adding extended interfaces:
+   - ExtendedTopic: Adds temporal and relationship metadata
+   - TopicLink: Connects Someone/Group to their Topics
+   - Timeline: Owner's life events and relationships
+
+Next Steps:
+1. Fix type system integration with one.core
+2. Implement proper CRDT support
+3. Create view components
+4. Add AI participant management
+
+Open Questions:
+1. How to best handle type extensions in TypeScript
+2. CRDT strategy between different versions
+3. Performance implications of Topic-based organization
+4. Storage and caching strategies for large Topic graphs
+
+Migration Path:
+1. Keep compatibility with one.leute
+2. Add linking layer through Topics
+3. Gradually move to richer Topic-based model
+4. Enable CRDT between old and new versions
+
+Technical Implementation Details
+-----------------------------
+
+1. AI-Generated Topics & Summaries
+--------------------------------
+A. Summary Generation
+- Process:
+  * Content Analysis:
+    - Extract key concepts using embeddings
+    - Identify temporal markers
+    - Detect entity references
+    - Map relationship context
+  * Title Generation:
+    - Use prompt templates for consistency
+    - Include temporal context if relevant
+    - Reference key entities
+    - Keep titles concise (max 100 chars)
+  * Topic Creation:
+    - Generate unique Topic ID
+    - Set creation timestamp
+    - Link to source content
+    - Add metadata for filtering
+
+B. Topic Grouping
+- Clustering Strategy:
+  * Semantic Similarity:
+    - Use embeddings to measure relatedness
+    - Calculate cosine similarity scores
+    - Set threshold for grouping (configurable)
+    - Update dynamically as new content added
+  * Temporal Proximity:
+    - Consider time windows
+    - Weight recent content higher
+    - Handle recurring topics
+    - Merge overlapping groups
+  * Entity Relationships:
+    - Track shared participants
+    - Consider interaction patterns
+    - Maintain social context
+    - Preserve privacy boundaries
+
+C. Storage Format
+```typescript
+interface Summary {
+  id: SHA256Hash;
+  title: string;
+  content: string;
+  timestamp: number;
+  sourceType: 'conversation' | 'document' | 'interaction';
+  embeddings: Float32Array;
+  entities: {
+    people: Someone[];
+    groups: Group[];
+    references: Topic[];
+  };
+  metadata: {
+    confidence: number;
+    relevance: number;
+    context: string[];
+  };
+}
+
+interface TopicGroup {
+  id: SHA256Hash;
+  title: string;
+  summaries: Summary[];
+  timeRange: {
+    start: number;
+    end: number;
+  };
+  participants: Someone[];
+  context: string[];
+  relevanceScore: number;
+}
+```
+
+2. AI Information Sharing
+------------------------
+A. Memory Context Protocol
+- Structure:
+  * Context Levels:
+    - L1: Current conversation
+    - L2: Recent interactions
+    - L3: Related topics
+    - L4: Long-term memory
+  * Access Patterns:
+    - Direct: Immediate context
+    - Associative: Related memories
+    - Temporal: Time-based retrieval
+    - Social: Participant-based
+
+B. Cross-AI Communication
+- Protocol:
+  * Message Types:
+    - Query: Request for information
+    - Response: Information sharing
+    - Update: Memory modification
+    - Sync: State alignment
+  * Routing:
+    - Direct: AI-to-AI
+    - Broadcast: Group sharing
+    - Filtered: Privacy-aware
+    - Prioritized: Relevance-based
+
+C. Implementation
+```typescript
+interface MemoryContext {
+  level: 1 | 2 | 3 | 4;
+  content: {
+    type: 'direct' | 'associative' | 'temporal' | 'social';
+    data: any;
+    metadata: {
+      confidence: number;
+      timestamp: number;
+      source: Someone;
+    };
+  };
+  access: {
+    read: Someone[];
+    write: Someone[];
+    share: Someone[];
+  };
+}
+
+interface AIMessage {
+  type: 'query' | 'response' | 'update' | 'sync';
+  sender: Someone;
+  recipients: Someone[];
+  content: {
+    context: MemoryContext;
+    payload: any;
+    metadata: {
+      priority: number;
+      expiry?: number;
+      requirements?: string[];
+    };
+  };
+}
+```
+
+3. Journal Implementation
+------------------------
+A. Automatic Topic Tracking
+- Triggers:
+  * User Actions:
+    - Topic view/open
+    - Message interaction
+    - Explicit starring
+    - Manual copying
+  * System Events:
+    - AI summary generation
+    - Group formation
+    - Milestone detection
+    - Cross-references
+
+B. Relevance System
+- Rating Implementation:
+  * Stars (1-3):
+    - 1: Interesting
+    - 2: Important
+    - 3: Critical
+  * Auto-Rating Factors:
+    - Interaction frequency
+    - Time spent viewing
+    - Cross-references
+    - AI recommendations
+  * Decay Rules:
+    - Time-based reduction
+    - Context changes
+    - Override preservation
+    - Minimum threshold
+
+C. Technical Structure
+```typescript
+interface JournalEntry {
+  topicId: SHA256Hash;
+  owner: Someone;
+  added: number;
+  lastAccessed: number;
+  userRating?: 1 | 2 | 3;
+  systemScore: number;
+  metadata: {
+    addedVia: 'manual' | 'automatic' | 'shared';
+    context: string[];
+    tags: string[];
+    notes?: string;
+  };
+  access: {
+    canShare: boolean;
+    sharedWith: Someone[];
+    inheritFrom?: Topic;
+  };
+}
+
+interface Journal {
+  owner: Someone;
+  entries: Map<SHA256Hash, JournalEntry>;
+  indexes: {
+    byRating: Map<number, Set<SHA256Hash>>;
+    byDate: Map<number, Set<SHA256Hash>>;
+    byContext: Map<string, Set<SHA256Hash>>;
+  };
+  settings: {
+    autoTrack: boolean;
+    defaultRating?: 1 | 2 | 3;
+    decayRules: {
+      enabled: boolean;
+      halfLife: number;
+      minimum: number;
+    };
+  };
+}
+```

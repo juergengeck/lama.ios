@@ -333,4 +333,27 @@ const EventNames = {
   ERROR: 'system:error',
   WARNING: 'system:warning'
 } as const;
+```
+
+### AI Model Management
+
+The `AIModelManager` class provides functionality for managing AI models:
+
+```typescript
+interface AIModelManager {
+  // Model lifecycle management
+  importFromUrl(url: string, knownModelId?: string): Promise<LLMDefinition>;
+  importFromFile(fileUri: string, metadata: Partial<AIModelMetadata>): Promise<SHA256Hash<BLOB>>;
+  deleteModel(filename: string): Promise<void>;
+  
+  // Model discovery and validation
+  listModels(): Promise<AIModelMetadata[]>;
+  getModelPath(filename: string): Promise<string>;
+  getKnownModels(): KnownModelDefinition[];
+  findKnownModel(id: string): KnownModelDefinition | undefined;
+  
+  // Model loading and validation
+  loadModel(weightHash: SHA256Hash<BLOB>): Promise<{ data: ArrayBuffer; metadata: AIModelMetadata }>;
+  validateAgainstKnown(metadata: AIModelMetadata): { valid: boolean; knownModel?: KnownModelDefinition; issues: string[] };
+}
 ``` 

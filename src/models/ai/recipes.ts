@@ -1,6 +1,6 @@
 import type { Recipe, VersionNode, BLOB, OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
 import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
-import type { AIModelMetadata } from './ModelManager';
+import type { AIModelMetadata } from './AIModelManager';
 
 /**
  * Recipe for versioned AI model metadata object
@@ -12,9 +12,13 @@ export const AIModelMetadataRecipe: Recipe = {
     name: 'AIModelMetadata',
     rule: [
         {
-            itemprop: 'weightHash',
-            itemtype: { type: 'referenceToBlob' },
+            itemprop: 'filename',
+            itemtype: { type: 'string' },
             isId: true
+        },
+        {
+            itemprop: 'deleted',
+            itemtype: { type: 'boolean' }
         },
         {
             itemprop: 'createdAt',
@@ -69,7 +73,7 @@ export const AIModelMetadataRecipe: Recipe = {
  */
 export const AIModelMetadataReverseMap: [OneObjectTypeNames, Set<string>] = [
     'AIModelMetadata' as OneObjectTypeNames,
-    new Set(['weightHash'])
+    new Set(['filename'])
 ];
 
 // Export recipes as array to match one.models pattern

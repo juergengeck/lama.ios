@@ -5,6 +5,10 @@ declare module '@OneObjectInterfaces' {
   export interface OneUnversionedObjectInterfaces {
     // Extend with any additional types if needed
   }
+
+  export interface OneVersionedObjectInterfaces {
+    AIModelMetadata: import('../models/ai/AIModelManager').AIModelMetadata;
+  }
 }
 
 declare module '@refinio/one.core' {

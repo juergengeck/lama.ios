@@ -1,0 +1,10 @@
+{
+  "new": {
+    "title": "Add Contact",
+    "identifier": "Contact ID or Email",
+    "add": "Add Contact"
+  },
+  "error": {
+    "addFailed": "Failed to add contact"
+  }
+} 

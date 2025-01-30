@@ -75,6 +75,8 @@ export default function NewTopic() {
               style={[styles.input, { backgroundColor: theme.colors.surface }]}
               disabled={isSubmitting}
               autoFocus
+              onSubmitEditing={handleSubmit}
+              returnKeyType="done"
             />
           </View>
         </Surface>

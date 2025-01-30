@@ -1,0 +1,29 @@
+{
+  "title": "Chat",
+  "newTopic": "Nouveau Chat",
+  "topicName": "Nom du Chat",
+  "noTopics": "Pas encore de chats",
+  "participantCount": "{{count}} participants",
+  "participantCount_one": "{{count}} participant",
+  "loading": "Chargement des chats...",
+  "error": {
+    "failed": "Échec du chargement des chats",
+    "unauthorized": "Veuillez vous connecter pour accéder au chat",
+    "modelsNotAvailable": "Modèles requis non disponibles"
+  },
+  "input": {
+    "placeholder": "Tapez un message...",
+    "send": "Envoyer"
+  },
+  "ai": {
+    "status": {
+      "connected": "IA Connectée",
+      "connecting": "Connexion de l'IA...",
+      "disconnected": "IA Déconnectée"
+    },
+    "models": {
+      "local": "IA Locale",
+      "cloud": "IA Cloud"
+    }
+  }
+} 

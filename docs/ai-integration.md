@@ -107,11 +107,11 @@ try {
 
 ### 1. Model Download
 ```typescript
-const modelManager = new ModelManager();
-await modelManager.downloadModel({
-  url: 'https://models.example.com/model.gguf',
-  checksum: 'sha256-hash',
-  size: 1024 * 1024 * 1024
+const modelManager = await AIModelManager.getInstance();
+
+// Download and configure a model
+await modelManager.importFromUrl('https://example.com/model.bin', {
+  // ... configuration ...
 });
 ```
 

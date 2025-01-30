@@ -12,9 +12,12 @@ import settingsFR from '../locales/fr/settings.json';
 import commonDE from '../locales/de/common.json';
 import commonEN from '../locales/en/common.json';
 import commonFR from '../locales/fr/common.json';
-import tasksDE from '../locales/de/tasks.json';
-import tasksEN from '../locales/en/tasks.json';
-import tasksFR from '../locales/fr/tasks.json';
+import journalDE from '../locales/de/journal.json';
+import journalEN from '../locales/en/journal.json';
+import journalFR from '../locales/fr/journal.json';
+import messagesDE from '../locales/de/messages.json';
+import messagesEN from '../locales/en/messages.json';
+import messagesFR from '../locales/fr/messages.json';
 import buttonsDE from '../locales/de/ui/buttons.json';
 import buttonsEN from '../locales/en/ui/buttons.json';
 import buttonsFR from '../locales/fr/ui/buttons.json';
@@ -27,7 +30,8 @@ const resources = {
     navigation: navigationDE,
     settings: settingsDE,
     common: commonDE,
-    tasks: tasksDE,
+    journal: journalDE,
+    messages: messagesDE,
     buttons: buttonsDE,
     registration: registrationDE
   },
@@ -35,7 +39,8 @@ const resources = {
     navigation: navigationEN,
     settings: settingsEN,
     common: commonEN,
-    tasks: tasksEN,
+    journal: journalEN,
+    messages: messagesEN,
     buttons: buttonsEN,
     registration: registrationEN
   },
@@ -43,7 +48,8 @@ const resources = {
     navigation: navigationFR,
     settings: settingsFR,
     common: commonFR,
-    tasks: tasksFR,
+    journal: journalFR,
+    messages: messagesFR,
     buttons: buttonsFR,
     registration: registrationFR
   }
@@ -64,7 +70,7 @@ i18n
     lng: initialLanguage,
     fallbackLng: defaultLanguage,
     defaultNS: 'common',
-    ns: ['navigation', 'settings', 'common', 'tasks', 'buttons', 'registration'],
+    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration'],
     interpolation: {
       escapeValue: false,
     },

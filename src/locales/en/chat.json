@@ -1,0 +1,29 @@
+{
+  "title": "Chat",
+  "newTopic": "New Chat",
+  "topicName": "Chat Name",
+  "noTopics": "No chats yet",
+  "participantCount": "{{count}} participants",
+  "participantCount_one": "{{count}} participant",
+  "loading": "Loading chats...",
+  "error": {
+    "failed": "Failed to load chats",
+    "unauthorized": "Please log in to access chat",
+    "modelsNotAvailable": "Required models not available"
+  },
+  "input": {
+    "placeholder": "Type a message...",
+    "send": "Send"
+  },
+  "ai": {
+    "status": {
+      "connected": "AI Connected",
+      "connecting": "Connecting AI...",
+      "disconnected": "AI Disconnected"
+    },
+    "models": {
+      "local": "Local AI",
+      "cloud": "Cloud AI"
+    }
+  }
+} 
