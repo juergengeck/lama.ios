@@ -1,22 +1,30 @@
 import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js'
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js'
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js'
-import type { AIAssistantTopic, AIProviderConfig, AISummaryConfig, LocalAISettings, CloudAISettings } from '../types/ai.js'
+import type { AIAssistantTopic, AIProviderConfig, AISummaryConfig, LocalAISettings, CloudAISettings, AIMetadata } from '../types/ai.js'
 import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js'
-import type { SHA256IdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js'
+import type { SHA256Hash, SHA256IdHash, ensureHash, ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js'
 import type { Person, BLOB } from '@refinio/one.core/lib/recipes.js'
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js'
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js'
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js'
 import { BlobDescriptorRecipe } from '@refinio/one.models/lib/recipes/BlobRecipes.js'
 import type { AIProcessingStatus, AIResponse, LocalAIConfig } from '../recipes/AIRecipes.js'
-import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js'
+import { storeUnversionedObject, onUnversionedObj, getObject } from '@refinio/one.core/lib/storage-unversioned-objects'
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js'
 import { LlamaModel } from './ai/LlamaModel';
 import type { GenerateParams, GenerateResult } from './ai/types';
 import { AIModelManager } from './ai/AIModelManager';
 import { AIProviderConfigRecipe } from '../recipes/AIRecipes.js';
 import { OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js'
+import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile'
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
+import { isAIProfile } from '../types/ai';
+import { storeVersionedObject, storeIdObject } from '@refinio/one.core/lib/storage-versioned-objects.js'
+import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes'
+import type { CommunicationEndpointTypes } from '@refinio/one.models/lib/recipes/Leute/CommunicationEndpoints'
+import type { PersonDescriptionTypes } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions'
 
 interface MessageData {
   sender: string
@@ -96,6 +104,30 @@ const AVAILABLE_PROVIDERS = [
   DEFAULT_CLOUD_CONFIG,
   DEFAULT_DEEPSEEK_CONFIG
 ] as const;
+
+interface AIContactInfo {
+  someone: {
+    $type$: 'Someone';
+    type: 'Someone';
+    someoneId: SHA256IdHash<Someone>;
+    mainProfile: SHA256IdHash<Profile>;
+    identities: Map<SHA256IdHash<Person>, Set<SHA256IdHash<Profile>>>;
+  };
+  profile: {
+    $type$: 'Profile';
+    profileId: string;
+    personId: SHA256IdHash<Person>;
+    owner: SHA256IdHash<Person>;
+    communicationEndpoint: SHA256Hash<CommunicationEndpointTypes>[];
+    personDescription: SHA256Hash<PersonDescriptionTypes>[];
+    metadata?: {
+      ai?: boolean;
+      modelType?: string;
+      displayName?: string;
+    };
+  };
+  metadata: AIMetadata;
+}
 
 /**
  * Model for managing AI assistant functionality
@@ -310,6 +342,17 @@ export class AIAssistantModel {
       [configHash],
       this.myPersonId
     )
+
+    // Calculate topic ID for provider
+    const topicId = `ai-${providerId}`;
+
+    // Update provider config with topic ID
+    await this.updateProviderConfig(providerId, {
+      settings: {
+        ...providerConfig.settings,
+        topicId
+      }
+    });
   }
 
   /**
@@ -760,8 +803,7 @@ export class AIAssistantModel {
   }
 
   /**
-   * Initialize topics for all available AI models
-   * Creates topics if they don't exist, updates if they do
+   * Initialize topics and contacts for all available AI models
    */
   async initializeAITopics(): Promise<void> {
     if (!this.myPersonId) {
@@ -769,27 +811,64 @@ export class AIAssistantModel {
       this.myPersonId = await me.mainIdentity();
     }
 
-    // Create or update topics for each provider
-    for (const provider of AVAILABLE_PROVIDERS) {
-      const topicId = `ai-${provider.id}`;
-      let topic;
+    // First sync local models to ensure contacts exist
+    await this.syncLocalModelContacts();
 
-      try {
-        // Try to enter existing topic
-        topic = await this.topicModel.enterTopicRoom(topicId);
-      } catch {
-        // Create new topic if it doesn't exist
-        topic = await this.createAITopic(provider);
+    // Initialize topics for all providers
+    for (const provider of AVAILABLE_PROVIDERS) {
+      const providerConfig = await this.getProviderConfig(provider.id);
+      
+      // Only initialize enabled providers
+      if (!providerConfig?.enabled) {
+        console.log(`Skipping disabled provider: ${provider.id}`);
+        continue;
       }
 
-      // Update provider config if needed
-      if (topic) {
-        const currentConfig = await this.getProviderConfig(provider.id);
-        if (!currentConfig || currentConfig.lastUpdated < provider.lastUpdated) {
-          await this.updateProviderConfig(provider.id, provider);
+      const topicId = `ai-${provider.id}`;
+      
+      try {
+        // Get or create topic
+        let topic = await this.topicModel.enterTopicRoom(topicId).catch(() => null);
+        if (!topic) {
+          console.log(`Creating new AI topic for ${provider.id}`);
+          topic = await this.createAITopic(provider);
+          
+          // Update config with new topic ID
+          await this.updateProviderConfig(provider.id, {
+            ...providerConfig,
+            settings: {
+              ...providerConfig.settings,
+              topicId
+            }
+          });
         }
+        
+        // Verify contact association
+        const contacts = await this.getAIContacts();
+        const hasContact = contacts.some(c => 
+          c.profile.metadata?.ai && 
+          c.profile.metadata.modelType === provider.id
+        );
+        
+        if (!hasContact) {
+          console.log(`Creating default contact for ${provider.id}`);
+          await this.setupAIContact(provider.name);
+        }
+      } catch (e) {
+        console.error(`AI topic initialization failed for ${provider.id}:`, e);
+        // Store error state but continue with other providers
+        await this.storeErrorState(provider.id, e);
       }
     }
+  }
+
+  private async storeErrorState(providerId: string, error: unknown) {
+    await storeUnversionedObject({
+      $type$: 'AIErrorState',
+      provider: providerId,
+      timestamp: Date.now(),
+      error: error instanceof Error ? error.message : 'Unknown error'
+    });
   }
 
   /**
@@ -805,30 +884,27 @@ export class AIAssistantModel {
       throw new Error('Topic name is required');
     }
 
-    const topic: AIAssistantTopic = {
-      $type$: 'Topic',
-      type: 'ai-assistant',
-      id: `ai-${provider.id}`,
-      name: topicName,
-      capabilities: provider.capabilities,
-      routing: {
-        localFirst: provider.id === 'local',
-        preferredProvider: provider.id
-      },
-      summary: {
-        config: DEFAULT_SUMMARY_CONFIG
-      },
-      aiProviders: [provider],
-      channel: await this.channelManager.createChannel(this.myPersonId)
-    };
-
-    await this.topicModel.createGroupTopic(
+    const topicId = `ai-${provider.id}`;
+    
+    // Create the topic first
+    const topic = await this.topicModel.createGroupTopic(
       topicName,
-      topic.id,
+      topicId,
       this.myPersonId
     );
 
-    return await this.topicModel.enterTopicRoom(topic.id);
+    // Then enter the room
+    const room = await this.topicModel.enterTopicRoom(topicId);
+
+    // Update provider config with topic ID
+    await this.updateProviderConfig(provider.id, {
+      settings: {
+        ...provider.settings,
+        topicId
+      }
+    });
+
+    return room;
   }
 
   /**
@@ -854,7 +930,7 @@ export class AIAssistantModel {
   }
 
   /**
-   * Set the DeepSeek API key
+   * Set the DeepSeek API key and ensure contact exists
    */
   async setDeepSeekApiKey(apiKey: string): Promise<void> {
     const config = this.getProviderConfig('deepseek');
@@ -862,6 +938,7 @@ export class AIAssistantModel {
       throw new Error('DeepSeek provider not found');
     }
 
+    // First update the API key
     await this.updateProviderConfig('deepseek', {
       settings: {
         ...config.settings,
@@ -869,7 +946,311 @@ export class AIAssistantModel {
       }
     });
 
-    // Enable DeepSeek provider
+    // Check if contact already exists
+    const aiContacts = await this.getAIContacts();
+    const deepseekContact = aiContacts.find(c => 
+      c.metadata.displayName === 'DeepSeek' || 
+      c.profile.metadata?.modelType === 'deepseek'
+    );
+
+    if (!deepseekContact) {
+      // Create contact if missing
+      await this.setupAIContact('DeepSeek');
+    } else {
+      // Ensure provider config has contact reference
+      await this.updateProviderConfig('deepseek', {
+        settings: {
+          contactId: deepseekContact.someone.someoneId as SHA256IdHash<Someone>,
+          topicId: await this.createAIContactTopic(deepseekContact.someone.someoneId)
+        } as CloudAISettings
+      });
+    }
+
+    // Enable provider after contact creation
     await this.setProviderEnabled('deepseek', true);
+  }
+
+  /**
+   * Creates a contact for an AI model
+   * @returns The Someone ID of the created AI contact
+   */
+  async createAIContact(modelName: string): Promise<SHA256IdHash<Someone>> {
+    // Create Person ID
+    const personId = await calculateIdHashOfObj({
+      $type$: 'Person',
+      email: `ai-${modelName.toLowerCase()}@local`
+    } as Person) as SHA256IdHash<Person>;
+
+    // Create Profile (just basic identity info)
+    const profile: Profile = {
+      $type$: 'Profile',
+      profileId: `ai-${modelName.toLowerCase()}`,
+      personId,
+      owner: await this.leuteModel.myMainIdentity(),
+      communicationEndpoint: [],
+      personDescription: []
+    };
+
+    // Store profile and get ID hash
+    const { idHash: profileIdHash } = await storeIdObject(profile);
+
+    // Create Someone with new ID
+    const someone: Someone = {
+      $type$: 'Someone',
+      someoneId: await calculateIdHashOfObj({
+        $type$: 'Someone',
+        someoneId: `ai-${modelName.toLowerCase()}`
+      }),
+      mainProfile: profileIdHash,
+      identities: new Map([[personId, new Set([profileIdHash])]])
+    };
+
+    // Store someone and get ID hash
+    const { idHash: someoneIdHash } = await storeIdObject(someone);
+
+    // Store and add contact using Someone ID
+    await this.leuteModel.addSomeoneElse(someoneIdHash);
+    return someoneIdHash;
+  }
+
+  /**
+   * Creates a topic for an AI contact using Someone ID
+   */
+  async createAIContactTopic(someoneId: SHA256IdHash<Someone>): Promise<string> {
+    const someone = await this.leuteModel.getSomeone(someoneId as unknown as SHA256IdHash<Person>);
+    if (!someone) {
+      throw new Error('AI contact not found in Leute model');
+    }
+
+    const mainIdentity = await someone.mainIdentity();
+    const profile = await someone.mainProfile();
+    if (!profile) {
+      throw new Error('AI contact profile not found');
+    }
+
+    await profile.loadLatestVersion();
+    const displayName = await someone.getMainProfileDisplayName();
+    const topicId = `ai-${profile.profileId}`;
+
+    // Create the topic
+    await this.topicModel.createGroupTopic(
+      displayName || 'AI Assistant',
+      topicId,
+      mainIdentity
+    );
+
+    return topicId;
+  }
+
+  /**
+   * Creates an AI contact and a topic for it
+   * @param modelName The name of the AI model
+   * @returns The topic ID for chatting with the AI
+   * @throws {Error} If any step in the contact/topic creation fails
+   */
+  async setupAIContact(modelName: string): Promise<string> {
+    let contactStatus = 'initializing';
+    try {
+      // Create the AI contact
+      contactStatus = 'creating-contact';
+      const someoneId = await this.createAIContact(modelName);
+      
+      // Create a topic for chatting with the AI
+      contactStatus = 'creating-topic';
+      const topicId = await this.createAIContactTopic(someoneId);
+      
+      // Update provider config with contact info
+      contactStatus = 'updating-config';
+      await this.updateProviderConfig('deepseek', {
+        settings: {
+          ...this.getProviderConfig('deepseek')?.settings,
+          contactId: someoneId as SHA256IdHash<Someone>,
+          topicId
+        } as CloudAISettings
+      });
+
+      return topicId;
+    } catch (e) {
+      const errorMessage = `Failed to setup AI contact (${contactStatus}): ${
+        e instanceof Error ? e.message : 'Unknown error'
+      }`;
+      console.error('[AIAssistantModel]', errorMessage);
+      
+      // Store error state for UI recovery
+      await storeUnversionedObject({
+        $type$: 'AIErrorState',
+        timestamp: Date.now(),
+        modelName,
+        stage: contactStatus,
+        error: errorMessage
+      });
+
+      throw new Error(errorMessage);
+    }
+  }
+
+  /**
+   * Get all AI contacts from LeuteModel
+   */
+  async getAIContacts(): Promise<AIContactInfo[]> {
+    const contacts = await this.leuteModel.others();
+    const aiContacts: AIContactInfo[] = [];
+
+    for (const someoneModel of contacts) {
+      try {
+        const profileModel = await someoneModel.mainProfile();
+        if (!profileModel) continue;
+
+        await profileModel.loadLatestVersion();
+        const someoneId = await someoneModel.mainIdentity();
+        const profileId = profileModel.profileId;
+        const personId = profileModel.personId;
+        const owner = profileModel.owner;
+
+        // Convert ProfileModel to Profile interface
+        const profile: Profile = {
+          $type$: 'Profile',
+          profileId,
+          personId,
+          owner,
+          communicationEndpoint: [],
+          personDescription: []
+        };
+
+        // Convert SomeoneModel to Someone interface
+        const someone: Someone = {
+          $type$: 'Someone',
+          someoneId: someoneId as unknown as string,
+          mainProfile: profileId as unknown as SHA256IdHash<Profile>,
+          identities: new Map([[personId, new Set([profileId as unknown as SHA256IdHash<Profile>])]])
+        };
+
+        // Look up AI metadata for this someone
+        const metadata = await this.getAIMetadata(profile, someone);
+
+        if (metadata) {
+          aiContacts.push({ 
+            someone: {
+              $type$: 'Someone',
+              type: 'Someone',
+              someoneId: someoneId as unknown as SHA256IdHash<Someone>,
+              mainProfile: profileId as unknown as SHA256IdHash<Profile>,
+              identities: new Map([[personId, new Set([profileId as unknown as SHA256IdHash<Profile>])]])
+            },
+            profile: {
+              $type$: 'Profile',
+              profileId,
+              personId,
+              owner,
+              communicationEndpoint: [],
+              personDescription: [],
+              metadata: {
+                ai: true,
+                modelType: metadata.modelType,
+                displayName: metadata.displayName || 'AI Assistant'
+              }
+            },
+            metadata 
+          });
+        }
+      } catch (e) {
+        console.warn('[AIAssistantModel] Error checking AI contact:', e);
+      }
+    }
+
+    return aiContacts;
+  }
+
+  /**
+   * Get AI metadata for a Someone if it exists
+   */
+  private async getAIMetadata(profile: Profile, someone: Someone): Promise<AIMetadata | undefined> {
+    try {
+      // Create metadata recipe using proper types from one.models
+      const metadataRecipe = {
+        $type$: 'Recipe',
+        name: 'AIMetadata' as OneObjectTypeNames,
+        type: 'AIMetadata',
+        someoneId: someone.someoneId,
+        personId: profile.personId,
+        modelType: 'local',
+        capabilities: ['chat'],
+        lastInitialized: Date.now(),
+        localModel: {
+          loaded: false
+        },
+        displayName: profile.profileId,
+        status: 'online',
+        lastSeen: Date.now(),
+        modelInfo: {
+          name: profile.profileId,
+          version: '1.0.0'
+        }
+      } as AIMetadata;
+      
+      // Store metadata using proper recipes
+      const { idHash: metadataId } = await storeIdObject(metadataRecipe);
+      const { hash: metadataHash } = await storeVersionedObject(metadataRecipe);
+      
+      // Get metadata
+      const metadata = await getObject<AIMetadata>(metadataHash);
+      if (metadata && metadata.$type$ === 'Recipe') {
+        return metadata;
+      }
+      return undefined;
+    } catch (e) {
+      console.warn('[AIAssistantModel] Error getting AI metadata:', e);
+      return undefined;
+    }
+  }
+
+  /**
+   * Get installed local models with contact info
+   */
+  async getLocalModels(): Promise<Array<{
+    modelInfo: LocalAISettings;
+    contactInfo?: {
+      someone: Someone;
+      profile: Profile & { metadata?: Record<string, unknown> };
+    };
+  }>> {
+    const modelManager = await AIModelManager.getInstance();
+    const models = await modelManager.listModels() as unknown as LocalAISettings[];
+    const aiContacts = await this.getAIContacts();
+
+    return models.map(model => ({
+      modelInfo: model,
+      contactInfo: aiContacts.find(c => 
+        c.profile.metadata?.ai && 
+        model.modelName &&
+        c.metadata.displayName?.toLowerCase() === model.modelName.toLowerCase()
+      )
+    }));
+  }
+
+  /**
+   * Sync local models with AI contacts
+   */
+  async syncLocalModelContacts(): Promise<void> {
+    const localModels = await this.getLocalModels();
+    
+    for (const {modelInfo, contactInfo} of localModels) {
+      if (!contactInfo && modelInfo.modelName) {
+        // Create contact for missing models
+        await this.setupAIContact(modelInfo.modelName);
+        
+        // Update local provider config
+        await this.updateProviderConfig('local', {
+          settings: {
+            ...this.getLocalAISettings(),
+            modelPath: modelInfo.modelPath,
+            modelName: modelInfo.modelName,
+            threads: modelInfo.threads || 4,
+            batchSize: modelInfo.batchSize || 512,
+            temperature: modelInfo.temperature || 0.7
+          } as LocalAISettings
+        });
+      }
+    }
   }
 } 

@@ -32,7 +32,7 @@ import type { CanRiskData } from '../recipes/canrisk/types';
 import type { HealthKitReading } from '../recipes/healthkit/types';
 import type { ImageErrorType } from '../utils/image';
 
-export interface Profile {
+export interface Profile extends CoreProfile {
     $type$: 'Profile';
     profileId: string;
     personId: SHA256IdHash<Person>;
@@ -42,6 +42,8 @@ export interface Profile {
     avatar?: string;
     status: 'online' | 'offline';
     lastSeen?: Date;
+    communicationEndpoint?: string;
+    personDescription?: string;
 }
 
 export interface Message {

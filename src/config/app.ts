@@ -4,10 +4,10 @@
 
 // Early debug logging - this should show up even if logger isn't initialized
 const earlyDebug = (msg: string) => {
-  console.log(`[CONFIG_EARLY] ${msg}`);
   // @ts-ignore - __DEV__ is defined by React Native
   if (global.__DEV__) {
-    console.warn(`[CONFIG_EARLY] ${msg}`); // Warnings show up more reliably in dev
+    // Only log in development, and only as regular logs
+    console.log(`[CONFIG] ${msg}`);
   }
 };
 
@@ -51,8 +51,7 @@ export const GLUE_CHANNEL = process.env.NODE_ENV === 'development'
     ? 'ws://localhost:8080/glue'
     : 'wss://comm10.dev.refinio.one/glue';
 
-earlyDebug(`COMM_SERVER_URL set to: ${COMMSERVER_URL}`);
-earlyDebug(`GLUE_CHANNEL set to: ${GLUE_CHANNEL}`);
+earlyDebug(`Server URLs configured for ${process.env.NODE_ENV} environment`);
 
 // Export configuration object
 export const CONFIG = {
@@ -61,7 +60,7 @@ export const CONFIG = {
   GLUE_CHANNEL,
 } as const;
 
-earlyDebug('CONFIG object created');
+earlyDebug('Configuration complete');
 
 export default {
   app: APP_CONFIG,

@@ -34,6 +34,77 @@ Core Components
   * End-to-end encryption support
   * Multi-device synchronization
 
+Detailed Chat Components:
+------------------------
+1. Core Models:
+- TopicModel:
+  * Creates one-to-one and group topics
+  * Handles topic access rights
+  * Manages topic registry
+  * Special topics: Everyone, Glue, One-to-One
+
+- TopicRoom:
+  * Message sending/receiving
+  * Message retrieval with pagination
+  * File attachments support
+  * Real-time updates via events
+
+2. UI Components:
+- Chat.tsx:
+  * Message list
+  * Input toolbar
+  * Support for avatars and user names
+  * Customizable styling
+
+- ChatBubble/MessageBubble:
+  * Different styles for user/other participants
+  * Timestamps
+  * Message status (sent/delivered)
+  * Markdown support
+  * File attachments
+
+- ChatHeader:
+  * Topic name/description
+  * Participant count
+  * AI model selection (when applicable)
+  * Connection status
+
+3. Navigation/Routing:
+- /chat/ - Chat list view
+- /chat/[id] - Individual chat view
+- /chat/new - New chat creation
+
+4. Features:
+- Real-time messaging
+- One-to-one chats
+- Group chats
+- File attachments
+- Message status tracking
+- Unread message indicators
+- Offline support
+- End-to-end encryption support
+- Multi-device sync
+
+5. Integration with one.models:
+- Uses TopicModel for chat management
+- Uses ChannelManager for communication
+- Uses LeuteModel for user management
+- Uses BlobCollectionModel for file handling
+
+6. AI Integration:
+- Support for AI chat participants
+- AI model selection
+- AI status tracking
+- Local and cloud AI support
+
+Architecture:
+- Clear separation of UI and business logic
+- Event-driven updates
+- Strong typing
+- Internationalization support
+- Modern React patterns (hooks, context)
+- Mobile-first design
+
 3. Extended Data Models
 ----------------------
 A. ExtendedTopic
@@ -1041,3 +1112,125 @@ interface Journal {
   };
 }
 ```
+
+AI Integration
+-------------
+1. AI Models as First-Class Citizens
+   - AI models are treated as regular contacts in the system
+   - Each AI gets:
+     * A proper profile (name, email, status)
+     * A Someone identity like humans
+     * A regular chat topic in Messages tab
+     * Integration with all existing UI patterns
+
+2. Implementation Details
+   - When an AI model is loaded (e.g. DeepSeek):
+     * Creates a Profile with:
+       - name: model name (e.g. "DeepSeek")
+       - email: ai@modelname (e.g. ai@deepseek)
+       - status: online
+     * Creates a Someone object linking the profile
+     * Creates a one-to-one Topic for chatting
+     * Appears in Contacts and Messages like any human
+
+3. Benefits of This Approach
+   - Leverages existing infrastructure:
+     * Message history
+     * Real-time updates
+     * Offline support
+     * End-to-end encryption
+     * Multi-device sync
+   - Natural integration with UI
+   - Consistent user experience
+   - Future extensibility:
+     * Multiple AI models as contacts
+     * Group chats with humans and AIs
+     * AI-to-AI interactions
+     * Rich context through topic system
+     * Journal integration
+
+4. Data Organization
+   - Follows core concepts:
+     * Everything is a Topic
+     * Views are just filters
+     * Entity relationships tracked properly
+     * All interactions have temporal context
+   - No special "AI section" needed
+   - AIs are part of social fabric
+
+Identity Management
+-----------------
+1. Core Concepts
+   - Person: Basic identity unit
+     * Identified by email
+     * Used as the foundation for all identity operations
+     * Referenced by SHA256IdHash<Person>
+   - Profile: Metadata layer
+     * Links to a Person via personId
+     * Contains displayable information (name, status)
+     * Owned by someone (can be the person themselves or others)
+     * Multiple profiles can exist for the same Person
+   - Someone: Identity manager
+     * Manages one or more Profiles for a Person
+     * Has a mainProfile that defines the primary identity
+     * Tracks all identities (Person IDs) that belong together
+     * Used for contact management and relationships
+
+2. Implementation Pattern
+   - Creating an identity:
+     1. Create Person ID from email
+     2. Create Profile linking to that Person
+     3. Create Someone to manage the Profile
+     4. Add Someone as a contact
+   - Example (for AI contact):
+     ```typescript
+     // 1. Create Person ID from email
+     const email = `ai@${modelName.toLowerCase()}`;
+     const personId = calculateIdHashOfObj({ type: 'Person', email });
+
+     // 2. Create Profile
+     const profile = {
+       $type$: 'Profile',
+       profileId: `ai-${modelName}`,
+       name: modelName,
+       email,
+       personId,
+       owner: myIdentity
+     };
+
+     // 3. Create Someone
+     const someone = {
+       type: 'Someone',
+       someoneId: personId,
+       mainProfile: profile.profileId,
+       identities: new Map([[personId, new Set([profile.profileId])]])
+     };
+
+     // 4. Add as contact
+     await leuteModel.addSomeoneElse(someone);
+     ```
+
+3. Benefits
+   - Clean separation of concerns:
+     * Person: Basic identity and authentication
+     * Profile: Display and metadata
+     * Someone: Relationship management
+   - Flexible identity management:
+     * Multiple profiles per person
+     * Different owners for profiles
+     * Proper identity merging support
+   - Natural integration points:
+     * Topics link to Person IDs
+     * UI displays Profile information
+     * Contact management via Someone
+
+4. Usage in AI Integration
+   - AI models get proper identities:
+     * Person ID based on ai@modelname email
+     * Profile with model name and status
+     * Someone to manage the identity
+   - Benefits:
+     * AIs appear as regular contacts
+     * All identity features work naturally
+     * Future extensibility (multiple profiles, etc.)
+     * Clean integration with Topics system

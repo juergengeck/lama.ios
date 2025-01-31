@@ -1,8 +1,97 @@
 import type { Recipe, BLOB, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { Topic, ChatMessage as Message } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import { getCurrentVersion } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import type { AIModelMetadata } from '../models/ai/AIModelManager';
 import type { Recipe as BaseModel } from '@refinio/one.core/lib/recipes.js';
+import type { Profile } from '../types/models.js';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { AIMetadata as AIMetadataType } from '../recipes/AIMetadataRecipe';
+
+/**
+ * AI Metadata that describes an AI assistant's capabilities and state
+ * Links to the AI's identity via someoneId/personId
+ */
+export interface AIMetadata {
+  $type$: 'Recipe';
+  name: 'AIMetadata';
+  type: 'AIMetadata';
+  someoneId: SHA256IdHash<Someone>;
+  personId: SHA256IdHash<Person>;
+  modelType: string;
+  capabilities: string[];
+  lastInitialized: number;
+  localModel?: {
+    path?: string;
+    loaded: boolean;
+  };
+  displayName?: string;
+  status?: 'online' | 'offline';
+  lastSeen?: number;
+  modelInfo?: {
+    name: string;
+    version: string;
+    architecture?: string;
+    parameters?: number;
+  };
+  rule: [
+    {
+      itemprop: 'someoneId';
+      itemtype: { type: 'referenceToId'; allowedTypes: Set<'Someone'> };
+    },
+    {
+      itemprop: 'personId';
+      itemtype: { type: 'referenceToId'; allowedTypes: Set<'Person'> };
+    },
+    {
+      itemprop: 'modelType';
+      itemtype: { type: 'string' };
+    },
+    {
+      itemprop: 'capabilities';
+      itemtype: { type: 'array'; item: { type: 'string' } };
+    },
+    {
+      itemprop: 'lastInitialized';
+      itemtype: { type: 'number' };
+    },
+    {
+      itemprop: 'localModel';
+      itemtype: { type: 'object'; rules: [
+        { itemprop: 'path'; itemtype: { type: 'string' }; optional: true },
+        { itemprop: 'loaded'; itemtype: { type: 'boolean' } }
+      ]};
+      optional: true;
+    },
+    {
+      itemprop: 'displayName';
+      itemtype: { type: 'string' };
+      optional: true;
+    },
+    {
+      itemprop: 'status';
+      itemtype: { type: 'string' };
+      optional: true;
+    },
+    {
+      itemprop: 'lastSeen';
+      itemtype: { type: 'number' };
+      optional: true;
+    },
+    {
+      itemprop: 'modelInfo';
+      itemtype: { type: 'object'; rules: [
+        { itemprop: 'name'; itemtype: { type: 'string' } },
+        { itemprop: 'version'; itemtype: { type: 'string' } },
+        { itemprop: 'architecture'; itemtype: { type: 'string' }; optional: true },
+        { itemprop: 'parameters'; itemtype: { type: 'number' }; optional: true }
+      ]};
+      optional: true;
+    }
+  ];
+}
 
 /**
  * Core interaction type that unifies messages, meetings, and journal entries
@@ -110,6 +199,10 @@ export interface LocalAISettings {
     text: string;
     timestamp: number;
   };
+  /** Contact ID for the AI */
+  contactId?: SHA256IdHash<Someone>;
+  /** Topic ID for chatting with the AI */
+  topicId?: string;
 }
 
 export interface CloudAISettings {
@@ -117,6 +210,10 @@ export interface CloudAISettings {
   maxTokens: number;
   temperature: number;
   apiKey: string;
+  /** Contact ID for the AI */
+  contactId?: SHA256IdHash<Someone>;
+  /** Topic ID for chatting with the AI */
+  topicId?: string;
 }
 
 /**
@@ -161,7 +258,10 @@ export interface AIProviderConfig extends Recipe {
   model: string;
   capabilities: string[];
   enabled: boolean;
-  settings: LocalAISettings | CloudAISettings;
+  settings: (LocalAISettings | CloudAISettings) & {
+    contactId?: SHA256IdHash<Someone>;
+    topicId?: string;
+  };
   lastUpdated: number;
   rule: [];
 }
@@ -307,21 +407,49 @@ export interface AIModel extends Recipe {
   rule: [];
 }
 
-// Recipe type declarations for ONE system
-declare module '@refinio/one.core' {
-  interface RecipeTypes {
-    'Interaction': Interaction;
-    'AIParticipant': AIParticipant;
-    'AIProviderConfig': AIProviderConfig;
-    'AIModel': AIModel;
-  }
+/**
+ * Type guard to check if a profile is an AI profile
+ * @param profile The profile to check
+ * @returns True if there is associated AI metadata
+ */
+export async function isAIProfile(profile: Profile): Promise<boolean> {
+    try {
+        // Create the minimal AIMetadata ID object for hash calculation
+        const metadata = {
+            $type$: 'AIMetadata' as const,
+            someoneId: profile.owner as unknown as SHA256IdHash<Someone>,
+            personId: profile.personId
+        };
+        
+        // Calculate the ID hash and cast to correct type
+        const idHash = await calculateIdHashOfObj(metadata) as SHA256IdHash<AIMetadataType>;
+        
+        // Try to get the latest version
+        const result = await getCurrentVersion(idHash);
+        return result !== undefined;
+    } catch {
+        return false;
+    }
 }
 
+/**
+ * Type guard to check if a Someone has an associated AI metadata
+ * @param someone The someone to check
+ * @returns True if there is AI metadata for this someone
+ */
+export async function isAIContact(someone: Someone): Promise<boolean> {
+  // This will be implemented to check for existence of AI metadata
+  // Rather than checking profile metadata
+  return false; // TODO: Implement
+}
+
+// Recipe type declarations for ONE system
 declare module '@refinio/one.core/lib/recipes.js' {
-  interface OneObjectTypeNames {
-    'Local AI': 'Local AI';
-    'Cloud AI': 'Cloud AI';
-    'DeepSeek': 'DeepSeek';
-    'AIProviderConfig': 'AIProviderConfig';
+  interface RecipeTypes {
+    'AIMetadata': AIMetadata;
+  }
+
+  interface OneUnversionedObjectInterfaces {
+    'AIMetadata': AIMetadata;
   }
 } 
