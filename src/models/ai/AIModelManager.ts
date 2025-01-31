@@ -8,6 +8,8 @@ import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
 import * as FileSystem from 'expo-file-system';
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
 import type { BLOB } from '@refinio/one.core/lib/recipes';
+import { AIAssistantModel } from '../AIAssistantModel';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 
 /**
  * Known model definition with validation info
@@ -84,10 +86,23 @@ export interface AIModelMetadata {
 }
 
 /**
+ * Event emitted when a new model is imported
+ */
+export interface ModelImportedEvent {
+  filename: string;
+  metadata: AIModelMetadata;
+}
+
+/**
  * Manager for AI model lifecycle and resources
  */
 export class AIModelManager implements LLMManager {
   private static instance: AIModelManager | null = null;
+  
+  /**
+   * Event emitted when a new model is imported
+   */
+  public readonly onModelImported = new OEvent<(event: ModelImportedEvent) => void>();
 
   private constructor() {}
 
@@ -257,6 +272,11 @@ export class AIModelManager implements LLMManager {
       // List files in the models directory
       const files = await FileSystem.readDirectoryAsync(modelDir);
 
+      if (files.length === 0) {
+        console.warn('[AIModelManager] No models available. Please import a model.');
+        return models;
+      }
+
       // Get metadata for each model file
       for (const filename of files) {
         try {
@@ -273,6 +293,7 @@ export class AIModelManager implements LLMManager {
 
       return models;
     } catch (error) {
+      console.error('[AIModelManager] Error listing models:', error);
       throw createError('MODEL-LIST', { error: String(error) });
     }
   }
@@ -370,6 +391,12 @@ export class AIModelManager implements LLMManager {
 
       // Store metadata
       await storeVersionedObject(modelMetadata);
+
+      // Emit event for model imported
+      this.onModelImported.emit({
+        filename,
+        metadata: modelMetadata
+      });
 
       return filename as SHA256Hash<BLOB>;
     } catch (error) {

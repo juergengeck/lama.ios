@@ -373,8 +373,8 @@ export class AIAssistantModel {
       const models = await modelManager.listModels()
       console.log('[AIAssistantModel] Available models:', models);
       if (models.length === 0) {
-        console.error('[AIAssistantModel] No models available');
-        throw new Error('No local models available. Please import a model in Settings first.')
+        console.log('[AIAssistantModel] No models available');
+        return; // Just return without enabling - not an error condition
       }
     }
 

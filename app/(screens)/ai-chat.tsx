@@ -13,6 +13,7 @@ export default function AIChat() {
   const { instance, isAuthenticated } = useInstance();
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [info, setInfo] = useState<string | null>(null);
   const [aiModel, setAiModel] = useState<AIAssistantModel>();
   const [chatModel, setChatModel] = useState<ChatModel>();
   const { t } = useTranslation();
@@ -52,7 +53,10 @@ export default function AIChat() {
         const models = await modelManager.listModels();
         
         if (models.length === 0) {
-          throw new Error('No AI models available. Please import a model in Settings first.');
+          // Not an error, just inform the user they need to import models
+          setInfo('No AI models available. Please import a model in Settings to use AI chat.');
+          setIsLoading(false);
+          return;
         }
 
         // Enable local provider by default

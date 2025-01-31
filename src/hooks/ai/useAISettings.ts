@@ -98,8 +98,8 @@ export function useAISettings() {
         console.log('[useAISettings] AI model initialized');
 
       } catch (err) {
-        console.error('[useAISettings] Failed to initialize AI:', err);
-        setError(err instanceof Error ? err.message : 'Failed to initialize AI');
+        // Log but don't treat as error since AI is optional
+        console.log('[useAISettings] Note: AI not initialized:', err);
         setAiModel(undefined);
       } finally {
         setIsInitializing(false);

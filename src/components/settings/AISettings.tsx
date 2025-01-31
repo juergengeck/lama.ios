@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import { View, Share } from 'react-native';
 import { List, Switch, TextInput, Portal, Dialog, ActivityIndicator, HelperText, IconButton, Divider, Text } from 'react-native-paper';
 import type { AIProviderConfig, AISummaryConfig } from '../../types/ai';
@@ -6,6 +6,7 @@ import { AIProviderSettings } from './AIProviderSettings';
 import { exportSettings, importSettings } from '../../utils/validation';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@src/providers/app/AppTheme';
+import type { OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 
 interface AISettingsProps {
   providerConfigs?: Record<string, AIProviderConfig>;
@@ -16,14 +17,19 @@ interface AISettingsProps {
     providerConfigs: Record<string, AIProviderConfig>;
     summaryConfig: AISummaryConfig;
   }) => Promise<void>;
+  loading?: boolean;
+  error?: string;
 }
 
 // Default configurations
 const defaultProviderConfigs: Record<string, AIProviderConfig> = {
   local: {
-    $type$: 'AIProviderConfig',
+    $type$: 'Recipe',
+    type: 'AIProviderConfig',
+    name: 'AIProviderConfig' as OneObjectTypeNames,
     id: 'local',
-    name: 'Local AI',
+    model: 'llama2',
+    capabilities: ['chat', 'code', 'summarize'],
     enabled: false,
     settings: {
       modelPath: '',
@@ -38,9 +44,12 @@ const defaultProviderConfigs: Record<string, AIProviderConfig> = {
     rule: []
   },
   cloud: {
-    $type$: 'AIProviderConfig',
+    $type$: 'Recipe',
+    type: 'AIProviderConfig',
+    name: 'AIProviderConfig' as OneObjectTypeNames,
     id: 'cloud',
-    name: 'Cloud AI',
+    model: 'gpt-4',
+    capabilities: ['chat', 'code', 'summarize'],
     enabled: false,
     settings: {
       endpoint: '',
@@ -67,71 +76,83 @@ export function AISettings({
   summaryConfig = defaultSummaryConfig, 
   onUpdateProvider, 
   onUpdateSummary,
-  onImportSettings
+  onImportSettings,
+  loading: parentLoading = false,
+  error: parentError
 }: AISettingsProps) {
   const { t } = useTranslation('settings');
-  const { theme, styles } = useTheme();
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string>();
+  const { theme, styles, isLoading: themeLoading } = useTheme();
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localError, setLocalError] = useState<string>();
   const [importDialogVisible, setImportDialogVisible] = useState(false);
   const [importText, setImportText] = useState('');
+  
+  // Use a ref to track ongoing updates
+  const pendingUpdates = useRef(new Set<string>());
 
-  const handleUpdateProvider = async (providerId: string, config: Partial<AIProviderConfig>) => {
-    try {
-      setLoading(true);
-      setError(undefined);
-      await onUpdateProvider(providerId, config);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('settings.ai.providers.error.updateFailed'));
-    } finally {
-      setLoading(false);
+  // Combine loading and error states
+  const isLoading = parentLoading || localLoading || themeLoading;
+  const error = parentError || localError;
+
+  const handleUpdate = useCallback(async (
+    action: () => Promise<void>,
+    key: string
+  ) => {
+    if (pendingUpdates.current.has(key)) {
+      console.log(`[AISettings] Update already in progress for ${key}`);
+      return;
     }
-  };
 
-  const handleUpdateSummary = async (config: Partial<AISummaryConfig>) => {
     try {
-      setLoading(true);
-      setError(undefined);
-      await onUpdateSummary(config);
+      pendingUpdates.current.add(key);
+      setLocalLoading(true);
+      setLocalError(undefined);
+      await action();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('settings.summarySettings.error.updateFailed'));
+      console.error(`[AISettings] Update failed for ${key}:`, err);
+      setLocalError(err instanceof Error ? err.message : t('settings.ai.providers.error.updateFailed'));
     } finally {
-      setLoading(false);
+      pendingUpdates.current.delete(key);
+      if (pendingUpdates.current.size === 0) {
+        setLocalLoading(false);
+      }
     }
-  };
+  }, [t]);
 
-  const handleExport = async () => {
-    try {
-      setLoading(true);
-      setError(undefined);
+  const handleUpdateProvider = useCallback(async (providerId: string, config: Partial<AIProviderConfig>) => {
+    await handleUpdate(
+      () => onUpdateProvider(providerId, config),
+      `provider-${providerId}`
+    );
+  }, [handleUpdate, onUpdateProvider]);
+
+  const handleUpdateSummary = useCallback(async (config: Partial<AISummaryConfig>) => {
+    await handleUpdate(
+      () => onUpdateSummary(config),
+      'summary'
+    );
+  }, [handleUpdate, onUpdateSummary]);
+
+  const handleExport = useCallback(async () => {
+    await handleUpdate(async () => {
       const json = exportSettings(providerConfigs, summaryConfig);
       await Share.share({
         message: json,
         title: t('settings.dataManagement.export.title')
       });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('settings.dataManagement.export.error.failed'));
-    } finally {
-      setLoading(false);
-    }
-  };
+    }, 'export');
+  }, [handleUpdate, providerConfigs, summaryConfig, t]);
 
-  const handleImport = async () => {
+  const handleImport = useCallback(async () => {
     if (!onImportSettings) return;
 
-    try {
-      setLoading(true);
-      setError(undefined);
+    await handleUpdate(async () => {
       const settings = importSettings(importText);
       await onImportSettings(settings);
       setImportDialogVisible(false);
       setImportText('');
-    } catch (err) {
-      setError(err instanceof Error ? err.message : t('settings.dataManagement.import.error.failed'));
-    } finally {
-      setLoading(false);
-    }
-  };
+    }, 'import');
+  }, [handleUpdate, importText, onImportSettings]);
 
   if (!theme) {
     return null;
@@ -139,7 +160,7 @@ export function AISettings({
 
   return (
     <>
-      {loading && (
+      {isLoading && (
         <View style={styles.loadingOverlay}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
         </View>
@@ -156,6 +177,8 @@ export function AISettings({
         <AIProviderSettings
           config={providerConfigs.local}
           onUpdate={config => handleUpdateProvider('local', config)}
+          loading={isLoading}
+          error={error}
         />
       </View>
 
@@ -163,6 +186,8 @@ export function AISettings({
         <AIProviderSettings
           config={providerConfigs.cloud}
           onUpdate={config => handleUpdateProvider('cloud', config)}
+          loading={isLoading}
+          error={error}
         />
       </View>
 
@@ -181,7 +206,7 @@ export function AISettings({
                 <Switch
                   value={summaryConfig.enabled}
                   onValueChange={enabled => handleUpdateSummary({ enabled })}
-                  disabled={loading}
+                  disabled={isLoading}
                   color={theme.colors.primary}
                 />
               )}
@@ -205,7 +230,7 @@ export function AISettings({
                       }}
                       keyboardType="number-pad"
                       style={{ width: 80 }}
-                      disabled={loading}
+                      disabled={isLoading}
                     />
                   )}
                 />
@@ -226,28 +251,7 @@ export function AISettings({
                       }}
                       keyboardType="decimal-pad"
                       style={{ width: 80 }}
-                      disabled={loading}
-                    />
-                  )}
-                />
-                <Divider style={styles.settingsDivider} />
-                <List.Item
-                  title={t('settings.summarySettings.topP.title')}
-                  description={t('settings.summarySettings.topP.description')}
-                  style={[styles.settingsItem, styles.settingsItemLast]}
-                  right={() => (
-                    <TextInput
-                      mode="outlined"
-                      value={String(summaryConfig.topP)}
-                      onChangeText={text => {
-                        const topP = parseFloat(text);
-                        if (!isNaN(topP)) {
-                          handleUpdateSummary({ topP });
-                        }
-                      }}
-                      keyboardType="decimal-pad"
-                      style={{ width: 80 }}
-                      disabled={loading}
+                      disabled={isLoading}
                     />
                   )}
                 />
@@ -271,7 +275,7 @@ export function AISettings({
               icon="share"
               iconColor={theme.colors.primary}
               onPress={handleExport}
-              disabled={loading}
+              disabled={isLoading}
             />
           )}
         />
@@ -287,7 +291,7 @@ export function AISettings({
                   icon="download"
                   iconColor={theme.colors.primary}
                   onPress={() => setImportDialogVisible(true)}
-                  disabled={loading}
+                  disabled={isLoading}
                 />
               )}
             />

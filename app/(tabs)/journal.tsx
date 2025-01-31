@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, FlatList, StyleSheet, Platform } from 'react-native';
-import { Text, useTheme } from 'react-native-paper';
+import { View, FlatList, StyleSheet, Platform, TouchableOpacity } from 'react-native';
+import { Text, useTheme, IconButton } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
+import { useRouter } from 'expo-router';
 import type { JournalModel, JournalEventData, JournalEntry } from '@src/models/journal/JournalModel';
 import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
+import CalendarScreen from '../(screens)/calendar';
 
 // Debug helper
 const debug = (method: string, message: string, data?: any) => {
@@ -17,6 +19,7 @@ export default function JournalScreen() {
     const { instance, isAuthenticated } = useInstance();
     const { t } = useTranslation('journal');
     const theme = useTheme();
+    const router = useRouter();
     
     debug('render', 'Initial state', {
         hasInstance: !!instance,
@@ -24,10 +27,11 @@ export default function JournalScreen() {
         hasJournalModel: !!instance?.journalModel,
         modelKeys: instance ? Object.keys(instance) : []
     });
-    
+
     const [entries, setEntries] = useState<JournalEntry[]>([]);
     const [timeOfEarliestChange, setTimeOfEarliestChange] = useState<Date>(new Date());
     const [error, setError] = useState<Error | null>(null);
+    const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
 
     const handleJournalEvent = useCallback((data: JournalEventData) => {
         debug('handleJournalEvent', `Received ${data.type} event`, data);
@@ -69,6 +73,26 @@ export default function JournalScreen() {
             return;
         }
 
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+
+        const existingEntry = entries.find(entry => {
+            const entryDate = new Date(entry.timestamp);
+            entryDate.setHours(0, 0, 0, 0);
+            return entryDate.getTime() === today.getTime();
+        });
+
+        if (!existingEntry) {
+            const newEntry: JournalEntry = {
+                $type$: 'JournalEntry',
+                id: `entry-${today.getTime()}`,
+                timestamp: today.getTime(),
+                type: 'Daily Entry',
+                data: 'No incidents reported.',
+            };
+            setEntries(current => [...current, newEntry].sort((a, b) => b.timestamp - a.timestamp));
+        }
+
         debug('useEffect', 'Setting up journal subscriptions');
         const unsubscribeUpdated = instance.journalModel.onUpdated.listen(handleJournalEvent);
         const unsubscribeError = instance.journalModel.onError.listen(handleJournalError);
@@ -78,7 +102,7 @@ export default function JournalScreen() {
             unsubscribeUpdated();
             unsubscribeError();
         };
-    }, [instance?.journalModel, handleJournalEvent, handleJournalError]);
+    }, [instance?.journalModel, entries, handleJournalEvent, handleJournalError]);
 
     const renderItem = ({ item }: { item: JournalEntry }) => (
         <View style={[styles.entryContainer, { 
@@ -86,16 +110,21 @@ export default function JournalScreen() {
             shadowColor: theme.dark ? 'transparent' : '#000'
         }]}>
             <Text style={[styles.entryTitle, { color: theme.colors.onSurface }]}>
-                {item.type}
+                {new Date(item.timestamp).toLocaleDateString()}
             </Text>
-            <Text style={[styles.entryTimestamp, { color: theme.colors.onSurfaceVariant }]}>
-                {new Date(item.timestamp).toLocaleString()}
-            </Text>
-            <Text style={[styles.entryData, { color: theme.colors.onSurface }]}>
-                {JSON.stringify(item.data, null, 2)}
+            <Text style={[styles.entryData, { color: theme.colors.onSurfaceVariant }]}>
+                {item.data}
             </Text>
         </View>
     );
+
+    const toggleView = () => {
+        if (viewMode === 'list') {
+            router.push('/(screens)/calendar');
+        } else {
+            router.back();
+        }
+    };
 
     if (!isAuthenticated) {
         return <LoadingView message={t('notAuthenticated')} />;
@@ -111,18 +140,20 @@ export default function JournalScreen() {
 
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+            <View style={styles.headerContainer}>
+                <IconButton
+                    icon="calendar"
+                    size={24}
+                    iconColor={theme.colors.primary}
+                    onPress={() => router.push('/(screens)/calendar')}
+                    style={styles.toggleButton}
+                />
+            </View>
             <FlatList
                 data={entries}
                 renderItem={renderItem}
-                keyExtractor={item => item.id}
+                keyExtractor={(item) => item.id}
                 contentContainerStyle={styles.listContent}
-                ListEmptyComponent={
-                    <View style={styles.emptyContainer}>
-                        <Text style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}>
-                            {t('noEntries')}
-                        </Text>
-                    </View>
-                }
             />
         </View>
     );
@@ -131,10 +162,23 @@ export default function JournalScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-        padding: 16,
+    },
+    headerContainer: {
+        paddingHorizontal: 16,
+        paddingTop: 8,
+        paddingBottom: 8,
+        flexDirection: 'row',
+        alignItems: 'center',
+    },
+    toggleButton: {
+        marginRight: 16,
+    },
+    calendarButton: {
+        margin: 0, // Remove default IconButton margin
     },
     listContent: {
         flexGrow: 1,
+        paddingHorizontal: 16,
     },
     entryContainer: {
         padding: 16,

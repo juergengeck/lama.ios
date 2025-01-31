@@ -3,13 +3,12 @@
     "home": "Accueil",
     "contacts": "Contacts",
     "journal": "Journal",
-    "calendar": "Calendrier",
     "messages": "Messages"
   },
   "messages": {
     "empty": "Pas encore de messages",
     "loading": "Chargement des messages...",
-    "error": "Erreur lors du chargement des messages"
+    "error": "Échec du chargement des messages"
   },
   "journal": {
     "noEntries": "Pas encore d'entrées",

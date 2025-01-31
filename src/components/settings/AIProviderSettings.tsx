@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import { View } from 'react-native';
 import { List, Switch, TextInput, HelperText, ActivityIndicator, Divider } from 'react-native-paper';
 import type { AIProviderConfig, LocalAISettings, CloudAISettings } from '../../types/ai.js';
@@ -17,13 +17,18 @@ const isCloudSettings = (settings: LocalAISettings | CloudAISettings): settings 
 interface AIProviderSettingsProps {
   config: AIProviderConfig;
   onUpdate: (update: Partial<AIProviderConfig>) => Promise<void>;
+  loading?: boolean;
+  error?: string;
 }
 
-export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps) {
+export function AIProviderSettings({ 
+  config, 
+  onUpdate,
+  loading = false,
+  error
+}: AIProviderSettingsProps) {
   const { t } = useTranslation('settings');
   const { theme, styles: baseStyles } = useTheme();
-  const [loading, setLoading] = React.useState(false);
-  const [error, setError] = React.useState<string>();
 
   const styles = React.useMemo(() => ({
     ...baseStyles,
@@ -34,24 +39,10 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
     }
   }), [baseStyles, theme]);
 
-  const handleUpdate = async (update: Partial<AIProviderConfig>) => {
+  const handleUpdate = useCallback(async (update: Partial<AIProviderConfig>) => {
     console.log('[AIProviderSettings] Handling update:', { providerId: config.id, update });
-    try {
-      setLoading(true);
-      setError(undefined);
-      await onUpdate(update);
-      console.log('[AIProviderSettings] Update successful');
-    } catch (err) {
-      console.error('[AIProviderSettings] Update failed:', err);
-      setError(err instanceof Error ? err.message : t('settings.ai.providers.error.updateFailed'));
-      // Reset switch state on error if this was an enable/disable attempt
-      if ('enabled' in update) {
-        onUpdate({ enabled: !update.enabled }).catch(console.error);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
+    await onUpdate(update);
+  }, [config.id, onUpdate]);
 
   if (!theme) {
     return null;
@@ -125,6 +116,7 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
                   }}
                   keyboardType="numeric"
                   style={styles.numberInput}
+                  disabled={loading}
                 />
               )}
             />
@@ -149,6 +141,7 @@ export function AIProviderSettings({ config, onUpdate }: AIProviderSettingsProps
                   }}
                   keyboardType="numeric"
                   style={styles.numberInput}
+                  disabled={loading}
                 />
               )}
             />

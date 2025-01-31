@@ -42,7 +42,7 @@ export function createThemedStyles(theme: MD3Theme) {
       fontSize: 13,
       color: Platform.select({
         ios: theme.dark ? '#858585' : '#858585',
-        default: theme.colors.textSecondary,
+        default: theme.colors.onSurfaceVariant,
       }),
       textTransform: 'uppercase',
     },
@@ -67,7 +67,7 @@ export function createThemedStyles(theme: MD3Theme) {
       height: StyleSheet.hairlineWidth,
       backgroundColor: Platform.select({
         ios: theme.dark ? 'rgba(60, 60, 67, 0.29)' : 'rgba(60, 60, 67, 0.29)',
-        default: theme.colors.divider,
+        default: theme.colors.outlineVariant,
       }),
       marginLeft: 16,
     },
@@ -80,12 +80,12 @@ export function createThemedStyles(theme: MD3Theme) {
     surface: {
       borderRadius: 12,
       overflow: 'hidden',
-      backgroundColor: theme.colors.cardAlt,
+      backgroundColor: theme.colors.surfaceVariant,
     },
 
     // Dividers
     divider: {
-      backgroundColor: theme.colors.divider,
+      backgroundColor: theme.colors.outlineVariant,
     },
 
     // Loading overlay
