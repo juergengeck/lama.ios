@@ -5,10 +5,13 @@
     "user": {
       "title": "Benutzer",
       "profile": {
+        "title": "Profil",
         "edit": "Profil bearbeiten"
       },
       "logout": "Abmelden",
-      "reset": "App zurücksetzen"
+      "logoutDescription": "Melden Sie sich von Ihrem Konto ab",
+      "reset": "App zurücksetzen",
+      "resetDescription": "Löschen Sie alle Daten und starten Sie neu"
     },
     "appearance": {
       "title": "Erscheinungsbild",
@@ -49,13 +52,47 @@
         "stored": "Gespeicherte Modelle",
         "hash": "Hash",
         "size": "Größe",
+        "parameters": "Parameter",
+        "created": "Erstellt",
+        "lastUsed": "Zuletzt verwendet",
+        "timesUsed": "Verwendet",
         "delete": "Löschen",
+        "noModelManager": "Modell-Manager nicht verfügbar",
+        "noModels": "Keine Modelle verfügbar",
+        "error": {
+          "listFailed": "Fehler beim Auflisten der Modelle",
+          "loadFailed": "Fehler beim Laden des Modells",
+          "deleteFailed": "Fehler beim Löschen des Modells",
+          "importFailed": "Fehler beim Importieren des Modells",
+          "noAIModelsDescription": "Keine KI-Modelle installiert. Importieren Sie ein Modell, um zu beginnen.",
+          "noAIModelManager": "KI-Modell-Manager nicht verfügbar",
+          "noAIModelManagerDescription": "Der KI-Modell-Manager ist nicht initialisiert. Bitte versuchen Sie es später erneut."
+        },
         "download": {
           "title": "Modell herunterladen",
           "url": "Modell-URL",
           "button": "Herunterladen",
           "progress": "Wird heruntergeladen: {{progress}}%"
+        },
+        "import": {
+          "title": "Modell importieren",
+          "fromFile": "Aus Datei importieren",
+          "fromUrl": "Von URL importieren",
+          "success": "Modell erfolgreich importiert",
+          "error": {
+            "failed": "Fehler beim Importieren des Modells",
+            "invalidFile": "Ungültige Modelldatei",
+            "noFile": "Keine Datei ausgewählt"
+          }
+        },
+        "bundled": {
+          "title": "Gebündeltes Modell importieren",
+          "description": "Importieren Sie das DeepSeek Distilled 1.5B Modell aus den Assets"
         }
+      },
+      "recommended": {
+        "title": "EMPFOHLENE MODELLE",
+        "description": "DeepSeek Distilled 1.5B\n1.7 GB • 1.5B Parameter\nEffizientes destilliertes Modell mit exzellenter Leistung"
       },
       "providers": {
         "title": "KI-Anbieter",
@@ -69,6 +106,7 @@
           "description": "Lokales KI-Modell für Offline-Nutzung",
           "supported": "Lokale KI wird unterstützt",
           "configure": "Tippen zum Konfigurieren",
+          "noModel": "Kein Modell verfügbar",
           "threads": {
             "title": "CPU-Threads",
             "description": "Anzahl der CPU-Threads für die Inferenz"
@@ -177,5 +215,11 @@
     "title": "Datenschutz",
     "dataCollection": "Datenerfassung",
     "cookies": "Cookies"
+  },
+  "topic": {
+    "title": "Thema",
+    "new": "Neues Thema",
+    "edit": "Thema bearbeiten",
+    "delete": "Thema löschen"
   }
 } 

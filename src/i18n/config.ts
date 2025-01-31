@@ -24,6 +24,9 @@ import buttonsFR from '../locales/fr/ui/buttons.json';
 import registrationDE from '../locales/de/auth/registration.json';
 import registrationEN from '../locales/en/auth/registration.json';
 import registrationFR from '../locales/fr/auth/registration.json';
+import calendarDE from '../locales/de/calendar.json';
+import calendarEN from '../locales/en/calendar.json';
+import calendarFR from '../locales/fr/calendar.json';
 
 const resources = {
   de: {
@@ -33,7 +36,8 @@ const resources = {
     journal: journalDE,
     messages: messagesDE,
     buttons: buttonsDE,
-    registration: registrationDE
+    registration: registrationDE,
+    calendar: calendarDE
   },
   en: {
     navigation: navigationEN,
@@ -42,7 +46,8 @@ const resources = {
     journal: journalEN,
     messages: messagesEN,
     buttons: buttonsEN,
-    registration: registrationEN
+    registration: registrationEN,
+    calendar: calendarEN
   },
   fr: {
     navigation: navigationFR,
@@ -51,7 +56,8 @@ const resources = {
     journal: journalFR,
     messages: messagesFR,
     buttons: buttonsFR,
-    registration: registrationFR
+    registration: registrationFR,
+    calendar: calendarFR
   }
 };
 
@@ -70,7 +76,7 @@ i18n
     lng: initialLanguage,
     fallbackLng: defaultLanguage,
     defaultNS: 'common',
-    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration'],
+    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration', 'calendar'],
     interpolation: {
       escapeValue: false,
     },

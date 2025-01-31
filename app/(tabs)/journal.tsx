@@ -140,15 +140,6 @@ export default function JournalScreen() {
 
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-            <View style={styles.headerContainer}>
-                <IconButton
-                    icon="calendar"
-                    size={24}
-                    iconColor={theme.colors.primary}
-                    onPress={() => router.push('/(screens)/calendar')}
-                    style={styles.toggleButton}
-                />
-            </View>
             <FlatList
                 data={entries}
                 renderItem={renderItem}
@@ -162,19 +153,6 @@ export default function JournalScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-    },
-    headerContainer: {
-        paddingHorizontal: 16,
-        paddingTop: 8,
-        paddingBottom: 8,
-        flexDirection: 'row',
-        alignItems: 'center',
-    },
-    toggleButton: {
-        marginRight: 16,
-    },
-    calendarButton: {
-        margin: 0, // Remove default IconButton margin
     },
     listContent: {
         flexGrow: 1,

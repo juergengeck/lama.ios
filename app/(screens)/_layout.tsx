@@ -1,13 +1,15 @@
 import React from 'react';
-import { Stack } from 'expo-router';
+import { Stack, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { useTheme } from 'react-native-paper';
+import { useTheme, IconButton } from 'react-native-paper';
+import { View } from 'react-native';
 
 console.log('[ScreensLayout] Rendering screens layout');
 
 export default function ScreensLayout() {
     const { t } = useTranslation('settings');
     const theme = useTheme();
+    const router = useRouter();
     
     return (
         <Stack
@@ -17,17 +19,26 @@ export default function ScreensLayout() {
                 },
                 headerLargeTitle: true,
                 headerLargeTitleShadowVisible: false,
-                headerBackVisible: true,
+                headerBackVisible: false,
                 contentStyle: {
                     backgroundColor: theme.colors.background,
-                    paddingTop: 16,
                 },
+                gestureEnabled: true,
+                animation: 'slide_from_right',
             }}
         >
             <Stack.Screen
                 name="settings"
                 options={{
                     headerTitle: t('settings.title'),
+                    headerRight: () => (
+                        <IconButton
+                            icon="home"
+                            onPress={() => router.push('/(tabs)/')}
+                            size={24}
+                            style={{ margin: 0, marginRight: -8 }}
+                        />
+                    ),
                 }}
             />
 
@@ -68,6 +79,30 @@ export default function ScreensLayout() {
                 options={{
                     headerTitle: t('consent.title'),
                     headerLargeTitle: false,
+                }}
+            />
+
+            <Stack.Screen
+                name="calendar"
+                options={{
+                    headerTitle: t('calendar:title'),
+                    headerLargeTitle: false,
+                    headerRight: () => (
+                        <View style={{ flexDirection: 'row' }}>
+                            <IconButton
+                                icon="home"
+                                onPress={() => router.push('/(tabs)/')}
+                                size={24}
+                                style={{ margin: 0, marginRight: 8 }}
+                            />
+                            <IconButton
+                                icon="notebook"
+                                onPress={() => router.push('/(tabs)/journal')}
+                                size={24}
+                                style={{ margin: 0, marginRight: -8 }}
+                            />
+                        </View>
+                    ),
                 }}
             />
         </Stack>

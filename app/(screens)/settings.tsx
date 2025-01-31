@@ -36,12 +36,11 @@ import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { closeInstance } from '@refinio/one.core/lib/instance.js';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createThemedStyles } from '@src/constants/ThemeStyles';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Components
 import { LanguageSelector } from '@src/components/settings/LanguageSelector';
 import { AISettings } from '@src/components/settings/AISettings';
-import { ModelSettings } from '@src/components/settings/ModelSettings';
+import { AIModelSettings } from '@src/components/settings/AIModelSettings';
 import { BackupSection } from '@src/components/settings/BackupSection';
 import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
 
@@ -72,11 +71,8 @@ export default function SettingsScreen() {
   const { t } = useTranslation('settings');
   const tCommon = useTranslation('common').t;
   const router = useRouter();
-  const { theme, isDarkMode, toggleTheme } = useAppTheme();
-  const { isLoading } = useSettings();
-  const paperTheme = useTheme();
-  const themedStyles = createThemedStyles(theme);
-  const insets = useSafeAreaInsets();
+  const { theme, styles: themedStyles, isDarkMode, toggleTheme } = useAppTheme();
+  const { providerConfigs, summaryConfig, updateProvider, updateSummary, language, setLanguage, isLoading, error, exportSettings, importSettings } = useSettings();
 
   // Debug output
   console.log('[Settings] Translation namespace:', 'settings');
@@ -88,9 +84,7 @@ export default function SettingsScreen() {
   });
 
   const { instance } = useInstance() as { instance: Model | undefined };
-  const { providerConfigs, summaryConfig, updateProvider, updateSummary } = useAISettings();
-  const { language, setLanguage, error, exportSettings, importSettings } = useSettings();
-  
+
   // Reset PIN state
   const [pinDialogVisible, setPinDialogVisible] = useState(false);
   const [pinInput, setPinInput] = useState('');
@@ -174,10 +168,8 @@ export default function SettingsScreen() {
   }
 
   return (
-    <SafeAreaView style={themedStyles.container} edges={['bottom', 'left', 'right']}>
+    <SafeAreaView style={themedStyles.screenContainer}>
       <ScrollView 
-        style={themedStyles.scrollView}
-        contentContainerStyle={themedStyles.settingsContent}
         contentInsetAdjustmentBehavior="automatic"
       >
         {error && (
@@ -186,7 +178,10 @@ export default function SettingsScreen() {
           </HelperText>
         )}
 
-        {/* Theme Settings */}
+        {/* Appearance Settings */}
+        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
+          {t('settings.appearance.title').toUpperCase()}
+        </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
             title={t('settings.appearance.darkMode.title')}
@@ -196,8 +191,8 @@ export default function SettingsScreen() {
               <Switch
                 value={isDarkMode}
                 onValueChange={toggleTheme}
-                color={theme.colors.primary}
                 disabled={isLoading}
+                color={theme.colors.primary}
               />
             )}
           />
@@ -216,6 +211,9 @@ export default function SettingsScreen() {
         </View>
 
         {/* AI Settings */}
+        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
+          {t('settings.ai.title').toUpperCase()}
+        </Text>
         <View style={themedStyles.settingsSection}>
           <AISettings 
             providerConfigs={providerConfigs}
@@ -227,12 +225,12 @@ export default function SettingsScreen() {
           />
         </View>
 
-        {/* Model Settings */}
+        {/* AI Models */}
+        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
+          {t('settings.ai.models.title').toUpperCase()}
+        </Text>
         <View style={themedStyles.settingsSection}>
-          <ModelSettings 
-            loading={isLoading}
-            error={error || undefined}
-          />
+          <AIModelSettings />
         </View>
 
         {/* Data Management */}

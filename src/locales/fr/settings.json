@@ -5,10 +5,13 @@
     "user": {
       "title": "Utilisateur",
       "profile": {
+        "title": "Profil",
         "edit": "Modifier le profil"
       },
       "logout": "Se déconnecter",
-      "reset": "Réinitialiser l'application"
+      "logoutDescription": "Déconnectez-vous de votre compte",
+      "reset": "Réinitialiser l'application",
+      "resetDescription": "Supprimez toutes les données et recommencez à zéro"
     },
     "appearance": {
       "title": "Apparence",
@@ -49,13 +52,47 @@
         "stored": "Modèles stockés",
         "hash": "Hash",
         "size": "Taille",
+        "parameters": "Paramètres",
+        "created": "Créé",
+        "lastUsed": "Dernière utilisation",
+        "timesUsed": "Utilisé",
         "delete": "Supprimer",
+        "noModelManager": "Gestionnaire de modèles non disponible",
+        "noModels": "Aucun modèle disponible",
+        "error": {
+          "listFailed": "Échec de la liste des modèles",
+          "loadFailed": "Échec du chargement du modèle",
+          "deleteFailed": "Échec de la suppression du modèle",
+          "importFailed": "Échec de l'importation du modèle",
+          "noAIModelsDescription": "Aucun modèle IA n'est installé. Importez un modèle pour commencer.",
+          "noAIModelManager": "Gestionnaire de modèles IA non disponible",
+          "noAIModelManagerDescription": "Le gestionnaire de modèles IA n'est pas initialisé. Veuillez réessayer plus tard."
+        },
         "download": {
           "title": "Télécharger un modèle",
           "url": "URL du modèle",
           "button": "Télécharger",
           "progress": "Téléchargement : {{progress}}%"
+        },
+        "import": {
+          "title": "Importer un modèle",
+          "fromFile": "Importer depuis un fichier",
+          "fromUrl": "Importer depuis une URL",
+          "success": "Modèle importé avec succès",
+          "error": {
+            "failed": "Échec de l'importation du modèle",
+            "invalidFile": "Fichier de modèle invalide",
+            "noFile": "Aucun fichier sélectionné"
+          }
+        },
+        "bundled": {
+          "title": "Importer le modèle intégré",
+          "description": "Importer le modèle DeepSeek Distilled 1.5B depuis les ressources"
         }
+      },
+      "recommended": {
+        "title": "MODÈLES RECOMMANDÉS",
+        "description": "DeepSeek Distilled 1.5B\n1.7 GB • 1.5B paramètres\nModèle distillé efficace avec d'excellentes performances"
       },
       "providers": {
         "title": "Fournisseurs IA",
@@ -69,6 +106,7 @@
           "description": "Modèle IA local pour une utilisation hors ligne",
           "supported": "IA locale prise en charge",
           "configure": "Appuyez pour configurer",
+          "noModel": "Aucun modèle disponible",
           "threads": {
             "title": "Threads CPU",
             "description": "Nombre de threads CPU pour l'inférence"
@@ -174,5 +212,11 @@
     "title": "Confidentialité",
     "dataCollection": "Collecte de données",
     "cookies": "Cookies"
+  },
+  "topic": {
+    "title": "Sujet",
+    "new": "Nouveau sujet",
+    "edit": "Modifier le sujet",
+    "delete": "Supprimer le sujet"
   }
 } 

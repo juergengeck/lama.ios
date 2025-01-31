@@ -6,7 +6,7 @@
  */
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, StyleSheet, Pressable } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { Text, useTheme, IconButton } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
@@ -80,25 +80,6 @@ export default function CalendarScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <View style={styles.header}>
-        <Pressable 
-          style={styles.backButton}
-          onPress={() => router.back()}
-        >
-          <IconButton
-            icon="chevron-left"
-            size={24}
-            iconColor={theme.colors.primary}
-            style={styles.backIcon}
-          />
-          <Text style={[styles.backText, { color: theme.colors.primary }]}>
-            {tCommon('back')}
-          </Text>
-        </Pressable>
-        <Text style={[styles.title, { color: theme.colors.onBackground }]}>
-          {t('title')}
-        </Text>
-      </View>
       <View style={styles.content}>
         <Calendar
           theme={{
@@ -145,32 +126,6 @@ export default function CalendarScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingTop: 60,
-    paddingHorizontal: 4,
-    height: 100,
-  },
-  backButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginLeft: -8,
-  },
-  backIcon: {
-    margin: 0,
-  },
-  backText: {
-    marginLeft: -8,
-    fontSize: 17,
-  },
-  title: {
-    flex: 1,
-    fontSize: 17,
-    fontWeight: '600',
-    textAlign: 'center',
-    marginRight: 32, // To center the title accounting for back button
   },
   content: {
     flex: 1,

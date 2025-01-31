@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { Text, ActivityIndicator } from 'react-native-paper';
+import { Text } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { Stack } from 'expo-router';
 import { useInstance } from '@src/providers/app';
@@ -8,60 +8,93 @@ import { Chat } from '@src/components/chat/Chat';
 import { AIAssistantModel } from '@src/models/AIAssistantModel';
 import { AIModelManager } from '@src/models/ai/AIModelManager';
 import { ChatModel } from '@src/models/chat/ChatModel';
+import { AIChat } from '@src/components/chat/AIChat';
 
-export default function AIChat() {
-  const { instance, isAuthenticated } = useInstance();
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
-  const [aiModel, setAiModel] = useState<AIAssistantModel>();
+export default function AIChatScreen() {
+  const { instance } = useInstance();
   const [chatModel, setChatModel] = useState<ChatModel>();
+  const [aiModel, setAiModel] = useState<AIAssistantModel>();
+  const [isLoading, setIsLoading] = useState(true);
+  const [error, setError] = useState<string>();
+  const [info, setInfo] = useState<string>();
   const { t } = useTranslation();
 
   useEffect(() => {
     async function initAI() {
       try {
+        console.log('[AIChat] Starting AI initialization');
+        
         if (!instance) {
+          console.error('[AIChat] No instance available');
           throw new Error('Instance not available');
         }
 
         if (!instance.topicModel || !instance.leuteModel || !instance.channelManager) {
+          console.error('[AIChat] Required models not available:', {
+            topicModel: !!instance.topicModel,
+            leuteModel: !!instance.leuteModel,
+            channelManager: !!instance.channelManager
+          });
           throw new Error('Required models not available');
         }
 
-        // Create chat model instance
+        console.log('[AIChat] Creating chat model instance');
         const chat = new ChatModel(
           instance.topicModel,
           instance.channelManager,
           instance.leuteModel
         );
 
-        // Create AI model instance
+        console.log('[AIChat] Creating AI model instance');
         const model = new AIAssistantModel(
           instance.topicModel,
           instance.leuteModel,
           instance.channelManager
         );
 
-        // Create a new topic for AI if none exists
+        console.log('[AIChat] Checking available models before topic initialization');
+        const modelManager = await AIModelManager.getInstance();
+        const models = await modelManager.listModels();
+        console.log('[AIChat] Available models before initialization:', models);
+
+        console.log('[AIChat] Initializing AI topics');
+        try {
+          await model.initializeAITopics();
+          console.log('[AIChat] AI topics initialized successfully');
+        } catch (topicError) {
+          console.error('[AIChat] Error initializing AI topics:', topicError);
+          throw topicError;
+        }
+
+        console.log('[AIChat] Creating new topic for AI');
         const topicId = await model.createNewTopic('AI Assistant');
+        console.log('[AIChat] Created topic:', topicId);
+        
+        console.log('[AIChat] Entering topic room');
         await model.enterTopicRoom(topicId);
         await chat.enterTopicRoom(topicId);
 
-        // Check if we have any models available
-        const modelManager = await AIModelManager.getInstance();
-        const models = await modelManager.listModels();
+        console.log('[AIChat] Checking available models again');
+        const currentModels = await modelManager.listModels();
+        console.log('[AIChat] Currently available models:', currentModels);
         
-        if (models.length === 0) {
-          // Not an error, just inform the user they need to import models
+        if (currentModels.length === 0) {
+          console.log('[AIChat] No models available');
           setInfo('No AI models available. Please import a model in Settings to use AI chat.');
           setIsLoading(false);
           return;
         }
 
-        // Enable local provider by default
-        await model.setProviderEnabled('local', true);
+        console.log('[AIChat] Enabling local provider');
+        try {
+          await model.setProviderEnabled('local', true);
+          console.log('[AIChat] Local provider enabled successfully');
+        } catch (providerError) {
+          console.error('[AIChat] Error enabling local provider:', providerError);
+          throw providerError;
+        }
 
+        console.log('[AIChat] AI initialization complete');
         setAiModel(model);
         setChatModel(chat);
         setIsLoading(false);
@@ -72,60 +105,32 @@ export default function AIChat() {
       }
     }
 
-    if (isAuthenticated) {
-      initAI();
-    }
-  }, [instance, isAuthenticated]);
-
-  if (!isAuthenticated) {
-    return (
-      <View style={styles.container}>
-        <Text>{t('common.errors.unauthorized')}</Text>
-      </View>
-    );
-  }
-
-  if (isLoading) {
-    return (
-      <View style={styles.container}>
-        <ActivityIndicator size="large" />
-        <Text style={styles.loadingText}>{t('common.status.loading')}</Text>
-      </View>
-    );
-  }
+    initAI();
+  }, [instance]);
 
   if (error) {
     return (
-      <View style={styles.container}>
-        <Text style={styles.errorText}>{error}</Text>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <Text>Error: {error}</Text>
       </View>
     );
   }
 
-  if (!instance?.topicModel || !instance?.leuteModel || !instance?.channelManager || !aiModel || !chatModel) {
+  if (info) {
     return (
-      <View style={styles.container}>
-        <Text style={styles.errorText}>{t('common.errors.modelsNotAvailable')}</Text>
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <Text>{info}</Text>
       </View>
     );
   }
 
-  const handleSendMessage = async (content: string) => {
-    try {
-      const result = await aiModel.processMessage({
-        text: content,
-        sender: 'user'
-      });
-
-      if (result) {
-        // The AI response will be automatically sent through the topic room
-        console.log('[AIChat] AI response:', result);
-      }
-    } catch (error) {
-      console.error('[AIChat] Error processing message:', error);
-      setError(error instanceof Error ? error.message : 'Failed to process message');
-    }
-  };
+  if (!chatModel || !aiModel || isLoading) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+        <Text>Loading AI chat...</Text>
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -134,10 +139,11 @@ export default function AIChat() {
           headerShown: false,
         }}
       />
-      <Chat
+      <AIChat
         chatModel={chatModel}
+        aiModel={aiModel}
         loading={isLoading}
-        onSendMessage={handleSendMessage}
+        topicId={chatModel.getCurrentTopicRoom() || ''}
       />
     </View>
   );

@@ -4,6 +4,8 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from 'react-native-paper';
 import { Namespaces } from '@src/i18n/namespaces';
+import { View } from 'react-native';
+import { IconButton } from 'react-native-paper';
 
 console.log('=== LOADING TABS LAYOUT ===');
 
@@ -60,6 +62,24 @@ export default function TabsLayout() {
           tabBarLabel: t('tabs.journal'),
           tabBarIcon: ({ color, size }) => (
             <MaterialCommunityIcons name="notebook" size={size} color={color} />
+          ),
+          headerRight: () => (
+            <View style={{ flexDirection: 'row', marginRight: 8 }}>
+              <IconButton
+                icon="home"
+                size={24}
+                iconColor={theme.colors.primary}
+                onPress={() => router.push('/(tabs)/')}
+                style={{ margin: 0, marginRight: 8 }}
+              />
+              <IconButton
+                icon="calendar"
+                size={24}
+                iconColor={theme.colors.primary}
+                onPress={() => router.push('/(screens)/calendar')}
+                style={{ margin: 0 }}
+              />
+            </View>
           ),
         }}
       />
