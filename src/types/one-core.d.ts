@@ -7,6 +7,20 @@ export interface InitOptions {
     onPhaseChange?: (phase: string) => void;
 }
 
+declare module '@refinio/one.core/lib/recipes' {
+    interface OneObjectTypeNames {
+        // Remove AIErrorState
+    }
+
+    interface RecipeTypes {
+        // Remove AIErrorState
+    }
+
+    interface OneUnversionedObjectInterfaces {
+        // Remove AIErrorState
+    }
+}
+
 declare module '@OneObjectInterfaces' {
     export interface OneVersionedObjectInterfaces {
         ClickData: ClickData;

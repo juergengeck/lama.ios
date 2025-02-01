@@ -82,7 +82,7 @@ export function AISettings({
 }: AISettingsProps) {
   const { t } = useTranslation('settings');
   const { theme, styles, isLoading: themeLoading } = useTheme();
-  const [localLoading, setLocalLoading] = useState(false);
+  const [loadingStates, setLoadingStates] = useState<Record<string, boolean>>({});
   const [localError, setLocalError] = useState<string>();
   const [importDialogVisible, setImportDialogVisible] = useState(false);
   const [importText, setImportText] = useState('');
@@ -90,8 +90,7 @@ export function AISettings({
   // Use a ref to track ongoing updates
   const pendingUpdates = useRef(new Set<string>());
 
-  // Combine loading and error states
-  const isLoading = parentLoading || localLoading || themeLoading;
+  // Combine error states
   const error = parentError || localError;
 
   const handleUpdate = useCallback(async (
@@ -105,7 +104,7 @@ export function AISettings({
 
     try {
       pendingUpdates.current.add(key);
-      setLocalLoading(true);
+      setLoadingStates(prev => ({ ...prev, [key]: true }));
       setLocalError(undefined);
       await action();
     } catch (err) {
@@ -113,9 +112,7 @@ export function AISettings({
       setLocalError(err instanceof Error ? err.message : t('settings.ai.providers.error.updateFailed'));
     } finally {
       pendingUpdates.current.delete(key);
-      if (pendingUpdates.current.size === 0) {
-        setLocalLoading(false);
-      }
+      setLoadingStates(prev => ({ ...prev, [key]: false }));
     }
   }, [t]);
 
@@ -160,12 +157,6 @@ export function AISettings({
 
   return (
     <>
-      {isLoading && (
-        <View style={styles.loadingOverlay}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-        </View>
-      )}
-      
       {error && (
         <HelperText type="error" style={styles.error}>
           {error}
@@ -177,7 +168,7 @@ export function AISettings({
         <AIProviderSettings
           config={providerConfigs.local}
           onUpdate={config => handleUpdateProvider('local', config)}
-          loading={isLoading}
+          loading={loadingStates['provider-local'] || false}
           error={error}
         />
       </View>
@@ -186,7 +177,7 @@ export function AISettings({
         <AIProviderSettings
           config={providerConfigs.cloud}
           onUpdate={config => handleUpdateProvider('cloud', config)}
-          loading={isLoading}
+          loading={loadingStates['provider-cloud'] || false}
           error={error}
         />
       </View>
@@ -206,7 +197,7 @@ export function AISettings({
                 <Switch
                   value={summaryConfig.enabled}
                   onValueChange={enabled => handleUpdateSummary({ enabled })}
-                  disabled={isLoading}
+                  disabled={loadingStates['summary'] || false}
                   color={theme.colors.primary}
                 />
               )}
@@ -230,7 +221,7 @@ export function AISettings({
                       }}
                       keyboardType="number-pad"
                       style={{ width: 80 }}
-                      disabled={isLoading}
+                      disabled={loadingStates['summary'] || false}
                     />
                   )}
                 />
@@ -251,7 +242,7 @@ export function AISettings({
                       }}
                       keyboardType="decimal-pad"
                       style={{ width: 80 }}
-                      disabled={isLoading}
+                      disabled={loadingStates['summary'] || false}
                     />
                   )}
                 />
@@ -275,7 +266,7 @@ export function AISettings({
               icon="share"
               iconColor={theme.colors.primary}
               onPress={handleExport}
-              disabled={isLoading}
+              disabled={loadingStates['export'] || false}
             />
           )}
         />
@@ -291,7 +282,7 @@ export function AISettings({
                   icon="download"
                   iconColor={theme.colors.primary}
                   onPress={() => setImportDialogVisible(true)}
-                  disabled={isLoading}
+                  disabled={loadingStates['import'] || false}
                 />
               )}
             />
@@ -323,7 +314,7 @@ export function AISettings({
               icon="check"
               iconColor={theme.colors.primary}
               onPress={handleImport}
-              disabled={!importText.trim()}
+              disabled={!importText.trim() || loadingStates['import'] || false}
             />
           </Dialog.Actions>
         </Dialog>

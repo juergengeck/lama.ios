@@ -3,13 +3,16 @@ import type { SHA256IdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-c
 import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects';
 import { createError } from '@refinio/one.core/lib/errors';
 import type { LLMDefinition, LLMManager } from '../../types/ai';
-import { AIModelMetadataRecipe } from './recipes';
+import { AIMetadataRecipe } from '../../recipes/ai-metadata';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
 import * as FileSystem from 'expo-file-system';
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
-import type { BLOB } from '@refinio/one.core/lib/recipes';
+import type { BLOB, OneObjectTypeNames, VersionNode } from '@refinio/one.core/lib/recipes';
 import { AIAssistantModel } from '../AIAssistantModel';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
+import type { AIMetadata } from '../../@OneObjectInterfaces';
+import type { Person } from '@refinio/one.core/lib/recipes';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
 
 /**
  * Known model definition with validation info
@@ -58,7 +61,7 @@ const KNOWN_MODELS: KnownModelDefinition[] = [
  * Metadata for an AI model stored in the system
  */
 export interface AIModelMetadata {
-  $type$: 'AIModelMetadata';
+  $type$: 'AIMetadata';
   /** Original filename of the model */
   filename: string;
   /** Whether the model file has been deleted */
@@ -83,6 +86,16 @@ export interface AIModelMetadata {
   lastUsed: string;
   /** Number of times the model has been used */
   usageCount: number;
+  /** Person ID */
+  personId: string;
+  /** Someone ID */
+  someoneId: string;
+  /** Model type */
+  modelType: string;
+  /** Model capabilities */
+  capabilities: string[];
+  /** Last initialized timestamp */
+  lastInitialized: number;
 }
 
 /**
@@ -90,7 +103,7 @@ export interface AIModelMetadata {
  */
 export interface ModelImportedEvent {
   filename: string;
-  metadata: AIModelMetadata;
+  metadata: AIMetadata;
 }
 
 /**
@@ -104,15 +117,20 @@ export class AIModelManager implements LLMManager {
    */
   public readonly onModelImported = new OEvent<(event: ModelImportedEvent) => void>();
 
-  private constructor() {}
+  private constructor(
+    private readonly personId: SHA256IdHash<Person>,
+    private readonly someoneId: SHA256IdHash<Someone>
+  ) {
+    // No reverse map registration here - it's handled in initialization/index.ts
+  }
 
   /**
    * Get the AIModelManager singleton instance
    */
-  public static async getInstance(): Promise<AIModelManager> {
+  public static async getInstance(personId: SHA256IdHash<Person>, someoneId: SHA256IdHash<Someone>): Promise<AIModelManager> {
     if (!AIModelManager.instance) {
       console.log('[AIModelManager] Creating new instance');
-      AIModelManager.instance = new AIModelManager();
+      AIModelManager.instance = new AIModelManager(personId, someoneId);
       console.log('[AIModelManager] Instance created');
     }
     return AIModelManager.instance;
@@ -127,20 +145,16 @@ export class AIModelManager implements LLMManager {
   }
 
   /**
-   * Get metadata ID from filename
+   * Get metadata ID from model name
    */
-  private async getMetadataId(filename: string): Promise<SHA256IdHash<AIModelMetadata>> {
-    return calculateIdHashOfObj<AIModelMetadata>({
-      $type$: 'AIModelMetadata',
-      filename,
-      deleted: false,
-      createdAt: '',
-      size: 0,
-      contextLength: 0,
-      threads: 0,
-      lastUsed: '',
-      usageCount: 0
-    });
+  private async getMetadataId(name: string): Promise<SHA256IdHash<AIMetadata>> {
+    // Create ID object according to OneIdObjectInterfaces
+    const idObj = {
+      $type$: 'AIMetadata' as const,
+      name // name is the ID property according to the recipe
+    };
+    const idHash = await calculateIdHashOfObj(idObj);
+    return idHash as SHA256IdHash<AIMetadata>;
   }
 
   /**
@@ -192,8 +206,9 @@ export class AIModelManager implements LLMManager {
       }
 
       // Create metadata
-      const metadata: AIModelMetadata = {
-        $type$: 'AIModelMetadata',
+      const metadata: AIMetadata = {
+        $type$: 'AIMetadata',
+        name: knownModel?.name || filename, // Use known model name or filename as name
         filename,
         deleted: false,
         createdAt: new Date().toISOString(),
@@ -202,10 +217,14 @@ export class AIModelManager implements LLMManager {
         threads: knownModel?.threads ?? 4,
         lastUsed: new Date().toISOString(),
         usageCount: 0,
-        name: knownModel?.name,
         architecture: knownModel?.architecture,
         parameters: knownModel?.parameters,
-        quantization: knownModel?.quantization
+        quantization: knownModel?.quantization,
+        personId: this.personId as SHA256IdHash<Person>,
+        someoneId: this.someoneId as SHA256IdHash<Someone>,
+        modelType: 'local',
+        capabilities: ['inference'],
+        lastInitialized: Date.now()
       };
 
       // Store metadata
@@ -221,8 +240,8 @@ export class AIModelManager implements LLMManager {
 
       // Convert to LLMDefinition format
       const definition: LLMDefinition = {
-        id: filename,
-        name: metadata.name || 'Imported Model',
+        id: metadata.name, // Use name as ID
+        name: metadata.name,
         size: metadata.size,
         parameters: metadata.parameters || 0,
         architecture: metadata.architecture || 'unknown',
@@ -259,149 +278,141 @@ export class AIModelManager implements LLMManager {
   }
 
   /**
-   * List all stored models
+   * List all models in the system
    */
-  async listModels(): Promise<AIModelMetadata[]> {
+  async listModels(): Promise<AIMetadata[]> {
     try {
-      const models: AIModelMetadata[] = [];
+      const models: AIMetadata[] = [];
       const modelDir = `${getStorageDir(STORAGE.PRIVATE)}/AIModels`;
-
-      // Create directory if it doesn't exist
       await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
-
-      // List files in the models directory
       const files = await FileSystem.readDirectoryAsync(modelDir);
 
-      if (files.length === 0) {
-        console.warn('[AIModelManager] No models available. Please import a model.');
-        return models;
-      }
-
-      // Get metadata for each model file
       for (const filename of files) {
         try {
-          const metadataId = await this.getMetadataId(filename);
-          const result = await getObjectByIdHash<AIModelMetadata>(metadataId);
+          // Get metadata by name - we'll use the filename as name if no known model matches
+          const knownModel = KNOWN_MODELS.find(m => m.name === filename);
+          const name = knownModel?.name || filename;
+          const metadataId = await this.getMetadataId(name);
+          const result = await getObjectByIdHash<AIMetadata>(metadataId);
           if (!result.obj.deleted) {
             models.push(result.obj);
           }
-        } catch (error) {
-          console.warn(`[AIModelManager] Failed to get metadata for ${filename}:`, error);
-          // Continue with next file
+        } catch (err) {
+          console.warn(`[AIModelManager] Failed to get metadata for ${filename}:`, err);
         }
       }
 
       return models;
-    } catch (error) {
-      console.error('[AIModelManager] Error listing models:', error);
-      throw createError('MODEL-LIST', { error: String(error) });
+    } catch (err) {
+      console.error('[AIModelManager] Failed to list models:', err);
+      throw createError('Failed to list models', { cause: err });
     }
   }
 
   /**
-   * Delete a model and its associated data
+   * Delete a model from the system
    */
-  async deleteModel(filename: string): Promise<void> {
+  async deleteModel(name: string): Promise<void> {
     try {
       // Get metadata
-      const metadataId = await this.getMetadataId(filename);
-      const result = await getObjectByIdHash<AIModelMetadata>(metadataId);
+      const metadataId = await this.getMetadataId(name);
+      const result = await getObjectByIdHash<AIMetadata>(metadataId);
       const metadata = result.obj;
 
-      // Mark as deleted in metadata
+      // Mark as deleted
       metadata.deleted = true;
       await storeVersionedObject(metadata);
 
-      // Delete the actual file
-      const modelPath = await this.getModelPath(filename);
+      // Delete file
+      const modelDir = `${getStorageDir(STORAGE.PRIVATE)}/AIModels`;
+      const modelPath = `${modelDir}/${metadata.filename}`;
       await FileSystem.deleteAsync(modelPath);
-    } catch (error) {
-      throw createError('MODEL-DELETE', { error: String(error) });
+    } catch (err) {
+      console.error('[AIModelManager] Failed to delete model:', err);
+      throw createError('Failed to delete model', { cause: err });
     }
   }
 
   /**
-   * Get the filesystem path for a model file
+   * Get the path to a model file
    */
-  async getModelPath(filename: string): Promise<string> {
-    const metadataId = await this.getMetadataId(filename);
-    const result = await getObjectByIdHash<AIModelMetadata>(metadataId);
+  async getModelPath(name: string): Promise<string> {
+    const metadataId = await this.getMetadataId(name);
+    const result = await getObjectByIdHash<AIMetadata>(metadataId);
     const metadata = result.obj;
 
     if (metadata.deleted) {
-      throw new Error('Model file has been deleted');
+      throw createError('Model has been deleted');
     }
 
-    const modelDir = getStorageDir(STORAGE.PRIVATE);
-    return `${modelDir}/AIModels/${metadata.filename}`;
+    const modelDir = `${getStorageDir(STORAGE.PRIVATE)}/AIModels`;
+    return `${modelDir}/${metadata.filename}`;
   }
 
   /**
    * Import a model from a local file
+   * @param fileUri Path to the model file
+   * @param metadata Optional metadata about the model
+   * @returns The model metadata
    */
-  async importFromFile(
-    fileUri: string, 
-    metadata: Partial<Omit<AIModelMetadata, 'weightHash' | 'createdAt' | 'size' | 'lastUsed' | 'usageCount' | 'deleted' | '$type$'>>
-  ): Promise<SHA256Hash<BLOB>> {
+  async importFromFile(fileUri: string, metadata: Partial<AIMetadata> = {}): Promise<AIMetadata> {
     try {
-      console.log('[AIModelManager] Starting file import from:', fileUri);
-      
-      // Get file info for size
-      const fileInfo = await FileSystem.getInfoAsync(fileUri, { size: true });
-      if (!fileInfo.exists || !('size' in fileInfo)) {
-        throw new Error('File does not exist or size unknown');
+      // Get file info
+      const fileInfo = await FileSystem.getInfoAsync(fileUri);
+      if (!fileInfo.exists || fileInfo.isDirectory) {
+        throw new Error('Path does not point to a valid file');
       }
 
-      // Get original filename and prepare destination path
-      const filename = fileUri.split('/').pop() || 'unknown';
-      const modelDir = `${getStorageDir(STORAGE.PRIVATE)}/AIModels`;
-      const destPath = `${modelDir}/${filename}`;
+      // If no name provided, try to find a matching known model or use filename
+      const baseFilename = fileUri.split('/').pop();
+      if (!baseFilename) {
+        throw new Error('Invalid file URI - could not extract filename');
+      }
 
-      // Create AIModels directory if it doesn't exist
-      await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+      // Ensure we have non-null strings for required fields
+      let filename: string;
+      if (metadata.filename) {
+        filename = metadata.filename;
+      } else {
+        filename = baseFilename;
+      }
 
-      // Copy file to AIModels directory
-      await FileSystem.copyAsync({
-        from: fileUri,
-        to: destPath
-      });
-
-      // Verify the file was copied successfully
-      const destInfo = await FileSystem.getInfoAsync(destPath, { size: true });
-      if (!destInfo.exists || !('size' in destInfo)) {
-        throw new Error('Failed to copy model file');
+      let name: string;
+      if (metadata.name) {
+        name = metadata.name;
+      } else {
+        const knownModel = KNOWN_MODELS.find(m => m.name === filename);
+        name = knownModel?.name || filename;
       }
 
       // Create metadata
-      const modelMetadata: AIModelMetadata = {
-        $type$: 'AIModelMetadata',
+      const modelMetadata: AIMetadata = {
+        $type$: 'AIMetadata',
+        name,
         filename,
         deleted: false,
         createdAt: new Date().toISOString(),
-        size: destInfo.size,
-        name: metadata.name,
+        size: fileInfo.size || 0,
         architecture: metadata.architecture,
         parameters: metadata.parameters,
-        contextLength: metadata.contextLength ?? 2048,
-        threads: metadata.threads ?? 4,
+        contextLength: metadata.contextLength || 0,
+        threads: metadata.threads || 0,
         quantization: metadata.quantization,
         lastUsed: new Date().toISOString(),
-        usageCount: 0
+        usageCount: 0,
+        personId: this.personId as SHA256IdHash<Person>,
+        someoneId: this.someoneId as SHA256IdHash<Someone>,
+        modelType: 'local',
+        capabilities: ['inference'],
+        lastInitialized: Date.now()
       };
 
       // Store metadata
       await storeVersionedObject(modelMetadata);
 
-      // Emit event for model imported
-      this.onModelImported.emit({
-        filename,
-        metadata: modelMetadata
-      });
-
-      return filename as SHA256Hash<BLOB>;
+      return modelMetadata;
     } catch (error) {
-      console.error('[AIModelManager] Import failed:', error);
-      throw createError('AI-MODEL-STORE', { error: String(error) });
+      throw new Error(`Failed to import model: ${error}`);
     }
   }
 
@@ -420,44 +431,39 @@ export class AIModelManager implements LLMManager {
   }
 
   /**
-   * Check if a model matches its known definition
-   * @param metadata Model metadata to validate
-   * @returns Validation result with any issues found
+   * Validate a model against known models
    */
-  validateAgainstKnown(metadata: AIModelMetadata): { 
+  validateAgainstKnown(metadata: AIMetadata): { 
     valid: boolean; 
     knownModel?: KnownModelDefinition;
     issues: string[];
   } {
-    // Find matching known model
-    const knownModel = KNOWN_MODELS.find(model => 
-      model.name === metadata.name || 
-      (model.architecture === metadata.architecture && model.parameters === metadata.parameters)
-    );
+    const issues: string[] = [];
+    let knownModel: KnownModelDefinition | undefined;
 
-    if (!knownModel) {
-      return { valid: false, issues: ['Model not found in known models list'] };
+    // Find matching known model
+    if (metadata.name) {
+      knownModel = KNOWN_MODELS.find(m => m.name === metadata.name);
     }
 
-    const issues: string[] = [];
+    if (!knownModel) {
+      issues.push('Model not in known models list');
+      return { valid: false, issues };
+    }
 
-    // Check size
+    // Validate size
     if (metadata.size !== knownModel.size) {
       issues.push(`Size mismatch: expected ${knownModel.size}, got ${metadata.size}`);
     }
 
-    // Check other properties
+    // Validate architecture
     if (metadata.architecture !== knownModel.architecture) {
-      issues.push(`Architecture mismatch: expected ${knownModel.architecture}, got ${metadata.architecture}`);
+      issues.push(`Architecture mismatch: expected ${knownModel.architecture}, got ${metadata.architecture || 'unknown'}`);
     }
+
+    // Validate parameters
     if (metadata.parameters !== knownModel.parameters) {
-      issues.push(`Parameters mismatch: expected ${knownModel.parameters}, got ${metadata.parameters}`);
-    }
-    if (metadata.contextLength !== knownModel.contextLength) {
-      issues.push(`Context length mismatch: expected ${knownModel.contextLength}, got ${metadata.contextLength}`);
-    }
-    if (metadata.quantization !== knownModel.quantization) {
-      issues.push(`Quantization mismatch: expected ${knownModel.quantization}, got ${metadata.quantization}`);
+      issues.push(`Parameters mismatch: expected ${knownModel.parameters}, got ${metadata.parameters || 'unknown'}`);
     }
 
     return {
@@ -470,13 +476,13 @@ export class AIModelManager implements LLMManager {
   /**
    * Load a language model by hash
    */
-  async loadModel(weightHash: SHA256Hash<BLOB>): Promise<{ data: ArrayBuffer; metadata: AIModelMetadata }> {
+  async loadModel(weightHash: SHA256Hash<BLOB>): Promise<{ data: ArrayBuffer; metadata: AIMetadata }> {
     const modelPath = await this.getModelPath(weightHash);
     const data = await FileSystem.readAsStringAsync(modelPath, { encoding: FileSystem.EncodingType.Base64 });
     const arrayBuffer = new Uint8Array(data.split(',').map(Number)).buffer;
     
     const metadataId = await this.getMetadataId(weightHash);
-    const result = await getObjectByIdHash<AIModelMetadata>(metadataId);
+    const result = await getObjectByIdHash<AIMetadata>(metadataId);
     
     return {
       data: arrayBuffer,
@@ -500,8 +506,9 @@ export class AIModelManager implements LLMManager {
       throw new Error('Failed to store model file');
     }
 
-    const metadata: AIModelMetadata = {
-      $type$: 'AIModelMetadata',
+    const metadata: AIMetadata = {
+      $type$: 'AIMetadata',
+      name: filename.replace(/\.gguf$/, ''),
       filename,
       deleted: false,
       createdAt: new Date().toISOString(),
@@ -509,10 +516,90 @@ export class AIModelManager implements LLMManager {
       contextLength: 2048,
       threads: 4,
       lastUsed: new Date().toISOString(),
-      usageCount: 0
+      usageCount: 0,
+      personId: this.personId,
+      someoneId: this.someoneId,
+      modelType: 'local',
+      capabilities: ['inference'],
+      lastInitialized: Date.now()
     };
 
     await storeVersionedObject(metadata);
     return filename;
+  }
+
+  /**
+   * Import a model from a local file
+   * @param fileUri URI of the file to import
+   * @param options Import options
+   */
+  async importModel(fileUri: string, options: {
+    name: string,
+    architecture?: string,
+    contextLength?: number,
+    threads?: number
+  }): Promise<AIMetadata> {
+    try {
+      console.log('[AIModelManager] Starting model import from:', fileUri);
+      
+      // Get file info
+      const fileInfo = await FileSystem.getInfoAsync(fileUri, { size: true });
+      if (!fileInfo.exists || !('size' in fileInfo)) {
+        throw new Error('File not found or size unknown');
+      }
+
+      // Create AIModels directory if it doesn't exist
+      const modelDir = `${getStorageDir(STORAGE.PRIVATE)}/AIModels`;
+      await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+
+      // Copy file to our storage with proper name
+      const destPath = `${modelDir}/${options.name}.gguf`;
+      await FileSystem.copyAsync({ from: fileUri, to: destPath });
+
+      // Create metadata
+      const metadata: AIMetadata = {
+        $type$: 'AIMetadata',
+        name: options.name,
+        filename: `${options.name}.gguf`,
+        modelType: 'local',
+        deleted: false,
+        createdAt: new Date().toISOString(),
+        size: fileInfo.size,
+        capabilities: ['chat', 'inference'],
+        lastInitialized: Date.now(),
+        lastUsed: new Date().toISOString(),
+        usageCount: 0,
+        architecture: options.architecture,
+        contextLength: options.contextLength || 2048,
+        threads: options.threads || 4,
+        personId: this.personId,
+        someoneId: this.someoneId,
+        localModel: {
+          path: destPath,
+          loaded: false
+        },
+        modelInfo: {
+          name: options.name,
+          architecture: options.architecture,
+          contextLength: options.contextLength || 2048,
+          threads: options.threads || 4
+        }
+      };
+
+      // Store metadata
+      await storeVersionedObject(metadata);
+
+      // Emit model imported event
+      this.onModelImported.emit({
+        filename: metadata.filename,
+        metadata
+      });
+
+      return metadata;
+
+    } catch (error) {
+      console.error('[AIModelManager] Import failed:', error);
+      throw createError('ImportFailed', { cause: error });
+    }
   }
 } 

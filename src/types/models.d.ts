@@ -21,7 +21,7 @@ import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import type GroupModel from '@refinio/one.models/lib/models/Leute/GroupModel';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager';
 import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel';
-import type { Profile as CoreProfile } from '@refinio/one.models/lib/recipes/Leute/Profile';
+import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile';
 import type { QuestionnaireItem, QuestionType, BasisfragebogenAppDe } from './questionnaire';
 import type { QuestionnaireData } from '../recipes/QuestionnaireTypes';
 import type { AuthenticatorOptions } from '@refinio/one.models/lib/models/Authenticator/Authenticator';
@@ -31,20 +31,6 @@ import type { HEALTH_RECIPES } from '../recipes/health/recipes';
 import type { CanRiskData } from '../recipes/canrisk/types';
 import type { HealthKitReading } from '../recipes/healthkit/types';
 import type { ImageErrorType } from '../utils/image';
-
-export interface Profile extends CoreProfile {
-    $type$: 'Profile';
-    profileId: string;
-    personId: SHA256IdHash<Person>;
-    owner: SHA256IdHash<Person>;
-    name: string;
-    email: string;
-    avatar?: string;
-    status: 'online' | 'offline';
-    lastSeen?: Date;
-    communicationEndpoint?: string;
-    personDescription?: string;
-}
 
 export interface Message {
     $type$: 'Message';
@@ -75,7 +61,8 @@ export type {
     HEALTH_RECIPES,
     CanRiskData,
     HealthKitReading,
-    ImageErrorType
+    ImageErrorType,
+    Profile
 };
 
 // Add empty default export since this is a type definition file

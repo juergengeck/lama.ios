@@ -29,3 +29,23 @@ https://github.com/mainframecomputer/fullmoon-ios
 we should create a model for local ai logic, and 
 another for antropic's 
 https://github.com/modelcontextprotocol/servers
+
+---
+
+the title in settings is still broken. analyse all components carefully before attempting repair. requirements are back button with chevron in the theme and translations. does not seem much, has proven hard for you to implement properly in the past.
+
+our objective then is to get
+
+- an ai model loaded from drive locally, this should work 
+- proper setup of Profile and Topic for the ai model, this has not worked so far
+- use of model in Topic / chat
+
+next step, after the former have been achieved:
+
+- integration with https://leute.one . you have the full sourcecode of that service in our package root folder, and it is based on the same one.core, one.models packages we are using
+
+---
+
+one.models is a local dependency, and contains sourcecode.
+one.leute is the software stack we want to communicate with,
+including a web ui, and it is for your reference in our package root folder

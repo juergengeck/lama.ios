@@ -23,11 +23,15 @@ import { Asset } from 'expo-asset';
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob';
 import { getStorageDir } from '@refinio/one.core/lib/system/storage-base';
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
-import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
+import { storeVersionedObject, storeIdObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import { AIModelManager } from '@src/models/ai/AIModelManager';
 import type { AIModelMetadata } from '@src/models/ai/AIModelManager';
 import { useInstance } from '@src/providers/app/useInstance';
-import { AIAssistantModel } from '../../models/AIAssistantModel';
+import type { AIMetadata } from '../../@OneObjectInterfaces';
+import type { Instance } from '@refinio/one.core/lib/recipes';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { Person } from '@refinio/one.core/lib/recipes';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
 
 // Types
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
@@ -71,7 +75,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   const navigation = useNavigation();
   const [localLoading, setLocalLoading] = useState(false);
   const [localError, setLocalError] = useState<string | undefined>();
-  const [models, setModels] = useState<AIModelMetadata[]>([]);
+  const [models, setModels] = useState<AIMetadata[]>([]);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [downloadProgress, setDownloadProgress] = useState(0);
   const [modelUrl, setModelUrl] = useState('');
@@ -82,7 +86,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   const [importingFromAsset, setImportingFromAsset] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [importingFile, setImportingFile] = useState<string | null>(null);
-  const [aiModel, setAiModel] = useState<AIAssistantModel>();
+  const [importStatus, setImportStatus] = useState<string | null>(null);
 
   // Combine loading and error states
   const isLoading = parentLoading || localLoading || themeLoading;
@@ -91,17 +95,6 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   useEffect(() => {
     loadModels();
   }, [modelManager]);
-
-  useEffect(() => {
-    if (appModel?.topicModel && appModel?.leuteModel && appModel?.channelManager) {
-      const model = new AIAssistantModel(
-        appModel.topicModel,
-        appModel.leuteModel,
-        appModel.channelManager
-      );
-      setAiModel(model);
-    }
-  }, [appModel]);
 
   const loadModels = async () => {
     if (!modelManager) return;
@@ -137,31 +130,31 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       return;
     }
 
-    if (!aiModel) {
-      setLocalError('AI model not available');
+    if (!appModel?.aiAssistantModel) {
+      setLocalError('AIAssistantModel not available');
       return;
     }
 
     try {
       setImportingFromFile(true);
-      setImportProgress(0);
+      setImportProgress(0.1);
       setLocalError(undefined);
-      
+
       const result = await DocumentPicker.getDocumentAsync({
         type: ['application/octet-stream', '*/*'],
         copyToCacheDirectory: false
       });
 
-      if (result.canceled) {
+      if (result.canceled || !result.assets[0].uri) {
         return;
       }
 
       // Set the importing filename
       const fileName = result.assets[0].name;
+      const fileUri = result.assets[0].uri;
       setImportingFile(fileName);
 
       // Get file info for progress tracking
-      const fileUri = result.assets[0].uri;
       const fileInfo = await FileSystem.getInfoAsync(fileUri, { size: true });
       if (!fileInfo.exists || !('size' in fileInfo)) {
         throw new Error('Selected file does not exist or size unknown');
@@ -169,49 +162,55 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
 
       console.log('[AIModelSettings] Starting import of file:', fileName, 'size:', fileInfo.size);
 
-      // Import the model
-      const metadata = {
-        name: fileName,
-        architecture: 'unknown',
-        contextLength: 2048,
-        threads: 4,
-        parameters: 0,
-        quantization: 'unknown'
-      };
+      // First import the model file to get it into our storage
+      const modelMetadata = await modelManager.importFromFile(fileUri, {
+        filename: fileName,
+        name: fileName.replace(/\.[^/.]+$/, ''), // Remove file extension
+        modelType: 'local',
+        capabilities: ['chat', 'inference'],
+        architecture: 'qwen2',
+        contextLength: 4096,
+        threads: 4
+      });
+      setImportProgress(0.3);
 
-      setImportProgress(0.1); // Started copying
-      const filename = await modelManager.importFromFile(fileUri, metadata);
-      setImportProgress(0.3); // Model stored
+      // Now create the AI contact with the same metadata
+      const { personIdHash, someoneIdHash } = await appModel.aiAssistantModel.createAIContact(
+        modelMetadata.name,
+        {
+          name: modelMetadata.name,
+          version: '1.0',
+          architecture: modelMetadata.architecture || 'qwen2',
+          parameters: 1_500_000_000,
+          temperature: 0.7,
+          maxTokens: modelMetadata.contextLength
+        },
+        'local'
+      );
+      setImportProgress(0.6);
 
-      console.log('[AIModelSettings] Model imported with filename:', filename);
+      // Update the metadata with the IDs
+      await modelManager.importFromFile(fileUri, {
+        ...modelMetadata,
+        personId: personIdHash,
+        someoneId: someoneIdHash
+      });
+      setImportProgress(0.8);
 
-      // Update provider config
-      try {
-        console.log('[AIModelSettings] Updating provider config...');
-        const config = aiModel.getProviderConfig('local');
-        if (config) {
-          await aiModel.updateProviderConfig('local', {
-            settings: {
-              ...config.settings,
-              modelPath: filename,
-              modelName: metadata.name,
-              architecture: metadata.architecture,
-              threads: metadata.threads,
-              batchSize: 512,
-              temperature: 0.7
-            }
-          });
+      // Update provider config to use the stored model path
+      const modelDir = `${getStorageDir(STORAGE.PRIVATE)}/AIModels`;
+      await appModel.aiAssistantModel.updateProviderConfig('local', {
+        settings: {
+          modelPath: `${modelDir}/${fileName}`,
+          threads: modelMetadata.threads || 4,
+          batchSize: 512
         }
-        setImportProgress(0.7);
-        
-        // Enable local provider
-        console.log('[AIModelSettings] Enabling local provider...');
-        await aiModel.setProviderEnabled('local', true);
-        setImportProgress(1);
-      } catch (err) {
-        console.error('[AIModelSettings] Failed to configure provider:', err);
-        throw err;
-      }
+      });
+      setImportProgress(0.9);
+
+      // Enable provider
+      await appModel.aiAssistantModel.setProviderEnabled('local', true);
+      setImportProgress(1.0);
 
       // Refresh model list
       await loadModels();
@@ -231,101 +230,130 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       return;
     }
 
-    if (!aiModel) {
-      setLocalError('AI model not available');
+    if (!appModel?.aiAssistantModel) {
+      setLocalError('AIAssistantModel not available');
       return;
     }
 
     try {
       setImportingFromAsset(true);
+      setImportProgress(0.1);
       setLocalError(undefined);
       
-      // First, ensure the model directory exists
-      const modelDir = `${getStorageDir(STORAGE.PRIVATE)}/AIModels`;
-      await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
-      
       const filename = 'DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf';
-      const destPath = `${modelDir}/${filename}`;
-      console.log('[AIModelSettings] Target model path:', destPath);
-      
-      // Try to read directly from the app bundle
+      const modelName = 'DeepSeek Distill Qwen 1.5B';
       const bundlePath = Platform.select({
         ios: FileSystem.bundleDirectory + 'ios/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf',
         android: 'file:///android_asset/DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf'
       });
-      
+
       if (!bundlePath) {
         throw new Error('Unsupported platform');
       }
-      
-      console.log('[AIModelSettings] Reading from bundle path:', bundlePath);
-      
-      // Read the file in chunks
-      const fileInfo = await FileSystem.getInfoAsync(bundlePath, { size: true });
-      if (!fileInfo.exists) {
-        console.error('[AIModelSettings] File not found at:', bundlePath);
-        throw new Error('Model file not found in bundle');
-      }
-      
-      // Copy file to documents directory
-      await FileSystem.copyAsync({
-        from: bundlePath,
-        to: destPath
-      });
 
-      // Create metadata
-      const metadata: AIModelMetadata = {
-        $type$: 'AIModelMetadata',
+      // First import the model file to get initial metadata
+      const modelMetadata = await modelManager.importFromFile(bundlePath, {
         filename,
-        deleted: false,
-        createdAt: new Date().toISOString(),
-        size: fileInfo.size,
-        name: 'DeepSeek Distill Qwen 1.5B',
+        name: modelName,
+        modelType: 'local',
+        capabilities: ['chat', 'inference'],
         architecture: 'qwen2',
-        parameters: 1_500_000_000,
         contextLength: 4096,
-        threads: 4,
-        quantization: 'Q4_K_M',
-        lastUsed: new Date().toISOString(),
-        usageCount: 0
-      };
+        threads: 4
+      });
+      setImportProgress(0.3);
 
-      // Store metadata
-      await storeVersionedObject(metadata);
+      // Create the AI contact to get proper IDs
+      const { personIdHash, someoneIdHash } = await appModel.aiAssistantModel.createAIContact(
+        modelName,
+        {
+          name: modelName,
+          version: '1.0',
+          architecture: 'qwen2',
+          parameters: 1_500_000_000,
+          temperature: 0.7,
+          maxTokens: 4096
+        },
+        'local'
+      );
+      setImportProgress(0.6);
 
-      // Update provider config
-      try {
-        console.log('[AIModelSettings] Updating provider config...');
-        const config = aiModel.getProviderConfig('local');
-        if (config) {
-          await aiModel.updateProviderConfig('local', {
-            settings: {
-              ...config.settings,
-              modelPath: filename,
-              modelName: metadata.name,
-              architecture: metadata.architecture,
-              threads: metadata.threads,
-              batchSize: 512,
-              temperature: 0.7
-            }
-          });
+      // Update metadata with the proper IDs
+      await modelManager.importFromFile(bundlePath, {
+        ...modelMetadata,
+        personId: personIdHash,
+        someoneId: someoneIdHash
+      });
+      setImportProgress(0.8);
+
+      // Update provider config to use bundled path
+      await appModel.aiAssistantModel.updateProviderConfig('local', {
+        settings: {
+          modelPath: bundlePath,
+          threads: modelMetadata.threads || 4,
+          batchSize: 512
         }
-        
-        // Enable local provider
-        console.log('[AIModelSettings] Enabling local provider...');
-        await aiModel.setProviderEnabled('local', true);
-      } catch (err) {
-        console.error('[AIModelSettings] Failed to configure provider:', err);
-        throw err;
-      }
+      });
+      setImportProgress(0.9);
 
-      // Reload models list
+      // Enable provider
+      await appModel.aiAssistantModel.setProviderEnabled('local', true);
+      setImportProgress(1.0);
+
+      // Refresh model list
       await loadModels();
     } catch (error) {
       console.error('[AIModelSettings] Import failed:', error);
       setLocalError(error instanceof Error ? error.message : 'Failed to import model');
     } finally {
       setImportingFromAsset(false);
+      setImportProgress(0);
+      setImportingFile(null);
+    }
+  };
+
+  const handleModelImport = async (file: File) => {
+    try {
+      if (!appModel?.aiAssistantModel) {
+        throw new Error('AI Assistant Model not initialized');
+      }
+
+      setImportProgress(0.1);
+      const buffer = await file.arrayBuffer();
+      setImportProgress(0.5);
+
+      // Create AI contact with the model
+      const name = file.name.replace(/\.[^/.]+$/, ""); // Remove file extension
+      const { someoneIdHash } = await appModel.aiAssistantModel.createAIContact(
+        name, // displayName
+        {
+          name,
+          version: '1.0',
+          architecture: 'llama2',
+          parameters: 7000000000,
+          temperature: 0.7,
+          maxTokens: 2048
+        }, // modelConfig
+        'local' // modelType
+      );
+      setImportProgress(0.7);
+
+      // Store the model
+      await appModel.aiAssistantModel.storeModel(buffer, someoneIdHash);
+      setImportProgress(0.9);
+
+      // Update UI
+      setImportProgress(1.0);
+      setImportStatus('success');
+      setTimeout(() => {
+        setImportProgress(0);
+        setImportStatus(null);
+      }, 2000);
+
+    } catch (error) {
+      console.error('Failed to import model:', error);
+      setImportStatus('error');
+      setImportProgress(0);
     }
   };
 

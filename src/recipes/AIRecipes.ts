@@ -8,7 +8,7 @@
  * - Processing status
  */
 
-import { Recipe } from '@refinio/one.core/lib/recipes.js';
+import { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { BLOB } from '@refinio/one.core/lib/recipes';
 import type { LocalAISettings, CloudAISettings } from '../types/ai.js';
 

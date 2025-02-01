@@ -8,6 +8,7 @@ import Notifications from '@refinio/one.models/lib/models/Notifications.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { JournalModel } from './journal/JournalModel';
 import { AIModelManager } from './ai/AIModelManager';
+import { AIAssistantModel } from './AIAssistantModel';
 import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
@@ -25,6 +26,7 @@ export class AppModel extends Model {
     public readonly topicModel: TopicModel;
     public readonly notifications: Notifications;
     public readonly journalModel: JournalModel;
+    public readonly aiAssistantModel: AIAssistantModel;
     private _modelManager?: AIModelManager;
     public profile!: ProfileModel;
     private _propertyTree?: PropertyTreeStore;
@@ -41,6 +43,7 @@ export class AppModel extends Model {
         this.topicModel = new TopicModel(this.channelManager, this.leuteModel);
         this.notifications = new Notifications(this.channelManager);
         this.journalModel = new JournalModel([], this.channelManager);
+        this.aiAssistantModel = new AIAssistantModel(this.topicModel, this.leuteModel, this.channelManager);
     }
 
     setAuth(auth: Authenticator) {

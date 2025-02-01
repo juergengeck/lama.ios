@@ -1234,3 +1234,134 @@ Identity Management
      * All identity features work naturally
      * Future extensibility (multiple profiles, etc.)
      * Clean integration with Topics system
+
+AI Contact Implementation Progress
+--------------------------------
+1. Core Implementation
+   - Identified issue with Someone object retrieval in createAIContact
+   - Fixed reverse mapping registration for Someone objects
+   - Proper initialization sequence established
+
+2. Identity Management
+   - Person: Basic identity unit
+     * Identified by email
+     * Used as foundation for all identity operations
+     * Referenced by SHA256IdHash<Person>
+   - Profile: Metadata layer
+     * Links to Person via personId
+     * Contains displayable information
+     * Owned by someone
+   - Someone: Identity manager
+     * Manages Profiles
+     * Has mainProfile
+     * Tracks identities
+     * Used for contact management
+
+3. Reverse Mapping Implementation
+   - Someone objects require reverse mapping for:
+     * personId: Link to Person object
+     * mainProfile: Primary profile reference
+   - Registered during MultiUser initialization
+   - Enables proper object retrieval via getSomeone
+   - Critical for AI contact management
+
+4. Implementation Flow
+   ```typescript
+   // 1. MultiUser initialization with reverse maps
+   const reverseMaps = new Map<OneObjectTypeNames, Set<string>>([
+     ['Someone', new Set(['personId', 'mainProfile'])]
+   ]);
+   
+   authenticator = new MultiUser({
+     directory: APP_CONFIG.name,
+     recipes,
+     reverseMaps
+   });
+
+   // 2. AI Contact Creation Process
+   // a. Create Person ID from email
+   const email = `ai@${modelName.toLowerCase()}`;
+   const personId = calculateIdHashOfObj({ type: 'Person', email });
+
+   // b. Create Profile
+   const profile = {
+     $type$: 'Profile',
+     profileId: `ai-${modelName}`,
+     name: modelName,
+     email,
+     personId,
+     owner: myIdentity
+   };
+
+   // c. Create Someone
+   const someone = {
+     type: 'Someone',
+     someoneId: personId,
+     mainProfile: profile.profileId,
+     identities: new Map([[personId, new Set([profile.profileId])]])
+   };
+
+   // d. Add as contact with proper indexing
+   await leuteModel.addSomeoneElse(someone);
+   ```
+
+5. Benefits
+   - Clean separation of concerns
+   - Proper object indexing and retrieval
+   - Consistent with one.leute patterns
+   - Reliable AI contact management
+
+6. Next Steps
+   - Verify AI contact creation in all scenarios
+   - Add error recovery mechanisms
+   - Implement contact removal/cleanup
+   - Add contact status tracking
+
+SHA256 Hash System
+-----------------
+1. Core Hash Types
+- SHA256Hash: Raw hash value for content/data
+- SHA256IdHash<T>: Typed hash for object identifiers
+  * Used for Person, Someone, Profile etc.
+  * Ensures type safety in the system
+  * Example: SHA256IdHash<Person> vs SHA256IdHash<Profile>
+
+2. Hash Usage
+- Object Storage:
+  * Content addressed by SHA256Hash
+  * Objects referenced by SHA256IdHash<T>
+  * Versioned objects use both:
+    - Content: SHA256Hash
+    - Identity: SHA256IdHash<T>
+- Identity Management:
+  * Person identified by SHA256IdHash<Person>
+  * Someone identified by SHA256IdHash<Someone>
+  * Profile identified by SHA256IdHash<Profile>
+
+3. Implementation Notes
+- storeVersionedObject returns { hash: SHA256Hash }
+- personId and someoneId are SHA256IdHash<T>
+- When storing metadata:
+  * Content hash: SHA256Hash from storeVersionedObject
+  * Identity references: SHA256IdHash<T> for relationships
+
+4. Common Patterns
+- Creating identity hashes:
+  ```typescript
+  const personIdHash = calculateIdHashOfObj({ 
+    type: 'Person', 
+    email 
+  }) as SHA256IdHash<Person>;
+  ```
+- Storing versioned objects:
+  ```typescript
+  const { hash } = await storeVersionedObject<T>(obj);
+  // hash is SHA256Hash
+  ```
+- Identity references:
+  ```typescript
+  interface AIMetadata {
+    personId: SHA256IdHash<Person>;
+    someoneId: SHA256IdHash<Someone>;
+  }
+  ```

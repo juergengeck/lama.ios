@@ -1,9 +1,9 @@
 /**
  * Type declarations for ONE object interfaces
- * Following the pattern from one.models to properly integrate with one.core types
+ * Following the pattern from one.core to properly integrate with one.core types
  */
 
-declare module '@OneObjectInterfaces' {
+declare module '@OneCoreTypes' {
     export interface OneCertificateInterfaces {}
 
     export interface OneLicenseInterfaces {}
@@ -50,9 +50,33 @@ declare module '@OneObjectInterfaces' {
         };
     }
 
-    export interface OneIdObjectInterfaces {}
+    export interface OneIdObjectInterfaces {
+        AIMetadataId: Pick<AIMetadata, '$type$' | 'personId'>;
+    }
 
-    export interface OneVersionedObjectInterfaces {}
+    export interface OneVersionedObjectInterfaces {
+        AIMetadata: {
+            $type$: 'AIMetadata';
+            personId: import('@refinio/one.core/lib/recipes').SHA256IdHash<'Person'>;
+            someoneId: import('@refinio/one.core/lib/recipes').SHA256IdHash<'Someone'>;
+            modelType: string;
+            capabilities: string[];
+            lastInitialized: number;
+            displayName?: string;
+            status?: 'online' | 'offline';
+            lastSeen?: number;
+            localModel?: {
+                path?: string;
+                loaded: boolean;
+            };
+            modelInfo?: {
+                name: string;
+                version: string;
+                architecture?: string;
+                parameters?: number;
+            };
+        };
+    }
 
     export interface OneCrdtObjectInterfaces {}
 } 

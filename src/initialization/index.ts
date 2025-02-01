@@ -17,9 +17,9 @@ import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/cry
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { AppModel } from '@src/models/AppModel';
 import { AIModelManager } from '@src/models/ai/AIModelManager';
-import { recipes as AIModelRecipes } from '@src/models/ai/recipes';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
-import type { Instance, Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
+import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
+import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors';
 import { APP_CONFIG, COMMSERVER_URL } from '@src/config/app';
@@ -29,12 +29,13 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { onUnversionedObj } from '@refinio/one.core/lib/storage-unversioned-objects';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects';
 import { hasRecipe, addRecipeToRuntime } from '@refinio/one.core/lib/object-recipes';
+import { addEnabledRvMapType } from '@refinio/one.core/lib/reverse-map-updater';
+import { ALL_RECIPES, AIMetadataRecipe } from '../recipes/index';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
 import RecipesExperimental from '@refinio/one.models/lib/recipes/recipes-experimental';
-import { RoleCertificateRecipe, RoleCertificateReverseMap } from '@src/utils/RoleCertificate';
-import { AIModelMetadataReverseMap } from '@src/models/ai/recipes';
+import RoleCertificate from '../recipes/RoleCertificate';
 
 // Create message bus for crypto helpers
 const cryptoMessageBus = createMessageBus('crypto-helpers');
@@ -45,6 +46,11 @@ let authenticator: MultiUser | undefined;
 let platformInitialized = false;
 let objectEventsInitialized = false;
 let initializationInProgress = false;
+
+// Update reverse maps
+const AI_REVERSE_MAPS: [keyof OneVersionedObjectInterfaces, Set<string>][] = [
+    ['AIMetadata', new Set(['id', 'name', 'someoneId'])]
+];
 
 // Early debug logging
 const earlyDebug = (msg: string) => {
@@ -127,25 +133,52 @@ export async function initModel(auth: MultiUser): Promise<Model> {
       throw new Error('Cannot initialize model - user not logged in');
     }
 
+    // Register all recipes first
+    earlyDebug('Registering application recipes');
+    
+    // Register core recipes first
+    const coreRecipes = [
+      ...(Array.isArray(RecipesStable) ? RecipesStable : []),
+      ...(Array.isArray(RecipesExperimental) ? RecipesExperimental : [])
+    ];
+
+    earlyDebug('Registering core recipes');
+    for (const recipe of coreRecipes) {
+      if (recipe && typeof recipe === 'object' && 'name' in recipe && !hasRecipe(recipe.name)) {
+        addRecipeToRuntime(recipe);
+      }
+    }
+
+    // Then register application recipes
+    earlyDebug('Registering application recipes');
+    if (ALL_RECIPES && Array.isArray(ALL_RECIPES)) {
+      for (const recipe of ALL_RECIPES) {
+        if (recipe && typeof recipe === 'object' && 'name' in recipe && !hasRecipe(recipe.name)) {
+          addRecipeToRuntime(recipe);
+        }
+      }
+    }
+    
+    earlyDebug('Recipes registered');
+
     // Initialize AIModelManager first
     console.log('[Init] Initializing AIModelManager');
-    const modelManager = await AIModelManager.getInstance();
+    const newModel = new AppModel(COMMSERVER_URL);
+    newModel.setAuth(auth);
+    await newModel.init();
+
+    const me = await newModel.leuteModel.me();
+    const profile = await me.mainProfile();
+    const modelManager = await AIModelManager.getInstance(
+        profile.personId,
+        me.idHash
+    );
     console.log('[Init] AIModelManager initialized');
 
-    earlyDebug('Creating new model instance');
-    earlyDebug(`Using COMMSERVER_URL: ${COMMSERVER_URL}`);
-    const newModel = new AppModel(COMMSERVER_URL);
-    earlyDebug('Model instance created, starting initialization');
-    
-    // Set auth and AIModelManager before initialization
-    newModel.setAuth(auth);
+    // Set model manager and continue initialization
     newModel.setModelManager(modelManager);
-    earlyDebug('Auth and AIModelManager set on model');
-    
-    // Initialize the model
-    await newModel.init();
-    earlyDebug('Model initialized');
-    
+    model = newModel as AppModel;
+
     // Check if we have any models loaded
     const models = await modelManager.listModels();
     if (models.length === 0) {
@@ -155,7 +188,6 @@ export async function initModel(auth: MultiUser): Promise<Model> {
     }
     
     earlyDebug('Model initialized successfully');
-    model = newModel as AppModel;
     return model;
   } catch (err) {
     console.error('[Init] Failed to initialize model:', err);
@@ -250,30 +282,35 @@ export async function createInstance(): Promise<MultiUser> {
   }
 
   try {
-    // Load recipes first
     console.log('[Init] Loading recipes');
-    const recipes = [
+    const recipes: Recipe[] = [
       ...RecipesStable,
       ...RecipesExperimental,
-      ...AIModelRecipes,
-      RoleCertificateRecipe
+      ...ALL_RECIPES, // Our application recipes including AIMetadata
     ];
     console.log('[Init] Recipes loaded:', recipes.length);
 
-    // Register recipes with runtime
     console.log('[Init] Registering recipes with runtime');
     for (const recipe of recipes) {
       if (!hasRecipe(recipe.name)) {
-        await addRecipeToRuntime(recipe);
+        addRecipeToRuntime(recipe);
       }
     }
-    console.log('[Init] Recipes registered');
+    console.log('[Init] All recipes registered');
 
-    // Create MultiUser instance
+    // Create MultiUser instance - Someone type registration is handled by MultiUser
     console.log('[Init] Creating MultiUser instance');
     authenticator = new MultiUser({
       directory: APP_CONFIG.name,
-      recipes
+      recipes,
+      reverseMaps: new Map<OneObjectTypeNames, Set<string>>([
+        ['Someone', new Set(['personId', 'mainProfile', 'identities'])],
+        ['Profile', new Set(['personId', 'owner'])]
+      ]),
+      // AIMetadata reverse maps are now only registered here
+      reverseMapsForIdObjects: new Map([
+        ['AIMetadata', new Set(['filename'])]
+      ])
     });
     
     // Set up auth state handler
@@ -300,6 +337,28 @@ export function getAuthenticator(): MultiUser {
     throw new Error('Authenticator not initialized');
   }
   return authenticator;
+}
+
+/**
+ * Initialize recipes and reverse maps
+ */
+export async function initializeRecipes() {
+    // Register all recipes
+    for (const recipe of ALL_RECIPES) {
+        if (!hasRecipe(recipe.name)) {
+            addRecipeToRuntime(recipe);
+        }
+    }
+
+    // Register AI metadata recipe separately to ensure it's always available
+    if (!hasRecipe(AIMetadataRecipe.name)) {
+        addRecipeToRuntime(AIMetadataRecipe);
+    }
+
+    // Register reverse maps for AI metadata
+    for (const [type, props] of AI_REVERSE_MAPS) {
+        addEnabledRvMapType(type, props);
+    }
 }
 
 export default {
