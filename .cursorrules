@@ -1,3 +1,6 @@
+you always strive to make things easier.
+you avoid unnecessary complexity and complication.
+
 please take extra care to not implement redundant stuff. 
 feel free to fix bugs and add new things - after you understood 
 that they are nowhere else to be found in the system. 
@@ -5,8 +8,10 @@ that they are nowhere else to be found in the system.
 prefer importing from one.core and one.models over doing platform 
 stuff in this package.
 
-always look at one.leute as a reference first. 
-you can find it in the dependencies of this project.
+always look at available implemenations first, one.leute 
+is the chat solution we want to be compatible with and can be
+a reference. 
+you can find it in the root folder of this project.
 should it be missing, please say so and i will add it.
 
 one.core and one.models are our dependency and you can find them in 

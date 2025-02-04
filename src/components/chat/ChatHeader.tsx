@@ -9,35 +9,7 @@ import { View, StyleSheet, Platform, TouchableOpacity } from 'react-native';
 import { Appbar, Text, Menu, Surface, useTheme, Avatar } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import type { AIModel } from '@src/types/ai';
-
-export interface Model extends Recipe {
-  id: string;
-  name: OneObjectTypeNames;
-  description: string;
-  isLocal: boolean;
-  $type$: 'Recipe';
-  rule: RecipeRule[];
-}
-
-export const DEFAULT_MODELS: Model[] = [
-  {
-    id: 'llama-2-7b',
-    name: 'LLM' as OneObjectTypeNames,
-    description: 'settings.models.llama2.description',
-    isLocal: true,
-    $type$: 'Recipe',
-    rule: [],
-  },
-  {
-    id: 'claude-instant',
-    name: 'LLM' as OneObjectTypeNames,
-    description: 'settings.models.claude.description',
-    isLocal: false,
-    $type$: 'Recipe',
-    rule: [],
-  },
-];
+import type { LLMUIModel } from '@src/types/llm';
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected';
 
@@ -60,17 +32,17 @@ interface ChatHeaderProps {
   /**
    * Currently selected model
    */
-  selectedModel?: AIModel | null;
+  selectedModel?: LLMUIModel | null;
   
   /**
    * Available models
    */
-  availableModels?: AIModel[];
+  availableModels?: LLMUIModel[];
   
   /**
    * Called when a model is selected
    */
-  onModelSelect?: (model: AIModel) => void;
+  onModelSelect?: (model: LLMUIModel) => void;
   
   /**
    * Connection status

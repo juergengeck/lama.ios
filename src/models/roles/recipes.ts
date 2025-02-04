@@ -14,8 +14,38 @@ import type { OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
 // Use core Group type
 export type { Group } from '@refinio/one.core/lib/recipes';
 
-// No app-specific role recipes needed - using core ones
-export const RoleRecipes: Recipe[] = [];
+/**
+ * Role Certificate for assigning roles to persons
+ */
+export interface RoleCertificate {
+    $type$: 'RoleCertificate';
+    person: SHA256IdHash<Person>;
+    role: string;
+    app: string;
+}
+
+// Role certificate recipe
+const RoleCertificateRecipe: Recipe = {
+    $type$: 'Recipe',
+    name: 'RoleCertificate',
+    rule: [
+        { 
+            itemprop: 'person',
+            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Person']) }
+        },
+        { 
+            itemprop: 'role',
+            itemtype: { type: 'string' }
+        },
+        { 
+            itemprop: 'app',
+            itemtype: { type: 'string' }
+        }
+    ]
+};
+
+// App-specific role recipes
+export const RoleRecipes: Recipe[] = [RoleCertificateRecipe];
 
 // No app-specific reverse maps needed - using core ones
 export const RoleReverseMaps: [string, Set<string>][] = [];

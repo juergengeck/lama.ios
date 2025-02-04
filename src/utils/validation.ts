@@ -2,7 +2,7 @@
  * Validation utilities for settings import/export
  */
 
-import type { AIProviderConfig, AISummaryConfig } from '../types/ai';
+import type { AIProviderConfig, AISummaryConfig } from '../types/llm';
 
 interface ValidationResult {
   isValid: boolean;

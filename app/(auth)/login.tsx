@@ -17,6 +17,7 @@ import { Link, useRouter } from 'expo-router';
 import { useAuth } from '@src/providers/app/AuthProvider';
 import { routes } from '@app/routes';
 import { AuthLogo } from '@src/components/auth/AuthLogo';
+import { APP_CONFIG } from '@src/config/app';
 
 // Demo credentials
 const DEMO_USERNAME = 'demo';
@@ -42,10 +43,18 @@ export default function LoginScreen() {
     setError('');
 
     try {
-      await authenticator.loginOrRegister(username, password, 'default');
+      console.log('[Login] Attempting login with:', { username, appName: APP_CONFIG.name });
+      await authenticator.loginOrRegister(username, password, APP_CONFIG.name);
+      console.log('[Login] Login successful');
       router.replace(routes.tabs.journal);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed');
+      console.error('[Login] Login failed:', err);
+      if (err instanceof Error) {
+        console.error('[Login] Error stack:', err.stack);
+        setError(err.message);
+      } else {
+        setError('Login failed');
+      }
     } finally {
       setLoading(false);
     }

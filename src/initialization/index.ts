@@ -16,7 +16,7 @@ import { createMessageBus } from '@refinio/one.core/lib/message-bus';
 import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { AppModel } from '@src/models/AppModel';
-import { AIModelManager } from '@src/models/ai/AIModelManager';
+import { LLMManager } from '@src/models/ai/LLMManager';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
@@ -30,7 +30,8 @@ import { onUnversionedObj } from '@refinio/one.core/lib/storage-unversioned-obje
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects';
 import { hasRecipe, addRecipeToRuntime } from '@refinio/one.core/lib/object-recipes';
 import { addEnabledRvMapType } from '@refinio/one.core/lib/reverse-map-updater';
-import { ALL_RECIPES, AIMetadataRecipe } from '../recipes/index';
+import { ALL_RECIPES } from '../recipes/index';
+import { getInstanceIdHash } from '@refinio/one.core/lib/instance';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
@@ -47,10 +48,10 @@ let platformInitialized = false;
 let objectEventsInitialized = false;
 let initializationInProgress = false;
 
-// Update reverse maps
-const AI_REVERSE_MAPS: [keyof OneVersionedObjectInterfaces, Set<string>][] = [
-    ['AIMetadata', new Set(['id', 'name', 'someoneId'])]
-];
+// Update recipe maps
+const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
+  ['LLM' as OneObjectTypeNames, new Set(['name', 'someoneId'])]
+]);
 
 // Early debug logging
 const earlyDebug = (msg: string) => {
@@ -161,19 +162,20 @@ export async function initModel(auth: MultiUser): Promise<Model> {
     
     earlyDebug('Recipes registered');
 
-    // Initialize AIModelManager first
-    console.log('[Init] Initializing AIModelManager');
+    // Initialize LLMManager first
+    console.log('[Init] Initializing LLMManager');
     const newModel = new AppModel(COMMSERVER_URL);
     newModel.setAuth(auth);
     await newModel.init();
 
     const me = await newModel.leuteModel.me();
     const profile = await me.mainProfile();
-    const modelManager = await AIModelManager.getInstance(
+    const modelManager = await LLMManager.getInstance(
         profile.personId,
-        me.idHash
+        me.idHash,
+        newModel.channelManager
     );
-    console.log('[Init] AIModelManager initialized');
+    console.log('[Init] LLMManager initialized');
 
     // Set model manager and continue initialization
     newModel.setModelManager(modelManager);
@@ -183,8 +185,8 @@ export async function initModel(auth: MultiUser): Promise<Model> {
     const models = await modelManager.listModels();
     if (models.length === 0) {
       earlyDebug('No models found');
-      // Just log the state - consumers can listen to model changes through AIModelManager
-      console.warn('[Init] No models available in AIModelManager');
+      // Just log the state - consumers can listen to model changes through LLMManager
+      console.warn('[Init] No models available in LLMManager');
     }
     
     earlyDebug('Model initialized successfully');
@@ -196,8 +198,8 @@ export async function initModel(auth: MultiUser): Promise<Model> {
     }
     throw err;
   } finally {
-    // Clear AIModelManager instance
-    AIModelManager.clearInstance();
+    // Clear LLMManager instance
+    LLMManager.clearInstance();
   }
 }
 
@@ -218,8 +220,8 @@ export async function clearModel(): Promise<void> {
     try {
       console.log('[Init] Shutting down existing app model');
       await model.shutdown();
-      // Clear AIModelManager instance
-      AIModelManager.clearInstance();
+      // Clear LLMManager instance
+      LLMManager.clearInstance();
       model = undefined;
       console.log('[Init] App model cleared successfully');
     } catch (err) {
@@ -228,7 +230,7 @@ export async function clearModel(): Promise<void> {
         console.error('[Init] Error stack:', err.stack);
       }
       // Still clear the references even if shutdown fails
-      AIModelManager.clearInstance();
+      LLMManager.clearInstance();
       model = undefined;
       throw err;
     }
@@ -342,23 +344,18 @@ export function getAuthenticator(): MultiUser {
 /**
  * Initialize recipes and reverse maps
  */
-export async function initializeRecipes() {
-    // Register all recipes
-    for (const recipe of ALL_RECIPES) {
-        if (!hasRecipe(recipe.name)) {
-            addRecipeToRuntime(recipe);
-        }
+export function registerRecipes() {
+  // Register all recipes
+  ALL_RECIPES.forEach(recipe => {
+    if (!hasRecipe(recipe.name)) {
+      addRecipeToRuntime(recipe);
     }
+  });
 
-    // Register AI metadata recipe separately to ensure it's always available
-    if (!hasRecipe(AIMetadataRecipe.name)) {
-        addRecipeToRuntime(AIMetadataRecipe);
-    }
-
-    // Register reverse maps for AI metadata
-    for (const [type, props] of AI_REVERSE_MAPS) {
-        addEnabledRvMapType(type, props);
-    }
+  // Register reverse maps
+  RECIPE_MAPS.forEach((fields, recipeName) => {
+    addEnabledRvMapType(recipeName, fields);
+  });
 }
 
 export default {

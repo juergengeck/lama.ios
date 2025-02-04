@@ -17,6 +17,7 @@ import { Link, useRouter } from 'expo-router';
 import { useOne } from '@src/providers/app/OneProvider';
 import { routes } from '@app/routes';
 import { AuthLogo } from '@src/components/auth/AuthLogo';
+import { APP_CONFIG } from '@src/config/app';
 
 // Demo credentials
 const DEMO_USERNAME = 'demo';
@@ -73,7 +74,7 @@ export default function SignupPage() {
     }));
 
     try {
-      await authenticator.loginOrRegister(formState.username, formState.password, 'default');
+      await authenticator.loginOrRegister(formState.username, formState.password, APP_CONFIG.name);
       router.replace(routes.tabs.journal);
     } catch (error) {
       setFormState(prev => ({

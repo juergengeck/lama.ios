@@ -66,7 +66,9 @@
           "importFailed": "Échec de l'importation du modèle",
           "noAIModelsDescription": "Aucun modèle IA n'est installé. Importez un modèle pour commencer.",
           "noAIModelManager": "Gestionnaire de modèles IA non disponible",
-          "noAIModelManagerDescription": "Le gestionnaire de modèles IA n'est pas initialisé. Veuillez réessayer plus tard."
+          "noAIModelManagerDescription": "Le gestionnaire de modèles IA n'est pas initialisé. Veuillez réessayer plus tard.",
+          "noLLMManager": "Gestionnaire LLM non disponible",
+          "noLLMManagerDescription": "Le gestionnaire LLM n'est pas initialisé. Veuillez réessayer plus tard."
         },
         "download": {
           "title": "Télécharger un modèle",

@@ -1,29 +1,29 @@
 /**
- * AI Model Selector Component
+ * LLM Model Selector Component
  * 
- * Allows selecting between different AI models (local and cloud).
+ * Allows selecting between different LLM models (local and cloud).
  */
 
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Button, Menu } from 'react-native-paper';
-import type { AIModel } from '@src/types/ai';
+import type { LLMUIModel } from '@src/types/llm';
 
-interface AIModelSelectorProps {
+interface LLMSelectorProps {
   /**
    * Currently selected model
    */
-  selectedModel: AIModel | null;
+  selectedModel: LLMUIModel | null;
 
   /**
    * Available models to select from
    */
-  models: AIModel[];
+  models: LLMUIModel[];
 
   /**
    * Callback when a model is selected
    */
-  onSelect: (model: AIModel) => void;
+  onSelect: (model: LLMUIModel) => void;
 
   /**
    * Loading state
@@ -31,18 +31,18 @@ interface AIModelSelectorProps {
   loading?: boolean;
 }
 
-export function AIModelSelector({
+export function LLMSelector({
   selectedModel,
   models,
   onSelect,
   loading = false
-}: AIModelSelectorProps) {
+}: LLMSelectorProps) {
   const [visible, setVisible] = React.useState(false);
 
   const openMenu = () => setVisible(true);
   const closeMenu = () => setVisible(false);
 
-  const handleSelect = (model: AIModel) => {
+  const handleSelect = (model: LLMUIModel) => {
     onSelect(model);
     closeMenu();
   };

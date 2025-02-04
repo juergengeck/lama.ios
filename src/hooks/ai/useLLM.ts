@@ -1,122 +1,121 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useOne } from '@src/providers/app/OneProvider';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
-import type { BLOB } from '@refinio/one.core/lib/recipes';
-import type { GenerateParams, GenerateResult, GenerationProgressEvent, ModelState } from '../../models/ai/types';
-import { LlamaProvider } from '../../models/ai/providers/LlamaProvider';
+import { useEffect, useRef, useState } from 'react';
+import type { GenerateParams, GenerateResult, ModelState } from '../../models/ai/types';
+import type { LocalAISettings, LLM } from '@/types/llm';
+import { LLMManager } from '../../models/ai/LLMManager';
+import { LlamaModel } from '../../models/ai/LlamaModel';
 import type { AIAssistantModel } from '../../models/AIAssistantModel';
-import type { LocalAISettings } from '@/types/ai';
+import { useOne } from '@src/providers/app/OneProvider';
 
 interface UseLLMOptions {
+  model?: LLM;
   onError?: (error: Error) => void;
-  onProgress?: (event: GenerationProgressEvent) => void;
+  onProgress?: (event: { generatedTokens: number; partialText: string }) => void;
 }
 
-function isLocalAISettings(settings: any): settings is LocalAISettings {
-  return 'modelBlobHash' in settings;
-}
-
-export function useLLM({ onError, onProgress }: UseLLMOptions = {}) {
-  const { model } = useOne();
-  const aiModel = model?.topicModel as unknown as AIAssistantModel;
-  const providerRef = useRef<LlamaProvider>();
+export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
+  const { model: appModel } = useOne();
+  const aiModel = model as unknown as AIAssistantModel;
+  const modelRef = useRef<LlamaModel>();
   const [state, setState] = useState<ModelState>('loading');
 
-  // Initialize provider with current settings
   useEffect(() => {
-    const config = aiModel?.getProviderConfig('local');
-    if (!config?.enabled || !config.settings || !isLocalAISettings(config.settings)) return;
-    if (!config.settings.modelBlobHash) return;
+    const initialize = async () => {
+      try {
+        if (!aiModel || !appModel?.channelManager) {
+          throw new Error('No AI model or app model configured');
+        }
 
-    const provider = new LlamaProvider(config.settings.modelBlobHash as SHA256Hash<BLOB>);
-    providerRef.current = provider;
+        const llmManager = await LLMManager.getInstance(
+          aiModel.ownerPersonId,
+          aiModel.ownerSomeoneId,
+          appModel.channelManager
+        );
 
-    // Register event listeners
-    provider.onProgress.listen(event => {
-      onProgress?.(event);
-    });
+        const modelPath = await llmManager.getModelPath(model?.$versionHash$ || '');
+        if (!modelPath) {
+          throw new Error('Model path not found');
+        }
 
-    provider.onStateChange.listen(event => {
-      setState(event.state);
-      if (event.state === 'error' && event.error) {
-        onError?.(new Error(event.error));
+        const llmModel = new LlamaModel(modelPath);
+        modelRef.current = llmModel;
+
+        // Register event listeners
+        llmModel.onProgress.listen(event => {
+          onProgress?.(event);
+        });
+
+        llmModel.onStateChange.listen(event => {
+          setState(event.state);
+          if (event.state === 'error' && event.error) {
+            onError?.(new Error(event.error));
+          }
+        });
+
+        // Initialize model
+        await llmModel.initialize();
+      } catch (err) {
+        onError?.(err instanceof Error ? err : new Error('Failed to initialize LLM model'));
       }
-    });
+    };
 
-    // Initialize provider
-    provider.initialize()
-      .catch(err => {
-        onError?.(err instanceof Error ? err : new Error('Failed to initialize LLM provider'));
-      });
+    initialize();
 
     return () => {
-      provider.cleanup();
-      providerRef.current = undefined;
+      modelRef.current?.cleanup();
+      modelRef.current = undefined;
     };
-  }, [aiModel, onError, onProgress]);
+  }, [aiModel, onError, onProgress, model, appModel]);
 
-  const chat = useCallback(async (
+  const chat = async (
     messages: { role: string; content: string }[]
   ): Promise<GenerateResult> => {
-    if (!providerRef.current) {
-      throw new Error('LLM provider not initialized');
+    if (!modelRef.current) {
+      throw new Error('LLM model not initialized');
     }
 
     try {
-      // Format messages into a prompt
-      const prompt = messages.map(m => 
-        `${m.role === 'user' ? 'Human' : 'Assistant'}: ${m.content}`
-      ).join('\n\n') + '\n\nAssistant:';
-
       const params: GenerateParams = {
-        input: prompt,
-        maxTokens: 1024,
+        input: messages.map(m => `${m.role}: ${m.content}`).join('\n'),
+        maxTokens: 2048,
         temperature: 0.7,
-        topP: 0.95,
-        stream: true
+        topP: 0.9,
+        stopTokens: ['</s>', '\nuser:', '\nassistant:']
       };
 
-      return await providerRef.current.generate(params);
+      return await modelRef.current.generate(params);
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Chat failed');
       onError?.(error);
       throw error;
     }
-  }, [onError]);
+  };
 
-  const summarize = useCallback(async (
+  const summarize = async (
     messages: { role: string; content: string }[]
   ): Promise<GenerateResult> => {
-    if (!providerRef.current) {
-      throw new Error('LLM provider not initialized');
+    if (!modelRef.current) {
+      throw new Error('LLM model not initialized');
     }
 
     try {
-      // Create a summarization prompt
-      const conversationText = messages.map(m => 
-        `${m.role === 'user' ? 'Human' : 'Assistant'}: ${m.content}`
-      ).join('\n\n');
-
-      const prompt = `Please provide a concise summary of the following conversation:\n\n${conversationText}\n\nSummary:`;
-
       const params: GenerateParams = {
-        input: prompt,
-        maxTokens: 512, // Shorter for summaries
-        temperature: 0.3, // Lower temperature for more focused output
-        topP: 0.95,
-        stream: true
+        input: messages.map(m => `${m.role}: ${m.content}`).join('\n'),
+        maxTokens: 512,
+        temperature: 0.3,
+        topP: 0.9,
+        stopTokens: ['</s>']
       };
 
-      return await providerRef.current.generate(params);
+      return await modelRef.current.generate(params);
     } catch (err) {
       const error = err instanceof Error ? err : new Error('Summarization failed');
       onError?.(error);
       throw error;
     }
-  }, [onError]);
+  };
 
   return {
-    isInitialized: !!providerRef.current,
+    isInitialized: !!modelRef.current,
     isGenerating: state === 'generating',
     chat,
     summarize

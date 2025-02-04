@@ -32,6 +32,8 @@ export interface ModelLoadEvent {
   progress: number;
   /** Total progress (0-100) */
   total: number;
+  /** Optional message */
+  message?: string;
 }
 
 /**
@@ -82,4 +84,27 @@ export interface ModelInfo {
 export interface ProgressInfo {
   receivedBytes: number;
   totalBytes: number;
+}
+
+/**
+ * AI provider capabilities
+ */
+export interface AICapability {
+  isAvailable: boolean;
+  requiresNetwork: boolean;
+  maxContextSize: number;
+  supportsStreaming: boolean;
+}
+
+/**
+ * AI provider interface
+ */
+export interface AIProvider {
+  name: string;
+  capabilities: AICapability;
+  initialize(): Promise<void>;
+  generate(params: GenerateParams): Promise<GenerateResult>;
+  loadSession(sessionPath: string): Promise<void>;
+  saveSession(sessionPath: string): Promise<void>;
+  cleanup(): Promise<void>;
 } 

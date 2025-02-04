@@ -1,55 +1,36 @@
 /// <reference path="../../node_modules/@refinio/one.core/@OneObjectInterfaces.d.ts" />
 /// <reference path="../../node_modules/@refinio/one.models/@OneObjectInterfaces.d.ts" />
 
-import type { Recipe } from '@refinio/one.core/lib/recipes';
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import type { Person } from '@refinio/one.core/lib/recipes';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 
 /**
- * AI Model Metadata
+ * AI Assistant metadata
+ * This is a versioned object type that tracks AI capabilities and state
  */
 export interface AIMetadata {
   $type$: 'AIMetadata';
+  id: string;
   name: string;
-  filename: string;
-  modelType: 'local' | 'cloud';
-  deleted: boolean;
-  createdAt: string;
-  size: number;
+  modelType: string;
+  version: string;
   capabilities: string[];
+  isLocal: boolean;
+  status: 'online' | 'offline';
   lastInitialized: number;
-  lastUsed: string;
+  lastUsed: number;
   usageCount: number;
-  personId: SHA256IdHash<Person>;
-  someoneId: SHA256IdHash<Someone>;
-  
-  // Local model configuration
-  localModel?: {
-    path: string;
-    loaded: boolean;
-  };
-  
-  // Model information
-  modelInfo?: {
-    name: string;
-    parameters?: number;
-    architecture?: string;
-    contextLength?: number;
-    threads?: number;
-    quantization?: string;
-  };
-  
-  // Optional fields
+  someoneId?: SHA256IdHash<Someone>;
+  // Optional technical details
   architecture?: string;
   parameters?: number;
   contextLength?: number;
-  threads?: number;
   quantization?: string;
 }
 
 /**
- * AI Capability Definition
+ * AI Capability definition
  */
 export interface AICapability {
   $type$: 'AICapability';
@@ -79,10 +60,7 @@ declare module '@OneObjectInterfaces' {
   }
 
   interface OneIdObjectInterfaces {
-    AIMetadata: {
-      $type$: 'AIMetadata';
-      name: string;  // ID property for AI models
-    };
+    AIMetadata: AIMetadata;
   }
 
   interface OneVersionedObjectInterfaces {
@@ -100,12 +78,5 @@ declare module '@refinio/one.models' {
     url?: string;
     name?: string;
     title?: string;
-  }
-}
-
-// Register with one.core's storage system
-declare module '@OneCoreTypes' {
-  interface OneVersionedObjectInterfaces {
-    AIMetadata: AIMetadata;
   }
 } 

@@ -4,7 +4,7 @@ import { AIAssistantModel } from '../../models/AIAssistantModel';
 import { useLLM } from './useLLM';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes';
 import type { GenerationProgressEvent } from '../../models/ai/types';
-import type { LocalAISettings } from '@/types/ai';
+import type { LocalAISettings } from '@/types/llm';
 
 interface UseAISummaryOptions {
   onError?: (error: Error) => void;

@@ -24,9 +24,7 @@ interface AISettingsProps {
 // Default configurations
 const defaultProviderConfigs: Record<string, AIProviderConfig> = {
   local: {
-    $type$: 'Recipe',
-    type: 'AIProviderConfig',
-    name: 'AIProviderConfig' as OneObjectTypeNames,
+    $type$: 'AIProviderConfig',
     id: 'local',
     model: 'llama2',
     capabilities: ['chat', 'code', 'summarize'],
@@ -40,13 +38,10 @@ const defaultProviderConfigs: Record<string, AIProviderConfig> = {
       temperature: 0.7,
       nGpuLayers: 0
     },
-    lastUpdated: Date.now(),
-    rule: []
+    lastUpdated: Date.now()
   },
   cloud: {
-    $type$: 'Recipe',
-    type: 'AIProviderConfig',
-    name: 'AIProviderConfig' as OneObjectTypeNames,
+    $type$: 'AIProviderConfig',
     id: 'cloud',
     model: 'gpt-4',
     capabilities: ['chat', 'code', 'summarize'],
@@ -57,8 +52,7 @@ const defaultProviderConfigs: Record<string, AIProviderConfig> = {
       maxTokens: 2048,
       temperature: 0.7
     },
-    lastUpdated: Date.now(),
-    rule: []
+    lastUpdated: Date.now()
   }
 };
 
@@ -72,7 +66,7 @@ const defaultSummaryConfig: AISummaryConfig = {
 };
 
 export function AISettings({ 
-  providerConfigs = defaultProviderConfigs, 
+  providerConfigs, 
   summaryConfig = defaultSummaryConfig, 
   onUpdateProvider, 
   onUpdateSummary,
@@ -132,6 +126,9 @@ export function AISettings({
 
   const handleExport = useCallback(async () => {
     await handleUpdate(async () => {
+      if (!providerConfigs) {
+        throw new Error(t('settings.dataManagement.export.noData'));
+      }
       const json = exportSettings(providerConfigs, summaryConfig);
       await Share.share({
         message: json,
@@ -164,23 +161,27 @@ export function AISettings({
       )}
 
       {/* AI Providers */}
-      <View style={styles.settingsSection}>
-        <AIProviderSettings
-          config={providerConfigs.local}
-          onUpdate={config => handleUpdateProvider('local', config)}
-          loading={loadingStates['provider-local'] || false}
-          error={error}
-        />
-      </View>
+      {providerConfigs?.local && (
+        <View style={styles.settingsSection}>
+          <AIProviderSettings
+            config={providerConfigs.local}
+            onUpdate={config => handleUpdateProvider('local', config)}
+            loading={loadingStates['provider-local'] || false}
+            error={error}
+          />
+        </View>
+      )}
 
-      <View style={styles.settingsSection}>
-        <AIProviderSettings
-          config={providerConfigs.cloud}
-          onUpdate={config => handleUpdateProvider('cloud', config)}
-          loading={loadingStates['provider-cloud'] || false}
-          error={error}
-        />
-      </View>
+      {providerConfigs?.cloud && (
+        <View style={styles.settingsSection}>
+          <AIProviderSettings
+            config={providerConfigs.cloud}
+            onUpdate={config => handleUpdateProvider('cloud', config)}
+            loading={loadingStates['provider-cloud'] || false}
+            error={error}
+          />
+        </View>
+      )}
 
       {/* Summary Settings */}
       {summaryConfig && (

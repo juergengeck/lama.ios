@@ -13,25 +13,12 @@ declare module '@OneObjectInterfaces' {
     interface OneIdObjectInterfaces {
         AIMetadata: {
             $type$: 'AIMetadata';
-            name: string;  // ID property for AI models
+            filename: string;
         };
     }
 
     interface OneVersionedObjectInterfaces {
         AIMetadata: AIMetadata;
-    }
-}
-
-// Register with one.core recipes
-declare module '@refinio/one.core/lib/recipes' {
-    interface RecipeTypes {
-        AIMetadata: AIMetadata;
-        AICapability: AICapability;
-    }
-
-    interface OneObjectTypeNames {
-        AIMetadata: 'AIMetadata';
-        AICapability: 'AICapability';
     }
 }
 

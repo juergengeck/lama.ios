@@ -67,7 +67,7 @@
     "i18next-icu": "^2.3.0",
     "ics": "^3.5.0",
     "isomorphic-gecko": "^5.0.1",
-    "llama.rn": "^0.1.5",
+    "llama.rn": "^0.2.0-rc.1",
     "metro-react-native-babel-transformer": "^0.77.0",
     "react": "18.3.1",
     "react-i18next": "^14.0.1",

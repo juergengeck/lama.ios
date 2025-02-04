@@ -1,4 +1,5 @@
 import type { Questionnaire, QuestionnaireResponse } from '@refinio/one.models/lib/models/QuestionnaireModel';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
 
 export type { QuestionnaireResponse };
 export type { Questionnaire };
@@ -84,11 +85,20 @@ export const QuestionnaireUI = {
     },
 
     // Creation helpers
-    createQuestionOption: (value: string, label?: string): QuestionOption => ({
-        id: crypto.randomUUID(),
-        value,
-        label: label || value
-    }),
+    createQuestionOption: async (value: string, label?: string): Promise<QuestionOption> => {
+        const optionData = {
+            $type$: 'QuestionOption' as const,
+            value,
+            label: label || value,
+            timestamp: Date.now()
+        };
+        const id = await calculateIdHashOfObj(optionData);
+        return {
+            id,
+            value,
+            label: label || value
+        };
+    },
 
     createQuestion: (id: string, text: string, type: QuestionType, required: boolean = false): QuestionFormData => ({
         id,
@@ -121,11 +131,20 @@ export function mapQuestionnaireToForm(questionnaire: any): QuestionnaireFormDat
             text: q.text || '',
             type: q.type as QuestionType,
             required: q.required || false,
-            options: q.options?.map((o: any) => ({
-                id: o.id || crypto.randomUUID(),
-                value: o.value,
-                label: o.label || o.value,
-            })),
+            options: q.options?.map(async (o: any) => {
+                const optionData = {
+                    $type$: 'QuestionOption' as const,
+                    value: o.value,
+                    label: o.label || o.value,
+                    timestamp: Date.now()
+                };
+                const id = await calculateIdHashOfObj(optionData);
+                return {
+                    id,
+                    value: o.value,
+                    label: o.label || o.value,
+                };
+            }),
             validation: q.validation,
         })),
     };

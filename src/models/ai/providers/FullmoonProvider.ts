@@ -1,16 +1,25 @@
-import type { AIProvider, AICapability } from '../AIModel';
+import type { AIProvider, AICapability, GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from '../types';
 import { FullmoonModel } from '../FullmoonModel';
-import type { 
-  GenerateParams, 
-  GenerateResult, 
-  FullmoonConfig,
-  GenerationProgressEvent,
-  ModelStateEvent,
-  ModelLoadEvent
-} from 'expo-fullmoon';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
-import type { BLOB } from '@refinio/one.core/lib/recipes';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
+
+/**
+ * Configuration for Fullmoon model
+ */
+export interface FullmoonConfig {
+  modelPath: string;
+  nGpuLayers: number;
+  threads: number;
+  batchSize: number;
+}
+
+/**
+ * Event emitted during model loading
+ */
+export interface ModelLoadEvent {
+  progress: number;
+  total: number;
+  message?: string;
+}
 
 /**
  * Provider implementation for local LLM inference using Fullmoon
@@ -34,7 +43,7 @@ export class FullmoonProvider implements AIProvider {
    */
   public readonly onLoadProgress = new OEvent<(event: ModelLoadEvent) => void>();
 
-  constructor(modelBlobHash: SHA256Hash<BLOB>) {
+  constructor(modelPath: string) {
     this.model = new FullmoonModel();
 
     // Forward model events
@@ -43,7 +52,7 @@ export class FullmoonProvider implements AIProvider {
     this.model.onLoadProgress.listen((event) => this.onLoadProgress.emit(event));
 
     this.model.setConfig({
-      modelPath: modelBlobHash,
+      modelPath,
       nGpuLayers: 0, // Default to CPU-only
       threads: 4,
       batchSize: 512
@@ -84,6 +93,22 @@ export class FullmoonProvider implements AIProvider {
    */
   async generate(params: GenerateParams): Promise<GenerateResult> {
     return await this.model.generate(params);
+  }
+
+  /**
+   * Load a session state
+   */
+  async loadSession(state: string): Promise<void> {
+    // Fullmoon doesn't support session state yet
+    throw new Error('Session management not supported');
+  }
+
+  /**
+   * Save the current session state
+   */
+  async saveSession(sessionPath: string): Promise<void> {
+    // Fullmoon doesn't support session state yet
+    throw new Error('Session management not supported');
   }
 
   /**

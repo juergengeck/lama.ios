@@ -4,7 +4,7 @@ import type { GenerateParams, GenerateResult, GenerationProgressEvent, ModelStat
 /**
  * Provider capabilities
  */
-export interface AICapability {
+export interface LLMCapability {
   /** Whether the provider is available */
   isAvailable: boolean;
   /** Whether the provider requires network access */
@@ -16,13 +16,13 @@ export interface AICapability {
 }
 
 /**
- * Provider interface that all AI providers must implement
+ * Provider interface that all LLM providers must implement
  */
-export interface AIProvider {
+export interface LLMProvider {
   /** Provider name */
   name: string;
   /** Provider capabilities */
-  capabilities: AICapability;
+  capabilities: LLMCapability;
   /** Event emitted during text generation */
   onProgress: OEvent<(event: GenerationProgressEvent) => void>;
   /** Event emitted when model state changes */
@@ -38,11 +38,11 @@ export interface AIProvider {
 }
 
 /**
- * Main AI model that coordinates between different providers
+ * Main LLM model that coordinates between different providers
  */
-export class AIModel {
-  private providers: Map<string, AIProvider> = new Map();
-  private activeProvider?: AIProvider;
+export class LLM {
+  private providers: Map<string, LLMProvider> = new Map();
+  private activeProvider?: LLMProvider;
 
   /**
    * Event emitted when generation progress updates
@@ -67,7 +67,7 @@ export class AIModel {
   /**
    * Register a provider with the model
    */
-  registerProvider(provider: AIProvider): void {
+  registerProvider(provider: LLMProvider): void {
     // Forward provider events
     provider.onProgress.listen((event) => this.onProgress.emit(event));
     provider.onStateChange.listen((event) => this.onStateChange.emit(event));
@@ -80,14 +80,14 @@ export class AIModel {
   /**
    * Get all registered providers
    */
-  getProviders(): AIProvider[] {
+  getProviders(): LLMProvider[] {
     return Array.from(this.providers.values());
   }
 
   /**
    * Get a provider by name
    */
-  getProvider(name: string): AIProvider | undefined {
+  getProvider(name: string): LLMProvider | undefined {
     return this.providers.get(name);
   }
 
@@ -105,7 +105,7 @@ export class AIModel {
   /**
    * Get the active provider
    */
-  getActiveProvider(): AIProvider | undefined {
+  getActiveProvider(): LLMProvider | undefined {
     return this.activeProvider;
   }
 

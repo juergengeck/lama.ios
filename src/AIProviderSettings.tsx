@@ -3,7 +3,7 @@ import { View } from 'react-native';
 import { List, Switch, TextInput, HelperText, ActivityIndicator } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { useTheme } from '@src/providers/app/AppTheme';
-import type { AIProviderConfig, LocalAISettings, CloudAISettings, LocalAIProviderConfig, CloudAIProviderConfig } from './types/ai';
+import type { AIProviderConfig, LocalAISettings, CloudAISettings } from './types/llm';
 
 interface AIProviderSettingsProps {
   config: AIProviderConfig;

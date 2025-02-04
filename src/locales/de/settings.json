@@ -66,7 +66,9 @@
           "importFailed": "Fehler beim Importieren des Modells",
           "noAIModelsDescription": "Keine KI-Modelle installiert. Importieren Sie ein Modell, um zu beginnen.",
           "noAIModelManager": "KI-Modell-Manager nicht verfügbar",
-          "noAIModelManagerDescription": "Der KI-Modell-Manager ist nicht initialisiert. Bitte versuchen Sie es später erneut."
+          "noAIModelManagerDescription": "Der KI-Modell-Manager ist nicht initialisiert. Bitte versuchen Sie es später erneut.",
+          "noLLMManager": "LLM-Manager nicht verfügbar",
+          "noLLMManagerDescription": "Der LLM-Manager ist nicht initialisiert. Bitte versuchen Sie es später erneut."
         },
         "download": {
           "title": "Modell herunterladen",

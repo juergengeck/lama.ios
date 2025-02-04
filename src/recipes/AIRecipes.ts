@@ -8,16 +8,16 @@
  * - Processing status
  */
 
-import { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
-import type { BLOB } from '@refinio/one.core/lib/recipes';
+import type { Recipe, OneObjectTypeNames, BLOB } from '@refinio/one.core/lib/recipes.js';
 import type { LocalAISettings, CloudAISettings } from '../types/ai.js';
+import type { LLM } from '../types/llm';
 
 /**
  * Recipe for AI message processing status
  */
 export const AIProcessingStatusRecipe: Recipe = {
+  name: 'AIProcessingStatus' as OneObjectTypeNames,
   $type$: 'Recipe',
-  name: 'AIProcessingStatus',
   rule: [
     {
       itemprop: 'messageId',
@@ -41,8 +41,8 @@ export const AIProcessingStatusRecipe: Recipe = {
  * Recipe for AI message response
  */
 export const AIResponseRecipe: Recipe = {
+  name: 'AIResponse' as OneObjectTypeNames,
   $type$: 'Recipe',
-  name: 'AIResponse',
   rule: [
     {
       itemprop: 'messageId',
@@ -81,8 +81,8 @@ export const AIResponseRecipe: Recipe = {
  * Recipe for local AI model configuration
  */
 export const LocalAIConfigRecipe: Recipe = {
+  name: 'LocalAIConfig' as OneObjectTypeNames,
   $type$: 'Recipe',
-  name: 'LocalAIConfig',
   rule: [
     {
       itemprop: 'modelBlobHash',
@@ -119,8 +119,8 @@ export interface AIProviderConfig {
 }
 
 export const AIProviderConfigRecipe: Recipe = {
+  name: 'AIProviderConfig' as OneObjectTypeNames,
   $type$: 'Recipe',
-  name: 'AIProviderConfig',
   rule: [
     { itemprop: '$type$', itemtype: { type: 'string', regexp: /^AIProviderConfig$/ } },
     { itemprop: 'name', itemtype: { type: 'string' } },

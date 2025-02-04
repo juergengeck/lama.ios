@@ -8,36 +8,23 @@
 import type { Recipe } from '@refinio/one.core/lib/recipes.js';
 import { MessageRecipe, TypingStatusRecipe } from './MessageRecipes';
 import RoleCertificate from './RoleCertificate';
-import { AIMetadataRecipe, AICapabilityRecipe } from './ai-metadata';
-import { AIMetadataReverseMap, AIMetadataIdReverseMap } from './ai-metadata-maps';
+import { LLMRecipe } from './llm';
 
 // Application recipes in registration order
 const ALL_RECIPES: Recipe[] = [
   // Core functionality
   RoleCertificate.Recipe,
-  AIMetadataRecipe,
-  AICapabilityRecipe,
+  LLMRecipe,
   
   // Communication
   MessageRecipe,
   TypingStatusRecipe
 ];
 
-// Reverse maps for efficient object lookup
-export const REVERSE_MAPS = new Map([
-  ...AIMetadataReverseMap
-]);
-
-// Reverse maps for ID objects
-export const REVERSE_MAPS_FOR_ID_OBJECTS = new Map([
-  ...AIMetadataIdReverseMap
-]);
-
 // Export individual recipes for direct access
 export {
   RoleCertificate,
-  AIMetadataRecipe,
-  AICapabilityRecipe,
+  LLMRecipe,
   MessageRecipe,
   TypingStatusRecipe
 };

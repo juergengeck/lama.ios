@@ -10,4 +10,13 @@ declare module '@OneCoreTypes' {
     export * from '@refinio/one.core/lib/websocket-promisifier';
     export * from '@refinio/one.core/lib/errors';
     export * from '@refinio/one.core/lib/objects';
+}
+
+declare module '@refinio/one.core/lib/recipes' {
+    export type OneObjectTypeNames = 
+        | 'AIProcessingStatus'
+        | 'AIResponse'
+        | 'LocalAIConfig'
+        | 'AIProviderConfig'
+        | OneVersionedObjectTypeNames;
 } 

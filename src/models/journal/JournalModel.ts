@@ -1,15 +1,8 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { QueryOptions } from '@refinio/one.models/lib/models/ChannelManager';
 import ChannelManager from '@refinio/one.models/lib/models/ChannelManager';
-
-export interface JournalEntry {
-    $type$: 'JournalEntry';
-    id: string;
-    timestamp: number;
-    type: string;
-    data: any;
-    userId?: string;
-}
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
+import type { JournalEntry } from '../../recipes/JournalRecipes';
 
 export interface JournalSource {
     event: OEvent<() => void>;
@@ -86,12 +79,17 @@ export class JournalModel {
             // Retrieve all entries from the source
             const iterator = source.retrieveFn();
             for await (const data of iterator) {
-                const entry: JournalEntry = {
-                    $type$: 'JournalEntry',
-                    id: data.id || crypto.randomUUID(),
+                const idObj = {
+                    $type$: 'JournalEntry' as const,
                     timestamp: data.timestamp || Date.now(),
                     type: source.eventType,
-                    data
+                    data: data as object
+                };
+                const id = await calculateIdHashOfObj(idObj);
+
+                const entry: JournalEntry = {
+                    ...idObj,
+                    id
                 };
 
                 // Post to channel
@@ -115,12 +113,17 @@ export class JournalModel {
             for (const source of this.sources) {
                 const iterator = source.retrieveFn(queryOptions);
                 for await (const data of iterator) {
-                    const entry: JournalEntry = {
-                        $type$: 'JournalEntry',
-                        id: data.id || crypto.randomUUID(),
+                    const idObj = {
+                        $type$: 'JournalEntry' as const,
                         timestamp: data.timestamp || Date.now(),
                         type: source.eventType,
-                        data
+                        data: data as object
+                    };
+                    const id = await calculateIdHashOfObj(idObj);
+
+                    const entry: JournalEntry = {
+                        ...idObj,
+                        id
                     };
                     yield entry;
                 }

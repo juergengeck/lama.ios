@@ -1,6 +1,6 @@
 import { useInstance } from '@src/providers/app/useInstance';
 import { useEffect, useState } from 'react';
-import type { AIProviderConfig, AISummaryConfig, AIAssistantTopic } from '@src/types/ai';
+import type { AIProviderConfig, AISummaryConfig, AIAssistantTopic } from '@src/types/llm';
 import type { Model } from '@refinio/one.models/lib/models/Model.js';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
@@ -19,7 +19,8 @@ const DEFAULT_PROVIDER_CONFIGS: Record<string, AIProviderConfig> = {
   local: {
     $type$: 'AIProviderConfig',
     id: 'local',
-    name: 'Local LLM',
+    model: '',
+    capabilities: ['chat', 'inference'],
     enabled: false,
     settings: {
       modelPath: '',
@@ -29,13 +30,13 @@ const DEFAULT_PROVIDER_CONFIGS: Record<string, AIProviderConfig> = {
       batchSize: 512,
       temperature: 0.7
     },
-    lastUpdated: Date.now(),
-    rule: []
+    lastUpdated: Date.now()
   },
   cloud: {
     $type$: 'AIProviderConfig',
     id: 'cloud',
-    name: 'Cloud LLM',
+    model: '',
+    capabilities: ['chat', 'inference'],
     enabled: false,
     settings: {
       endpoint: '',
@@ -43,8 +44,7 @@ const DEFAULT_PROVIDER_CONFIGS: Record<string, AIProviderConfig> = {
       maxTokens: 2048,
       temperature: 0.7
     },
-    lastUpdated: Date.now(),
-    rule: []
+    lastUpdated: Date.now()
   }
 };
 
@@ -88,10 +88,16 @@ export function useAISettings() {
       
       try {
         // Create model instance
+        const me = await instance.leuteModel.me();
+        const profile = await me.mainProfile();
+        
         const model = new AIAssistantModel(
           instance.topicModel, 
           instance.leuteModel,
-          instance.channelManager
+          instance.channelManager,
+          profile.personId,
+          me.idHash,
+          profile.idHash
         );
         
         setAiModel(model);

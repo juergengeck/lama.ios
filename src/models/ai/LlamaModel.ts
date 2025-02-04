@@ -1,18 +1,24 @@
-import type { AIProvider, AICapability } from './AIModel';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
-import type { BLOB } from '@refinio/one.core/lib/recipes';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-import { LlamaModel as LlamaRN } from 'llama.rn';
-import type { GenerationProgressEvent, ModelStateEvent, ModelLoadEvent, GenerateParams, GenerateResult } from './types';
-import type { LLMManager } from '../../types/ai';
+import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent, ModelInfo } from './types';
+import { initLlama, LlamaContext, type ContextParams, type TokenData, type CompletionParams } from 'llama.rn/src/index';
+import * as FileSystem from 'expo-file-system';
+
+export interface LlamaRNModel {
+  getModelInfo(): Promise<ModelInfo>;
+  complete(params: GenerateParams): Promise<GenerateResult>;
+  destroy(): Promise<void>;
+}
 
 /**
- * Model for managing local LLM inference using llama.rn
+ * Clean implementation for local LLM inference using llama.rn
+ * Provides high-level interface while maintaining direct access to native features
  */
-export class LlamaModel implements AIProvider {
-  private model: LlamaRN | null = null;
-  private readonly modelPath: string;
-  private readonly llmManager: LLMManager;
+export class LlamaModel implements LlamaRNModel {
+  private modelPath: string;
+  private model: LlamaContext | null = null;
+  private state: ModelState = 'loading';
+  private gpuEnabled: boolean = false;
+  private gpuReason?: string;
 
   /**
    * Event emitted during text generation
@@ -27,111 +33,84 @@ export class LlamaModel implements AIProvider {
   /**
    * Event emitted during model loading
    */
-  public readonly onLoadProgress = new OEvent<(event: ModelLoadEvent) => void>();
+  public readonly onLoadProgress = new OEvent<(event: { progress: number }) => void>();
 
-  constructor(modelPath: string, llmManager: LLMManager) {
+  constructor(modelPath: string) {
     this.modelPath = modelPath;
-    this.llmManager = llmManager;
   }
 
   /**
-   * Get provider name
+   * Get current model path
    */
-  get name(): string {
-    return 'llama.rn';
+  get currentModelPath(): string {
+    return this.modelPath;
   }
 
   /**
-   * Get provider capabilities
+   * Get current model state
    */
-  get capabilities(): AICapability {
-    return {
-      isAvailable: true,
-      requiresNetwork: false,
-      maxContextSize: 4096, // This should match the model's context size
-      supportsStreaming: true
-    };
+  get currentState(): ModelState {
+    return this.state;
   }
 
   /**
-   * Initialize the model
+   * Get GPU acceleration status
+   */
+  get isGPUEnabled(): boolean {
+    return this.gpuEnabled;
+  }
+
+  /**
+   * Get reason why GPU is not available (if any)
+   */
+  get gpuDisabledReason(): string | undefined {
+    return this.gpuReason;
+  }
+
+  /**
+   * Initialize the model with optimal defaults
    */
   async initialize(): Promise<void> {
     if (this.model) {
       return;
     }
 
-    this.onStateChange.emit({ state: 'loading' });
-    
     try {
-      this.model = await LlamaRN.create({
-        model: this.modelPath,
-        numThreads: 4,
-        contextSize: 4096,
-        batchSize: 512,
-        gpuLayers: 0 // CPU only for now
-      });
+      this.setState('loading');
       
-      this.onStateChange.emit({ state: 'ready' });
-    } catch (error) {
-      this.onStateChange.emit({ 
-        state: 'error', 
-        error: error instanceof Error ? error.message : String(error)
-      });
-      throw error;
-    }
-  }
+      // Check if file exists
+      const fileInfo = await FileSystem.getInfoAsync(this.modelPath);
+      if (!fileInfo.exists) {
+        throw new Error(`Model file not found: ${this.modelPath}`);
+      }
 
-  /**
-   * Generate text using the model
-   */
-  async generate(params: GenerateParams): Promise<GenerateResult> {
-    if (!this.model) {
-      throw new Error('Model not initialized');
-    }
-
-    this.onStateChange.emit({ state: 'generating' });
-
-    const startTime = Date.now() / 1000;
-    let generatedTokens = 0;
-
-    try {
-      const completion = await this.model.complete(params.input, {
-        maxTokens: params.maxTokens ?? 2048,
-        temperature: params.temperature ?? 0.7,
-        topP: params.topP ?? 0.9,
-        stopSequences: params.stopTokens,
-        onToken: (token: string) => {
-          generatedTokens++;
-          const elapsedTime = (Date.now() / 1000) - startTime;
-          this.onProgress.emit({
-            generatedTokens,
-            partialText: token,
-            elapsedTime,
-            tokensPerSecond: generatedTokens / elapsedTime
-          });
-        }
-      });
-
-      const endTime = Date.now() / 1000;
-      const elapsed = endTime - startTime;
-
-      this.onStateChange.emit({ state: 'ready' });
-      return {
-        text: completion,
-        tokens: generatedTokens,
-        timings: {
-          start: startTime,
-          end: endTime,
-          elapsed,
-          tokensPerSecond: generatedTokens / elapsed
-        }
+      // Clean up path - handle both file:// and file: prefixes
+      const cleanPath = this.modelPath.replace(/^file:\/\/|^file:/i, '');
+      
+      // Initialize with optimal defaults for TinyLlama
+      const modelConfig: ContextParams = {
+        model: cleanPath,
+        n_threads: 4,
+        n_ctx: 2048,  // Match TinyLlama's context size
+        n_batch: 512,
+        n_gpu_layers: 1  // Try with 1 GPU layer for acceleration
       };
+      
+      console.log('[LlamaModel] Creating model with config:', JSON.stringify(modelConfig, null, 2));
+      this.model = await initLlama(modelConfig);
+      
+      // GPU status not available in 0.2.0-rc.1
+      this.gpuEnabled = (modelConfig.n_gpu_layers ?? 0) > 0;
+      
+      if (this.gpuEnabled) {
+        console.log('[LlamaModel] GPU acceleration enabled');
+      }
+
+      this.setState('ready');
     } catch (error) {
-      this.onStateChange.emit({ 
-        state: 'error', 
-        error: error instanceof Error ? error.message : String(error)
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[LlamaModel] Initialization failed:', message);
+      this.setState('error', message);
       throw error;
     }
   }
@@ -141,8 +120,112 @@ export class LlamaModel implements AIProvider {
    */
   async cleanup(): Promise<void> {
     if (this.model) {
-      await this.model.destroy();
-      this.model = null;
+      try {
+        console.log('[LlamaModel] Cleaning up resources');
+        await this.model.release();
+        this.model = null;
+        this.setState('loading');
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        console.error('[LlamaModel] Cleanup failed:', message);
+        this.setState('error', message);
+        throw error;
+      }
     }
+  }
+
+  /**
+   * Get comprehensive status information
+   */
+  getStatus(): {
+    state: ModelState;
+    isInitialized: boolean;
+    modelPath: string;
+    gpuEnabled: boolean;
+    gpuReason?: string;
+  } {
+    return {
+      state: this.state,
+      isInitialized: this.model !== null,
+      modelPath: this.modelPath,
+      gpuEnabled: this.gpuEnabled,
+      gpuReason: this.gpuReason
+    };
+  }
+
+  /**
+   * Get basic model information (limited in 0.2.0-rc.1)
+   */
+  async getModelInfo(): Promise<ModelInfo> {
+    return {
+      name: this.modelPath.split('/').pop() || '',
+      path: this.modelPath,
+      size: 0, // Not available in 0.2.0-rc.1
+    };
+  }
+
+  /**
+   * Complete text using the model
+   */
+  async complete(params: GenerateParams): Promise<GenerateResult> {
+    if (!this.model) {
+      throw new Error('Model not initialized');
+    }
+
+    const completionParams: CompletionParams = {
+      prompt: params.input,
+      n_predict: params.maxTokens,
+      temperature: params.temperature,
+      top_p: params.topP,
+      stop: params.stopTokens
+    };
+
+    try {
+      this.setState('generating');
+      let fullText = '';
+      let tokens: TokenData[] = [];
+
+      const result = await this.model.completion(completionParams, (token: TokenData) => {
+        tokens.push(token);
+        fullText += token.token;
+        
+        this.onProgress.emit({
+          generatedTokens: tokens.length,
+          partialText: token.token,
+          elapsedTime: 0,
+          tokensPerSecond: 0
+        });
+      });
+
+      this.setState('ready');
+      
+      return {
+        text: fullText,
+        tokens: tokens.length,
+        timings: {
+          start: 0,
+          end: 0,
+          elapsed: 0,
+          tokensPerSecond: 0
+        }
+      };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[LlamaModel] Generation failed:', message);
+      this.setState('error', message);
+      throw error;
+    }
+  }
+
+  /**
+   * Clean up resources (alias for cleanup)
+   */
+  async destroy(): Promise<void> {
+    await this.cleanup();
+  }
+
+  private setState(state: ModelState, error?: string): void {
+    this.state = state;
+    this.onStateChange.emit({ state, error });
   }
 } 

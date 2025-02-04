@@ -5,13 +5,14 @@
  * Uses react-native-paper components and expo's image picker.
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { IconButton, Menu, Text } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
 import type { AiResult } from '@src/types/ai';
 import { AIAssistantModel } from '@src/models/AIAssistantModel';
-import { AIModelManager } from '@src/models/ai/AIModelManager';
+import { LLMManager } from '@src/models/ai/LLMManager';
+import { AppModel } from '@src/models/AppModel';
 
 export interface Props {
   /**
@@ -40,11 +41,21 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
   const [permission, requestPermission] = ImagePicker.useCameraPermissions();
   const [enabledProvider, setEnabledProvider] = useState<string>();
   const [hasModels, setHasModels] = useState(false);
+  const [model, setModel] = useState<AppModel | null>(null);
 
   useEffect(() => {
     async function checkModels() {
       try {
-        const modelManager = await AIModelManager.getInstance();
+        if (!model) {
+          console.warn('No app model available');
+          return;
+        }
+
+        const modelManager = await LLMManager.getInstance(
+          aiModel.ownerPersonId,
+          aiModel.ownerSomeoneId,
+          model.channelManager
+        );
         const models = await modelManager.listModels();
         setHasModels(models.length > 0);
       } catch (error) {
@@ -53,7 +64,7 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
       }
     }
     checkModels();
-  }, []);
+  }, [aiModel, model]);
 
   useEffect(() => {
     // Get currently enabled provider

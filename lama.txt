@@ -1158,210 +1158,401 @@ AI Integration
    - No special "AI section" needed
    - AIs are part of social fabric
 
-Identity Management
------------------
-1. Core Concepts
-   - Person: Basic identity unit
-     * Identified by email
-     * Used as the foundation for all identity operations
-     * Referenced by SHA256IdHash<Person>
-   - Profile: Metadata layer
-     * Links to a Person via personId
-     * Contains displayable information (name, status)
-     * Owned by someone (can be the person themselves or others)
-     * Multiple profiles can exist for the same Person
-   - Someone: Identity manager
-     * Manages one or more Profiles for a Person
-     * Has a mainProfile that defines the primary identity
-     * Tracks all identities (Person IDs) that belong together
-     * Used for contact management and relationships
+Identity and Rights Management (aligned with one.leute)
+---------------------------------------------------
+1. Core Concepts (using one.leute directly):
 
-2. Implementation Pattern
-   - Creating an identity:
-     1. Create Person ID from email
-     2. Create Profile linking to that Person
-     3. Create Someone to manage the Profile
-     4. Add Someone as a contact
-   - Example (for AI contact):
-     ```typescript
-     // 1. Create Person ID from email
-     const email = `ai@${modelName.toLowerCase()}`;
-     const personId = calculateIdHashOfObj({ type: 'Person', email });
+   a) Person
+      - Standard Person from one.core
+      - No special extensions needed
+      - Models identified by email pattern: `llm.${modelId}@lama.one`
+      - Example: `llm.tinyllama@lama.one`
 
-     // 2. Create Profile
-     const profile = {
-       $type$: 'Profile',
-       profileId: `ai-${modelName}`,
-       name: modelName,
-       email,
-       personId,
-       owner: myIdentity
-     };
+   b) Profile
+      - Standard Profile from one.leute
+      - Model metadata stored in profile content
+      - Multiple profiles possible (e.g., different configurations)
+      ```typescript
+      interface ModelMetadata {
+        capabilities: string[];
+        settings: {
+          threads: number;
+          batchSize: number;
+          temperature: number;
+          gpuLayers?: number;
+        };
+        status: ModelState;
+      }
+      ```
 
-     // 3. Create Someone
-     const someone = {
-       type: 'Someone',
-       someoneId: personId,
-       mainProfile: profile.profileId,
-       identities: new Map([[personId, new Set([profile.profileId])]])
-     };
+   c) Someone
+      - Standard Someone from one.leute
+      - No extensions needed
+      - Groups model identities naturally
+      - Uses standard one.leute patterns
 
-     // 4. Add as contact
-     await leuteModel.addSomeoneElse(someone);
-     ```
+2. Message Handling:
 
-3. Benefits
-   - Clean separation of concerns:
-     * Person: Basic identity and authentication
-     * Profile: Display and metadata
-     * Someone: Relationship management
-   - Flexible identity management:
-     * Multiple profiles per person
-     * Different owners for profiles
-     * Proper identity merging support
-   - Natural integration points:
-     * Topics link to Person IDs
-     * UI displays Profile information
-     * Contact management via Someone
+   a) Messages
+      - Use standard Message from one.leute
+      - Model metadata as message attachment
+      ```typescript
+      interface GenerationMetadata {
+        tokens: number;
+        timing: {
+          start: number;
+          end: number;
+          tokensPerSecond: number;
+        };
+        settings: {
+          temperature: number;
+          maxTokens: number;
+        };
+      }
+      ```
 
-4. Usage in AI Integration
-   - AI models get proper identities:
-     * Person ID based on ai@modelname email
-     * Profile with model name and status
-     * Someone to manage the identity
-   - Benefits:
-     * AIs appear as regular contacts
-     * All identity features work naturally
-     * Future extensibility (multiple profiles, etc.)
-     * Clean integration with Topics system
+   b) Topics
+      - Use standard Topic from one.leute
+      - Context/memory in topic metadata
+      - Standard topic access patterns
+      - Standard message handling
 
-AI Contact Implementation Progress
---------------------------------
-1. Core Implementation
-   - Identified issue with Someone object retrieval in createAIContact
-   - Fixed reverse mapping registration for Someone objects
-   - Proper initialization sequence established
+3. Integration Strategy:
 
-2. Identity Management
-   - Person: Basic identity unit
-     * Identified by email
-     * Used as foundation for all identity operations
-     * Referenced by SHA256IdHash<Person>
-   - Profile: Metadata layer
-     * Links to Person via personId
-     * Contains displayable information
-     * Owned by someone
-   - Someone: Identity manager
-     * Manages Profiles
-     * Has mainProfile
-     * Tracks identities
-     * Used for contact management
+   a) Model Registration
+      ```typescript
+      async function registerModel(
+        modelPath: string,
+        config: ModelConfig
+      ): Promise<void> {
+        // 1. Create standard Person
+        const email = `llm.${config.id}@lama.one`;
+        const person = await leuteModel.createIdentityWithKeys(email);
 
-3. Reverse Mapping Implementation
-   - Someone objects require reverse mapping for:
-     * personId: Link to Person object
-     * mainProfile: Primary profile reference
-   - Registered during MultiUser initialization
-   - Enables proper object retrieval via getSomeone
-   - Critical for AI contact management
+        // 2. Create standard Profile with model metadata
+        const profile = await leuteModel.createProfileForPerson(person);
+        await profile.update({
+          name: config.name,
+          metadata: {
+            capabilities: config.capabilities,
+            settings: config.settings,
+            status: 'ready'
+          }
+        });
 
-4. Implementation Flow
-   ```typescript
-   // 1. MultiUser initialization with reverse maps
-   const reverseMaps = new Map<OneObjectTypeNames, Set<string>>([
-     ['Someone', new Set(['personId', 'mainProfile'])]
-   ]);
-   
-   authenticator = new MultiUser({
-     directory: APP_CONFIG.name,
-     recipes,
-     reverseMaps
-   });
+        // 3. Standard Someone management
+        await leuteModel.addSomeoneElse(person);
+      }
+      ```
 
-   // 2. AI Contact Creation Process
-   // a. Create Person ID from email
-   const email = `ai@${modelName.toLowerCase()}`;
-   const personId = calculateIdHashOfObj({ type: 'Person', email });
+   b) Message Generation
+      ```typescript
+      async function sendModelMessage(
+        topic: Topic,
+        content: string,
+        metadata: GenerationMetadata
+      ): Promise<void> {
+        // Use standard message sending
+        await topic.sendMessageWithAttachment(
+          content,
+          metadata  // Stored as regular attachment
+        );
+      }
+      ```
 
-   // b. Create Profile
-   const profile = {
-     $type$: 'Profile',
-     profileId: `ai-${modelName}`,
-     name: modelName,
-     email,
-     personId,
-     owner: myIdentity
-   };
+4. Rights Management:
 
-   // c. Create Someone
-   const someone = {
-     type: 'Someone',
-     someoneId: personId,
-     mainProfile: profile.profileId,
-     identities: new Map([[personId, new Set([profile.profileId])]])
-   };
+   a) Standard one.leute Rights
+      - Use standard access control
+      - No special permissions needed
+      - Models are regular participants
+      - Topic access via standard patterns
 
-   // d. Add as contact with proper indexing
-   await leuteModel.addSomeoneElse(someone);
+   b) Capability Management
+      - Store in profile metadata
+      - Update via standard profile updates
+      - Check via standard profile access
+      ```typescript
+      async function checkModelCapability(
+        personId: SHA256IdHash<Person>,
+        capability: string
+      ): Promise<boolean> {
+        const profile = await leuteModel.getMainProfile(personId);
+        const metadata = profile.metadata as ModelMetadata;
+        return metadata.capabilities.includes(capability);
+      }
+      ```
+
+5. Storage Patterns:
+
+   a) Model Files
+      - Local file system
+      - Referenced in profile metadata
+      - Standard file management
+
+   b) Runtime State
+      - Memory only
+      - Not persisted
+      - Reset on initialization
+
+   c) Configuration
+      - In profile metadata
+      - Standard CRDT support
+      - Standard sync patterns
+
+6. Implementation Notes:
+
+   a) Profile Updates
+      ```typescript
+      async function updateModelStatus(
+        personId: SHA256IdHash<Person>,
+        status: ModelState
+      ): Promise<void> {
+        const profile = await leuteModel.getMainProfile(personId);
+        await profile.update(current => ({
+          ...current,
+          metadata: {
+            ...current.metadata,
+            status
+          }
+        }));
+      }
+      ```
+
+   b) Topic Management
+      ```typescript
+      async function setupModelTopic(
+        modelId: SHA256IdHash<Person>,
+        owner: SHA256IdHash<Person>
+      ): Promise<Topic> {
+        // Use standard topic creation
+        return await topicModel.createTopic({
+          participants: [modelId, owner],
+          metadata: {
+            type: 'chat',
+            context: []  // Initial empty context
+          }
+        });
+      }
+      ```
+
+7. Migration Strategy:
+
+   Phase 1: Clean Separation
+   - Remove all model-specific types
+   - Use standard one.leute types
+   - Move metadata to attachments
+
+   Phase 2: Storage Alignment
+   - Move config to profiles
+   - Use standard storage patterns
+   - Clean up custom storage
+
+   Phase 3: Interface Updates
+   - Update UI to use standard types
+   - Clean up type assertions
+   - Remove special cases
+
+8. Benefits:
+
+   a) Simplification
+      - No custom types needed
+      - Standard patterns work
+      - Clear separation of concerns
+      - Better maintainability
+
+   b) Integration
+      - Works naturally with one.leute
+      - Standard sync works
+      - Standard UI patterns work
+      - Future-proof design
+
+   c) Flexibility
+      - Easy to extend
+      - Clean upgrade path
+      - No breaking changes
+      - Natural evolution
+
+Architecture Chart and Duplication Analysis
+=====================================
+
+Current Architecture
+------------------
+```
+                                    one.leute
+                                       |
+                    +------------------+------------------+
+                    |                  |                 |
+                  Topic             Person            Profile
+                    |                  |                 |
+                    |                  |                 |
+              Standard Topics    Standard People   Standard Profiles
+                    |                  |                 |
+                    +------------------+-----------------+
+                                      |
+                                 Message Flow
+                                      |
+                    +------------------+------------------+
+                    |                  |                 |
+              ModelProvider      ModelManager        ModelRuntime
+                    |                  |                 |
+             +------+------+     State & Config    Memory & Files
+             |             |           |
+        Local Models  Cloud Models     |
+        (llama.rn)   (Anthropic)      |
+             |             |           |
+             +-------------+-----------+
+                          |
+                    Message Attachments
+                    Topic Metadata
+                    Profile Metadata
+```
+
+Key Architectural Points:
+------------------------
+1. one.leute Layer:
+   - Provides all core types (Topic, Person, Profile)
+   - Handles all identity management
+   - Manages all message flow
+   - No modifications needed
+
+2. Message Flow:
+   - Standard Topics for all conversations
+   - Standard Messages for all communication
+   - Model-specific data as attachments
+   - Context as topic metadata
+
+3. Model Layer:
+   - ModelProvider: Runtime integration only
+   - ModelManager: State coordination
+   - ModelRuntime: Memory management
+
+4. Integration Points:
+   - Message Attachments: Generation metadata
+   - Topic Metadata: Context/memory
+   - Profile Metadata: Capabilities/config
+
+5. Clean Separation:
+   - No type extensions
+   - No custom message types
+   - No special topic handling
+   - Pure metadata approach
+
+Component Naming Conventions
+-------------------------
+1. Core Components:
+   - LLMProvider (renamed from AIProvider)
+     * Base interface for all model providers
+     * Emphasizes language model focus over generic AI
+     * Example: `interface LLMProvider { ... }`
+
+   - LLMManager (already correctly named)
+     * Central management of model instances
+     * Handles provider lifecycle
+     * Example: `class LLMManager { ... }`
+
+   - LLMAssistant (renamed from AIAssistantModel)
+     * High-level assistant functionality
+     * Manages chat integration
+     * Example: `class LLMAssistant { ... }`
+
+2. Provider Implementations:
+   - LocalLLMProvider (base class for local models)
+     * Base class for all local providers
+     * Example: `abstract class LocalLLMProvider extends BaseLLMProvider { ... }`
+
+   - Specific Providers:
+     * LlamaProvider
+     * FullmoonProvider
+     * AnthropicProvider (renamed from AnthropicModel)
+     Example: `class LlamaProvider extends LocalLLMProvider { ... }`
+
+3. Configuration Types:
+   - LLMConfig (base configuration)
+     * Base configuration interface
+     * Example: `interface LLMConfig { ... }`
+
+   - Provider-specific configs:
+     * LlamaConfig
+     * FullmoonConfig
+     * AnthropicConfig
+     Example: `interface LlamaConfig extends LLMConfig { ... }`
+
+4. Event Types:
+   - LLMEvent (base event type)
+     * Base for all LLM-related events
+     * Example: `type LLMEvent = StateEvent | ProgressEvent | LoadEvent`
+
+   - Specific Events:
+     * LLMStateEvent
+     * LLMProgressEvent
+     * LLMLoadEvent
+     Example: `interface LLMStateEvent { ... }`
+
+5. Identity Management:
+   - LLMIdentity (for model identities)
+     * Represents model in chat system
+     * Example: `interface LLMIdentity { ... }`
+
+   - LLMProfile (model profile data)
+     * Model metadata and capabilities
+     * Example: `interface LLMProfile { ... }`
+
+6. Chat Integration:
+   - LLMTopic (for model chat topics)
+     * Chat topic with model context
+     * Example: `interface LLMTopic extends Topic { ... }`
+
+   - LLMMessage (for model messages)
+     * Message with model metadata
+     * Example: `interface LLMMessage extends Message { ... }`
+
+7. File Structure:
+   ```
+   src/
+   ├── llm/
+   │   ├── core/
+   │   │   ├── LLMProvider.ts
+   │   │   ├── LLMManager.ts
+   │   │   └── LLMAssistant.ts
+   │   ├── providers/
+   │   │   ├── local/
+   │   │   │   ├── LocalLLMProvider.ts
+   │   │   │   ├── LlamaProvider.ts
+   │   │   │   └── FullmoonProvider.ts
+   │   │   └── cloud/
+   │   │       └── AnthropicProvider.ts
+   │   ├── types/
+   │   │   ├── config.ts
+   │   │   ├── events.ts
+   │   │   └── identity.ts
+   │   └── utils/
+   │       ├── validation.ts
+   │       └── events.ts
    ```
 
-5. Benefits
-   - Clean separation of concerns
-   - Proper object indexing and retrieval
-   - Consistent with one.leute patterns
-   - Reliable AI contact management
+8. Hook Naming:
+   - useLLM (base hook)
+   - useLLMProvider
+   - useLLMSettings
+   Example: `const { model, status } = useLLM()`
 
-6. Next Steps
-   - Verify AI contact creation in all scenarios
-   - Add error recovery mechanisms
-   - Implement contact removal/cleanup
-   - Add contact status tracking
+9. Component Props:
+   - LLMProviderProps
+   - LLMSelectorProps
+   - LLMChatProps
+   Example: `interface LLMSelectorProps { ... }`
 
-SHA256 Hash System
------------------
-1. Core Hash Types
-- SHA256Hash: Raw hash value for content/data
-- SHA256IdHash<T>: Typed hash for object identifiers
-  * Used for Person, Someone, Profile etc.
-  * Ensures type safety in the system
-  * Example: SHA256IdHash<Person> vs SHA256IdHash<Profile>
+Migration Notes:
+- Rename AIProvider to LLMProvider throughout codebase
+- Update all AI prefixes to LLM where appropriate
+- Keep AI terminology only for broader concepts
+- Update documentation to reflect new naming
+- Add type aliases for backward compatibility
 
-2. Hash Usage
-- Object Storage:
-  * Content addressed by SHA256Hash
-  * Objects referenced by SHA256IdHash<T>
-  * Versioned objects use both:
-    - Content: SHA256Hash
-    - Identity: SHA256IdHash<T>
-- Identity Management:
-  * Person identified by SHA256IdHash<Person>
-  * Someone identified by SHA256IdHash<Someone>
-  * Profile identified by SHA256IdHash<Profile>
-
-3. Implementation Notes
-- storeVersionedObject returns { hash: SHA256Hash }
-- personId and someoneId are SHA256IdHash<T>
-- When storing metadata:
-  * Content hash: SHA256Hash from storeVersionedObject
-  * Identity references: SHA256IdHash<T> for relationships
-
-4. Common Patterns
-- Creating identity hashes:
-  ```typescript
-  const personIdHash = calculateIdHashOfObj({ 
-    type: 'Person', 
-    email 
-  }) as SHA256IdHash<Person>;
-  ```
-- Storing versioned objects:
-  ```typescript
-  const { hash } = await storeVersionedObject<T>(obj);
-  // hash is SHA256Hash
-  ```
-- Identity references:
-  ```typescript
-  interface AIMetadata {
-    personId: SHA256IdHash<Person>;
-    someoneId: SHA256IdHash<Someone>;
-  }
-  ```
+Benefits:
+1. More precise terminology
+2. Better reflects system's focus on language models
+3. Clearer separation of concerns
+4. Consistent with industry standards
+5. Easier to understand component roles

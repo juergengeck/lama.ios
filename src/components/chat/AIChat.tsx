@@ -5,23 +5,29 @@
  * Supports both local and cloud AI providers.
  */
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import type { ChatModel } from '@src/models/chat/ChatModel';
 import type { AIAssistantModel } from '@src/models/AIAssistantModel';
-import type { AIModel } from '@src/types/ai';
+import type { LLMUIModel } from '@src/types/llm';
+import type { LLM, LLMDefinition } from '@src/types/llm';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
 import { Chat } from './Chat';
 import { ChatHeader } from './ChatHeader';
-import { AIModelSelector } from './AIModelSelector';
+import { LLMSelector } from './AIModelSelector';
+import { useTranslation } from 'react-i18next';
+import type { GenerationProgressEvent } from '../../models/ai/types';
+import { LLMManager } from '../../models/ai/LLMManager';
 
 interface AIChatProps {
   /**
-   * The chat model instance
+   * Chat model instance
    */
   chatModel: ChatModel;
 
   /**
-   * The AI assistant model instance
+   * AI model instance
    */
   aiModel: AIAssistantModel;
 
@@ -31,9 +37,12 @@ interface AIChatProps {
   loading?: boolean;
 
   /**
-   * Topic ID for the chat
+   * Topic ID
    */
   topicId: string;
+
+  onError?: (error: Error) => void;
+  onProgress?: (event: GenerationProgressEvent) => void;
 }
 
 export function AIChat({
@@ -41,79 +50,185 @@ export function AIChat({
   aiModel,
   loading = false,
   topicId,
+  onError,
+  onProgress
 }: AIChatProps) {
-  const [selectedModel, setSelectedModel] = useState<AIModel | null>(null);
+  const { t } = useTranslation();
+  const [selectedModel, setSelectedModel] = useState<LLMUIModel | null>(null);
+  const [availableModels, setAvailableModels] = useState<LLMUIModel[]>([]);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [status, setStatus] = useState<{
+    isInitialized: boolean;
+    metalEnabled: boolean;
+    metalReason?: string;
+  }>({
+    isInitialized: false,
+    metalEnabled: false
+  });
 
-  // Initialize AI model when topic changes
+  // Initialize AI model and get available models
   useEffect(() => {
     const initialize = async () => {
       try {
-        await aiModel.enterTopicRoom(topicId);
-        const provider = aiModel.getEnabledAIProvider();
-        if (provider) {
-          const config = aiModel.getProviderConfig(provider);
-          if (config) {
-            setSelectedModel({
-              $type$: 'Recipe',
-              type: 'AIModel',
-              id: config.id,
-              name: config.name,
-              description: config.name,
-              isLocal: config.id === 'local',
-              capabilities: config.capabilities,
-              rule: []
-            });
-          }
+        // Get LLM manager instance
+        const llmManager = await LLMManager.getInstance(
+          aiModel.ownerPersonId,
+          aiModel.ownerSomeoneId,
+          aiModel.channelManager
+        );
+        
+        // Get known models and convert to UI format
+        const knownModels = llmManager.getKnownModels();
+        const uiModels: LLMUIModel[] = knownModels.map((model: LLMDefinition) => ({
+          $type$: 'Recipe',
+          type: 'LLM',
+          id: model.id,
+          name: model.name as OneObjectTypeNames,
+          description: `${model.parameters.toLocaleString()} parameters, ${(model.size / 1024 / 1024).toFixed(1)}MB`,
+          isLocal: true,
+          capabilities: model.capabilities,
+          rule: []
+        }));
+        
+        setAvailableModels(uiModels);
+
+        // Initialize AI topics if needed
+        await aiModel.initializeAITopics();
+
+        // Enter topic room if we have a topic ID
+        if (topicId) {
+          await aiModel.enterTopicRoom(topicId);
         }
-      } catch (error) {
-        console.error('Error initializing AI chat:', error);
+      } catch (err) {
+        onError?.(err instanceof Error ? err : new Error('Failed to initialize topic'));
       }
     };
-
-    if (topicId) {
-      initialize();
-    }
+    initialize();
   }, [topicId, aiModel]);
 
-  const handleModelSelect = async (model: AIModel) => {
-    try {
-      await aiModel.setProviderEnabled(model.id, true);
-      setSelectedModel(model);
-    } catch (error) {
-      console.error('Error selecting model:', error);
-    }
-  };
-
-  const handleSendMessage = async (content: string) => {
-    if (!content.trim()) return;
-    
-    setIsProcessing(true);
-    try {
-      // Process with AI model
-      const result = await aiModel.processMessage({
-        text: content.trim(),
-        sender: 'user'
-      });
-
-      if (result) {
-        // Send AI response through chat model
-        await chatModel.sendMessage(result.content);
+  // Get model status on mount
+  useEffect(() => {
+    const checkStatus = async () => {
+      try {
+        const modelStatus = await aiModel.getModelStatus();
+        setStatus({
+          isInitialized: modelStatus.isInitialized,
+          metalEnabled: modelStatus.metalEnabled,
+          metalReason: modelStatus.metalReason
+        });
+      } catch (err) {
+        onError?.(err instanceof Error ? err : new Error('Failed to get model status'));
       }
-    } catch (error) {
-      console.error('Error processing message:', error);
+    };
+    checkStatus();
+  }, [aiModel, onError]);
+
+  const handleModelSelect = async (model: LLMUIModel) => {
+    try {
+      setSelectedModel(model);
+      setIsProcessing(true);
+
+      // Convert LLMUIModel to LLM
+      const now = new Date().toISOString();
+      const llmModel: LLM = {
+        $type$: 'LLM',
+        filename: model.id,
+        modelType: model.isLocal ? 'local' : 'cloud',
+        deleted: false,
+        createdAt: now,
+        lastUsed: now,
+        name: model.name,
+        capabilities: model.capabilities,
+        size: 0,
+        lastInitialized: Date.now(),
+        usageCount: 0,
+        personId: aiModel.ownerPersonId
+      };
+
+      // Set up AI assistant for this model
+      await aiModel.setupAIAssistant(llmModel);
+
+      // Get AI contacts after setup
+      const contacts = await aiModel.getAIContacts();
+      for (const contact of contacts) {
+        const name = await contact.getMainProfileDisplayName();
+        if (name === model.name) {
+          // Create a new topic for this model if we don't have one
+          if (!topicId) {
+            const newTopicId = await aiModel.createNewTopic(name);
+            await aiModel.enterTopicRoom(newTopicId);
+          }
+          break;
+        }
+      }
+
+      await aiModel.setModel(llmModel);
+    } catch (err) {
+      onError?.(err instanceof Error ? err : new Error('Failed to select model'));
     } finally {
       setIsProcessing(false);
     }
   };
 
+  const handleSendMessage = async (content: string) => {
+    if (isProcessing) return;
+
+    try {
+      setIsProcessing(true);
+      setIsGenerating(true);
+
+      // Generate response
+      const result = await aiModel.generate({
+        input: content,
+        maxTokens: 2048,
+        temperature: 0.7,
+        topP: 0.9,
+        stopTokens: ['</s>', '\nuser:', '\nassistant:']
+      });
+
+      // Send messages through chat model
+      await chatModel.sendMessage(content);
+      await chatModel.sendMessage(result.text);
+
+    } catch (err) {
+      onError?.(err instanceof Error ? err : new Error('Failed to send message'));
+    } finally {
+      setIsProcessing(false);
+      setIsGenerating(false);
+    }
+  };
+
+  // Render status message
+  const getStatusMessage = useCallback(() => {
+    if (!status.isInitialized) {
+      return t('chat.status.initializing');
+    }
+    if (isGenerating) {
+      return t('chat.status.generating');
+    }
+    if (status.metalEnabled) {
+      return t('chat.status.ready.metal');
+    }
+    if (status.metalReason) {
+      return t('chat.status.ready.cpu', { reason: status.metalReason });
+    }
+    return t('chat.status.ready.default');
+  }, [status, isGenerating, t]);
+
   return (
     <View style={{ flex: 1 }}>
       <ChatHeader
-        topicName="AI Chat"
-        status={selectedModel ? 'connected' : 'connecting'}
+        topicName={selectedModel?.name || t('chat.defaultTitle')}
+        topicDescription={getStatusMessage()}
+        status={status.isInitialized ? 'connected' : 'connecting'}
         selectedModel={selectedModel}
         onModelSelect={handleModelSelect}
+      />
+      <LLMSelector
+        selectedModel={selectedModel}
+        models={availableModels}
+        onSelect={handleModelSelect}
       />
       <Chat
         chatModel={chatModel}

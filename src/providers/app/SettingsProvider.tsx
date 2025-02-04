@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useCallback, useState, useEffect } from 'react';
+import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
-import type { SettingStoreApi } from '@refinio/one.core/lib/storage-base-common.js';
 import type { AIProviderConfig, AISummaryConfig } from '@src/types/ai';
 import { useInstance } from './useInstance';
 import i18n from '@src/i18n/config';
@@ -16,6 +16,8 @@ interface SettingsContextType {
   // General settings
   language: string;
   setLanguage: (lang: string) => Promise<void>;
+  darkMode: boolean;
+  setDarkMode: (enabled: boolean) => Promise<void>;
   
   // AI settings
   providerConfigs: Record<string, AIProviderConfig>;
@@ -51,10 +53,11 @@ const defaultProviderConfigs: Record<string, AIProviderConfig> = {
   local: {
     $type$: 'AIProviderConfig',
     id: 'local',
-    name: 'Local AI',
+    model: 'llama2',
+    capabilities: ['chat', 'completion'],
     enabled: false,
     settings: {
-      modelBlobHash: '',
+      modelBlobHash: undefined,
       modelName: '',
       architecture: '',
       threads: 4,
@@ -62,13 +65,13 @@ const defaultProviderConfigs: Record<string, AIProviderConfig> = {
       temperature: 0.7,
       nGpuLayers: 0
     },
-    lastUpdated: Date.now(),
-    rule: []
+    lastUpdated: Date.now()
   },
   cloud: {
     $type$: 'AIProviderConfig',
     id: 'cloud',
-    name: 'Cloud AI',
+    model: 'gpt-4',
+    capabilities: ['chat', 'completion'],
     enabled: false,
     settings: {
       endpoint: '',
@@ -76,8 +79,7 @@ const defaultProviderConfigs: Record<string, AIProviderConfig> = {
       maxTokens: 2048,
       temperature: 0.7
     },
-    lastUpdated: Date.now(),
-    rule: []
+    lastUpdated: Date.now()
   }
 };
 
@@ -97,8 +99,18 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   
   // Settings state
   const [language, setLanguageState] = useState('en');
+  const [darkMode, setDarkModeState] = useState(false);
   const [providerConfigs, setProviderConfigs] = useState<Record<string, AIProviderConfig>>(defaultProviderConfigs);
   const [summaryConfig, setSummaryConfig] = useState<AISummaryConfig>(defaultSummaryConfig);
+
+  // Sync with system color scheme
+  const colorScheme = useColorScheme();
+  
+  // Update theme when dark mode changes
+  useEffect(() => {
+    // Theme changes are now handled by React Native's theme provider
+    // No need to manually toggle classes
+  }, [darkMode]);
 
   // Update i18n language when language state changes
   useEffect(() => {
@@ -117,8 +129,17 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       
       try {
         // Load language
-        const savedLanguage = await instance.propertyTree.getValue('language') ?? 'en';
-        setLanguageState(savedLanguage);
+        const savedLanguage = await instance.propertyTree.getValue('language');
+        if (savedLanguage) {
+          setLanguageState(savedLanguage);
+        }
+        
+        // Load dark mode
+        const savedDarkMode = await instance.propertyTree.getValue('darkMode');
+        if (savedDarkMode) {
+          const isDarkMode = savedDarkMode === 'true';
+          setDarkModeState(isDarkMode);
+        }
         
         // Load AI settings
         const savedProviderConfigs = await instance.propertyTree.getValue('aiProviders');
@@ -154,6 +175,23 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       await i18n.changeLanguage(lang);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update language');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [instance?.propertyTree]);
+
+  const setDarkMode = useCallback(async (enabled: boolean) => {
+    if (!instance?.propertyTree) return;
+    
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      await instance.propertyTree.setValue('darkMode', enabled ? 'true' : 'false');
+      setDarkModeState(enabled);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update dark mode');
       throw err;
     } finally {
       setIsLoading(false);
@@ -217,6 +255,17 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     setError(null);
     
     try {
+      if (settings.language) {
+        await instance.propertyTree.setValue('language', settings.language);
+        setLanguageState(settings.language);
+        await i18n.changeLanguage(settings.language);
+      }
+      
+      if (settings.darkMode !== undefined) {
+        await instance.propertyTree.setValue('darkMode', settings.darkMode ? 'true' : 'false');
+        setDarkModeState(settings.darkMode);
+      }
+      
       if (settings.providerConfigs) {
         await instance.propertyTree.setValue('aiProviders', JSON.stringify(settings.providerConfigs));
         setProviderConfigs(settings.providerConfigs);
@@ -236,14 +285,18 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
 
   const exportSettings = useCallback(async () => {
     return JSON.stringify({
+      language,
+      darkMode,
       providerConfigs,
       summaryConfig,
     }, null, 2);
-  }, [providerConfigs, summaryConfig]);
+  }, [language, darkMode, providerConfigs, summaryConfig]);
 
   const value = {
     language,
     setLanguage,
+    darkMode,
+    setDarkMode,
     providerConfigs,
     summaryConfig,
     updateProvider,

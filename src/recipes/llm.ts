@@ -1,17 +1,17 @@
-import type { Recipe } from '@refinio/one.core/lib/recipes'
-import type { AIMetadata, AICapability } from '../types/one'
+import type { Recipe, RecipeRule } from '@refinio/one.core/lib/recipes.js'
+import type { LLM } from '../types/llm'
 
 /**
- * Recipe for AI Metadata
+ * Recipe for Large Language Models (LLMs)
  * Handles model metadata and filesystem references
  */
-export const AIMetadataRecipe: Recipe = {
+export const LLMRecipe: Recipe = {
     $type$: 'Recipe',
-    name: 'AIMetadata',
+    name: 'LLM',
     rule: [
         {
             itemprop: '$type$',
-            itemtype: { type: 'string', regexp: /^AIMetadata$/ }
+            itemtype: { type: 'string', regexp: /^LLM$/ }
         },
         {
             itemprop: 'name',
@@ -56,54 +56,26 @@ export const AIMetadataRecipe: Recipe = {
         },
         {
             itemprop: 'personId',
-            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Person']) }
+            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Person']) },
+            optional: true
         },
         {
             itemprop: 'someoneId',
-            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Someone']) }
+            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Someone']) },
+            optional: true
         },
         {
             itemprop: 'localModel',
             itemtype: { 
-                type: 'map',
-                key: { type: 'string' },
-                value: { type: 'string' }
-            },
-            optional: true
-        },
-        {
-            itemprop: 'modelInfo',
-            itemtype: { 
                 type: 'object',
                 rules: [
                     {
-                        itemprop: 'name',
+                        itemprop: 'path',
                         itemtype: { type: 'string' }
                     },
                     {
-                        itemprop: 'parameters',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'architecture',
-                        itemtype: { type: 'string' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'contextLength',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'threads',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'quantization',
-                        itemtype: { type: 'string' },
-                        optional: true
+                        itemprop: 'loaded',
+                        itemtype: { type: 'boolean' }
                     }
                 ]
             },
@@ -133,39 +105,14 @@ export const AIMetadataRecipe: Recipe = {
             itemprop: 'quantization',
             itemtype: { type: 'string' },
             optional: true
-        }
-    ]
-};
-
-/**
- * Recipe for AI Capability
- */
-export const AICapabilityRecipe: Recipe = {
-    $type$: 'Recipe',
-    name: 'AICapability',
-    rule: [
-        {
-            itemprop: '$type$',
-            itemtype: { type: 'string', regexp: /^AICapability$/ }
         },
         {
-            itemprop: 'name',
-            itemtype: { type: 'string' }
-        },
-        {
-            itemprop: 'description',
-            itemtype: { type: 'string' }
-        },
-        {
-            itemprop: 'isEnabled',
-            itemtype: { type: 'boolean' }
-        },
-        {
-            itemprop: 'requiresNetwork',
-            itemtype: { type: 'boolean' }
+            itemprop: 'downloadUrl',
+            itemtype: { type: 'string' },
+            optional: true
         }
     ]
 };
 
 // Export recipes as array to match one.models pattern
-export default [AIMetadataRecipe, AICapabilityRecipe];
+export default [LLMRecipe]; 

@@ -1,14 +1,29 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-
-import { ExpoFullmoon, type FullmoonConfig, type GenerateParams, type GenerateResult, type GenerationProgressEvent, type ModelStateEvent, type ModelLoadEvent } from 'expo-fullmoon';
-
-import type { AICapability, AIProvider } from './AIModel';
+import type { AICapability, AIProvider, GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from './types';
 
 /**
- * Model for managing local LLM inference using ExpoFullmoon
+ * Configuration for Fullmoon model
+ */
+export interface FullmoonConfig {
+  modelPath: string;
+  nGpuLayers: number;
+  threads: number;
+  batchSize: number;
+}
+
+/**
+ * Event emitted during model loading
+ */
+export interface ModelLoadEvent {
+  progress: number;
+  total: number;
+  message?: string;
+}
+
+/**
+ * Model for managing local LLM inference using MLX
  */
 export class FullmoonModel implements AIProvider {
-  private fullmoon: ExpoFullmoon;
   private isInitialized = false;
   private config?: FullmoonConfig;
 
@@ -28,20 +43,8 @@ export class FullmoonModel implements AIProvider {
   public readonly onLoadProgress = new OEvent<(event: ModelLoadEvent) => void>();
 
   constructor() {
-    this.fullmoon = new ExpoFullmoon();
-    
-    // Forward events
-    this.fullmoon.onProgress.listen((event) => {
-      this.onProgress.emit(event);
-    });
-
-    this.fullmoon.onStateChange.listen((event) => {
-      this.onStateChange.emit(event);
-    });
-
-    this.fullmoon.onLoadProgress.listen((event) => {
-      this.onLoadProgress.emit(event);
-    });
+    // Initialize MLX backend
+    this.onStateChange.emit({ state: 'loading' });
   }
 
   get name(): string {
@@ -58,18 +61,6 @@ export class FullmoonModel implements AIProvider {
   }
 
   /**
-   * Initialize the model
-   */
-  async initialize(): Promise<void> {
-    if (this.isInitialized || !this.config) {
-      return;
-    }
-
-    await this.fullmoon.initialize(this.config);
-    this.isInitialized = true;
-  }
-
-  /**
    * Set model configuration
    */
   setConfig(config: FullmoonConfig): void {
@@ -77,26 +68,72 @@ export class FullmoonModel implements AIProvider {
   }
 
   /**
-   * Get current model configuration
+   * Get current configuration
    */
-  getConfig(): FullmoonConfig {
-    if (!this.config) {
-      throw new Error('Model not configured');
-    }
+  getConfig(): FullmoonConfig | undefined {
     return this.config;
   }
 
   /**
-   * Generate text based on input parameters
-   * @param params Generation parameters
-   * @returns Generated text and metadata
+   * Check if Metal acceleration is supported
+   */
+  async checkMetalSupport(): Promise<boolean> {
+    // TODO: Implement Metal support check
+    return false;
+  }
+
+  /**
+   * Initialize the model
+   */
+  async initialize(): Promise<void> {
+    if (!this.config) {
+      throw new Error('Model not configured');
+    }
+
+    if (this.isInitialized) {
+      return;
+    }
+
+    try {
+      // TODO: Initialize MLX model
+      this.isInitialized = true;
+      this.onStateChange.emit({ state: 'ready' });
+    } catch (error) {
+      this.onStateChange.emit({ state: 'error', error: error instanceof Error ? error.message : 'Unknown error' });
+      throw error;
+    }
+  }
+
+  /**
+   * Generate text using the model
    */
   async generate(params: GenerateParams): Promise<GenerateResult> {
     if (!this.isInitialized) {
       throw new Error('Model not initialized');
     }
 
-    return await this.fullmoon.generate(params);
+    this.onStateChange.emit({ state: 'generating' });
+
+    try {
+      // TODO: Implement text generation with MLX
+      const result = {
+        text: '',
+        tokens: 0,
+        completed: true,
+        timings: {
+          start: Date.now(),
+          end: Date.now(),
+          elapsed: 0,
+          tokensPerSecond: 0
+        }
+      };
+
+      this.onStateChange.emit({ state: 'ready' });
+      return result;
+    } catch (error) {
+      this.onStateChange.emit({ state: 'error', error: error instanceof Error ? error.message : 'Unknown error' });
+      throw error;
+    }
   }
 
   /**
@@ -104,24 +141,22 @@ export class FullmoonModel implements AIProvider {
    */
   async cleanup(): Promise<void> {
     if (this.isInitialized) {
-      this.fullmoon.cleanup();
+      // TODO: Clean up MLX resources
       this.isInitialized = false;
     }
   }
 
   /**
-   * Check if Metal acceleration is supported
+   * Load a session state
    */
-  async checkMetalSupport(): Promise<boolean> {
-    return await this.fullmoon.checkMetalSupport();
+  async loadSession(state: string): Promise<void> {
+    throw new Error('Session management not supported');
   }
 
   /**
-   * Purge model cache to free memory
+   * Save the current session state
    */
-  purgeCache(): void {
-    if (this.isInitialized) {
-      this.fullmoon.purgeCache();
-    }
+  async saveSession(sessionPath: string): Promise<void> {
+    throw new Error('Session management not supported');
   }
 } 
