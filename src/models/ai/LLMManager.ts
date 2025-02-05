@@ -19,7 +19,7 @@ import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
 import { LamaOneModel } from './LamaOneModel';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import { GGUFReader } from 'lama.one.ml';
+import type { ModelInfo } from './types';
 
 /**
  * Known model definition with validation info
@@ -51,6 +51,23 @@ export interface KnownModelDefinition {
  * Known models that can be downloaded and validated
  */
 const KNOWN_MODELS: LLMDefinition[] = [
+  {
+    id: 'tinyllama-1.1b-coreml',
+    name: 'TinyLlama 1.1B (CoreML)',
+    size: 1_017_611_264, // ~1GB
+    parameters: 1_100_000_000,
+    architecture: 'llama',
+    version: '1.0.0',
+    isLoaded: false,
+    capabilities: ['chat', 'inference'],
+    metadata: {
+      filename: 'tinyllama-1.1b-chat-v1.0.mlpackage',
+      contextLength: 2048,
+      threads: 4,
+      quantization: 'int8',
+      backend: 'coreml'  // Specify CoreML backend
+    }
+  },
   {
     id: 'tinyllama-1.1b',
     name: 'TinyLlama 1.1B',
@@ -98,11 +115,28 @@ export interface ModelImportedEvent {
 }
 
 /**
+ * Event emitted when model loading state changes
+ */
+export interface ModelLoadingEvent {
+  modelId: string;
+  state: 'loading' | 'ready' | 'error';
+  error?: string;
+}
+
+interface ModelMetadata {
+  architecture: string;
+  contextLength: number;
+  parameters: number;
+  quantization: string;
+}
+
+/**
  * Manager for LLM model lifecycle and resources
  * Initialized with the app owner's identity for managing LLMs
  */
 export class LLMManager {
   private static instance: LLMManager | null = null;
+  private loadingModels = new Map<string, boolean>();
   
   /**
    * Event emitted when a new model is imported
@@ -113,6 +147,11 @@ export class LLMManager {
    * Event emitted when models are updated
    */
   public readonly onModelsUpdated = new OEvent<() => void>();
+
+  /**
+   * Event emitted when model loading state changes
+   */
+  public readonly onModelLoadingStateChanged = new OEvent<(event: ModelLoadingEvent) => void>();
 
   private constructor(
     private readonly ownerPersonId: SHA256IdHash<Person>,
@@ -278,48 +317,55 @@ export class LLMManager {
       throw new Error('File not found');
     }
 
+    // 1. Setup directories and copy file first
     const modelDir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
     await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
     const targetPath = `${modelDir}/${metadata.filename || 'model.bin'}`;
 
-    await FileSystem.copyAsync({
-      from: fileUri,
-      to: targetPath
-    });
+    try {
+      await FileSystem.copyAsync({
+        from: fileUri,
+        to: targetPath
+      });
 
-    // Get model info directly from llama.rn
-    const modelInfo = await loadLlamaModelInfo(targetPath);
-    console.log('[LLMManager] Model info:', modelInfo);
+      // 2. Now that we have the file, get its info
+      const modelInfo = await this.getModelInfo(targetPath);
 
-    const model: LLM = {
-      $type$: 'LLM',
-      name: metadata.name || 'Unnamed Model',
-      filename: metadata.filename || 'model.bin',
-      modelType: 'local',
-      deleted: false,
-      createdAt: new Date().toISOString(),
-      size: fileInfo.size,
-      capabilities: ['chat', 'inference'],
-      lastInitialized: Date.now(),
-      lastUsed: new Date().toISOString(),
-      usageCount: 0,
-      personId: this.ownerPersonId,
-      architecture: modelInfo.type || 'llama',
-      contextLength: modelInfo.context_length || 2048,
-      threads: modelInfo.thread_count || 4,
-      parameters: modelInfo.parameter_count || 0,
-      quantization: modelInfo.quantization || 'unknown',
-      localModel: {
-        path: targetPath,
-        loaded: false
-      }
-    };
+      // 3. Create model with the real info
+      const model: LLM = {
+        $type$: 'LLM',
+        name: metadata.name || 'Unnamed Model',
+        filename: metadata.filename || 'model.bin',
+        modelType: 'local',
+        deleted: false,
+        createdAt: new Date().toISOString(),
+        size: fileInfo.size,
+        capabilities: ['chat', 'inference'],
+        lastInitialized: Date.now(),
+        lastUsed: new Date().toISOString(),
+        usageCount: 0,
+        personId: this.ownerPersonId,
+        architecture: modelInfo.architecture,
+        contextLength: modelInfo.contextLength,
+        threads: metadata.threads || 4,
+        parameters: modelInfo.parameters,
+        quantization: modelInfo.quantization,
+        localModel: {
+          path: targetPath,
+          loaded: false
+        }
+      };
 
-    await this.storeModel(model);
-    this.onModelImported.emit(model);
-    this.onModelsUpdated.emit();
+      await this.storeModel(model);
+      this.onModelImported.emit(model);
+      this.onModelsUpdated.emit();
 
-    return model;
+      return model;
+    } catch (error) {
+      // Clean up on failure
+      await FileSystem.deleteAsync(targetPath).catch(() => {});
+      throw error;
+    }
   }
 
   /**
@@ -523,7 +569,7 @@ export class LLMManager {
   }
 
   /**
-   * Read GGUF header information from a file
+   * Read GGUF header information
    */
   private async readGGUFHeader(filePath: string): Promise<{
     architecture: string;
@@ -531,21 +577,15 @@ export class LLMManager {
     parameters: number;
     quantization: string;
   }> {
-    try {
-      const reader = new GGUFReader(filePath);
-      await reader.readHeader();
-      const metadata = reader.getMetadata();
-      
-      return {
-        architecture: metadata.architecture || 'unknown',
-        contextLength: metadata.contextLength || 2048,
-        parameters: metadata.parameters || 0,
-        quantization: metadata.quantization || 'unknown'
-      };
-    } catch (error) {
-      console.error('[LLMManager] Failed to read GGUF header:', error);
-      throw error;
-    }
+    // Use LamaOneModel instead
+    const model = new LamaOneModel(filePath);
+    const info = await model.getModelInfo();
+    return {
+      architecture: info.backend || 'unknown',
+      contextLength: 2048, // Default context size
+      parameters: info.size,
+      quantization: info.backend === 'mlx' ? 'int8' : 'unknown'
+    };
   }
 
   private async storeModel(model: LLM): Promise<void> {
@@ -568,5 +608,39 @@ export class LLMManager {
     await profile.saveAndLoad();
 
     return person.idHash;
+  }
+
+  // Replace llama.rn model info loading with MLX
+  async getModelInfo(targetPath: string): Promise<ModelMetadata> {
+    try {
+      // Try to get info from LamaOneModel
+      const model = new LamaOneModel(targetPath);
+      const info = await model.getModelInfo();
+      return {
+        architecture: info.backend || 'unknown',
+        contextLength: 2048, // Default context size
+        parameters: info.size,
+        quantization: info.backend === 'mlx' ? 'int8' : 'unknown'
+      };
+    } catch (error) {
+      // If OneLamaMlx is not available, return default metadata
+      if (error instanceof Error && error.message.includes('OneLamaMlx module not found')) {
+        console.log('[LLMManager] OneLamaMlx not available, using default metadata');
+        return {
+          architecture: 'unknown',
+          contextLength: 2048,
+          parameters: 0,
+          quantization: 'unknown'
+        };
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * Check if a model is currently loading
+   */
+  isModelLoading(modelId: string): boolean {
+    return this.loadingModels.get(modelId) || false;
   }
 } 

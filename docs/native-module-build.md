@@ -19,7 +19,7 @@ npm install -g typescript
 ### Xcode Configuration
 1. Open Xcode → Preferences → Locations
    - Set Command Line Tools version
-2. Install iOS 15.1+ Simulator
+2. Install iOS 17.0+ Simulator
 3. Enable Developer Mode on device
 
 ### System Dependencies
@@ -30,299 +30,149 @@ npm install -g typescript
 # Install dependencies
 brew install cmake
 brew install ninja
-brew install libomp  # Required for MLX
 ```
 
 ## Project Setup
 
 ### 1. Module Structure
 ```bash
-modules/expo-fullmoon/
+one.lama.mlx/
 ├── ios/
-│   ├── ExpoFullmoon.podspec
-│   ├── ExpoFullmoonModule.h
-│   ├── ExpoFullmoonModule.mm
-│   ├── ExpoFullmoonView.h
-│   ├── ExpoFullmoonView.mm
-│   └── MLXWrapper/
-│       ├── MLXModelWrapper.h
-│       └── MLXModelWrapper.mm
+│   ├── OneLamaMlx.podspec
+│   ├── OneLamaMlxModule.swift
+│   ├── OneLamaMlx.m
+│   └── Package.swift  # SPM configuration for MLX
 ├── src/
-│   ├── index.ts
-│   ├── types.ts
-│   └── ExpoFullmoonView.tsx
+│   └── MLXBridge.ts
 ├── package.json
-├── tsconfig.json
-└── babel.config.js
+└── tsconfig.json
 ```
 
-### 2. Package Configuration
-```json
-// package.json
-{
-  "name": "expo-fullmoon",
-  "version": "1.0.0",
-  "description": "Local LLM integration using MLX",
-  "main": "build/index.js",
-  "types": "build/index.d.ts",
-  "scripts": {
-    "build": "expo-module build",
-    "clean": "expo-module clean",
-    "lint": "expo-module lint",
-    "test": "expo-module test",
-    "prepare": "expo-module prepare",
-    "prepublishOnly": "expo-module prepublishOnly",
-    "expo-module": "expo-module"
-  },
-  "keywords": [
-    "react-native",
-    "expo",
-    "expo-fullmoon",
-    "ExpoFullmoon"
-  ],
-  "peerDependencies": {
-    "expo": "*",
-    "react": "*",
-    "react-native": "*"
-  },
-  "devDependencies": {
-    "expo-module-scripts": "^3.0.0",
-    "expo-modules-core": "^1.5.0"
-  }
-}
+### 2. Swift Package Manager Configuration
+```swift
+// Package.swift
+// swift-tools-version:5.9
+import PackageDescription
+
+let package = Package(
+    name: "OneLamaMlx",
+    platforms: [
+        .iOS(.v17),
+        .macOS(.v14)
+    ],
+    products: [
+        .library(
+            name: "OneLamaMlx",
+            targets: ["OneLamaMlx"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/ml-explore/mlx-swift", from: "0.0.8")
+    ],
+    targets: [
+        .target(
+            name: "OneLamaMlx",
+            dependencies: [
+                .product(name: "MLX", package: "mlx-swift"),
+                .product(name: "MLXRandom", package: "mlx-swift")
+            ]),
+    ]
+)
 ```
 
-### 3. TypeScript Configuration
-```json
-// tsconfig.json
-{
-  "extends": "expo-module-scripts/tsconfig.base",
-  "compilerOptions": {
-    "outDir": "./build",
-    "rootDir": "./src",
-    "paths": {
-      "@/*": ["./src/*"]
-    }
-  },
-  "include": ["./src"],
-  "exclude": ["**/__tests__/*", "**/__mocks__/*"]
-}
-```
-
-## Native Implementation
-
-### 1. Podspec Configuration
+### 3. Podspec Configuration
 ```ruby
-# ios/ExpoFullmoon.podspec
+# ios/OneLamaMlx.podspec
 require 'json'
 
 package = JSON.parse(File.read(File.join(__dir__, '..', 'package.json')))
 
 Pod::Spec.new do |s|
-  s.name           = 'ExpoFullmoon'
+  s.name           = 'OneLamaMlx'
   s.version        = package['version']
   s.summary        = package['description']
   s.description    = package['description']
   s.license        = package['license']
   s.author         = package['author']
   s.homepage       = package['homepage']
-  s.platform       = :ios, '15.1'
-  s.swift_version  = '5.0'
-  s.source         = { git: '' }
+  s.platforms      = {
+    :ios => '17.0'
+  }
+  s.swift_version  = '5.4'
+  s.source         = { git: 'https://github.com/juergengeck/one-lama-mlx' }
   s.static_framework = true
 
-  s.dependency 'ExpoModulesCore'
-  s.dependency 'MLX', '~> 0.2.0'
-  s.dependency 'EXFileSystem'
-  s.dependency 'EXSecureStore'
+  s.source_files = "*.{h,m,mm,swift}"
 
-  # Source files
-  s.source_files = 'ios/**/*.{h,m,mm,swift}'
+  # Dependencies
+  s.dependency 'React-Core'
+  # Note: MLX and MLXRandom are managed via Swift Package Manager
+  # See Package.swift for the actual dependencies
 
-  # Framework Search Paths
+  # Swift/Objective-C compatibility
   s.pod_target_xcconfig = {
-    'HEADER_SEARCH_PATHS' => [
-      '"$(PODS_ROOT)/Headers/Public/MLX"',
-      '"$(PODS_ROOT)/Headers/Public/ExpoModulesCore"'
-    ],
-    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++20',
-    'CLANG_CXX_LIBRARY' => 'libc++',
-    'OTHER_CPLUSPLUSFLAGS' => '-fobjc-arc -fmodules -fcxx-modules',
-    'ENABLE_BITCODE' => 'NO',
-    'IPHONEOS_DEPLOYMENT_TARGET' => '15.1',
-    'DEFINES_MODULE' => 'YES'
+    'DEFINES_MODULE' => 'YES',
+    'SWIFT_COMPILATION_MODE' => 'wholemodule'
   }
 end
 ```
 
-### 2. Module Header
-```objc
-// ios/ExpoFullmoonModule.h
-#import <ExpoModulesCore/ExpoModulesCore.h>
-#import <MLX/MLX.h>
+### 4. TypeScript Bridge
+```typescript
+// src/MLXBridge.ts
+import { NativeModules, NativeEventEmitter } from 'react-native';
 
-@interface ExpoFullmoonModule : EXModule
+interface OneLamaMlxInterface {
+  loadModel(config: {
+    modelPath: string;
+    tokenizer?: string;
+    maxTokens?: number;
+    temperature?: number;
+  }): Promise<boolean>;
 
-@property (nonatomic, strong) MLXModel *model;
-@property (nonatomic, strong) MLXTokenizer *tokenizer;
-@property (nonatomic, strong) dispatch_queue_t inferenceQueue;
-@property (nonatomic, assign) BOOL isGenerating;
+  generate(prompt: string): Promise<{
+    text: string;
+    timeTaken: number;
+  }>;
 
-- (void)initialize:(NSDictionary *)config
-           resolve:(EXPromiseResolveBlock)resolve
-            reject:(EXPromiseRejectBlock)reject;
+  isModelLoaded(): Promise<boolean>;
+  getModelMetadata(): Promise<any>;
+  isGGUFFile(path: string): Promise<boolean>;
+  getGGUFInfo(path: string): Promise<any>;
+  getGGUFDirectory(): Promise<string>;
 
-- (void)generate:(NSDictionary *)params
-         resolve:(EXPromiseResolveBlock)resolve
-          reject:(EXPromiseRejectBlock)reject;
-
-- (void)stopGeneration;
-- (void)cleanup;
-
-@end
-```
-
-### 3. Module Implementation
-```objc
-// ios/ExpoFullmoonModule.mm
-#import "ExpoFullmoonModule.h"
-#import <MLX/MLX.h>
-#import <Metal/Metal.h>
-
-@implementation ExpoFullmoonModule
-
-EX_EXPORT_MODULE(ExpoFullmoon);
-
-- (void)initialize:(NSDictionary *)config
-           resolve:(EXPromiseResolveBlock)resolve
-            reject:(EXPromiseRejectBlock)reject {
-  NSString *modelPath = config[@"modelPath"];
-  NSNumber *nGpuLayers = config[@"nGpuLayers"];
-  
-  // Initialize on background queue
-  dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-    NSError *error = nil;
-    
-    // Configure Metal if GPU layers > 0
-    if ([nGpuLayers intValue] > 0) {
-      [self configureMetalDevice];
-    }
-    
-    // Initialize model
-    self.model = [[MLXModel alloc] initWithPath:modelPath error:&error];
-    if (error) {
-      reject(@"init_error", @"Failed to initialize model", error);
-      return;
-    }
-    
-    // Initialize tokenizer
-    self.tokenizer = [[MLXTokenizer alloc] initWithPath:modelPath error:&error];
-    if (error) {
-      reject(@"init_error", @"Failed to initialize tokenizer", error);
-      return;
-    }
-    
-    // Create inference queue
-    self.inferenceQueue = dispatch_queue_create("ai.inference", 
-                           DISPATCH_QUEUE_SERIAL);
-    
-    resolve(nil);
-  });
+  // Required by NativeEventEmitter
+  addListener(eventType: string): void;
+  removeListeners(count: number): void;
 }
 
-// ... Additional implementation methods
+const { OneLamaMlx } = NativeModules;
+export const OneLamaMlxEvents = new NativeEventEmitter(OneLamaMlx);
+export default OneLamaMlx as OneLamaMlxInterface;
 ```
 
-### 4. MLX Wrapper
-```objc
-// ios/MLXWrapper/MLXModelWrapper.h
-#import <Foundation/Foundation.h>
-#import <MLX/MLX.h>
+## Building and Running
 
-@interface MLXModelWrapper : NSObject
-
-@property (nonatomic, strong) MLXModel *model;
-@property (nonatomic, strong) MLXTokenizer *tokenizer;
-
-- (instancetype)initWithModel:(MLXModel *)model 
-                   tokenizer:(MLXTokenizer *)tokenizer;
-
-- (NSArray<NSNumber *> *)tokenize:(NSString *)text;
-- (NSString *)detokenize:(NSArray<NSNumber *> *)tokens;
-- (NSArray<NSNumber *> *)generate:(NSArray<NSNumber *> *)tokens
-                         options:(NSDictionary *)options;
-
-@end
-```
-
-## Build Process
-
-### 1. Development Build
+1. Install dependencies:
 ```bash
-# Clean previous builds
-rm -rf ios/build
-rm -rf ios/Pods
-rm -rf node_modules
-
-# Install dependencies
 npm install
+cd ios && pod install && cd ..
+```
 
-# Generate native code
-npm run prebuild
+2. Build the project:
+```bash
+npm run build:ios
+```
 
-# Install pods
-cd ios
-pod install
-cd ..
-
-# Build TypeScript
-npm run build
-
-# Run on simulator
+3. Run the app:
+```bash
 npm run ios
 ```
 
-### 2. Production Build
-```bash
-# Clean and install
-npm run clean
-npm install
-
-# Build native module
-npm run prepare
-npm run build
-
-# Build iOS
-cd ios
-pod install
-xcodebuild -workspace ExpoFullmoon.xcworkspace \
-           -scheme ExpoFullmoon \
-           -configuration Release \
-           -sdk iphoneos \
-           build
-cd ..
-```
-
-### 3. Troubleshooting Steps
-```bash
-# Clear Metro bundler cache
-npm start -- --reset-cache
-
-# Clear Pod cache
-cd ios
-pod cache clean --all
-rm -rf ~/Library/Caches/CocoaPods
-pod deintegrate
-pod setup
-pod install
-cd ..
-
-# Clear Xcode build cache
-rm -rf ~/Library/Developer/Xcode/DerivedData
-
-# Verify Metal support
-xcrun metal --version
-```
+## Notes
+- MLX is managed via Swift Package Manager (SPM) instead of CocoaPods
+- Requires iOS 17.0+ for MLX compatibility
+- Uses Swift for native implementation instead of Objective-C
+- Supports GGUF model format for LLaMA models
 
 ## Integration Tests
 
@@ -502,30 +352,36 @@ s.pod_target_xcconfig = {
 
 ## Format Compatibility
 
-### 1. llama.rn Adapter
-```typescript
-// src/adapters/LlamaAdapter.ts
-export class LlamaAdapter {
-  private context: ExpoFullmoon;
+### 1. MLX Integration
 
-  constructor(context: ExpoFullmoon) {
-    this.context = context;
-  }
+The native module integrates directly with Apple's MLX framework for efficient inference:
 
-  async completion(params: LlamaCompletionParams): Promise<LlamaCompletionResult> {
-    const convertedParams = this.convertParams(params);
-    const result = await this.context.generate(convertedParams);
-    return this.convertResult(result);
-  }
+```swift
+import MLX
 
-  private convertParams(params: LlamaCompletionParams): FullmoonParams {
-    // Convert between formats
-    return {
-      // ... conversion logic
-    };
-  }
+class MLXModule: NSObject {
+    private var model: MLXModel?
+    private var tokenizer: MLXTokenizer?
+    
+    func initialize(path: String, config: [String: Any]) throws {
+        // Initialize MLX model and tokenizer
+        model = try MLXModel(path: path)
+        tokenizer = try MLXTokenizer(model: model!)
+    }
+    
+    func generate(prompt: String, config: [String: Any]) throws -> String {
+        // Generate text using MLX
+        let result = try model!.generate(prompt: prompt, config: config)
+        return result
+    }
 }
 ```
+
+This provides direct access to MLX's features:
+- Metal acceleration
+- Memory optimization
+- Efficient tokenization
+- Automatic batching
 
 ## Maintenance
 

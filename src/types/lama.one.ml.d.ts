@@ -1,3 +1,30 @@
+declare module '@lama/one.ml' {
+  interface GenerateOptions {
+    input: string;
+    maxTokens?: number;
+    temperature?: number;
+    topP?: number;
+    stopTokens?: string[];
+    stream?: boolean;
+  }
+
+  interface GenerateResponse {
+    text: string;
+    tokens: number;
+  }
+
+  interface LamaOneMLInterface {
+    initializeModel(modelPath: string): Promise<void>;
+    generate(options: GenerateOptions): Promise<GenerateResponse>;
+    loadSession(sessionPath: string): Promise<void>;
+    saveSession(sessionPath: string): Promise<void>;
+    cleanup(): Promise<void>;
+  }
+
+  const LamaOneML: LamaOneMLInterface;
+  export default LamaOneML;
+}
+
 declare module 'one.lama.ml' {
   export interface ModelConfig {
     contextSize?: number;

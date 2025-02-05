@@ -111,28 +111,4 @@ declare module '@refinio/one.models' {
         isReady: boolean;
         error: string | null;
     };
-}
-
-declare module 'llama.rn' {
-  export interface LlamaModelConfig {
-    model: string;
-    numThreads?: number;
-    contextSize?: number;
-    batchSize?: number;
-    gpuLayers?: number;
-  }
-
-  export interface LlamaGenerateOptions {
-    maxTokens?: number;
-    temperature?: number;
-    topP?: number;
-    stopSequences?: string[];
-    onToken?: (token: string) => void;
-  }
-
-  export class LlamaModel {
-    static create(config: LlamaModelConfig): Promise<LlamaModel>;
-    complete(prompt: string, options?: LlamaGenerateOptions): Promise<string>;
-    destroy(): Promise<void>;
-  }
 } 

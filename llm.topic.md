@@ -1,4 +1,49 @@
-# LLM Topic Integration
+# LLM Integration
+
+## Overview
+
+This topic handles local and cloud-based LLM integration in the app.
+
+## Components
+
+### Local Inference (MLX)
+- High-performance local inference using Apple's MLX framework
+- Optimized for Apple Silicon devices
+- Automatic Metal acceleration
+- Memory-efficient implementation
+
+### Cloud Integration (Anthropic)
+- Cloud-based inference using Anthropic's API
+- Handles API authentication and rate limiting
+- Manages response streaming
+- Error handling and retry logic
+
+## Implementation
+
+### Model Management
+- Model download and validation
+- Resource management
+- State persistence
+- Memory optimization
+
+### Inference Pipeline
+- Text generation
+- Chat completion
+- Response streaming
+- Error handling
+
+### Performance
+- GPU acceleration via Metal
+- Memory pressure handling
+- Resource cleanup
+- Automatic optimization
+
+## Integration Points
+
+- Interfaces with MLX for local inference
+- Connects to Anthropic API for cloud inference
+- Manages model lifecycle
+- Handles state persistence
 
 ## Architecture
 

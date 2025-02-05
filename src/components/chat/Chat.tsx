@@ -36,19 +36,31 @@ interface ChatProps {
    * If provided, this will be called instead of the default send behavior
    */
   onSendMessage?: (content: string) => Promise<void>;
+
+  /**
+   * Text being streamed from the AI model
+   */
+  streamingText?: string;
+
+  /**
+   * Whether the AI model is currently generating text
+   */
+  isGenerating?: boolean;
 }
 
 export function Chat({
   chatModel,
   loading = false,
   onSendMessage,
+  streamingText = '',
+  isGenerating = false,
 }: ChatProps) {
   const { t } = useTranslation('chat');
   const { topicId } = useLocalSearchParams<{ topicId: string }>();
   const [isProcessing, setIsProcessing] = useState(false);
   
   // Get chat state and actions
-  const [{ messages, isGenerating, connectionStatus }, actions] = useChatModel(chatModel);
+  const [{ messages, isGenerating: chatIsGenerating, connectionStatus }, actions] = useChatModel(chatModel);
   
   // Enter topic room when ID changes
   useEffect(() => {
@@ -104,6 +116,7 @@ export function Chat({
         <MessageList
           messages={messages}
           isGenerating={loading || isProcessing || isGenerating}
+          streamingText={streamingText}
           emptyMessage={t('noMessages')}
           loadingMessage={t('loading')}
         />

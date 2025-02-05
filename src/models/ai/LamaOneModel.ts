@@ -1,7 +1,30 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from './types';
-import { LamaOneMLModel, type ModelInfo } from 'one.lama.ml';
 import * as FileSystem from 'expo-file-system';
+import { TurboModuleRegistry, TurboModule } from 'react-native';
+import type { MLXModelConfig, MLXInferenceResult, GGUFMetadata } from 'one.lama.mlx/build/OneLamaMlx.types';
+
+interface OneLamaMlxTurboModule extends TurboModule {
+  loadModel(config: MLXModelConfig): Promise<boolean>;
+  generate(input: string): Promise<{ text: string; timeTaken: number }>;
+  getModelMetadata(): Promise<any>;
+}
+
+export interface ModelInfo {
+  name?: string;
+  path: string;
+  size: number;
+  backend: 'mlx' | 'coreml';
+  device: string;
+  capabilities: string[];
+  memoryStats?: {
+    gpuMemory: number;
+    gpuCache: number;
+    peakMemory: number;
+    gpuCacheLimit: number;
+    memoryLimit: number;
+  };
+}
 
 export interface LamaOneRNModel {
   getModelInfo(): Promise<ModelInfo>;
@@ -10,13 +33,12 @@ export interface LamaOneRNModel {
 }
 
 /**
- * Clean implementation for local LLM inference using lama.one.ml
+ * Clean implementation for local LLM inference using MLX
  * Provides high-level interface while maintaining direct access to native features
  * Optimized for Apple Silicon with MLX acceleration
  */
 export class LamaOneModel implements LamaOneRNModel {
   private modelPath: string;
-  private model: LamaOneMLModel | null = null;
   private state: ModelState = 'loading';
   private mlxEnabled: boolean = false;
   private mlxReason?: string;
@@ -72,10 +94,6 @@ export class LamaOneModel implements LamaOneRNModel {
    * Initialize the model with optimal defaults
    */
   async initialize(): Promise<void> {
-    if (this.model) {
-      return;
-    }
-
     try {
       this.setState('loading');
       
@@ -89,34 +107,30 @@ export class LamaOneModel implements LamaOneRNModel {
       const cleanPath = this.modelPath.replace(/^file:\/\/|^file:/i, '');
       
       // Initialize with MLX backend by default
-      this.model = new LamaOneMLModel(cleanPath, {
-        contextSize: 2048,
-        batchSize: 512,
-        useGPU: true,
-        memoryConfig: {
-          // Let native code handle defaults based on device capabilities
-          // Only override if needed for specific use cases
-        }
-      });
+      const config: MLXModelConfig = {
+        modelPath: cleanPath,
+        maxTokens: 2048,
+        temperature: 0.7,
+        loadMetadata: true
+      };
       
-      await this.model.initialize();
+      const OneLamaMlx = TurboModuleRegistry.get<OneLamaMlxTurboModule>('OneLamaMlx');
+
+      if (!OneLamaMlx) {
+        throw new Error('OneLamaMlx module not found');
+      }
+      
+      const success = await OneLamaMlx.loadModel(config);
+      if (!success) {
+        throw new Error('Failed to load model');
+      }
       
       // Check MLX status
-      const info = await this.model.getModelInfo();
-      this.mlxEnabled = info.backend === 'mlx';
+      const metadata = await OneLamaMlx.getModelMetadata();
+      this.mlxEnabled = metadata?.architecture === 'mlx';
       
       if (this.mlxEnabled) {
         console.log('[LamaOneModel] MLX acceleration enabled');
-        
-        // Log memory configuration
-        const memStats = await this.model.getMemoryStats();
-        console.log('[LamaOneModel] Memory configuration:', {
-          gpuCache: Math.round(memStats.gpuCache / (1024 * 1024)) + 'MB',
-          gpuMemory: Math.round(memStats.gpuMemory / (1024 * 1024)) + 'MB',
-          peakMemory: Math.round(memStats.peakMemory / (1024 * 1024)) + 'MB',
-          gpuCacheLimit: Math.round(memStats.gpuCacheLimit / (1024 * 1024)) + 'MB',
-          memoryLimit: Math.round(memStats.memoryLimit / (1024 * 1024)) + 'MB'
-        });
       } else {
         this.mlxReason = 'MLX not available, falling back to CoreML';
         console.log('[LamaOneModel] MLX not available, using CoreML');
@@ -135,18 +149,15 @@ export class LamaOneModel implements LamaOneRNModel {
    * Clean up resources
    */
   async cleanup(): Promise<void> {
-    if (this.model) {
-      try {
-        console.log('[LamaOneModel] Cleaning up resources');
-        await this.model.cleanup();
-        this.model = null;
-        this.setState('loading');
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error('[LamaOneModel] Cleanup failed:', message);
-        this.setState('error', message);
-        throw error;
-      }
+    try {
+      console.log('[LamaOneModel] Cleaning up resources');
+      // No explicit cleanup needed for OneLamaMlx
+      this.setState('loading');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      console.error('[LamaOneModel] Cleanup failed:', message);
+      this.setState('error', message);
+      throw error;
     }
   }
 
@@ -162,7 +173,7 @@ export class LamaOneModel implements LamaOneRNModel {
   } {
     return {
       state: this.state,
-      isInitialized: this.model !== null,
+      isInitialized: this.state === 'ready',
       modelPath: this.modelPath,
       metalEnabled: this.mlxEnabled,  // Map MLX to Metal for backward compatibility
       metalReason: this.mlxReason
@@ -173,20 +184,25 @@ export class LamaOneModel implements LamaOneRNModel {
    * Get model information including MLX status
    */
   async getModelInfo(): Promise<ModelInfo> {
-    if (!this.model) {
-      throw new Error('Model not initialized');
+    const OneLamaMlx = TurboModuleRegistry.get<OneLamaMlxTurboModule>('OneLamaMlx');
+
+    if (!OneLamaMlx) {
+      throw new Error('OneLamaMlx module not found');
     }
-    const info = await this.model.getModelInfo();
-    const memStats = await this.model.getMemoryStats();
+
+    const metadata = await OneLamaMlx.getModelMetadata();
+    if (!metadata) {
+      throw new Error('Model metadata not available');
+    }
     
     return {
-      name: this.modelPath.split('/').pop() || '',
+      name: metadata.name,
       path: this.modelPath,
-      size: 0, // Size not available yet
-      backend: info.backend,
-      device: info.device,
-      capabilities: info.capabilities,
-      memoryStats: memStats
+      size: 0, // Size not available from metadata
+      backend: this.mlxEnabled ? 'mlx' : 'coreml',
+      device: 'apple-silicon',
+      capabilities: ['chat', 'inference'],
+      // Memory stats not available from OneLamaMlx
     };
   }
 
@@ -194,50 +210,31 @@ export class LamaOneModel implements LamaOneRNModel {
    * Complete text using the model with MLX acceleration
    */
   async generate(params: GenerateParams): Promise<GenerateResult> {
-    if (!this.model) {
-      throw new Error('Model not initialized');
-    }
-
     try {
       this.setState('generating');
-      let fullText = '';
-      let tokenCount = 0;
       const startTime = Date.now();
 
-      const stream = await this.model.generateStream({
-        prompt: params.input,
-        maxTokens: params.maxTokens || 2048,  // Default to 2048 tokens
-        temperature: params.temperature,
-        topP: params.topP,
-        stopTokens: params.stopTokens
-      });
+      const OneLamaMlx = TurboModuleRegistry.get<OneLamaMlxTurboModule>('OneLamaMlx');
 
-      for await (const token of stream) {
-        tokenCount++;
-        fullText += token.text;
-        
-        const elapsedTime = Date.now() - startTime;
-        this.onProgress.emit({
-          generatedTokens: tokenCount,
-          partialText: token.text,
-          elapsedTime,
-          tokensPerSecond: (tokenCount / elapsedTime) * 1000
-        });
+      if (!OneLamaMlx) {
+        throw new Error('OneLamaMlx module not found');
       }
 
+      const result = await OneLamaMlx.generate(params.input);
+      
       const endTime = Date.now();
       const elapsed = endTime - startTime;
 
       this.setState('ready');
       
       return {
-        text: fullText,
-        tokens: tokenCount,
+        text: result.text,
+        tokens: Math.floor(result.timeTaken * 10), // Rough estimate of tokens
         timings: {
           start: startTime,
           end: endTime,
           elapsed,
-          tokensPerSecond: (tokenCount / elapsed) * 1000
+          tokensPerSecond: Math.floor((result.timeTaken * 10) / elapsed * 1000)
         }
       };
     } catch (error) {

@@ -112,9 +112,9 @@ export interface AIAssistantTopic extends Topic {
 }
 
 /**
- * Backend type for model inference
+ * Model backend types
  */
-export type ModelBackend = 'mlx' | 'coreml' | 'metal' | 'cpu';
+export type ModelBackend = 'mlx' | 'coreml' | 'llama';
 
 /**
  * Definition of a Large Language Model
@@ -163,6 +163,7 @@ export interface LLM {
     localModel?: {
         path: string
         loaded: boolean
+        backend?: ModelBackend
     }
     $versionHash$?: SHA256Hash<VersionNode>
 }

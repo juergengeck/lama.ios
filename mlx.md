@@ -1,177 +1,103 @@
-# MLX Integration Analysis
+# MLX Integration Analysis (Updated for Expo Module Refactor)
 
-## Current Structure
+This document outlines the updated MLX integration strategy. Previously, our integration was built into a React Native module (one.lama.ml) using CocoaPods and Swift Package Manager for MLX integration. We are now refactoring the module into an Expo native module to better align with Expo's managed workflow.
 
-### Project Layout
-```
-one.lama.ml/
-├── ios/
-│   ├── OneLamaML/          # Native module implementation
-│   │   ├── OneLamaML.swift        # Main module interface
-│   │   └── MLXModelRunner.swift   # MLX implementation
-│   └── Package.swift       # iOS-specific package manifest
-├── vendor/
-│   └── mlx-swift/         # MLX Swift package (git submodule)
-│       ├── Source/
-│       │   ├── MLX/       # Core MLX Swift implementation
-│       │   └── MLXNN/     # Neural network components
-│       └── Package.swift   # MLX package manifest
-├── Package.swift          # Main package manifest
-└── one.lama.ml.podspec   # React Native module podspec
-```
+## Updated Approach: Expo Native Module
 
-## Integration Status
+In this new approach, our native module will:
 
-1. Module Structure
-   - Module renamed to `one.lama.ml` for consistency with other packages
-   - Swift module name standardized as `OneLamaML`
-   - MLX integration through Swift Package Manager
+- **Leverage Expo's Module Tools**: We will use expo-module-scripts and ExpoModulesCore, removing React Native dependencies and bridging code.
+- **Adopt a New Module Interface**: The native module will be renamed (the exported module remains as OneLamaML) and will follow Expo's module export conventions.
+- **Maintain MLX Integration**: Our MLX functionality (e.g., using MLX and MLXModelRunner) remains available, with dependencies managed via Swift Package Manager. The MLX dependency from GitHub continues to be used via a Podfile override.
 
-2. Build Configuration
-   - CocoaPods integration via podspec
-   - Swift Package Manager for MLX dependency
-   - Proper header and include paths configured
+## New Project Structure
 
-3. Dependencies
-   - MLX Swift package from official repository
-   - React Native core integration
-   - iOS 16+ target platform
-
-## Key Components
-
-1. Native Module (`OneLamaML.swift`)
-   - Main interface between React Native and MLX
-   - Handles model initialization and inference
-   - Manages memory and resources
-
-2. Model Runner (`MLXModelRunner.swift`)
-   - Core MLX integration
-   - Optimized for Apple Silicon
-   - Handles tensor operations and model execution
-
-3. Package Configuration
-   - Direct MLX dependency via SPM
-   - Proper module mapping
-   - Build settings optimized for iOS/Metal
-
-## Usage
-
-The module is used through the TypeScript interface:
-```typescript
-import { LamaOneMLModel } from 'one.lama.ml';
-
-const model = new LamaOneMLModel(modelPath, {
-  contextSize: 2048,
-  batchSize: 512,
-  useGPU: true
-});
-```
-
-## Build Requirements
-
-1. iOS 16.0 or later
-2. Apple Silicon Mac for development
-3. Xcode 15+ recommended
-4. CocoaPods for React Native integration
-5. Swift 5.9 or later
-
-## Performance Considerations
-
-1. GPU Acceleration
-   - MLX optimized for Metal
-   - Automatic memory management
-   - Configurable cache limits
-
-2. Memory Management
-   - Configurable GPU cache limits
-   - Automatic cleanup on deinitialization
-   - Memory stats monitoring
-
-## Testing & Verification
-
-1. Build System
-   - [x] CocoaPods integration
-   - [x] Swift Package Manager setup
-   - [x] Module mapping
-
-2. Runtime
-   - [x] Model loading
-   - [x] Inference
-   - [x] Memory management
-
-3. Integration
-   - [x] React Native bridge
-   - [x] TypeScript types
-   - [x] Event handling
-
-## Current Issues
-
-1. MLX Module Not Found
-   - Error in OneLamaML.swift when importing MLX
-   - Indicates build system can't locate MLX module
-
-2. Multiple MLX Sources
-   - vendor/mlx-swift/
-   - .build/checkouts/mlx-swift/
-   - Potential confusion in module resolution
-
-3. Build Configuration
-   - Unclear integration between React Native's CocoaPods and Swift Package Manager
-   - Missing or incorrect module map for MLX
-   - Potential build order issues
-
-## Required Changes
-
-1. Package Integration
-   - Need to properly integrate MLX Swift package in iOS build
-   - Configure module map for MLX
-   - Ensure correct build order
-
-2. Build System
-   - Update podspec to handle MLX dependency
-   - Configure Swift package manager integration
-   - Set up proper header search paths
-
-3. Module Structure
-   - Consolidate MLX sources
-   - Clear dependency chain
-   - Proper versioning
-
-## Future Structure
+The monorepo will now include:
 
 ```
-one.lama.ml/
-├── ios/
-│   ├── OneLamaML/
-│   │   ├── OneLamaML.swift        # Uses MLX via proper import
-│   │   └── MLXModelRunner.swift   # MLX implementation
-│   └── Package.swift              # Includes MLX as dependency
-├── vendor/
-│   └── mlx-swift/                # Single source of MLX
-└── one.lama.ml.podspec           # Proper MLX integration
+one.lama.ml/          # Legacy React Native module (to be refactored or decommissioned)
+one.lama.ml/         # New module folder containing podspec and native code (Expo module refactor)
+node_modules/@refinio/one.core
+node_modules/@refinio/one.models
 ```
 
-## Action Items
+Key changes in the Expo module:
 
-1. [ ] Verify MLX build and installation
-2. [ ] Configure proper module mapping
-3. [ ] Update build settings
-4. [ ] Test module resolution
-5. [ ] Document integration process
+- **Podspec Updates**: The podspec now uses ExpoModulesCore instead of React Native dependencies and has been updated to reflect the module name (one.lama.ml).
+- **Source Code Refactoring**: Native code is refactored to remove dependencies on the React Native bridge; it now subclasses from Expo's modules and exposes methods using Expo's pattern.
+- **Build Configuration**: A separate build process is established for the Expo module, utilizing expo-module-scripts for iOS and native Gradle for Android if required. The mlx-swift dependency is managed via a Podfile override.
 
-## Integration Steps
+## App-Level Integration Steps
 
-1. Build System Setup
-   - Configure CocoaPods for MLX
-   - Set up Swift Package Manager
-   - Configure build phases
+To integrate the one.lama.ml module into your Expo app, follow these steps:
 
-2. Module Integration
-   - Import handling
-   - Dependency management
-   - Version control
+1. **Install the Module**
+   - Add the one.lama.ml module as a dependency in your app's package.json (e.g., via npm or yarn).
 
-3. Testing
-   - Build verification
-   - Runtime checks
-   - Performance validation 
+2. **Configure Expo for Autolinking**
+   - Ensure that your app's configuration (app.json or app.config.js) is set up to autolink native modules. In many cases no additional configuration is required, but if custom options are needed, add a plugins section:
+   
+   ```json
+   {
+     "plugins": [
+       "one.lama.ml"
+     ]
+   }
+   ```
+
+3. **Regenerate Native Projects**
+   - Run the Expo prebuild command to regenerate native iOS and Android projects:
+     
+     ```bash
+     npx expo prebuild --clean
+     ```
+
+4. **Apply Podfile Overrides (for mlx-swift)**
+   - Since the mlx-swift dependency is not included in the podspec, override it in your app's ios/Podfile by adding:
+     
+     ```ruby
+     pod 'mlx-swift', :git => 'https://github.com/ml-explore/mlx-swift.git', :tag => 'v0.1.0'
+     ```
+
+5. **Install Pods**
+   - Navigate to the ios directory of your Expo project and run:
+     
+     ```bash
+     npx pod-install
+     ```
+
+6. **Build and Run the App**
+   - Use Expo CLI commands to build and run your app on iOS or Android:
+     
+     ```bash
+     expo run:ios
+     ```
+     or
+     ```bash
+     expo run:android
+     ```
+
+These steps will ensure that your Expo app correctly integrates the one.lama.ml module and its native dependencies. Further testing and validation are recommended to verify that all functionality (including MLX integration) works as expected.
+
+## Benefits and Trade-offs
+
+### Benefits
+
+- **Ecosystem Integration**: Tighter integration with Expo's tools and managed workflow, streamlining development and deployment.
+- **Unified Codebase**: With a monorepo strategy, shared business logic from one.core and one.models can be leveraged across modules.
+- **Improved Build Process**: A dedicated build configuration for Expo minimizes unnecessary complexity from React Native-specific setups.
+
+### Trade-offs
+
+- **Migration Effort**: Significant refactoring is required to remove React Native dependencies and to adapt code for Expo's module system.
+- **Learning Curve**: The team will need to adapt to ExpoModulesCore and expo-module-scripts, which may differ from the current React Native tooling.
+- **Feature Parity**: Ensuring that the new modules maintain feature parity with the legacy system during and after migration.
+
+## Next Steps
+
+1. **Refactor Native Code**: Rename and adapt OneLamaML.swift to ExpoLamaMLModule.swift, removing React Native bridging code.
+2. **Update Podspec**: Adjust the podspec to rely on ExpoModulesCore and update source file paths.
+3. **Establish New Build Pipeline**: Set up expo-module-scripts for the Expo module build and testing process.
+4. **Testing & Validation**: Perform thorough unit, integration, and device testing to verify that MLX integration remains robust.
+
+This updated MLX integration strategy reflects our commitment to modernizing the native module for the Expo ecosystem. Further documentation will be provided as the refactor proceeds. 

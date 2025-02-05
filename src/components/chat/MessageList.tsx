@@ -3,12 +3,15 @@ import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform } from 'r
 import { Text, Surface, useTheme, TouchableRipple } from 'react-native-paper';
 import Markdown from 'react-native-markdown-display';
 import type { ChatMessage } from '@src/models/chat/types';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 export interface MessageListProps {
   messages: ChatMessage[];
   onLoadMore?: () => Promise<void>;
   contentContainerStyle?: any;
   isGenerating?: boolean;
+  streamingText?: string;
   emptyMessage: string;
   loadingMessage: string;
 }
@@ -18,6 +21,7 @@ export function MessageList({
   onLoadMore, 
   contentContainerStyle, 
   isGenerating = false,
+  streamingText = '',
   emptyMessage,
   loadingMessage
 }: MessageListProps) {
@@ -76,11 +80,29 @@ export function MessageList({
     },
   }), [theme.colors]);
 
+  // Combine messages with streaming text if generating
+  const displayMessages = React.useMemo(() => {
+    if (!isGenerating || !streamingText) {
+      return messages;
+    }
+
+    // Add streaming message
+    return [...messages, {
+      $type$: 'ChatMessage',
+      text: streamingText,
+      content: streamingText,
+      timestamp: Date.now(),
+      sender: 'assistant' as SHA256IdHash<Person>,
+      authorIdHash: 'assistant' as SHA256IdHash<Person>,
+      isMarkdown: true
+    } as ChatMessage];
+  }, [messages, isGenerating, streamingText]);
+
   return (
     <View style={styles.container}>
       <FlatList
-        data={messages}
-        keyExtractor={(item) => item.id}
+        data={displayMessages}
+        keyExtractor={(item) => `${item.sender}-${item.timestamp}`}
         ListEmptyComponent={
           <View style={styles.centerContainer}>
             <Text>{emptyMessage}</Text>
@@ -128,7 +150,7 @@ export function MessageList({
         }
         inverted
       />
-      {isGenerating && (
+      {isGenerating && !streamingText && (
         <View style={styles.generatingContainer}>
           <Text>{loadingMessage}</Text>
         </View>

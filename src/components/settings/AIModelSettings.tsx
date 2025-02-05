@@ -235,9 +235,16 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
 
     } catch (error) {
       console.error('[AIModelSettings] Import failed:', error);
+      let errorMessage = error instanceof Error ? error.message : String(error);
+      
+      // Provide a more helpful message if OneLamaMlx is not available
+      if (errorMessage.includes('OneLamaMlx module not found')) {
+        errorMessage = 'MLX acceleration is not available. Please try again after restarting the app.';
+      }
+      
       setState(s => ({ 
         ...s, 
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage,
         importing: {
           active: false,
           file: null,

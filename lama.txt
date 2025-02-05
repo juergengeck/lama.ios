@@ -175,26 +175,11 @@ A. Core AI Model (AIModel)
   * Provider configuration
   * Model preferences
 
-B. Local Model (llama.rn)
-- Purpose: Local LLM integration via llama.rn
-- Default Topic: "Local AI"
-  * Primary interface for on-device inference
-  * Handles local model loading and management
-  * Provides efficient inference capabilities
-  * Manages model state and resources
-- Key responsibilities:
-  * Model lifecycle management
-  * Efficient inference pipeline
-  * Memory and resource management
-  * State persistence
-- Recipe structure:
-  * LocalModel: Defines model configuration and state
-  * InferenceConfig: Manages inference settings
-  * ModelState: Handles model loading and resources
-- Storage patterns:
-  * Model file management
-  * State persistence
-  * Resource cleanup
+B. Local Model (MLX)
+- Purpose: Local LLM integration via Apple's MLX framework
+- Efficient on-device inference on Apple Silicon
+- Automatic Metal acceleration
+- Memory-efficient implementation
 
 C. Anthropic Model (AnthropicModel)
 - Purpose: Cloud model integration via modelcontextprotocol
@@ -251,11 +236,11 @@ Integration Strategy
 3. AI Layer Integration
 - Model initialization order:
   1. AIModel (core capabilities)
-  2. llama.rn (local model)
+  2. MLX (local model)
   3. AnthropicModel (if API configured)
 - Cross-model communication:
   * AIModel coordinates all AI interactions
-  * llama.rn and AnthropicModel implement provider interface
+  * MLX and AnthropicModel implement provider interface
   * Message flow managed by AIModel
   * Context shared across providers when needed
   * Type-safe event system using OEvent
@@ -1399,7 +1384,7 @@ Current Architecture
              +------+------+     State & Config    Memory & Files
              |             |           |
         Local Models  Cloud Models     |
-        (llama.rn)   (Anthropic)      |
+        (MLX)   (Anthropic)      |
              |             |           |
              +-------------+-----------+
                           |

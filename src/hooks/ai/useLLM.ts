@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { GenerateParams, GenerateResult, ModelState } from '../../models/ai/types';
 import type { LocalAISettings, LLM } from '@/types/llm';
 import { LLMManager } from '../../models/ai/LLMManager';
-import { LlamaModel } from '../../models/ai/LlamaModel';
+import { MLXModel } from '../../models/ai/MLXModel';
 import type { AIAssistantModel } from '../../models/AIAssistantModel';
 import { useOne } from '@src/providers/app/OneProvider';
 
@@ -15,20 +15,20 @@ interface UseLLMOptions {
 export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
   const { model: appModel } = useOne();
   const aiModel = model as unknown as AIAssistantModel;
-  const modelRef = useRef<LlamaModel>();
+  const modelRef = useRef<MLXModel>();
   const [state, setState] = useState<ModelState>('loading');
 
   useEffect(() => {
     const initialize = async () => {
       try {
-        if (!aiModel || !appModel?.channelManager) {
-          throw new Error('No AI model or app model configured');
+        if (!aiModel || !appModel?.channelManager || !appModel?.leuteModel) {
+          throw new Error('No AI model, channel manager, or leute model configured');
         }
 
         const llmManager = await LLMManager.getInstance(
           aiModel.ownerPersonId,
-          aiModel.ownerSomeoneId,
-          appModel.channelManager
+          appModel.channelManager,
+          appModel.leuteModel
         );
 
         const modelPath = await llmManager.getModelPath(model?.$versionHash$ || '');
@@ -36,15 +36,19 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
           throw new Error('Model path not found');
         }
 
-        const llmModel = new LlamaModel(modelPath);
-        modelRef.current = llmModel;
+        const mlxModel = new MLXModel(modelPath, {
+          contextSize: 2048,
+          batchSize: 512,
+          useGPU: true
+        });
+        modelRef.current = mlxModel;
 
         // Register event listeners
-        llmModel.onProgress.listen(event => {
+        mlxModel.onProgress.listen(event => {
           onProgress?.(event);
         });
 
-        llmModel.onStateChange.listen(event => {
+        mlxModel.onStateChange.listen(event => {
           setState(event.state);
           if (event.state === 'error' && event.error) {
             onError?.(new Error(event.error));
@@ -52,9 +56,9 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
         });
 
         // Initialize model
-        await llmModel.initialize();
+        await mlxModel.initialize();
       } catch (err) {
-        onError?.(err instanceof Error ? err : new Error('Failed to initialize LLM model'));
+        onError?.(err instanceof Error ? err : new Error('Failed to initialize MLX model'));
       }
     };
 
@@ -70,7 +74,7 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
     messages: { role: string; content: string }[]
   ): Promise<GenerateResult> => {
     if (!modelRef.current) {
-      throw new Error('LLM model not initialized');
+      throw new Error('MLX model not initialized');
     }
 
     try {
@@ -94,7 +98,7 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
     messages: { role: string; content: string }[]
   ): Promise<GenerateResult> => {
     if (!modelRef.current) {
-      throw new Error('LLM model not initialized');
+      throw new Error('MLX model not initialized');
     }
 
     try {
