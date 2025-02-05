@@ -4,7 +4,7 @@ import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'
 import type { AIProviderConfig, LocalAISettings, AIAssistantTopic, AISummaryConfig, LocalModelConfig, CloudModelConfig } from '../types/llm'
 import type { LLM } from '../types/llm'
 import { LLMManager } from './ai/LLMManager'
-import { LlamaModel } from './ai/LlamaModel'
+import { LamaOneModel } from './ai/LamaOneModel'
 import type { GenerateParams, GenerateResult, ModelState } from './ai/types'
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js'
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile'
@@ -87,7 +87,7 @@ export class AIAssistantModel {
   private currentTopic?: AIAssistantTopic
   private myPersonId?: SHA256IdHash<Person>  // Owner's personId for management
   private unsubscribe?: () => void
-  private llamaInstance?: LlamaModel
+  private llamaInstance?: LamaOneModel
   
   // Owner's identity for managing LLMs
   private readonly _ownerPersonId: SHA256IdHash<Person>
@@ -132,7 +132,7 @@ export class AIAssistantModel {
   /**
    * Get the current model instance
    */
-  async getModel(): Promise<LlamaModel> {
+  async getModel(): Promise<LamaOneModel> {
     if (!this.model) {
       throw new Error('No model configured');
     }
@@ -152,7 +152,7 @@ export class AIAssistantModel {
       throw new Error('Model path not found');
     }
 
-    const model = new LlamaModel(modelPath);
+    const model = new LamaOneModel(modelPath);
     await model.initialize();
     return model;
   }

@@ -17,9 +17,9 @@ import * as Buffer from '@refinio/one.core/lib/system/expo/buffer';
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
 import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
-import { LlamaModel } from './LlamaModel';
+import { LamaOneModel } from './LamaOneModel';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import { loadLlamaModelInfo } from 'llama.rn';
+import { GGUFReader } from 'lama.one.ml';
 
 /**
  * Known model definition with validation info
@@ -65,7 +65,8 @@ const KNOWN_MODELS: LLMDefinition[] = [
       contextLength: 2048,
       threads: 4,
       quantization: 'Q4_K_M',
-      downloadUrl: 'https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf'
+      downloadUrl: 'https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf',
+      backend: 'mlx'  // Specify MLX backend
     }
   },
   {
@@ -82,7 +83,8 @@ const KNOWN_MODELS: LLMDefinition[] = [
       contextLength: 4096,
       threads: 4,
       quantization: 'Q4_K_M',
-      downloadUrl: 'https://huggingface.co/TheBloke/deepseek-coder-1.3b-base-GGUF/resolve/main/deepseek-coder-1.3b-base.Q4_K_M.gguf'
+      downloadUrl: 'https://huggingface.co/TheBloke/deepseek-coder-1.3b-base-GGUF/resolve/main/deepseek-coder-1.3b-base.Q4_K_M.gguf',
+      backend: 'mlx'  // Specify MLX backend
     }
   }
 ];
@@ -530,32 +532,15 @@ export class LLMManager {
     quantization: string;
   }> {
     try {
-      // Try to detect model architecture from filename
-      const filename = filePath.toLowerCase();
-      let architecture = 'llama';
+      const reader = new GGUFReader(filePath);
+      await reader.readHeader();
+      const metadata = reader.getMetadata();
       
-      if (filename.includes('qwen')) {
-        architecture = 'qwen2';
-      } else if (filename.includes('deepseek')) {
-        architecture = 'qwen2';
-      } else if (filename.includes('mistral')) {
-        architecture = 'mistral';
-      }
-
-      // Initialize model to verify and get capabilities
-      const model = new LlamaModel(filePath);
-      await model.initialize();
-      const status = model.getStatus();
-      await model.cleanup();
-
-      // Get context length from model status
-      const contextLength = 2048; // Default for TinyLlama
-
       return {
-        architecture,
-        contextLength,
-        parameters: 0, // Not available from context
-        quantization: filename.includes('Q4_K_M') ? 'Q4_K_M' : 'unknown'
+        architecture: metadata.architecture || 'unknown',
+        contextLength: metadata.contextLength || 2048,
+        parameters: metadata.parameters || 0,
+        quantization: metadata.quantization || 'unknown'
       };
     } catch (error) {
       console.error('[LLMManager] Failed to read GGUF header:', error);

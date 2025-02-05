@@ -53,3 +53,8 @@ including a web ui, and it is for your reference in our package root folder
 ---
 
 one.leute is in our package root folder, and it contains the sourcecode of the web ui.
+
+---
+
+https://huggingface.co/docs/hub/gguf
+

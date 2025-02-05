@@ -15,8 +15,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "one.refinio.lama",
       "buildNumber": "1",
-      "newArchEnabled": false,
-      "minVersion": "15.1",
+      "newArchEnabled": true,
+      "minVersion": "16.0",
       "icon": "./src/assets/images/lama.one.png",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
@@ -62,21 +62,12 @@
         {
           "ios": {
             "useFrameworks": "static",
-            "deploymentTarget": "15.1",
-            "enableBitcode": false
+            "deploymentTarget": "16.0"
           },
           "android": {
             "compileSdkVersion": 33,
             "targetSdkVersion": 33,
             "buildToolsVersion": "33.0.0"
-          }
-        }
-      ],
-      [
-        "expo-asset",
-        {
-          "ios": {
-            "useFrameworks": "static"
           }
         }
       ],

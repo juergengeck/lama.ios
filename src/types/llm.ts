@@ -112,6 +112,11 @@ export interface AIAssistantTopic extends Topic {
 }
 
 /**
+ * Backend type for model inference
+ */
+export type ModelBackend = 'mlx' | 'coreml' | 'metal' | 'cpu';
+
+/**
  * Definition of a Large Language Model
  */
 export interface LLMDefinition {
@@ -130,6 +135,7 @@ export interface LLMDefinition {
         quantization: string
         downloadUrl?: string
         path?: string
+        backend?: ModelBackend
     }
 }
 

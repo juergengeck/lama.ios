@@ -75,10 +75,18 @@ export interface GenerateResult {
   };
 }
 
+/**
+ * Model information
+ */
 export interface ModelInfo {
   name: string;
   path: string;
   size: number;
+  backend?: string;
+  memoryStats?: {
+    gpuMemory: number;
+    ramUsage: number;
+  };
 }
 
 export interface ProgressInfo {
@@ -107,4 +115,15 @@ export interface AIProvider {
   loadSession(sessionPath: string): Promise<void>;
   saveSession(sessionPath: string): Promise<void>;
   cleanup(): Promise<void>;
+}
+
+/**
+ * Model status information
+ */
+export interface ModelStatus {
+  state: ModelState;
+  isInitialized: boolean;
+  modelPath: string;
+  mlxEnabled: boolean;
+  mlxReason?: string;
 } 

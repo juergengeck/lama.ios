@@ -1,0 +1,34 @@
+{
+  "name": "one.lama.ml",
+  "version": "0.1.0",
+  "description": "Native ML inference library for Lama One with CoreML support",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "prepare": "npm run build"
+  },
+  "keywords": [
+    "react-native",
+    "ios",
+    "coreml",
+    "machine-learning"
+  ],
+  "author": "Your Name",
+  "license": "MIT",
+  "peerDependencies": {
+    "react-native": "*"
+  },
+  "devDependencies": {
+    "@types/react-native": "^0.72.0",
+    "typescript": "^5.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yourusername/one.lama.ml.git"
+  },
+  "bugs": {
+    "url": "https://github.com/yourusername/one.lama.ml/issues"
+  },
+  "homepage": "https://github.com/yourusername/one.lama.ml#readme"
+} 
