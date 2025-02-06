@@ -186,7 +186,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         importing: { 
           ...s.importing,
           file: asset.name,
-          status: 'Importing model...' 
+          status: 'Importing and initializing model...' 
         } 
       }));
 
@@ -239,7 +239,9 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       
       // Provide a more helpful message if OneLamaMlx is not available
       if (errorMessage.includes('OneLamaMlx module not found')) {
-        errorMessage = 'MLX acceleration is not available. Please try again after restarting the app.';
+        errorMessage = Platform.OS === 'ios' && __DEV__
+          ? 'MLX acceleration is not available in the iOS Simulator. Please test model imports on a physical device with Apple Silicon.'
+          : 'MLX acceleration is not available. This could be because:\n- You are using an iOS Simulator\n- The app needs to be restarted\n- The device does not support MLX';
       }
       
       setState(s => ({ 
@@ -335,16 +337,20 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
             title={<Text>{t('settings.ai.models.import.fromFile')}</Text>}
             description={
               <Text>
-                {error || t('settings.ai.models.import.error.noFile')}
+                {state.importing.status || error || t('settings.ai.models.import.error.noFile')}
               </Text>
             }
             right={props => (
-              <IconButton
-                icon="file-upload"
-                iconColor={paperTheme.colors.primary}
-                onPress={handleFileImport}
-                disabled={state.importing.active}
-              />
+              state.importing.active ? (
+                <ActivityIndicator size="small" color={paperTheme.colors.primary} />
+              ) : (
+                <IconButton
+                  icon="file-upload"
+                  iconColor={paperTheme.colors.primary}
+                  onPress={handleFileImport}
+                  disabled={state.importing.active}
+                />
+              )
             )}
           />
 
@@ -482,16 +488,20 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
           title={<Text>{t('settings.ai.models.import.fromFile')}</Text>}
           description={
             <Text>
-              {state.importing.file || error || t('settings.ai.models.import.error.noFile')}
+              {state.importing.status || error || t('settings.ai.models.import.error.noFile')}
             </Text>
           }
           right={props => (
-            <IconButton
-              icon="file-upload"
-              iconColor={paperTheme.colors.primary}
-              onPress={handleFileImport}
-              disabled={state.importing.active}
-            />
+            state.importing.active ? (
+              <ActivityIndicator size="small" color={paperTheme.colors.primary} />
+            ) : (
+              <IconButton
+                icon="file-upload"
+                iconColor={paperTheme.colors.primary}
+                onPress={handleFileImport}
+                disabled={state.importing.active}
+              />
+            )
           )}
         />
 

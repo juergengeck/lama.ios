@@ -164,6 +164,7 @@ export interface LLM {
         path: string
         loaded: boolean
         backend?: ModelBackend
+        importing?: boolean
     }
     $versionHash$?: SHA256Hash<VersionNode>
 }

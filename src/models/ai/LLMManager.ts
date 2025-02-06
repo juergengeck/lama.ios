@@ -323,18 +323,28 @@ export class LLMManager {
     const targetPath = `${modelDir}/${metadata.filename || 'model.bin'}`;
 
     try {
+      // Copy file first
+      console.log('[LLMManager] Copying file to:', targetPath);
       await FileSystem.copyAsync({
         from: fileUri,
         to: targetPath
       });
+      console.log('[LLMManager] File copy completed');
 
-      // 2. Now that we have the file, get its info
-      const modelInfo = await this.getModelInfo(targetPath);
+      // Verify the file exists and is complete
+      const targetInfo = await FileSystem.getInfoAsync(targetPath, { size: true });
+      if (!targetInfo.exists || targetInfo.size !== fileInfo.size) {
+        throw new Error('File copy incomplete or verification failed');
+      }
 
-      // 3. Create model with the real info
-      const model: LLM = {
+      // Extract metadata from filename if possible
+      const filename = metadata.filename || '';
+      const metadataFromName = this.extractMetadataFromFilename(filename);
+      
+      // Create preliminary model entry with metadata from filename
+      const preliminaryModel: LLM = {
         $type$: 'LLM',
-        name: metadata.name || 'Unnamed Model',
+        name: metadata.name || metadataFromName.name || 'Unnamed Model',
         filename: metadata.filename || 'model.bin',
         modelType: 'local',
         deleted: false,
@@ -345,27 +355,109 @@ export class LLMManager {
         lastUsed: new Date().toISOString(),
         usageCount: 0,
         personId: this.ownerPersonId,
-        architecture: modelInfo.architecture,
-        contextLength: modelInfo.contextLength,
+        architecture: metadata.architecture || metadataFromName.architecture || 'unknown',
+        contextLength: metadata.contextLength || metadataFromName.contextLength || 2048,
         threads: metadata.threads || 4,
-        parameters: modelInfo.parameters,
-        quantization: modelInfo.quantization,
+        parameters: metadata.parameters || metadataFromName.parameters || 0,
+        quantization: metadata.quantization || metadataFromName.quantization || 'unknown',
         localModel: {
           path: targetPath,
           loaded: false
         }
       };
 
-      await this.storeModel(model);
-      this.onModelImported.emit(model);
-      this.onModelsUpdated.emit();
+      // Store the model first to register it
+      await storeVersionedObject(preliminaryModel);
 
-      return model;
+      // Try to get additional info from module as enhancement
+      try {
+        console.log('[LLMManager] Reading model info for enhancement');
+        const model = new LamaOneModel(targetPath);
+        
+        // Initialize model first
+        console.log('[LLMManager] Initializing model');
+        await model.initialize();
+        console.log('[LLMManager] Model initialized');
+        
+        // Now get model info
+        const info = await model.getModelInfo();
+        console.log('[LLMManager] Model info:', info);
+
+        // Only update fields that weren't already set from filename metadata
+        const updatedModel: LLM = {
+          ...preliminaryModel,
+          architecture: preliminaryModel.architecture === 'unknown' ? info.backend || 'unknown' : preliminaryModel.architecture,
+          parameters: preliminaryModel.parameters === 0 ? info.size || 0 : preliminaryModel.parameters,
+          quantization: preliminaryModel.quantization === 'unknown' ? (info.backend === 'mlx' ? 'int8' : 'unknown') : preliminaryModel.quantization,
+          localModel: {
+            path: targetPath,
+            loaded: true,
+            backend: info.backend
+          }
+        };
+
+        // Store enhanced info
+        await storeVersionedObject(updatedModel);
+        
+        // Clean up model instance
+        await model.cleanup();
+        
+        // Emit event with final model
+        this.onModelImported.emit(updatedModel);
+        return updatedModel;
+      } catch (error) {
+        console.warn('[LLMManager] Could not read additional model info:', error);
+        // If enhancement fails, still emit the preliminary model with filename metadata
+        this.onModelImported.emit(preliminaryModel);
+        return preliminaryModel;
+      }
     } catch (error) {
       // Clean up on failure
       await FileSystem.deleteAsync(targetPath).catch(() => {});
       throw error;
     }
+  }
+
+  /**
+   * Extract metadata from filename
+   * Example: tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf
+   */
+  private extractMetadataFromFilename(filename: string): Partial<LLM> {
+    const metadata: Partial<LLM> = {
+      name: filename.replace(/\.gguf$/, ''),
+      architecture: 'unknown',
+      parameters: 0,
+      contextLength: 2048,
+      quantization: 'unknown'
+    };
+
+    // Extract model family and size
+    const matches = filename.match(/^([a-zA-Z]+)[-_](\d+\.?\d*[bB])/);
+    if (matches) {
+      const modelFamily = matches[1].toLowerCase();
+      const sizeStr = matches[2].toLowerCase();
+      
+      // Set architecture based on model family
+      if (modelFamily.includes('llama')) {
+        metadata.architecture = 'llama';
+      } else if (modelFamily.includes('qwen')) {
+        metadata.architecture = 'qwen2';
+      }
+
+      // Parse parameters (e.g., 1.1b -> 1100000000)
+      const paramSize = parseFloat(sizeStr);
+      if (!isNaN(paramSize)) {
+        metadata.parameters = Math.round(paramSize * 1000000000);
+      }
+    }
+
+    // Extract quantization
+    const quantMatch = filename.match(/[qQ]\d+_[kK]_[mM]/i);
+    if (quantMatch) {
+      metadata.quantization = quantMatch[0].toUpperCase();
+    }
+
+    return metadata;
   }
 
   /**
@@ -608,33 +700,6 @@ export class LLMManager {
     await profile.saveAndLoad();
 
     return person.idHash;
-  }
-
-  // Replace llama.rn model info loading with MLX
-  async getModelInfo(targetPath: string): Promise<ModelMetadata> {
-    try {
-      // Try to get info from LamaOneModel
-      const model = new LamaOneModel(targetPath);
-      const info = await model.getModelInfo();
-      return {
-        architecture: info.backend || 'unknown',
-        contextLength: 2048, // Default context size
-        parameters: info.size,
-        quantization: info.backend === 'mlx' ? 'int8' : 'unknown'
-      };
-    } catch (error) {
-      // If OneLamaMlx is not available, return default metadata
-      if (error instanceof Error && error.message.includes('OneLamaMlx module not found')) {
-        console.log('[LLMManager] OneLamaMlx not available, using default metadata');
-        return {
-          architecture: 'unknown',
-          contextLength: 2048,
-          parameters: 0,
-          quantization: 'unknown'
-        };
-      }
-      throw error;
-    }
   }
 
   /**

@@ -28,7 +28,7 @@
       "fr": "Französisch"
     },
     "dataManagement": {
-      "title": "Datenverwaltung",
+      "title": "DATENVERWALTUNG",
       "import": {
         "title": "Daten importieren",
         "description": "Importieren Sie Ihre Daten aus einer Sicherungsdatei",
@@ -38,18 +38,16 @@
       },
       "export": {
         "title": "Daten exportieren",
-        "description": "Speichern Sie Ihre Daten in einer Sicherungsdatei",
-        "error": {
-          "failed": "Fehler beim Exportieren der Daten"
-        }
+        "description": "Speichern Sie Ihre Daten in einer Sicherungsdatei"
       }
     },
     "ai": {
       "title": "KI-Einstellungen",
       "models": {
-        "title": "KI-Modelle",
+        "title": "KI-MODELLE",
         "available": "Verfügbare Modelle",
         "stored": "Gespeicherte Modelle",
+        "installed": "INSTALLIERTE MODELLE",
         "hash": "Hash",
         "size": "Größe",
         "parameters": "Parameter",
@@ -77,24 +75,32 @@
           "progress": "Wird heruntergeladen: {{progress}}%"
         },
         "import": {
-          "title": "Modell importieren",
+          "title": "MODELL IMPORTIEREN",
           "fromFile": "Aus Datei importieren",
           "fromUrl": "Von URL importieren",
+          "selectFile": "Datei auswählen",
+          "noFileSelected": "Keine Datei ausgewählt",
           "success": "Modell erfolgreich importiert",
           "error": {
             "failed": "Fehler beim Importieren des Modells",
             "invalidFile": "Ungültige Modelldatei",
-            "noFile": "Keine Datei ausgewählt"
+            "noFile": "Keine Datei ausgewählt",
+            "noUrl": "Keine URL angegeben",
+            "moduleNotFound": "OneLamaMlx Modul nicht gefunden"
           }
         },
         "bundled": {
           "title": "Gebündeltes Modell importieren",
           "description": "Importieren Sie das DeepSeek Distilled 1.5B Modell aus den Assets"
+        },
+        "recommended": {
+          "title": "EMPFOHLENE MODELLE",
+          "description": "DeepSeek Distilled 1.5B\n1,7 GB • 1,5B Parameter",
+          "deepseek": {
+            "title": "DeepSeek Distilled 1.5B",
+            "description": "1,7 GB • 1,5B Parameter"
+          }
         }
-      },
-      "recommended": {
-        "title": "EMPFOHLENE MODELLE",
-        "description": "DeepSeek Distilled 1.5B\n1.7 GB • 1.5B Parameter\nEffizientes destilliertes Modell mit exzellenter Leistung"
       },
       "providers": {
         "title": "KI-Anbieter",

@@ -94,10 +94,11 @@
     "entryPoint": "./index.js",
     "runtimeVersion": "1.0.0",
     "developmentClient": {
-      "silentLaunch": false
+      "silentLaunch": true
     },
     "updates": {
-      "enabled": false
+      "enabled": false,
+      "checkAutomatically": "ON_ERROR_RECOVERY"
     },
     "extra": {
       "eas": {
