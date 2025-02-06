@@ -2,7 +2,7 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from './types';
 import * as FileSystem from 'expo-file-system';
 import { TurboModuleRegistry, TurboModule, NativeModules } from 'react-native';
-import type { MLXModelConfig, MLXInferenceResult, GGUFMetadata } from 'one.lama.mlx/build/OneLamaMlx.types';
+import type { MLXModelConfig, MLXInferenceResult, GGUFMetadata } from '@refinio/one.lama.mlx';
 
 interface OneLamaMlxTurboModule extends TurboModule {
   loadModel(config: MLXModelConfig): Promise<boolean>;

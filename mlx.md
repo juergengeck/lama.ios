@@ -14,43 +14,128 @@ This document outlines the current MLX integration strategy for lama.one. We use
    OneLamaMlx module details: null
    ```
 
-2. **Root Causes**
-   - Module not properly registered in TurboModuleRegistry
-   - Swift bridging initialization failing
-   - Missing proper module exports in bridgeless mode
-
-3. **Required Changes**
-   ```objc
-   // OneLamaMlx.m needs proper bridgeless registration
-   #ifdef RCT_NEW_ARCH_ENABLED
-   - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
-       (const facebook::react::ObjCTurboModule::InitParams &)params {
-     return std::make_shared<facebook::react::OneLamaMlxSpecJSI>(params.runtime);
-   }
-   #endif
+2. **Module Structure**
+   ```
+   one.lama.mlx/
+   ├── ios/
+   │   ├── OneLamaMlx.podspec       # Module configuration
+   │   ├── OneLamaMlx.swift         # Swift implementation
+   │   ├── OneLamaMlx.h             # Objective-C header
+   │   ├── OneLamaMlx.m             # TurboModule bridge
+   │   ├── OneLamaMlxSpec.mm        # TurboModule spec
+   │   ├── RCTOneLamaMlxSpec.h      # TurboModule header
+   │   ├── OneLamaMlx-Bridging-Header.h  # Swift bridging
+   │   └── module.modulemap         # Module map for bridging
+   ├── src/                         # TypeScript definitions
+   └── package.json                 # Module metadata
    ```
 
-4. **Build Configuration**
+3. **Key Components**
+
+   a. **Swift Module (OneLamaMlx.swift)**
+   ```swift
+   @objc(OneLamaMlx)
+   public class OneLamaMlx: NSObject {
+     // Implementation
+   }
+   ```
+
+   b. **Module Map (module.modulemap)**
+   ```
+   module OneLamaMlx {
+       header "OneLamaMlx-Swift.h"
+       requires objc
+       export *
+   }
+   ```
+
+   c. **Podspec Configuration (OneLamaMlx.podspec)**
    ```ruby
-   # OneLamaMlx.podspec
    s.pod_target_xcconfig = {
      'DEFINES_MODULE' => 'YES',
+     'SWIFT_OBJC_BRIDGING_HEADER' => 'OneLamaMlx-Bridging-Header.h',
      'SWIFT_OBJC_INTERFACE_HEADER_NAME' => 'OneLamaMlx-Swift.h',
-     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17'
+     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
+     'CLANG_ENABLE_MODULES' => 'YES',
+     'OTHER_CPLUSPLUSFLAGS' => '-DRCT_NEW_ARCH_ENABLED=1',
+     'SWIFT_INSTALL_OBJC_HEADER' => 'YES',
+     'SWIFT_PRECOMPILE_BRIDGING_HEADER' => 'YES',
+     'MODULEMAP_FILE' => '${PODS_TARGET_SRCROOT}/module.modulemap'
    }
-   
-   if ENV['RCT_NEW_ARCH_ENABLED'] == '1' then
-     s.compiler_flags = folly_compiler_flags + " -DRCT_NEW_ARCH_ENABLED=1"
-     s.dependency "React-RCTFabric"
-     s.dependency "React-Codegen"
-     s.dependency "RCT-Folly"
-     s.dependency "RCTRequired"
-     s.dependency "RCTTypeSafety"
-     s.dependency "ReactCommon/turbomodule/core"
-   end
    ```
 
-5. **Build Process**
+4. **Required Dependencies**
+   ```ruby
+   s.dependency 'React-Core'
+   
+   # TurboModule dependencies
+   s.dependency "React-Codegen"
+   s.dependency "RCT-Folly"
+   s.dependency "RCTRequired"
+   s.dependency "RCTTypeSafety"
+   s.dependency "ReactCommon/turbomodule/core"
+   
+   # Bridgeless mode dependencies
+   s.dependency "React-callinvoker"
+   s.dependency "React-perflogger"
+   s.dependency "React-runtimeexecutor"
+   s.dependency "React-RCTFabric"
+   ```
+
+## Architecture
+
+### Core Components
+
+1. **Native Module**: `OneLamaMlx`
+   - TurboModule implementation
+   - Swift/Objective-C bridging
+   - MLX acceleration support
+
+2. **Bridging Layer**
+   - Generated `OneLamaMlx-Swift.h` header
+   - Module map for Swift/Objective-C interop
+   - TurboModule spec implementation
+
+### Implementation Details
+
+1. **TurboModule Registration**
+   ```objc
+   // OneLamaMlx.m
+   @interface OneLamaMlx () <OneLamaMlxSpec>
+   @property (nonatomic, strong) OneLamaMlx *swiftModule;
+   @end
+
+   @implementation OneLamaMlx
+   RCT_EXPORT_MODULE()
+
+   - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(const facebook::react::ObjCTurboModule::InitParams &)params {
+     return std::make_shared<facebook::react::OneLamaMlxSpecJSI>(params.runtime, self);
+   }
+   @end
+   ```
+
+2. **Swift Implementation**
+   ```swift
+   // OneLamaMlx.swift
+   @objc(OneLamaMlx)
+   public class OneLamaMlx: NSObject {
+     @objc
+     public static func moduleName() -> String {
+       return "OneLamaMlx"
+     }
+     
+     @objc(loadModel:resolver:rejecter:)
+     public func loadModel(_ config: [String: Any], 
+                          resolver: @escaping RCTPromiseResolveBlock,
+                          rejecter: @escaping RCTPromiseRejectBlock) {
+       // Implementation
+     }
+   }
+   ```
+
+## Build Process
+
+1. **Clean Build**
    ```bash
    cd ios
    pod deintegrate
@@ -60,119 +145,10 @@ This document outlines the current MLX integration strategy for lama.one. We use
    cd ..
    ```
 
-## Architecture
-
-### Core Components
-
-1. **Native Module**: `one.lama.mlx`
-   - TurboModule implementation
-   - Swift/Objective-C bridging
-   - MLX acceleration support
-
-2. **Module Structure**
+2. **Rebuild App**
+   ```bash
+   npx expo prebuild --clean
    ```
-   one.lama.mlx/
-   ├── ios/
-   │   ├── OneLamaMlx.podspec       # Module configuration
-   │   ├── OneLamaMlxModule.swift   # Swift implementation
-   │   ├── OneLamaMlx.h            # Objective-C header
-   │   ├── OneLamaMlx.m            # TurboModule bridge
-   │   ├── OneLamaMlxSpec.mm       # TurboModule spec
-   │   ├── RCTOneLamaMlxSpec.h     # TurboModule header
-   │   └── OneLamaMlx-Bridging-Header.h  # Swift bridging
-   ├── src/                        # TypeScript definitions
-   └── package.json                # Module metadata
-   ```
-
-### Implementation Details
-
-1. **TurboModule Registration**
-   ```objc
-   // OneLamaMlx.m
-   @interface OneLamaMlx () <OneLamaMlxSpec>
-   @property (nonatomic, strong) OneLamaMlxModule *swiftModule;
-   @end
-
-   @implementation OneLamaMlx
-   RCT_EXPORT_MODULE()
-
-   + (void)load {
-     NSLog(@"[OneLamaMlx] Module load called");
-   }
-
-   - (instancetype)init {
-     NSLog(@"[OneLamaMlx] init called");
-     self = [super init];
-     if (self) {
-       _swiftModule = [[OneLamaMlxModule alloc] init];
-       NSLog(@"[OneLamaMlx] Swift module created: %@", _swiftModule ? @"YES" : @"NO");
-     }
-     return self;
-   }
-
-   + (NSString *)moduleName {
-     NSLog(@"[OneLamaMlx] moduleName called");
-     return @"OneLamaMlx";
-   }
-   @end
-   ```
-
-2. **Swift Implementation**
-   ```swift
-   // OneLamaMlxModule.swift
-   @objc(OneLamaMlxModule)
-   public class OneLamaMlxModule: NSObject {
-     private var model: MLXModel?
-     private var tokenizer: MLXTokenizer?
-     
-     public override init() {
-       super.init()
-       NSLog("[OneLamaMlxModule] Swift module initialized")
-     }
-     
-     @objc
-     public static func requiresMainQueueSetup() -> Bool {
-       NSLog("[OneLamaMlxModule] requiresMainQueueSetup called")
-       return false
-     }
-   }
-   ```
-
-## Debugging Guide
-
-1. **Module Registration Checks**
-   ```typescript
-   // Add these logs in LamaOneModel.ts
-   console.log('[LamaOneModel] Attempting to get OneLamaMlx module');
-   const OneLamaMlx = TurboModuleRegistry.get('OneLamaMlx');
-   console.log('[LamaOneModel] OneLamaMlx module found:', !!OneLamaMlx);
-   console.log('[LamaOneModel] OneLamaMlx module details:', 
-     OneLamaMlx ? Object.keys(OneLamaMlx) : 'null');
-   console.log('[LamaOneModel] Available TurboModules:', 
-     Object.keys(TurboModuleRegistry));
-   ```
-
-2. **Native Module Logs**
-   ```objc
-   // Add to OneLamaMlx.m
-   #ifdef RCT_NEW_ARCH_ENABLED
-   NSLog(@"[OneLamaMlx] New arch enabled");
-   #else
-   NSLog(@"[OneLamaMlx] Legacy mode");
-   #endif
-   ```
-
-3. **Build Verification**
-   - Check Podfile.properties.json for RCT_NEW_ARCH_ENABLED
-   - Verify OneLamaMlx.podspec dependencies
-   - Check bridging header imports
-   - Monitor module initialization logs
-
-4. **Common Issues**
-   - Module not found in TurboModuleRegistry
-   - Swift module initialization failure
-   - Missing TurboModule dependencies
-   - Bridging header problems
 
 ## Known Limitations
 

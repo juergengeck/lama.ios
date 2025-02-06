@@ -28,7 +28,8 @@ module.exports = function (api) {
             '@': './src',
             '@refinio/one.core': '../one.core',
             '@refinio/one.models': '../one.models',
-            '@refinio/one.leute': '../one.leute'
+            '@refinio/one.leute': '../one.leute',
+            '@refinio/one.lama.mlx': '../one.lama.mlx'
           },
           extensions: [
             '.ios.ts',
