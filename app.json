@@ -16,7 +16,6 @@
       "bundleIdentifier": "one.refinio.lama",
       "buildNumber": "1",
       "newArchEnabled": true,
-      "minVersion": "16.0",
       "icon": "./src/assets/images/lama.one.png",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
@@ -91,7 +90,6 @@
     "experiments": {
       "tsconfigPaths": true
     },
-    "entryPoint": "./index.js",
     "runtimeVersion": "1.0.0",
     "developmentClient": {
       "silentLaunch": true

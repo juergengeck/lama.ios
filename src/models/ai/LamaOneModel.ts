@@ -1,7 +1,7 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from './types';
 import * as FileSystem from 'expo-file-system';
-import { TurboModuleRegistry, TurboModule } from 'react-native';
+import { TurboModuleRegistry, TurboModule, NativeModules } from 'react-native';
 import type { MLXModelConfig, MLXInferenceResult, GGUFMetadata } from 'one.lama.mlx/build/OneLamaMlx.types';
 
 interface OneLamaMlxTurboModule extends TurboModule {
@@ -59,6 +59,7 @@ export class LamaOneModel implements LamaOneRNModel {
   public readonly onLoadProgress = new OEvent<(event: { progress: number }) => void>();
 
   constructor(modelPath: string) {
+    console.log('[LamaOneModel] Constructor called with path:', modelPath);
     this.modelPath = modelPath;
   }
 
@@ -95,16 +96,21 @@ export class LamaOneModel implements LamaOneRNModel {
    */
   async initialize(): Promise<void> {
     try {
+      console.log('[LamaOneModel] Starting initialization');
       this.setState('loading');
       
       // Check if file exists
       const fileInfo = await FileSystem.getInfoAsync(this.modelPath);
       if (!fileInfo.exists) {
+        console.error('[LamaOneModel] Model file not found:', this.modelPath);
         throw new Error(`Model file not found: ${this.modelPath}`);
       }
 
+      console.log('[LamaOneModel] File exists:', this.modelPath);
+
       // Clean up path - handle both file:// and file: prefixes
       const cleanPath = this.modelPath.replace(/^file:\/\/|^file:/i, '');
+      console.log('[LamaOneModel] Cleaned path:', cleanPath);
       
       // Initialize with MLX backend by default
       const config: MLXModelConfig = {
@@ -114,26 +120,38 @@ export class LamaOneModel implements LamaOneRNModel {
         loadMetadata: true
       };
       
-      const OneLamaMlx = TurboModuleRegistry.get<OneLamaMlxTurboModule>('OneLamaMlx');
-
+      // Try to get OneLamaMlx module
+      console.log('[LamaOneModel] Attempting to get OneLamaMlx module');
+      const OneLamaMlx = TurboModuleRegistry.getEnforcing<OneLamaMlxTurboModule>('OneLamaMlx');
+      
       if (!OneLamaMlx) {
-        throw new Error('OneLamaMlx module not found');
+        console.error('[LamaOneModel] OneLamaMlx module not found');
+        console.log('[LamaOneModel] Available modules:', Object.keys(NativeModules));
+        throw new Error('OneLamaMlx module not found. This could be because:\n- The native module is not properly linked\n- The TurboModule is not properly registered\n- The app needs to be rebuilt');
       }
       
+      console.log('[LamaOneModel] OneLamaMlx module found, attempting to load model');
       const success = await OneLamaMlx.loadModel(config);
+      console.log('[LamaOneModel] Model load result:', success);
+      
       if (!success) {
         throw new Error('Failed to load model');
       }
       
       // Check MLX status
+      console.log('[LamaOneModel] Getting model metadata');
       const metadata = await OneLamaMlx.getModelMetadata();
+      console.log('[LamaOneModel] Model metadata:', metadata);
+      
       this.mlxEnabled = metadata?.architecture === 'mlx';
       
       if (this.mlxEnabled) {
         console.log('[LamaOneModel] MLX acceleration enabled');
       } else {
-        this.mlxReason = 'MLX not available, falling back to CoreML';
-        console.log('[LamaOneModel] MLX not available, using CoreML');
+        this.mlxReason = metadata?.backend === 'coreml' 
+          ? 'MLX not available, using CoreML backend'
+          : 'MLX not available, no hardware acceleration';
+        console.log('[LamaOneModel] MLX status:', this.mlxReason);
       }
 
       this.setState('ready');
