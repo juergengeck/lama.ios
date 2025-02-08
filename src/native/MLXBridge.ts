@@ -21,6 +21,14 @@ interface OneLamaMlxTurboModule extends TurboModule {
   isGGUFFile(path: string): Promise<boolean>;
   getGGUFInfo(path: string): Promise<any>;
   getGGUFDirectory(): Promise<string>;
+  cleanup(): Promise<void>;
+  getMemoryStats(): Promise<{
+    gpuMemory: number;
+    gpuCache: number;
+    peakMemory: number;
+    gpuCacheLimit: number;
+    memoryLimit: number;
+  }>;
 
   // Required by NativeEventEmitter
   addListener(eventType: string): void;

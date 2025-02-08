@@ -1,187 +1,133 @@
-# MLX Integration for lama.one (Updated)
+# MLX Integration for lama.one
 
-This document outlines the current MLX integration strategy for lama.one. We use a dedicated native module (one.lama.mlx) that provides MLX acceleration on Apple Silicon devices through a TurboModule interface.
+This document outlines the MLX integration strategy for lama.one. We use a dedicated native module (one.lama.mlx) that provides MLX acceleration on Apple Silicon devices through a minimal React Native bridge.
 
-## Current Status
+⚠️ **IMPORTANT NOTES** ⚠️
+- MLX is managed through Swift Package Manager (SPM) in the Xcode project
+- DO NOT attempt to manage MLX through CocoaPods
+- Minimum iOS version requirement is 16.0
+- Only supported on physical devices with Apple Silicon
+- iOS Simulator is NOT supported
 
-⚠️ **IMPORTANT**: The module has critical issues with TurboModule registration in bridgeless (NOBRIDGE) mode:
+## Module Structure
 
-1. **TurboModule Registration Failure**
-   ```typescript
-   // Current TurboModuleRegistry only shows:
-   Available TurboModules: ["get", "getEnforcing"]
-   OneLamaMlx module found: false
-   OneLamaMlx module details: null
+```
+one.lama.mlx/              # MLX integration package
+├── ios/
+│   ├── OneLamaMlx.podspec # Module configuration (minimal)
+│   ├── OneLamaMlx.swift   # Swift implementation
+│   ├── OneLamaMlx.h       # Objective-C header
+│   └── project.yml        # Project configuration with MLX SPM
+├── src/                   # TypeScript definitions
+└── package.json           # Module metadata
+```
+
+## Key Design Points
+
+1. **Clean Separation**
+   - MLX is managed by SPM, configured in project.yml
+   - React Native bridge uses minimal CocoaPods setup
+   - No mixing of dependency management
+
+2. **Minimal Bridge**
+   - Only React-Core is needed for the bridge
+   - Basic RCTBridgeModule interface
+   - Promise-based async methods
+
+3. **MLX Configuration**
+   ```yaml
+   # project.yml
+   packages:
+     MLX:
+       url: https://github.com/ml-explore/mlx-swift.git
+       from: 0.10.0
    ```
 
-2. **Module Structure**
-   ```
-   one.lama.mlx/
-   ├── ios/
-   │   ├── OneLamaMlx.podspec       # Module configuration
-   │   ├── OneLamaMlx.swift         # Swift implementation
-   │   ├── OneLamaMlx.h             # Objective-C header
-   │   ├── OneLamaMlx.m             # TurboModule bridge
-   │   ├── OneLamaMlxSpec.mm        # TurboModule spec
-   │   ├── RCTOneLamaMlxSpec.h      # TurboModule header
-   │   ├── OneLamaMlx-Bridging-Header.h  # Swift bridging
-   │   └── module.modulemap         # Module map for bridging
-   ├── src/                         # TypeScript definitions
-   └── package.json                 # Module metadata
-   ```
-
-3. **Key Components**
-
-   a. **Swift Module (OneLamaMlx.swift)**
-   ```swift
-   @objc(OneLamaMlx)
-   public class OneLamaMlx: NSObject {
-     // Implementation
-   }
-   ```
-
-   b. **Module Map (module.modulemap)**
-   ```
-   module OneLamaMlx {
-       header "OneLamaMlx-Swift.h"
-       requires objc
-       export *
-   }
-   ```
-
-   c. **Podspec Configuration (OneLamaMlx.podspec)**
+4. **Bridge Configuration**
    ```ruby
-   s.pod_target_xcconfig = {
-     'DEFINES_MODULE' => 'YES',
-     'SWIFT_OBJC_BRIDGING_HEADER' => 'OneLamaMlx-Bridging-Header.h',
-     'SWIFT_OBJC_INTERFACE_HEADER_NAME' => 'OneLamaMlx-Swift.h',
-     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
-     'CLANG_ENABLE_MODULES' => 'YES',
-     'OTHER_CPLUSPLUSFLAGS' => '-DRCT_NEW_ARCH_ENABLED=1',
-     'SWIFT_INSTALL_OBJC_HEADER' => 'YES',
-     'SWIFT_PRECOMPILE_BRIDGING_HEADER' => 'YES',
-     'MODULEMAP_FILE' => '${PODS_TARGET_SRCROOT}/module.modulemap'
-   }
+   # Podfile - Minimal setup
+   platform :ios, '16.0'
+   target 'OneLamaMlx' do
+     pod 'React-Core'
+   end
    ```
 
-4. **Required Dependencies**
-   ```ruby
-   s.dependency 'React-Core'
-   
-   # TurboModule dependencies
-   s.dependency "React-Codegen"
-   s.dependency "RCT-Folly"
-   s.dependency "RCTRequired"
-   s.dependency "RCTTypeSafety"
-   s.dependency "ReactCommon/turbomodule/core"
-   
-   # Bridgeless mode dependencies
-   s.dependency "React-callinvoker"
-   s.dependency "React-perflogger"
-   s.dependency "React-runtimeexecutor"
-   s.dependency "React-RCTFabric"
-   ```
+## Implementation
 
-## Architecture
+### 1. Swift Module (OneLamaMlx.swift)
+```swift
+@objc(OneLamaMlx)
+class OneLamaMlx: NSObject {
+    private var model: LamaModel?
+    
+    // Core functionality
+    func loadModel(_ config: MLXModelConfig) -> Promise<Bool>
+    func generate(prompt: String) -> Promise<MLXInferenceResult>
+    func cleanup() -> Promise<Void>
+    func getMemoryStats() -> Promise<MemoryStats>
+}
+```
 
-### Core Components
+### 2. Bridge Interface (OneLamaMlx.h)
+```objc
+#import <React/RCTBridgeModule.h>
 
-1. **Native Module**: `OneLamaMlx`
-   - TurboModule implementation
-   - Swift/Objective-C bridging
-   - MLX acceleration support
-
-2. **Bridging Layer**
-   - Generated `OneLamaMlx-Swift.h` header
-   - Module map for Swift/Objective-C interop
-   - TurboModule spec implementation
-
-### Implementation Details
-
-1. **TurboModule Registration**
-   ```objc
-   // OneLamaMlx.m
-   @interface OneLamaMlx () <OneLamaMlxSpec>
-   @property (nonatomic, strong) OneLamaMlx *swiftModule;
-   @end
-
-   @implementation OneLamaMlx
-   RCT_EXPORT_MODULE()
-
-   - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(const facebook::react::ObjCTurboModule::InitParams &)params {
-     return std::make_shared<facebook::react::OneLamaMlxSpecJSI>(params.runtime, self);
-   }
-   @end
-   ```
-
-2. **Swift Implementation**
-   ```swift
-   // OneLamaMlx.swift
-   @objc(OneLamaMlx)
-   public class OneLamaMlx: NSObject {
-     @objc
-     public static func moduleName() -> String {
-       return "OneLamaMlx"
-     }
-     
-     @objc(loadModel:resolver:rejecter:)
-     public func loadModel(_ config: [String: Any], 
-                          resolver: @escaping RCTPromiseResolveBlock,
-                          rejecter: @escaping RCTPromiseRejectBlock) {
-       // Implementation
-     }
-   }
-   ```
+@interface OneLamaMlx : NSObject <RCTBridgeModule>
+- (void)loadModel:(NSDictionary *)config
+         resolver:(RCTPromiseResolveBlock)resolve
+         rejecter:(RCTPromiseRejectBlock)reject;
+// ... other methods
+@end
+```
 
 ## Build Process
 
-1. **Clean Build**
-   ```bash
-   cd ios
-   pod deintegrate
-   rm -rf Pods
-   rm -rf build
-   pod install
-   cd ..
-   ```
+1. Clean build:
+```bash
+cd ios
+rm -rf Pods Podfile.lock
+pod install
+cd ..
+```
 
-2. **Rebuild App**
-   ```bash
-   npx expo prebuild --clean
-   ```
+2. Rebuild app:
+```bash
+npx expo prebuild --clean
+```
 
-## Known Limitations
+## Best Practices
 
-1. **Device Requirements**
-   - MLX acceleration only on Apple Silicon
-   - iOS Simulator not supported
-   - Minimum iOS 16.0 required
+1. **Keep Dependencies Clean**
+   - MLX through SPM only
+   - Minimal React Native bridge
+   - No unnecessary dependencies
 
-2. **Build System**
-   - TurboModule registration complexity
-   - Swift/Objective-C bridging requirements
-   - New Architecture dependencies
+2. **Memory Management**
+   - Use cleanup() to release resources
+   - Monitor memory with getMemoryStats()
+   - Handle memory pressure events
 
-3. **Runtime**
-   - Bridgeless mode requirements
-   - Memory management constraints
-   - MLX framework dependencies
+3. **Error Handling**
+   - Clear error messages
+   - Handle initialization failures
+   - Check device compatibility
 
-## Future Improvements
+## Debugging Tips
 
-1. **Build System**
-   - Simplified TurboModule registration
-   - Automated dependency management
-   - Better error reporting
+1. Check MLX availability:
+```swift
+if MLX.isAvailable {
+    // MLX operations
+} else {
+    // Fallback or error
+}
+```
 
-2. **Runtime**
-   - Improved module discovery
-   - Better error handling
-   - Performance monitoring
+2. Monitor memory usage:
+```swift
+let stats = MLX.memoryStats()
+print("GPU Memory: \(stats.gpuMemory)")
+print("Peak Memory: \(stats.peakMemory)")
+```
 
-3. **Development**
-   - Enhanced debugging tools
-   - Better build scripts
-   - Documentation improvements
-
-This integration provides efficient local inference on Apple Silicon devices while maintaining compatibility with the broader lama.one architecture. The strict requirements (iOS 16.0+, Apple Silicon) are balanced against the performance benefits of MLX acceleration. 
+This integration provides efficient local inference on Apple Silicon devices while maintaining a clean separation between MLX and React Native bridge functionality. The strict requirements (iOS 16.0+, Apple Silicon) are balanced against the performance benefits of MLX acceleration. 

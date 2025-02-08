@@ -2,14 +2,8 @@
  * Event emitted during text generation
  */
 export interface GenerationProgressEvent {
-  /** Number of tokens generated so far */
-  generatedTokens: number;
-  /** Generated text so far */
-  partialText: string;
-  /** Time elapsed in seconds */
-  elapsedTime: number;
-  /** Estimated tokens per second */
-  tokensPerSecond: number;
+  text: string;
+  tokens: number;
 }
 
 /**
@@ -18,9 +12,7 @@ export interface GenerationProgressEvent {
 export type ModelState = 'loading' | 'ready' | 'generating' | 'error';
 
 export interface ModelStateEvent {
-  /** Current model state */
   state: ModelState;
-  /** Error message if state is 'error' */
   error?: string;
 }
 
@@ -40,39 +32,25 @@ export interface ModelLoadEvent {
  * Text generation parameters
  */
 export interface GenerateParams {
-  /** Input text/prompt */
-  input: string;
-  /** Maximum number of tokens to generate */
+  prompt: string;
   maxTokens?: number;
-  /** Temperature for sampling (0.0-1.0) */
   temperature?: number;
-  /** Top-p sampling threshold (0.0-1.0) */
   topP?: number;
-  /** List of strings that stop generation when encountered */
-  stopTokens?: string[];
-  /** Whether to stream tokens as they're generated */
-  stream?: boolean;
+  topK?: number;
+  repetitionPenalty?: number;
+  presencePenalty?: number;
+  frequencyPenalty?: number;
+  stop?: string[];
 }
 
 /**
  * Generation result
  */
 export interface GenerateResult {
-  /** Generated text */
   text: string;
-  /** Number of tokens generated */
   tokens: number;
-  /** Timing information */
-  timings: {
-    /** Start timestamp (seconds) */
-    start: number;
-    /** End timestamp (seconds) */
-    end: number;
-    /** Total elapsed time (seconds) */
-    elapsed: number;
-    /** Generation speed (tokens/second) */
-    tokensPerSecond: number;
-  };
+  timeTaken: number;
+  stopReason: 'length' | 'stop' | 'error';
 }
 
 /**
@@ -126,4 +104,11 @@ export interface ModelStatus {
   modelPath: string;
   mlxEnabled: boolean;
   mlxReason?: string;
+}
+
+export interface MLXModelConfig {
+  modelPath: string;
+  maxTokens: number;
+  temperature: number;
+  loadMetadata: boolean;
 } 

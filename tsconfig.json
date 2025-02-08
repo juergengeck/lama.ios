@@ -19,6 +19,9 @@
       ],
       "@refinio/one.models/*": [
         "../one.models/*"
+      ],
+      "@refinio/one.lama.mlx": [
+        "src/types/one.lama.mlx.d.ts"
       ]
     },
     "resolveJsonModule": true,
@@ -29,6 +32,7 @@
   },
   "include": [
     "**/*.ts",
-    "**/*.tsx"
+    "**/*.tsx",
+    "src/types/*.d.ts"
   ]
 }

@@ -181,6 +181,47 @@ B. Local Model (MLX)
 - Automatic Metal acceleration
 - Memory-efficient implementation
 
+MLX TurboModule Integration Status
+--------------------------------
+1. Module Structure
+- Location: ../one.lama.mlx
+- Key components:
+  * OneLamaMlx.swift: Main Swift implementation
+  * OneLamaMlx.h/.m: Objective-C bridge
+  * OneLamaMlxSpec.mm and RCTOneLamaMlxSpec.h: TurboModule spec files
+  * OneLamaMlx-Bridging-Header.h: Swift bridging header
+  * module.modulemap: Module map for bridging
+  * OneLamaMlx.podspec: CocoaPods configuration
+
+2. App Integration
+- LamaOneModel: Main interface to MLX TurboModule
+  * Proper initialization and cleanup
+  * Event-driven state management
+  * Progress tracking
+  * Error handling
+- LLMManager: Handles model lifecycle
+  * Model file management
+  * Resource coordination
+  * State persistence
+- React Integration:
+  * useLLM hook for component access
+  * Type-safe interfaces
+  * Event system integration
+
+3. Current Status
+- TurboModule properly registered and accessible
+- Build configuration correct
+- New architecture enabled
+- Swift/Objective-C bridging working
+- Event system functional
+- Model loading and inference operational
+
+4. Known Issues
+- Redundant null check after TurboModuleRegistry.getEnforcing
+- Some type definitions using 'any'
+- Missing explicit cleanup in TurboModule
+- Limited error context in some error messages
+
 C. Anthropic Model (AnthropicModel)
 - Purpose: Cloud model integration via modelcontextprotocol
 - Default Topic: "Cloud AI"
