@@ -3,13 +3,13 @@
  */
 export interface GenerationProgressEvent {
   text: string;
-  tokens: number;
+  done: boolean;
 }
 
 /**
  * Event emitted when model state changes
  */
-export type ModelState = 'loading' | 'ready' | 'generating' | 'error';
+export type ModelState = 'loading' | 'ready' | 'error' | 'generating';
 
 export interface ModelStateEvent {
   state: ModelState;
@@ -29,18 +29,58 @@ export interface ModelLoadEvent {
 }
 
 /**
+ * Chat message format
+ */
+export interface ChatMessage {
+  role: 'system' | 'user' | 'assistant';
+  content: string;
+}
+
+/**
+ * Tool definition
+ */
+export interface Tool {
+  type: 'function';
+  function: {
+    name: string;
+    description: string;
+    parameters: object;
+  };
+}
+
+/**
+ * Tool call result
+ */
+export interface ToolCall {
+  id: string;
+  type: 'function';
+  function: {
+    name: string;
+    arguments: string;
+  };
+}
+
+/**
  * Text generation parameters
  */
 export interface GenerateParams {
-  prompt: string;
+  prompt?: string;
   maxTokens?: number;
   temperature?: number;
   topP?: number;
-  topK?: number;
-  repetitionPenalty?: number;
-  presencePenalty?: number;
-  frequencyPenalty?: number;
-  stop?: string[];
+  stopTokens?: string[];
+  // Chat support
+  messages?: ChatMessage[];
+  // Tool calling support
+  tools?: Tool[];
+  tool_choice?: 'auto' | string;
+  // Grammar support
+  grammar?: string;
+  // Response format
+  response_format?: {
+    type: 'text' | 'json_object' | 'json_schema';
+    schema?: object;
+  };
 }
 
 /**
@@ -48,22 +88,24 @@ export interface GenerateParams {
  */
 export interface GenerateResult {
   text: string;
-  tokens: number;
   timeTaken: number;
-  stopReason: 'length' | 'stop' | 'error';
+  tool_calls?: ToolCall[];
 }
 
 /**
  * Model information
  */
 export interface ModelInfo {
-  name: string;
+  name?: string;
   path: string;
   size: number;
-  backend?: string;
+  backend: 'llama';
+  device: string;
+  capabilities: string[];
   memoryStats?: {
-    gpuMemory: number;
-    ramUsage: number;
+    memory: number;
+    peakMemory: number;
+    memoryLimit: number;
   };
 }
 
@@ -80,6 +122,8 @@ export interface AICapability {
   requiresNetwork: boolean;
   maxContextSize: number;
   supportsStreaming: boolean;
+  supportsChat: boolean;
+  supportsToolCalling: boolean;
 }
 
 /**
@@ -90,8 +134,6 @@ export interface AIProvider {
   capabilities: AICapability;
   initialize(): Promise<void>;
   generate(params: GenerateParams): Promise<GenerateResult>;
-  loadSession(sessionPath: string): Promise<void>;
-  saveSession(sessionPath: string): Promise<void>;
   cleanup(): Promise<void>;
 }
 
@@ -102,13 +144,4 @@ export interface ModelStatus {
   state: ModelState;
   isInitialized: boolean;
   modelPath: string;
-  mlxEnabled: boolean;
-  mlxReason?: string;
-}
-
-export interface MLXModelConfig {
-  modelPath: string;
-  maxTokens: number;
-  temperature: number;
-  loadMetadata: boolean;
 } 

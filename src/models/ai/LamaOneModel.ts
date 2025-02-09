@@ -1,47 +1,16 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from './types';
+import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent, ModelInfo } from './types';
 import * as FileSystem from 'expo-file-system';
-import type { MLXModelConfig, MLXInferenceResult } from '@refinio/one.lama.mlx';
-import { TurboModuleRegistry, TurboModule } from 'react-native';
-
-interface OneLamaMlxTurboModule extends TurboModule {
-  loadModel(config: MLXModelConfig): Promise<boolean>;
-  generate(prompt: string): Promise<MLXInferenceResult>;
-  getModelMetadata(): Promise<any>;
-  getMemoryStats(): Promise<{
-    gpuMemory: number;
-    gpuCache: number;
-    peakMemory: number;
-    gpuCacheLimit: number;
-    memoryLimit: number;
-  }>;
-  cleanup(): Promise<void>;
-}
-
-export interface ModelInfo {
-  name?: string;
-  path: string;
-  size: number;
-  backend: 'mlx' | 'coreml';
-  device: string;
-  capabilities: string[];
-  memoryStats?: {
-    gpuMemory: number;
-    gpuCache: number;
-    peakMemory: number;
-    gpuCacheLimit: number;
-    memoryLimit: number;
-  };
-}
 
 /**
- * Clean implementation for local LLM inference using one.lama.mlx
+ * Clean implementation for local LLM inference using llama.rn
  * Provides high-level interface while maintaining direct access to native features
  */
 export class LamaOneModel {
   private modelPath: string;
   private state: ModelState = 'loading';
   private initialized: boolean = false;
+  private context: any = null;
 
   /**
    * Event emitted during text generation
@@ -103,22 +72,21 @@ export class LamaOneModel {
       const cleanPath = this.modelPath.replace(/^file:\/\/|^file:/i, '');
       console.log('[LamaOneModel] Cleaned path:', cleanPath);
       
-      // Get TurboModule
-      const OneLamaMlx = TurboModuleRegistry.getEnforcing<OneLamaMlxTurboModule>('OneLamaMlx');
-      
       // Initialize with optimal defaults
-      const config: MLXModelConfig = {
-        modelPath: cleanPath,
-        maxTokens: 2048,
-        temperature: 0.7,
-        loadMetadata: true
+      const config = {
+        model: cleanPath,
+        contextSize: 2048,
+        batchSize: 512,
+        threads: 4,
+        use_mlock: true,
+        n_gpu_layers: 1, // Enable Metal on iOS if available
       };
       
       // Initialize model
-      const success = await OneLamaMlx.loadModel(config);
-      if (!success) {
-        throw new Error('Failed to load model');
-      }
+      const { initLlama } = require('llama.rn');
+      this.context = await initLlama(config, (progress: number) => {
+        this.onLoadProgress.emit({ progress });
+      });
       
       this.initialized = true;
       this.setState('ready');
@@ -140,9 +108,9 @@ export class LamaOneModel {
   async cleanup(): Promise<void> {
     try {
       console.log('[LamaOneModel] Cleaning up resources');
-      if (this.initialized) {
-        const OneLamaMlx = TurboModuleRegistry.getEnforcing<OneLamaMlxTurboModule>('OneLamaMlx');
-        await OneLamaMlx.cleanup();
+      if (this.initialized && this.context) {
+        await this.context.release();
+        this.context = null;
         this.initialized = false;
       }
       this.setState('loading');
@@ -162,56 +130,94 @@ export class LamaOneModel {
    * Get model information
    */
   async getModelInfo(): Promise<ModelInfo> {
-    if (!this.initialized) {
+    if (!this.initialized || !this.context) {
       throw new Error('Model not initialized');
     }
 
-    const OneLamaMlx = TurboModuleRegistry.getEnforcing<OneLamaMlxTurboModule>('OneLamaMlx');
-    const metadata = await OneLamaMlx.getModelMetadata();
-    const memoryStats = await OneLamaMlx.getMemoryStats();
+    const model = this.context.model;
 
     return {
-      name: metadata.name,
+      name: model.name,
       path: this.modelPath,
-      size: metadata.size || 0,
-      backend: metadata.backend || 'mlx',
-      device: metadata.device || 'apple-silicon',
-      capabilities: metadata.capabilities || ['chat', 'inference'],
-      memoryStats
+      size: model.size || 0,
+      backend: 'llama',
+      device: this.context.gpu ? 'gpu' : 'cpu',
+      capabilities: ['chat', 'inference', 'tool_calling'],
+      memoryStats: await this.getMemoryStats()
     };
   }
 
   /**
-   * Complete text using the model
+   * Get memory statistics
+   */
+  private async getMemoryStats(): Promise<ModelInfo['memoryStats']> {
+    if (!this.initialized || !this.context) {
+      throw new Error('Model not initialized');
+    }
+
+    const result = await this.context.bench(1, 1, 1, 1);
+    return {
+      memory: result.ppAvg,
+      peakMemory: result.ppStd,
+      memoryLimit: result.modelSize
+    };
+  }
+
+  /**
+   * Generate text from a prompt or chat messages
    */
   async generate(params: GenerateParams): Promise<GenerateResult> {
+    if (!this.initialized || !this.context) {
+      throw new Error('Model not initialized');
+    }
+
     try {
-      if (!this.initialized) {
-        throw new Error('Model not initialized');
+      this.setState('generating');
+
+      // Common completion parameters
+      const completionParams = {
+        max_tokens: params.maxTokens || 2048,
+        temperature: params.temperature || 0.7,
+        top_p: params.topP || 0.9,
+        stop: params.stopTokens,
+        stream: true,
+        // Tool calling support
+        tools: params.tools,
+        tool_choice: params.tool_choice,
+        // Response format
+        response_format: params.response_format,
+        // Grammar support
+        grammar: params.grammar,
+      };
+
+      // Handle either prompt or chat messages
+      if (params.messages) {
+        Object.assign(completionParams, { messages: params.messages });
+      } else if (params.prompt) {
+        Object.assign(completionParams, { prompt: params.prompt });
+      } else {
+        throw new Error('Either prompt or messages must be provided');
       }
 
-      this.setState('generating');
-      const startTime = Date.now();
-
-      const OneLamaMlx = TurboModuleRegistry.getEnforcing<OneLamaMlxTurboModule>('OneLamaMlx');
-      const result = await OneLamaMlx.generate(params.prompt);
-
-      const timeTaken = Date.now() - startTime;
+      const result = await this.context.completion(completionParams, (data: { token: string }) => {
+        this.onProgress.emit({
+          text: data.token,
+          done: false
+        });
+      });
 
       this.setState('ready');
       return {
         text: result.text,
-        timeTaken: timeTaken / 1000, // Convert to seconds
-        tokens: 0, // Token count not available
-        stopReason: 'length'
+        timeTaken: result.timings?.predicted_ms || 0,
+        tool_calls: result.tool_calls
       };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       console.error('[LamaOneModel] Generation failed:', {
         error: message,
         modelPath: this.modelPath,
-        state: this.state,
-        prompt: params.prompt.substring(0, 100) + '...' // Log first 100 chars of prompt
+        state: this.state
       });
       this.setState('error', message);
       throw error;

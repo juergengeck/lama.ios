@@ -175,11 +175,35 @@ A. Core AI Model (AIModel)
   * Provider configuration
   * Model preferences
 
-B. Local Model (MLX)
-- Purpose: Local LLM integration via Apple's MLX framework
-- Efficient on-device inference on Apple Silicon
-- Automatic Metal acceleration
-- Memory-efficient implementation
+B. Local Model (llama.rn)
+- Purpose: Local LLM integration via llama.cpp React Native bridge
+- Detailed documentation: See llama.md for complete integration guide
+- Key components:
+  * LamaOneModel: Main interface to llama.rn
+  * Event-driven architecture with OEvent system
+  * Proper resource management and cleanup
+  * Progress tracking and state management
+- iOS Integration:
+  * XCFramework-based distribution
+  * Metal acceleration support
+  * Static framework linking
+  * Clean header management
+- Android Integration:
+  * arm64-v8a/x86_64 support
+  * Native optimizations
+  * Resource-efficient implementation
+- Storage patterns:
+  * Model file management
+  * Memory-mapped operation
+  * Efficient state persistence
+  * Cache management
+- Implementation details:
+  * Full chat template support
+  * Tool calling capabilities
+  * Grammar-based sampling
+  * Memory usage monitoring
+  * State persistence
+  * Error handling
 
 MLX TurboModule Integration Status
 --------------------------------

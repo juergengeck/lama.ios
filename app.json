@@ -4,8 +4,8 @@
     "slug": "lamaone",
     "version": "1.0.0",
     "orientation": "portrait",
+    "icon": "./src/assets/images/lama.one.png",
     "userInterfaceStyle": "light",
-    "jsEngine": "hermes",
     "assetBundlePatterns": [
       "src/assets/images/*",
       "assets/models/*"
