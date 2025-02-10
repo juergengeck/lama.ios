@@ -14,9 +14,13 @@ declare module '@OneCoreTypes' {
 
 declare module '@refinio/one.core/lib/recipes' {
     export type OneObjectTypeNames = 
-        | 'AIProcessingStatus'
-        | 'AIResponse'
-        | 'LocalAIConfig'
-        | 'AIProviderConfig'
+        | 'Recipe'
+        | 'LLMProviderConfig'
+        | 'LLMProcessingStatus'
+        | 'LLMMessage'
+        | 'LLMResponse'
+        | 'LLMConversation'
+        | 'LLMConversationList'
+        | 'LocalLLMConfig'
         | OneVersionedObjectTypeNames;
 } 

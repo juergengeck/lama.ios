@@ -12,4 +12,19 @@ declare module '@OneCoreTypes' {
     export interface OneObjectTypes {
         LLM: LLM;
     }
+}
+
+declare module '@refinio/one.core/lib/recipes' {
+    export type OneObjectTypeNames = 
+        | 'Recipe'
+        | 'LLMProviderConfig'
+        | 'AIProcessingStatus'
+        | 'AIMessage'
+        | 'AIResponse'
+        | 'AIConversation'
+        | 'AIConversationList'
+        | 'LocalAIConfig'
+        | 'AIProviderConfig'
+        | 'LLM'
+        | OneVersionedObjectTypeNames;
 } 

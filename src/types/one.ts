@@ -14,17 +14,6 @@ declare module '@refinio/one.core/lib/recipes' {
 }
 
 declare module '@OneObjectInterfaces' {
-    interface OneUnversionedObjectInterfaces {
-        LLM: LLM
-    }
-
-    interface OneIdObjectInterfaces {
-        LLM: {
-            $type$: 'LLM'
-            id: string
-        }
-    }
-
     interface OneVersionedObjectInterfaces {
         LLM: LLM
     }

@@ -4,6 +4,7 @@ import type { LLM } from '../types/llm'
 /**
  * Recipe for Large Language Models (LLMs)
  * Handles model metadata and filesystem references
+ * This is a versioned object type
  */
 export const LLMRecipe: Recipe = {
     $type$: 'Recipe',
@@ -14,9 +15,17 @@ export const LLMRecipe: Recipe = {
             itemtype: { type: 'string', regexp: /^LLM$/ }
         },
         {
+            itemprop: '$version$',
+            itemtype: { type: 'integer' }
+        },
+        {
+            itemprop: '$id$',
+            itemtype: { type: 'string' }
+        },
+        {
             itemprop: 'name',
             itemtype: { type: 'string' },
-            isId: true  // Name is used as ID for the model
+            isId: true
         },
         {
             itemprop: 'filename',
@@ -56,12 +65,37 @@ export const LLMRecipe: Recipe = {
         },
         {
             itemprop: 'personId',
-            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Person']) },
-            optional: true
+            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Person']) }
         },
         {
             itemprop: 'someoneId',
             itemtype: { type: 'referenceToId', allowedTypes: new Set(['Someone']) },
+            optional: true
+        },
+        {
+            itemprop: 'architecture',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'parameters',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'contextLength',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'threads',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'quantization',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'backend',
+            itemtype: { type: 'string', regexp: /^(mlx|coreml|llama)$/ },
             optional: true
         },
         {
@@ -76,39 +110,14 @@ export const LLMRecipe: Recipe = {
                     {
                         itemprop: 'loaded',
                         itemtype: { type: 'boolean' }
+                    },
+                    {
+                        itemprop: 'backend',
+                        itemtype: { type: 'string', regexp: /^(mlx|coreml|llama)$/ },
+                        optional: true
                     }
                 ]
             },
-            optional: true
-        },
-        {
-            itemprop: 'architecture',
-            itemtype: { type: 'string' },
-            optional: true
-        },
-        {
-            itemprop: 'parameters',
-            itemtype: { type: 'number' },
-            optional: true
-        },
-        {
-            itemprop: 'contextLength',
-            itemtype: { type: 'number' },
-            optional: true
-        },
-        {
-            itemprop: 'threads',
-            itemtype: { type: 'number' },
-            optional: true
-        },
-        {
-            itemprop: 'quantization',
-            itemtype: { type: 'string' },
-            optional: true
-        },
-        {
-            itemprop: 'downloadUrl',
-            itemtype: { type: 'string' },
             optional: true
         }
     ]

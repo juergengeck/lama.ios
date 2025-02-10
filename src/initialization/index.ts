@@ -50,7 +50,9 @@ let initializationInProgress = false;
 
 // Update recipe maps
 const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
-  ['LLM' as OneObjectTypeNames, new Set(['name', 'someoneId'])]
+  ['Someone', new Set(['personId', 'mainProfile', 'identities'])],
+  ['Profile', new Set(['personId', 'owner'])],
+  ['LLM', new Set(['name', 'personId', 'someoneId', 'backend', 'localModel'])]
 ]);
 
 // Early debug logging
@@ -83,9 +85,18 @@ export async function initializePlatform(): Promise<void> {
     // Initialize object events first if not already initialized
     if (!objectEventsInitialized) {
       earlyDebug('Initializing object events');
-      await objectEvents.init();
-      objectEventsInitialized = true;
-      earlyDebug('Object events initialized');
+      try {
+        await objectEvents.init();
+        objectEventsInitialized = true;
+        earlyDebug('Object events initialized');
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('already initialized')) {
+          objectEventsInitialized = true;
+          earlyDebug('Object events were already initialized');
+        } else {
+          throw err;
+        }
+      }
     }
     
     // Ensure platform is loaded next
@@ -172,8 +183,9 @@ export async function initModel(auth: MultiUser): Promise<Model> {
     const profile = await me.mainProfile();
     const modelManager = await LLMManager.getInstance(
         profile.personId,
-        me.idHash,
-        newModel.channelManager
+        newModel.channelManager,
+        newModel.leuteModel,
+        newModel.topicModel
     );
     console.log('[Init] LLMManager initialized');
 
@@ -219,23 +231,41 @@ export async function clearModel(): Promise<void> {
   if (model) {
     try {
       console.log('[Init] Shutting down existing app model');
+      // First shutdown the model which will cleanup all sub-models
       await model.shutdown();
+      
       // Clear LLMManager instance
       LLMManager.clearInstance();
+      
+      // Clear the model reference
       model = undefined;
-      console.log('[Init] App model cleared successfully');
+      
+      // Finally cleanup the instance
+      await closeAndDeleteCurrentInstance();
+      
+      console.log('[Init] App model and instance cleared successfully');
     } catch (err) {
       console.error('[Init] Error clearing app model:', err);
       if (err instanceof Error) {
         console.error('[Init] Error stack:', err.stack);
       }
-      // Still clear the references even if shutdown fails
-      LLMManager.clearInstance();
-      model = undefined;
+      // Still try to cleanup even if shutdown fails
+      try {
+        LLMManager.clearInstance();
+        model = undefined;
+        await closeAndDeleteCurrentInstance();
+      } catch (cleanupErr) {
+        console.error('[Init] Error during forced cleanup:', cleanupErr);
+      }
       throw err;
     }
   } else {
-    console.log('[Init] No app model to clear');
+    console.log('[Init] No app model to clear, checking for lingering instance');
+    try {
+      await closeAndDeleteCurrentInstance();
+    } catch (err) {
+      console.warn('[Init] Error cleaning up lingering instance:', err);
+    }
   }
 }
 
@@ -251,13 +281,26 @@ function setupAuthStateHandler(auth: MultiUser): void {
       
       if (toState === 'logging_in') {
         console.log('[Init] Cleaning up before login');
+        // Ensure clean slate before login
         await clearModel();
+        // Wait for cleanup to complete
+        await new Promise(resolve => setTimeout(resolve, 100));
       } else if (toState === 'logged_in') {
         console.log('[Init] Initializing app model after login');
-        await initModel(auth);
+        // Check if we already have a model
+        if (!model) {
+          await initModel(auth);
+        } else {
+          console.warn('[Init] Model already exists during login, this should not happen');
+          // Clean up and reinitialize
+          await clearModel();
+          await initModel(auth);
+        }
       } else if (toState === 'logged_out' || toState === 'logging_out') {
         console.log('[Init] Cleaning up after logout');
         await clearModel();
+        // Wait for cleanup to complete
+        await new Promise(resolve => setTimeout(resolve, 100));
       }
     } catch (err) {
       console.error('[Init] Error in auth state handler:', err);
@@ -288,27 +331,16 @@ export async function createInstance(): Promise<MultiUser> {
     const recipes: Recipe[] = [
       ...RecipesStable,
       ...RecipesExperimental,
-      ...ALL_RECIPES, // Our application recipes including AIMetadata
+      ...ALL_RECIPES, // Our application recipes including LLM
     ];
     console.log('[Init] Recipes loaded:', recipes.length);
-
-    console.log('[Init] Registering recipes with runtime');
-    for (const recipe of recipes) {
-      if (!hasRecipe(recipe.name)) {
-        addRecipeToRuntime(recipe);
-      }
-    }
-    console.log('[Init] All recipes registered');
 
     // Create MultiUser instance - Someone type registration is handled by MultiUser
     console.log('[Init] Creating MultiUser instance');
     authenticator = new MultiUser({
       directory: APP_CONFIG.name,
       recipes,
-      reverseMaps: new Map<OneObjectTypeNames, Set<string>>([
-        ['Someone', new Set(['personId', 'mainProfile', 'identities'])],
-        ['Profile', new Set(['personId', 'owner'])]
-      ]),
+      reverseMaps: RECIPE_MAPS,
       // AIMetadata reverse maps are now only registered here
       reverseMapsForIdObjects: new Map([
         ['AIMetadata', new Set(['filename'])]

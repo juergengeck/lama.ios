@@ -39,8 +39,7 @@ import { createThemedStyles } from '@src/constants/ThemeStyles';
 
 // Components
 import { LanguageSelector } from '@src/components/settings/LanguageSelector';
-import { AISettings } from '@src/components/settings/AISettings';
-import { AIModelSettings } from '@src/components/settings/AIModelSettings';
+import { LLMModelManager } from '@src/components/settings/LLMModelManager';
 import { BackupSection } from '@src/components/settings/BackupSection';
 import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
 
@@ -51,7 +50,6 @@ import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authen
 import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 
 // Hooks
-import { useAISettings } from '@src/hooks/ai/useAISettings';
 import { useSettings } from '@src/providers/app/SettingsProvider';
 
 interface Model extends BaseModel {
@@ -126,14 +124,17 @@ export default function SettingsScreen() {
   const handleLogout = useCallback(async () => {
     try {
       if (instance?.one) {
+        // First trigger logout
         await instance.one.logout();
+        // Wait for cleanup to complete
+        await new Promise(resolve => setTimeout(resolve, 100));
       }
       router.replace('/(auth)/login');
     } catch (error) {
       console.error('[Settings] Logout failed:', error);
       Alert.alert(
         t('settings.user.logout'),
-        t('settings.user.logout')
+        t('settings.user.logoutError', { defaultValue: 'Failed to logout' })
       );
     }
   }, [instance, router, t]);
@@ -144,9 +145,15 @@ export default function SettingsScreen() {
       
       try {
         if (instance?.one) {
+          // First trigger logout
           await instance.one.logout();
+          // Wait for cleanup to complete
+          await new Promise(resolve => setTimeout(resolve, 100));
         }
+        // Then close instance
         await closeInstance();
+        // Wait for cleanup to complete
+        await new Promise(resolve => setTimeout(resolve, 100));
         router.replace('/(auth)/login');
       } catch (error) {
         console.error('[Settings] Reset failed:', error);
@@ -210,27 +217,15 @@ export default function SettingsScreen() {
           />
         </View>
 
-        {/* AI Settings */}
+        {/* LLM Models */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.ai.title').toUpperCase()}
+          {t('settings.llm.models.title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
-          <AISettings 
-            providerConfigs={providerConfigs}
-            summaryConfig={summaryConfig}
-            onUpdateProvider={updateProvider}
-            onUpdateSummary={updateSummary}
+          <LLMModelManager
             loading={isLoading}
             error={error || undefined}
           />
-        </View>
-
-        {/* AI Models */}
-        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.ai.models.title').toUpperCase()}
-        </Text>
-        <View style={themedStyles.settingsSection}>
-          <AIModelSettings />
         </View>
 
         {/* Data Management */}

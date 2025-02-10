@@ -1,7 +1,8 @@
 import React, { createContext, useContext, useCallback, useState, useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
-import type { AIProviderConfig, AISummaryConfig } from '@src/types/ai';
+import type { LLMSummaryConfig } from '@src/types/llm';
+import type { LLMProviderConfig } from '@src/recipes/LLMRecipes';
 import { useInstance } from './useInstance';
 import i18n from '@src/i18n/config';
 
@@ -19,11 +20,11 @@ interface SettingsContextType {
   darkMode: boolean;
   setDarkMode: (enabled: boolean) => Promise<void>;
   
-  // AI settings
-  providerConfigs: Record<string, AIProviderConfig>;
-  summaryConfig: AISummaryConfig;
-  updateProvider: (providerId: string, config: Partial<AIProviderConfig>) => Promise<void>;
-  updateSummary: (config: Partial<AISummaryConfig>) => Promise<void>;
+  // LLM settings
+  providerConfigs: Record<string, LLMProviderConfig>;
+  summaryConfig: LLMSummaryConfig;
+  updateProvider: (providerId: string, config: Partial<LLMProviderConfig>) => Promise<void>;
+  updateSummary: (config: Partial<LLMSummaryConfig>) => Promise<void>;
   
   // Loading states
   isLoading: boolean;
@@ -49,41 +50,41 @@ interface SettingsProviderProps {
 }
 
 // Default configurations
-const defaultProviderConfigs: Record<string, AIProviderConfig> = {
+const defaultProviderConfigs = {
   local: {
-    $type$: 'AIProviderConfig',
-    id: 'local',
-    model: 'llama2',
-    capabilities: ['chat', 'completion'],
+    $type$: 'LLMProviderConfig' as const,
+    $version$: 1,
+    $id$: 'local',
+    modelName: 'llama2',
+    capabilities: ['chat', 'code', 'summarize'],
     enabled: false,
     settings: {
-      modelBlobHash: undefined,
+      modelPath: '',
       modelName: '',
-      architecture: '',
       threads: 4,
       batchSize: 512,
-      temperature: 0.7,
-      nGpuLayers: 0
+      temperature: 0.7
     },
     lastUpdated: Date.now()
   },
   cloud: {
-    $type$: 'AIProviderConfig',
-    id: 'cloud',
-    model: 'gpt-4',
-    capabilities: ['chat', 'completion'],
+    $type$: 'LLMProviderConfig' as const,
+    $version$: 1,
+    $id$: 'cloud',
+    modelName: 'gpt-4',
+    capabilities: ['chat', 'code', 'summarize'],
     enabled: false,
     settings: {
       endpoint: '',
-      apiKey: '',
       maxTokens: 2048,
+      apiKey: '',
       temperature: 0.7
     },
     lastUpdated: Date.now()
   }
 };
 
-const defaultSummaryConfig: AISummaryConfig = {
+const defaultSummaryConfig: LLMSummaryConfig = {
   enabled: false,
   maxTokens: 100,
   temperature: 0.7,
@@ -100,8 +101,8 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   // Settings state
   const [language, setLanguageState] = useState('en');
   const [darkMode, setDarkModeState] = useState(false);
-  const [providerConfigs, setProviderConfigs] = useState<Record<string, AIProviderConfig>>(defaultProviderConfigs);
-  const [summaryConfig, setSummaryConfig] = useState<AISummaryConfig>(defaultSummaryConfig);
+  const [providerConfigs, setProviderConfigs] = useState<Record<string, LLMProviderConfig>>(defaultProviderConfigs);
+  const [summaryConfig, setSummaryConfig] = useState<LLMSummaryConfig>(defaultSummaryConfig);
 
   // Sync with system color scheme
   const colorScheme = useColorScheme();
@@ -200,7 +201,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
 
   const updateProvider = useCallback(async (
     providerId: string, 
-    config: Partial<AIProviderConfig>
+    config: Partial<LLMProviderConfig>
   ) => {
     if (!instance?.propertyTree) return;
     
@@ -226,7 +227,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     }
   }, [instance?.propertyTree, providerConfigs]);
 
-  const updateSummary = useCallback(async (config: Partial<AISummaryConfig>) => {
+  const updateSummary = useCallback(async (config: Partial<LLMSummaryConfig>) => {
     if (!instance?.propertyTree) return;
     
     setIsLoading(true);

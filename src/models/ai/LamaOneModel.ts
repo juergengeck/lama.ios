@@ -83,11 +83,30 @@ export class LamaOneModel {
       };
       
       // Initialize model
-      const { initLlama } = require('llama.rn');
+      let initLlama;
+      try {
+        const llamaRN = require('llama.rn');
+        console.log('[LamaOneModel] llama.rn module loaded:', !!llamaRN);
+        initLlama = llamaRN.initLlama;
+        if (!initLlama) {
+          throw new Error('initLlama function not found in llama.rn module');
+        }
+      } catch (err) {
+        console.error('[LamaOneModel] Failed to load llama.rn module:', err);
+        throw new Error(`Failed to load llama.rn module: ${err instanceof Error ? err.message : String(err)}`);
+      }
+
+      console.log('[LamaOneModel] Initializing with config:', config);
       this.context = await initLlama(config, (progress: number) => {
+        console.log('[LamaOneModel] Loading progress:', progress);
         this.onLoadProgress.emit({ progress });
       });
       
+      if (!this.context) {
+        throw new Error('Model initialization failed: context is null');
+      }
+
+      console.log('[LamaOneModel] Initialization successful');
       this.initialized = true;
       this.setState('ready');
     } catch (error) {

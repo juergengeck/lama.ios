@@ -12,7 +12,7 @@ import { useInstance } from '@src/providers/app';
 import { ChatModel } from '@src/models/chat/ChatModel';
 import { useChatModel } from '@src/hooks/chat/useChatModel';
 import type { AppModel } from '@src/models/AppModel';
-import type { AIAssistantTopic } from '@src/types/llm';
+import type { LLMAssistantTopic } from '@src/types/llm';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes';
 
 /**
@@ -66,8 +66,8 @@ export default function AIChatScreen() {
         const aiTopic = Object.values(topics).find(t => {
           if (!t || typeof t === 'function') return false;
           const topic = t as Topic;
-          return (topic as AIAssistantTopic).type === 'ai-assistant';
-        }) as AIAssistantTopic | undefined;
+          return (topic as LLMAssistantTopic).type === 'ai-assistant';
+        }) as LLMAssistantTopic | undefined;
 
         if (!aiTopic) {
           setError('No AI topic available');

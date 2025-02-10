@@ -67,7 +67,6 @@ export class AppModel extends Model {
             this.leuteModel,
             this.channelManager,
             '' as SHA256IdHash<Person>,
-            '' as SHA256IdHash<Someone>,
             '' as SHA256IdHash<Profile>
         );
 
@@ -132,12 +131,18 @@ export class AppModel extends Model {
 
             // Initialize LLMManager after profile is available
             console.log('[AppModel] Initializing LLMManager');
-            const modelManager = await LLMManager.getInstance(
-                this.profile.personId,
-                me.idHash,
-                this.channelManager
-            );
-            this.setModelManager(modelManager);
+            try {
+                const modelManager = await LLMManager.getInstance(
+                    this.profile.personId,
+                    this.channelManager,
+                    this.leuteModel,
+                    this.topicModel
+                );
+                this.setModelManager(modelManager);
+            } catch (modelError) {
+                // Log but continue - AI features will be disabled
+                console.log('[AppModel] Note: LLMManager initialization failed:', modelError);
+            }
 
             // Initialize AI assistant model with proper IDs
             console.log('[AppModel] Initializing AI assistant model');
@@ -146,13 +151,17 @@ export class AppModel extends Model {
                 this.leuteModel,
                 this.channelManager,
                 this.profile.personId,
-                me.idHash,
                 this.profile.idHash
             );
 
             // Initialize AI topics
             console.log('[AppModel] Initializing AI topics');
-            await this.aiAssistantModel.initializeAITopics();
+            try {
+                await this.aiAssistantModel.initializeAITopics();
+            } catch (topicError) {
+                // Log but continue - AI topics can be initialized later
+                console.log('[AppModel] Note: AI topics initialization failed:', topicError);
+            }
 
             // Finally trigger state change
             this.state.triggerEvent('init');

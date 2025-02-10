@@ -2,7 +2,8 @@
  * Validation utilities for settings import/export
  */
 
-import type { AIProviderConfig, AISummaryConfig } from '../types/llm';
+import type { LLMProviderConfig } from '../recipes/AIRecipes';
+import type { AISummaryConfig } from '../types/llm';
 
 interface ValidationResult {
   isValid: boolean;
@@ -10,19 +11,14 @@ interface ValidationResult {
 }
 
 /**
- * Type guard for AIProviderConfig
+ * Type guard for LLMProviderConfig
  */
-function isAIProviderConfig(value: unknown): value is AIProviderConfig {
-  if (!value || typeof value !== 'object') return false;
-  const config = value as Record<string, unknown>;
-  
+function isLLMProviderConfig(value: unknown): value is LLMProviderConfig {
   return (
-    typeof config.id === 'string' &&
-    typeof config.name === 'string' &&
-    typeof config.enabled === 'boolean' &&
-    typeof config.settings === 'object' &&
-    config.settings !== null &&
-    typeof config.lastUpdated === 'number'
+    typeof value === 'object' &&
+    value !== null &&
+    '$type$' in value &&
+    value.$type$ === 'LLMProviderConfig'
   );
 }
 
@@ -185,11 +181,11 @@ export function validateSummarySettings(settings: Partial<AISummaryConfig>): Val
 /**
  * Export settings to a JSON string
  */
-export function exportSettings(providerConfigs: Record<string, AIProviderConfig>, summaryConfig: AISummaryConfig): string {
+export function exportSettings(providerConfigs: Record<string, LLMProviderConfig>, summaryConfig: AISummaryConfig): string {
   return JSON.stringify({
     providerConfigs,
     summaryConfig
-  }, null, 2);
+  });
 }
 
 /**
@@ -197,7 +193,7 @@ export function exportSettings(providerConfigs: Record<string, AIProviderConfig>
  * @throws {Error} If the JSON is invalid or missing required fields
  */
 export function importSettings(json: string): {
-  providerConfigs: Record<string, AIProviderConfig>;
+  providerConfigs: Record<string, LLMProviderConfig>;
   summaryConfig: AISummaryConfig;
 } {
   try {
@@ -216,13 +212,13 @@ export function importSettings(json: string): {
     }
 
     // Validate provider configs
-    const providerConfigs: Record<string, AIProviderConfig> = {};
-    Object.entries(data.providerConfigs).forEach(([id, config]) => {
-      if (!isAIProviderConfig(config)) {
-        throw new Error(`Invalid configuration for provider ${id}`);
+    const providerConfigs: Record<string, LLMProviderConfig> = {};
+    for (const [key, config] of Object.entries(data.providerConfigs)) {
+      if (!isLLMProviderConfig(config)) {
+        throw new Error(`Invalid provider config for ${key}`);
       }
-      providerConfigs[id] = config;
-    });
+      providerConfigs[key] = config;
+    }
 
     // Validate summary config
     if (!isAISummaryConfig(data.summaryConfig)) {

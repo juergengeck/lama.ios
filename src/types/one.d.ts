@@ -4,6 +4,7 @@
 import type { Person } from '@refinio/one.core/lib/recipes';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { LLM } from './llm';
 
 /**
  * AI Assistant metadata
@@ -45,11 +46,7 @@ declare module '@refinio/one.core/lib/recipes' {
   interface RecipeTypes {
     'AIMetadata': AIMetadata;
     'AICapability': AICapability;
-  }
-
-  interface OneObjectTypeNames {
-    'AIMetadata': 'AIMetadata';
-    'AICapability': 'AICapability';
+    'LLM': LLM;
   }
 }
 
@@ -57,23 +54,27 @@ declare module '@OneObjectInterfaces' {
   interface OneUnversionedObjectInterfaces {
     AIMetadata: AIMetadata;
     AICapability: AICapability;
+    LLM: LLM;
   }
 
   interface OneIdObjectInterfaces {
     AIMetadata: AIMetadata;
+    LLM: LLM;
   }
 
   interface OneVersionedObjectInterfaces {
     AIMetadata: AIMetadata;
+    LLM: LLM;
   }
 }
 
+// Re-export core and models types
 declare module '@refinio/one.core' {
-  export * from '@refinio/one.core/lib';
+  export * from '@refinio/one.core/lib/recipes';
+  export * from '@refinio/one.core/lib/util/type-checks';
 }
 
 declare module '@refinio/one.models' {
-  export * from '@refinio/one.models/lib';
   export interface Questionnaire {
     url?: string;
     name?: string;

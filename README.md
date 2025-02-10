@@ -60,6 +60,43 @@ The app includes a comprehensive chat system with the following features:
    - File attachments
    - AI-assisted messaging
 
+### Journal Integration
+
+The app maintains a comprehensive journal of AI-related events:
+
+1. **Model Events**
+   - Model import/installation
+   - Model initialization
+   - Model updates and configuration changes
+
+2. **Profile Events**
+   - AI profile creation
+   - Profile status updates
+   - Profile configuration changes
+
+3. **Topic Events**
+   - AI chat topic creation
+   - Topic configuration updates
+   - Topic relationship changes
+
+4. **Integration Flow**
+   - When a new model is imported → Journal entry created
+   - When model profile is created → Journal entry created
+   - When model topic is created → Journal entry created
+
+Each journal entry includes:
+- Timestamp
+- Event type
+- Related IDs (model, profile, topic)
+- Event-specific metadata
+- Capabilities and configuration
+
+This journal system provides:
+- Complete audit trail of AI activities
+- Historical record of model configurations
+- Relationship tracking between models, profiles, and topics
+- Integration with ONE platform's event system
+
 2. **UI Components**
    - `MessageBubble`: Displays individual messages with status indicators
    - `InputToolbar`: Message input with file attachment support
@@ -232,6 +269,40 @@ function MyComponent({ model }) {
 
 Copyright © 2024 Refinio. All rights reserved.
 
-## Acknowledgments
+## Known Issues & Troubleshooting
 
-Special thanks to the [fullmoon-ios](https://github.com/mainframecomputer/fullmoon-ios) project for pioneering local LLM integration on iOS with MLX. While we maintain our own implementation, their groundbreaking work in optimizing LLMs for Apple Silicon has been inspirational for our local-first AI approach. 
+### Recipe Type Error
+When importing models, you may encounter the following error:
+```
+[Error: OR-GR1: Type "undefined" not found in recipes]
+```
+
+This occurs when:
+1. The model metadata doesn't match the expected recipe format
+2. The recipe type is not properly registered in the recipe collection
+3. The model import process fails to properly type the metadata
+
+To resolve:
+1. Ensure all required recipe types are registered in `src/recipes/index.ts`
+2. Verify model metadata matches the `LLM` type definition
+3. Check recipe registration order in initialization
+
+### Model Auto-Loading
+The system attempts to auto-load the default model (tinyllama-1.1b-chat-v1.0.Q4_K_M). If this fails:
+1. Check model file exists in the expected location
+2. Verify model file permissions
+3. Ensure model metadata is properly formatted
+
+### Initialization Sequence
+The app follows this initialization order:
+1. Platform initialization
+2. Recipe registration
+3. LLMManager initialization
+4. AI Assistant model initialization
+5. Model loading
+
+If initialization fails, check:
+1. Recipe registration logs
+2. Model manager state
+3. File system permissions
+4. Model metadata format

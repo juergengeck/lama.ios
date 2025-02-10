@@ -84,7 +84,8 @@
     "react-native-svg": "15.8.0",
     "react-native-webview": "13.12.5",
     "tweetnacl": "^1.0.3",
-    "use-latest-callback": "^0.2.3"
+    "use-latest-callback": "^0.2.3",
+    "react-native-web": "~0.19.13"
   },
   "devDependencies": {
     "@babel/core": "^7.23.7",

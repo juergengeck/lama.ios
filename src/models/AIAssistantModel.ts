@@ -1,8 +1,9 @@
 import type { ChatMessage, Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js'
 import type { Person, Recipe, OneObjectTypeNames, BLOB } from '@refinio/one.core/lib/recipes.js'
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'
-import type { AIProviderConfig, LocalAISettings, AIAssistantTopic, AISummaryConfig, LocalModelConfig, CloudModelConfig } from '../types/llm'
+import type { LLMAssistantTopic, AISummaryConfig, LocalModelConfig, CloudModelConfig, ModelBackend } from '../types/llm'
 import type { LLM } from '../types/llm'
+import type { LLMProviderConfig, LocalAISettings } from '../recipes/AIRecipes'
 import { LLMManager } from './ai/LLMManager'
 import { LamaOneModel } from './ai/LamaOneModel'
 import type { GenerateParams, GenerateResult, ModelState } from './ai/types'
@@ -45,14 +46,14 @@ interface AIContactInfo {
 }
 
 /**
- * Convert a standard Topic to an AIAssistantTopic
+ * Convert a standard Topic to an LLMAssistantTopic
  */
-function convertToAITopic(topic: Topic, metadata: LLM): AIAssistantTopic {
+function convertToAITopic(topic: Topic, metadata: LLM): LLMAssistantTopic {
   if (!metadata.personId) {
     throw new Error('Invalid metadata: missing personId');
   }
 
-  const aiTopic: AIAssistantTopic = {
+  const aiTopic: LLMAssistantTopic = {
     $type$: topic.$type$,
     id: topic.id,
     channel: topic.channel,
@@ -84,7 +85,7 @@ export class AIAssistantModel {
   private readonly leuteModel: LeuteModel
   private readonly _channelManager: ChannelManager
   private currentRoom?: TopicRoom
-  private currentTopic?: AIAssistantTopic
+  private currentTopic?: LLMAssistantTopic
   private myPersonId?: SHA256IdHash<Person>  // Owner's personId for management
   private unsubscribe?: () => void
   private llamaInstance?: LamaOneModel
@@ -106,6 +107,11 @@ export class AIAssistantModel {
     this._channelManager = channelManager
     this._ownerPersonId = ownerPersonId
     this._profileId = profileId
+
+    // Initialize with best available model
+    this.initializeBestModel().catch(err => {
+      console.log('[AIAssistantModel] Note: Could not auto-load model:', err);
+    });
   }
 
   /**
@@ -130,42 +136,62 @@ export class AIAssistantModel {
   }
 
   /**
-   * Get the current model instance
+   * Get the current model instance, initializing if needed
    */
   async getModel(): Promise<LamaOneModel> {
     if (!this.model) {
       throw new Error('No model configured');
     }
 
-    if (!this.model.$versionHash$) {
-      throw new Error('Model version hash not found');
+    // Return existing initialized instance if available
+    if (this.llamaInstance) {
+      return this.llamaInstance;
     }
 
+    // Initialize new instance if needed
     const llmManager = await LLMManager.getInstance(
       this.ownerPersonId,
       this.channelManager,
-      this.leuteModel
+      this.leuteModel,
+      this.topicModel
     );
 
-    const modelPath = await llmManager.getModelPath(this.model.$versionHash$);
+    // Store current model to get version hash
+    const result = await storeVersionedObject(this.model);
+    const modelPath = await llmManager.getModelPath(result.hash);
     if (!modelPath) {
       throw new Error('Model path not found');
     }
 
-    const model = new LamaOneModel(modelPath);
-    await model.initialize();
-    return model;
+    // Create and initialize new instance
+    this.llamaInstance = new LamaOneModel(modelPath);
+    await this.llamaInstance.initialize();
+    return this.llamaInstance;
+  }
+
+  /**
+   * Clean up model resources when done
+   */
+  async cleanup(): Promise<void> {
+    if (this.llamaInstance) {
+      await this.llamaInstance.cleanup();
+      this.llamaInstance = undefined;
+    }
   }
 
   /**
    * Generate text using the current model
    */
-  async generate(params: GenerateParams): Promise<GenerateResult> {
+  async generate(params: GenerateParams): Promise<{ text: string; tokens: number }> {
     const model = await this.getModel();
     try {
-      return await model.generate(params);
+      const result = await model.generate(params);
+      return {
+        text: result.text,
+        tokens: result.text.split(/\s+/).length // Approximate token count
+      };
     } finally {
-      await model.cleanup();
+      // Don't cleanup - model is managed by LLMManager
     }
   }
 
@@ -180,9 +206,13 @@ export class AIAssistantModel {
   }> {
     try {
       const model = await this.getModel();
-      const status = model.getStatus();
-      await model.cleanup();
-      return status;
+      const modelInfo = await model.getModelInfo();
+      return {
+        state: 'ready',
+        isInitialized: true,
+        metalEnabled: modelInfo.device === 'gpu',
+        metalReason: modelInfo.device === 'cpu' ? 'Running on CPU' : undefined
+      };
     } catch (error) {
       return {
         state: 'error',
@@ -197,6 +227,9 @@ export class AIAssistantModel {
    * Set the current model
    */
   async setModel(model: LLM): Promise<void> {
+    // Clean up existing model first
+    await this.cleanup();
+    
     this.model = model;
   }
 
@@ -230,6 +263,11 @@ export class AIAssistantModel {
     // Initialize model
     const model: LLM = {
       $type$: 'LLM',
+      id: modelConfig.id || await calculateIdHashOfObj({
+        $type$: 'LLM',
+        name: modelConfig.name,
+        filename: modelConfig.filename
+      }),
       name: modelConfig.name,
       filename: modelConfig.filename,
       modelType: modelConfig.modelType,
@@ -249,7 +287,27 @@ export class AIAssistantModel {
       localModel: modelConfig.localModel
     };
 
-    await storeVersionedObject(model);
+    // Store metadata and get version hash
+    const result = await storeVersionedObject(model);
+    const versionHash = result.hash;
+
+    // Get model path from manager
+    const llmManager = await LLMManager.getInstance(
+      this.ownerPersonId,
+      this.channelManager,
+      this.leuteModel,
+      this.topicModel
+    );
+    const modelPath = await llmManager.getModelPath(versionHash);
+    if (!modelPath) {
+      throw new Error('Model path not found');
+    }
+
+    // Update model path with version hash if needed
+    if (model.localModel) {
+      model.localModel.path = await llmManager.getModelPath(result.hash);
+      await storeVersionedObject(model);
+    }
   }
 
   async createNewTopic(name: string): Promise<string> {
@@ -257,22 +315,27 @@ export class AIAssistantModel {
     return topic.id
   }
 
+  /**
+   * Enter a topic room for chat
+   */
   async enterTopicRoom(topicId: string): Promise<void> {
-    if (!this.myPersonId) {
-      this.myPersonId = await this.leuteModel.myMainIdentity();
-    }
+    // Clean up any existing model first
+    await this.cleanup();
 
+    // Get and enter the room
+    const room = await this.topicModel.enterTopicRoom(topicId);
+    this.currentRoom = room;
+    this.currentTopic = room.topic as LLMAssistantTopic;
+    
+    // Subscribe to channel updates for this room
     if (this.unsubscribe) {
       this.unsubscribe();
     }
-
-    this.currentRoom = await this.topicModel.enterTopicRoom(topicId);
-    this.currentTopic = this.currentRoom.topic as AIAssistantTopic;
-
-    this.unsubscribe = this.channelManager.onUpdated(() => {
+    this.unsubscribe = this._channelManager.onUpdated.listen(() => {
       this.handleNewMessage(topicId);
     });
 
+    // Handle any existing messages
     await this.handleNewMessage(topicId);
   }
 
@@ -330,10 +393,11 @@ export class AIAssistantModel {
         }
 
         const params: GenerateParams = {
-          input: message.data.text,
-          temperature: 0.7 // Use default temperature
+          prompt: message.data.text,
+          temperature: 0.7,
+          maxTokens: 2048
         }
-        result = await this.llamaInstance!.generate(params)
+        result = await this.generate(params)
       } else {
         // Cloud model processing would go here
         throw new Error('Cloud AI not implemented')
@@ -405,17 +469,15 @@ export class AIAssistantModel {
       );
 
       // 2. Create provider config
-      const providerConfig: AIProviderConfig = {
-        $type$: 'AIProviderConfig',
-        id: 'local',
-        model: metadata.name || 'unknown',
+      const providerConfig: LLMProviderConfig = {
+        $type$: 'LLMProviderConfig',
+        modelName: metadata.name,
         capabilities: ['chat', 'code', 'summarize'],
         enabled: true,
         lastUpdated: Date.now(),
         settings: {
           modelPath: metadata.localModel?.path || '',
           modelName: metadata.name || 'unknown',
-          architecture: metadata.architecture || 'unknown',
           threads: metadata.threads || 4,
           batchSize: 512,
           temperature: 0.7
@@ -439,72 +501,100 @@ export class AIAssistantModel {
    * Initialize AI topics
    */
   async initializeAITopics(): Promise<void> {
-    try {
-      // Get current metadata from profile
-      const me = await this.leuteModel.me();
-      const profile = await me.mainProfile();
-      if (!profile?.loadedVersion) return;
+    // Get current model
+    const model = await this.getModel().catch(err => {
+      console.log('[AIAssistantModel] Note: No model available yet:', err);
+      return null;
+    });
+    
+    if (!model) {
+      // No model yet - this is an expected state
+      console.log('[AIAssistantModel] No model configured yet - skipping topic initialization');
+      return;
+    }
 
-      const metadata = profile.loadedVersion as unknown as {
-        metadata: {
-          capabilities: string[];
-          settings: {
-            threads: number;
-            batchSize: number;
-            temperature: number;
-            gpuLayers?: number;
-          };
-          status: ModelState;
+    // Get model info
+    const modelInfo = await model.getModelInfo().catch(err => {
+      console.warn('[AIAssistantModel] Could not get model info:', err);
+      return null;
+    });
+
+    if (!modelInfo) {
+      console.log('[AIAssistantModel] No model info available - using defaults');
+      return;
+    }
+
+    // Create AI topic if it doesn't exist
+    const topics = await this.topicModel.topics;
+    const aiTopic = Object.values(topics).find(t => {
+      if (!t || typeof t === 'function') return false;
+      const topic = t as Topic;
+      return (topic as LLMAssistantTopic).type === 'ai-assistant';
+    }) as LLMAssistantTopic | undefined;
+
+    if (!aiTopic) {
+      // Create new AI topic
+      const mainIdentity = await this.leuteModel.myMainIdentity();
+      const topic = await this.topicModel.createOneToOneTopic(
+        this._ownerPersonId,
+        mainIdentity,
+        this._ownerPersonId  // Owner is the channel owner
+      );
+
+      // Add AI assistant metadata
+      const aiTopicData = convertToAITopic(topic, {
+        $type$: 'LLM',
+        id: await calculateIdHashOfObj({
+          $type$: 'LLM',
+          name: modelInfo.name || 'AI Assistant',
+          filename: modelInfo.path || ''
+        }),
+        name: modelInfo.name || 'AI Assistant',
+        filename: modelInfo.path || '',
+        modelType: 'local',
+        deleted: false,
+        createdAt: new Date().toISOString(),
+        size: modelInfo.size || 0,
+        capabilities: modelInfo.capabilities || ['chat'],  // Keep all capabilities including tool_calling
+        lastInitialized: Date.now(),
+        lastUsed: new Date().toISOString(),
+        usageCount: 0,
+        personId: mainIdentity,
+        architecture: modelInfo.backend || 'unknown',
+        parameters: 1100000000,  // Known parameter count for TinyLlama
+        contextLength: 2048,  // Known context length for TinyLlama
+        threads: 4,
+        localModel: {
+          path: modelInfo.path || '',
+          loaded: false,
+          backend: modelInfo.backend as ModelBackend
+        }
+      });
+
+      // Store the AI topic metadata
+      await storeVersionedObject(aiTopicData);
+
+      // Create journal entry for new topic
+      const journalEntry: JournalEntry = {
+        $type$: 'JournalEntry',
+        id: await calculateIdHashOfObj({
+          type: 'llm-topic-created',
+          timestamp: Date.now(),
+          topicId: topic.id
+        }),
+        timestamp: Date.now(),
+        type: 'llm-topic-created',
+        data: {
+          topicId: topic.id,
+          modelId: aiTopicData.metadata.localModel?.path || '',
+          name: aiTopicData.metadata.name,
+          capabilities: aiTopicData.metadata.capabilities,
+          architecture: aiTopicData.metadata.architecture,
+          parameters: aiTopicData.metadata.parameters,
+          size: aiTopicData.metadata.size
         }
       };
-
-      if (!metadata?.metadata) return;
-
-      // Find AI contact by checking profile metadata
-      const contacts = await this.getAIContacts();
-      for (const contact of contacts) {
-        const contactProfile = await contact.mainProfile();
-        if (!contactProfile?.loadedVersion) continue;
-        
-        const contactMetadata = contactProfile.loadedVersion as unknown as {
-          metadata: {
-            capabilities: string[];
-            settings: any;
-            status: ModelState;
-          }
-        };
-
-        if (!contactMetadata?.metadata?.capabilities?.includes('chat')) continue;
-
-        // Found our AI contact, create topic if needed
-        const allTopics = await Promise.resolve(this.topicModel.topics);
-        const topicIds = Object.entries(allTopics)
-          .filter(([_, topic]) => topic && typeof topic !== 'function')
-          .map(([id]) => id);
-
-        // Get channel info to find topics where AI is a participant
-        const channelData = await this._channelManager.getObjectsWithType(
-          'ChannelInfo',
-          { channelId: topicIds[0] } // Just check first topic for now
-        );
-
-        // Find topic where AI contact is a participant
-        const mainId = await contact.mainIdentity();
-        const aiTopic = channelData.find(info => 
-          info.sharedWith?.includes(mainId)
-        );
-        
-        if (!aiTopic) {
-          // Create new topic for this AI contact
-          const name = await contact.getMainProfileDisplayName();
-          const topic = await this.createNewTopic(name || 'AI Chat');
-          await this.enterTopicRoom(topic);
-        }
-        break;
-      }
-    } catch (error) {
-      // Log error but don't fail initialization
-      console.warn('[AIAssistantModel] Note: AI topics not initialized:', error);
+      await this.channelManager.postToChannel('journal', journalEntry);
     }
   }
 
@@ -516,10 +606,27 @@ export class AIAssistantModel {
       throw new Error('Model configuration must include personId');
     }
 
-    // Create metadata with name as the ID property
+    // Get LLMManager instance for model management
+    const llmManager = await LLMManager.getInstance(
+      this.ownerPersonId,
+      this.channelManager,
+      this.leuteModel,
+      this.topicModel
+    );
+
+    // Create AI assistant model
+    const aiModel = new AIAssistantModel(
+      this.topicModel,
+      this.leuteModel,
+      this.channelManager,
+      this.ownerPersonId,
+      this._profileId
+    );
+
+    // Create metadata
     const metadata: LLM = {
       $type$: 'LLM',
-      name: displayName || `ai-${modelType}-${Date.now()}`, // Name is used as ID
+      name: displayName || `ai-${modelType}-${Date.now()}`,
       filename: modelConfig.filename,
       modelType,
       deleted: false,
@@ -541,8 +648,8 @@ export class AIAssistantModel {
       personId: modelConfig.personId as SHA256IdHash<Person>
     };
 
-    // Store the metadata
-    await storeVersionedObject(metadata);
+    // Store metadata and get version hash
+    const result = await storeVersionedObject(metadata);
 
     // Return the person ID for reference
     return modelConfig.personId as SHA256IdHash<Person>;
@@ -577,17 +684,15 @@ export class AIAssistantModel {
     if (!metadata) return;
 
     if (metadata.modelType === providerId) {
-      const config: AIProviderConfig = {
-        $type$: 'AIProviderConfig',
-        id: providerId,
-        model: metadata.name,
+      const config: LLMProviderConfig = {
+        $type$: 'LLMProviderConfig',
+        modelName: metadata.name,
         capabilities: metadata.capabilities,
         enabled,
         lastUpdated: Date.now(),
         settings: providerId === 'local' ? {
           modelPath: metadata.localModel?.path || '',
           modelName: metadata.name || '',
-          architecture: metadata.architecture || '',
           threads: metadata.threads || 4,
           batchSize: 512,
           temperature: 0.7
@@ -606,7 +711,7 @@ export class AIAssistantModel {
   /**
    * Update provider configuration
    */
-  async updateProviderConfig(config: AIProviderConfig): Promise<void> {
+  async updateProviderConfig(config: LLMProviderConfig): Promise<void> {
     // Get current metadata
     const currentUser = await this.leuteModel.me();
     const profile = await currentUser.mainProfile();
@@ -615,16 +720,15 @@ export class AIAssistantModel {
     const metadata = profile.loadedVersion as unknown as LLM;
     if (!metadata) return;
 
-    // Update metadata based on provider type
-    if (config.id === metadata.modelType) {
+    // Update metadata based on model type
+    if (config.name === metadata.name) {  // Match by name instead of providerType
       const settings = config.settings;
-      if (config.id === 'local' && 'modelPath' in settings) {
+      if ('modelPath' in settings) {  // Check for LocalAISettings
         metadata.localModel = {
           path: settings.modelPath || '',
           loaded: true
         };
         metadata.name = settings.modelName || '';
-        metadata.architecture = settings.architecture || '';
         metadata.threads = settings.threads;
       }
       
@@ -726,5 +830,43 @@ export class AIAssistantModel {
     const profile = await this.leuteModel.getMainProfile(personId);
     profile.setStatus(status, 'lama.ai-assistant');
     await profile.saveAndLoad();
+  }
+
+  /**
+   * Find and initialize the best available model
+   */
+  private async initializeBestModel(): Promise<void> {
+    try {
+      // Get LLMManager instance
+      const llmManager = await LLMManager.getInstance(
+        this.ownerPersonId,
+        this.channelManager,
+        this.leuteModel,
+        this.topicModel
+      );
+
+      // List available models
+      const models = await llmManager.listModels();
+      if (!models.length) {
+        console.log('[AIAssistantModel] No models available for auto-loading');
+        return;
+      }
+
+      // Find the most recently used model
+      const lastUsedModel = models.reduce((best, current) => {
+        if (!best) return current;
+        const bestTime = new Date(best.lastUsed).getTime();
+        const currentTime = new Date(current.lastUsed).getTime();
+        return currentTime > bestTime ? current : best;
+      });
+
+      if (lastUsedModel) {
+        console.log('[AIAssistantModel] Auto-loading model:', lastUsedModel.name);
+        await this.setModel(lastUsedModel);
+      }
+    } catch (error) {
+      console.warn('[AIAssistantModel] Auto-load failed:', error);
+      throw error;
+    }
   }
 } 

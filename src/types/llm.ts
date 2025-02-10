@@ -1,191 +1,152 @@
+/**
+ * Core LLM Types Module
+ * Contains all type definitions for Large Language Models in the system
+ */
+
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks'
-import type { Recipe, RecipeRule, OneObjectTypeNames, BLOB, Person, VersionNode } from '@refinio/one.core/lib/recipes.js'
-import type { VersionedObjectResult } from '@refinio/one.core/lib/storage-versioned-objects'
+import type { Recipe, OneObjectTypeNames, BLOB, Person, RecipeRule } from '@refinio/one.core/lib/recipes.js'
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js'
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
-
-/**
- * Base settings for LLM configuration
- */
-export interface BaseAISettings {
-    temperature: number
-    contactId?: string
-    topicId?: string
-}
-
-/**
- * Base configuration for LLM models
- */
-export interface BaseModelConfig {
-    name: string
-    version: string
-    architecture: string
-    parameters: number
-    temperature: number
-    maxTokens: number
-}
-
-/**
- * Settings for local LLM models
- */
-export interface LocalAISettings extends BaseAISettings {
-    modelPath?: string
-    modelName?: string
-    architecture?: string
-    threads: number
-    batchSize: number
-    nGpuLayers?: number
-    modelBlobHash?: SHA256Hash<BLOB>
-    lastSummary?: {
-        text: string
-        timestamp: number
-    }
-}
-
-/**
- * Configuration for local LLM models
- */
-export interface LocalModelConfig extends BaseModelConfig {
-    threads: number
-    batchSize: number
-    nGpuLayers?: number
-}
-
-/**
- * Settings for cloud LLM models
- */
-export interface CloudAISettings extends BaseAISettings {
-    endpoint: string
-    maxTokens: number
-    apiKey: string
-}
-
-/**
- * Configuration for cloud LLM models
- */
-export interface CloudModelConfig extends BaseModelConfig {
-    endpoint: string
-    apiKey: string
-}
-
-/**
- * Configuration for LLM providers
- */
-export interface AIProviderConfig {
-    $type$: 'AIProviderConfig'
-    id: 'local' | 'cloud'
-    model: string
-    capabilities: string[]
-    enabled: boolean
-    lastUpdated: number
-    settings: LocalAISettings | CloudAISettings
-}
+import type { OEvent } from '@refinio/one.models/lib/misc/OEvent'
+import type { LLMProviderConfig, BaseLLMSettings, LocalLLMSettings, CloudLLMSettings } from '../recipes/LLMRecipes'
+import type { GenerateParams, GenerateResult } from '../models/ai/types'
 
 /**
  * Configuration for summary generation
  */
-export interface AISummaryConfig {
-    enabled: boolean
-    maxTokens: number
-    temperature: number
-    topP: number
-    frequencyPenalty: number
-    presencePenalty: number
+export interface LLMSummaryConfig {
+    enabled: boolean;
+    maxTokens: number;
+    temperature: number;
+    topP: number;
+    frequencyPenalty: number;
+    presencePenalty: number;
 }
 
 /**
- * Topic configuration for AI assistants
+ * Topic configuration for LLM assistants
  */
-export interface AIAssistantTopic extends Topic {
-    type: 'ai-assistant'
-    capabilities: string[]
+export interface LLMAssistantTopic extends Topic {
+    type: 'ai-assistant';
+    capabilities: string[];
     summary: {
-        config: AISummaryConfig
+        config: LLMSummaryConfig;
         lastSummary?: {
-            text: string
-            messageRange: [string, string]
-            timestamp: number
-            provider: string
-        }
-    }
-    metadata: LLM
+            text: string;
+            messageRange: [string, string];
+            timestamp: number;
+            provider: string;
+        };
+    };
+    metadata: LLM;
 }
 
 /**
- * Model backend types
+ * Backend type for model execution
  */
 export type ModelBackend = 'mlx' | 'coreml' | 'llama';
 
 /**
- * Definition of a Large Language Model
+ * Base model configuration
  */
-export interface LLMDefinition {
-    id: string
-    name: string
-    size: number
-    parameters: number
-    architecture: string
-    version: string
-    isLoaded: boolean
-    capabilities: string[]
-    metadata: {
-        filename: string
-        contextLength: number
-        threads: number
-        quantization: string
-        downloadUrl?: string
-        path?: string
-        backend?: ModelBackend
-    }
+export interface BaseModelConfig {
+    name: string;
+    version: string;
+    architecture: string;
+    parameters: number;
+    temperature: number;
+    maxTokens: number;
+    threads?: number;
+    contextLength?: number;
+    quantization?: string;
 }
 
 /**
- * Large Language Model metadata
+ * Cloud model specific configuration
+ */
+export interface CloudModelConfig extends BaseModelConfig {
+    endpoint: string;
+    apiKey: string;
+}
+
+/**
+ * Local model specific configuration
+ */
+export interface LocalModelConfig extends BaseModelConfig {
+    path: string;
+    loaded: boolean;
+    backend?: ModelBackend;
+}
+
+/**
+ * Core LLM definition - versioned object type
  */
 export interface LLM {
-    $type$: 'LLM'
-    name: string
-    filename: string
-    modelType: 'local' | 'cloud'
-    deleted: boolean
-    createdAt: string
-    size: number
-    capabilities: string[]
-    lastInitialized: number
-    lastUsed: string
-    usageCount: number
-    personId: SHA256IdHash<Person>
-    architecture: string
-    parameters: number
-    contextLength: number
-    threads: number
-    quantization?: string
+    $type$: 'LLM';
+    $version$: number;
+    $id$: string;
+    name: string;
+    filename: string;
+    modelType: 'local' | 'cloud';
+    deleted: boolean;
+    createdAt: string;
+    size: number;
+    capabilities: string[];
+    lastInitialized: number;
+    lastUsed: string;
+    usageCount: number;
+    personId: SHA256IdHash<Person>;
+    someoneId?: SHA256IdHash<Someone>;
+    architecture: string;
+    parameters: number;
+    contextLength: number;
+    threads: number;
+    quantization?: string;
+    backend?: ModelBackend;
     localModel?: {
-        path: string
-        loaded: boolean
-        backend?: ModelBackend
-        importing?: boolean
-    }
-    $versionHash$?: SHA256Hash<VersionNode>
+        path: string;
+        loaded: boolean;
+        backend?: ModelBackend;
+    };
 }
 
 /**
- * Interface for managing LLM lifecycle
+ * Runtime model information
  */
-export interface LLMManager {
-    importFromUrl(url: string, knownModelId?: string): Promise<LLMDefinition>
-    importFromFile(fileUri: string, metadata: Partial<LLM>): Promise<LLM>
-    deleteModel(modelId: string): Promise<void>
-    listModels(): Promise<LLM[]>
-    getModelPath(modelId: string): Promise<string>
-    getKnownModels(): LLMDefinition[]
-    findKnownModel(id: string): LLMDefinition | undefined
-    validateAgainstKnown(metadata: VersionedObjectResult<LLM>): { valid: boolean; knownModel?: LLMDefinition; issues: string[] }
+export interface ModelInfo {
+    name?: string;
+    path: string;
+    size: number;
+    backend: ModelBackend;
+    device: string;
+    capabilities: string[];
+    memoryStats?: {
+        memory: number;
+        peakMemory: number;
+        memoryLimit: number;
+    };
 }
 
-// Export type aliases for backward compatibility
-export type LocalAIProviderConfig = AIProviderConfig & { id: 'local', settings: LocalAISettings }
-export type CloudAIProviderConfig = AIProviderConfig & { id: 'cloud', settings: CloudAISettings }
+/**
+ * Provider capabilities
+ */
+export interface LLMCapability {
+    isAvailable: boolean;
+    requiresNetwork: boolean;
+    maxContextSize?: number;
+    supportsStreaming: boolean;
+}
+
+/**
+ * Provider interface that all LLM providers must implement
+ */
+export interface LLMProvider {
+    name: string;
+    capabilities: LLMCapability;
+    initialize(): Promise<void>;
+    generate(params: GenerateParams): Promise<GenerateResult>;
+    cleanup(): Promise<void>;
+}
 
 /**
  * UI representation of an LLM
@@ -200,4 +161,8 @@ export interface LLMUIModel extends Recipe {
     isLocal: boolean
     capabilities: string[]
     rule: RecipeRule[]
-} 
+}
+
+// Export type aliases for backward compatibility
+export type LocalLLMProviderConfig = LLMProviderConfig & { settings: LocalLLMSettings }
+export type CloudLLMProviderConfig = LLMProviderConfig & { settings: CloudLLMSettings } 
