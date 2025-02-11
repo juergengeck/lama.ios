@@ -1,212 +1,199 @@
-import React, { useCallback } from 'react';
-import { View, Text, TextInput, Switch, StyleSheet } from 'react-native';
+import React from 'react';
+import { View, StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { useTheme } from '@src/providers/app/AppTheme';
-import type { LLMProviderConfig, LocalAISettings, CloudAISettings } from '@src/recipes/AIRecipes';
+import { TextInput, HelperText, List, Switch } from 'react-native-paper';
+import type { 
+  LLMProviderConfig, 
+  CloudProviderConfig,
+  AnthropicProviderConfig,
+  HuggingFaceProviderConfig,
+  LocalProviderConfig,
+  EnableProviderUpdate,
+  UpdateProviderSettingsCommand
+} from '@src/recipes/LLMRecipes';
 
-interface LLMProviderSettingsProps {
-  config?: LLMProviderConfig;
-  onUpdate: (update: Partial<LLMProviderConfig>) => Promise<void>;
-  loading?: boolean;
+interface LLMProviderSettingsProps<T extends LLMProviderConfig['type']> {
+  providerId: T;
+  config?: T extends 'cloud' ? CloudProviderConfig :
+           T extends 'anthropic' ? AnthropicProviderConfig :
+           T extends 'huggingface' ? HuggingFaceProviderConfig :
+           T extends 'local' ? LocalProviderConfig :
+           never;
+  onUpdate: {
+    enable: (update: EnableProviderUpdate) => void;
+    updateSettings: (update: UpdateProviderSettingsCommand<T>) => void;
+  };
   error?: string;
 }
 
-export function LLMProviderSettings({ config, onUpdate, loading, error }: LLMProviderSettingsProps) {
-  const { t } = useTranslation();
-  const { theme } = useTheme();
+export function LLMProviderSettings<T extends LLMProviderConfig['type']>({ 
+  providerId, 
+  config, 
+  onUpdate, 
+  error 
+}: LLMProviderSettingsProps<T>) {
+  const { t } = useTranslation('llm');
 
-  const handleUpdate = useCallback(async (update: Partial<LLMProviderConfig>) => {
-    try {
-      await onUpdate(update);
-    } catch (error) {
-      console.error('[LLMProviderSettings] Failed to update config:', error);
-    }
-  }, [onUpdate]);
+  if (!config) return null;
 
-  if (!theme || !config) {
-    return null;
-  }
-
-  const isLocal = (settings: LocalAISettings | CloudAISettings): settings is LocalAISettings => {
-    return 'modelPath' in settings;
+  const handleSettingsUpdate = (settingsUpdate: Partial<typeof config.settings>) => {
+    onUpdate.updateSettings({
+      type: config.type,
+      settings: {
+        ...config.settings,
+        ...settingsUpdate
+      }
+    } as UpdateProviderSettingsCommand<T>);
   };
 
-  const renderLocalSettings = (settings: LocalAISettings) => (
-    <View style={styles.section}>
-      <Text style={[styles.label, { color: theme.colors.onSurface }]}>{t('settings.llm.local.modelPath')}</Text>
-      <TextInput
-        style={[styles.input, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
-        value={settings.modelPath}
-        onChangeText={(value) => handleUpdate({
-          settings: {
-            ...settings,
-            modelPath: value
-          }
-        })}
-        placeholder={t('settings.llm.local.modelPathPlaceholder')}
-        placeholderTextColor={theme.colors.onSurfaceVariant}
-      />
+  const renderSettings = () => {
+    switch (config.type) {
+      case 'cloud':
+        return (
+          <>
+            <TextInput
+              label={t('providers.cloud.apiKey.title')}
+              value={config.settings.apiKey}
+              onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+              secureTextEntry
+              error={!!error}
+            />
+            <TextInput
+              label={t('providers.cloud.endpoint.title')}
+              value={config.settings.endpoint}
+              onChangeText={(value) => handleSettingsUpdate({ endpoint: value })}
+              error={!!error}
+            />
+            <TextInput
+              label={t('models.parameters.temperature')}
+              value={config.settings.temperature.toString()}
+              onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) })}
+              keyboardType="numeric"
+              error={!!error}
+            />
+          </>
+        );
 
-      <Text style={[styles.label, { color: theme.colors.onSurface }]}>{t('settings.llm.local.modelName')}</Text>
-      <TextInput
-        style={[styles.input, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
-        value={settings.modelName}
-        onChangeText={(value) => handleUpdate({
-          settings: {
-            ...settings,
-            modelName: value
-          }
-        })}
-        placeholder={t('settings.llm.local.modelNamePlaceholder')}
-        placeholderTextColor={theme.colors.onSurfaceVariant}
-      />
+      case 'anthropic':
+        return (
+          <>
+            <TextInput
+              label={t('providers.anthropic.apiKey.title')}
+              value={config.settings.apiKey}
+              onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+              secureTextEntry
+              error={!!error}
+            />
+            <TextInput
+              label={t('providers.anthropic.model.title')}
+              value={config.settings.model}
+              onChangeText={(value) => handleSettingsUpdate({ model: value as 'claude3' | 'claude2' | 'claudeInstant' })}
+              error={!!error}
+            />
+            <TextInput
+              label={t('models.parameters.temperature')}
+              value={config.settings.temperature.toString()}
+              onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) })}
+              keyboardType="numeric"
+              error={!!error}
+            />
+          </>
+        );
 
-      <Text style={[styles.label, { color: theme.colors.onSurface }]}>{t('settings.llm.local.threads')}</Text>
-      <TextInput
-        style={[styles.input, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
-        value={settings.threads.toString()}
-        onChangeText={(value) => handleUpdate({
-          settings: {
-            ...settings,
-            threads: parseInt(value) || 1
-          }
-        })}
-        keyboardType="numeric"
-        placeholder={t('settings.llm.local.threadsPlaceholder')}
-        placeholderTextColor={theme.colors.onSurfaceVariant}
-      />
+      case 'huggingface':
+        return (
+          <>
+            <TextInput
+              label={t('providers.huggingface.apiKey.title')}
+              value={config.settings.apiKey}
+              onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+              secureTextEntry
+              error={!!error}
+            />
+            <TextInput
+              label={t('providers.huggingface.endpoint.title')}
+              value={config.settings.endpoint}
+              onChangeText={(value) => handleSettingsUpdate({ endpoint: value })}
+              error={!!error}
+            />
+            <TextInput
+              label={t('providers.huggingface.model.title')}
+              value={config.settings.model}
+              onChangeText={(value) => handleSettingsUpdate({ model: value })}
+              error={!!error}
+            />
+            <TextInput
+              label={t('models.parameters.temperature')}
+              value={config.settings.temperature.toString()}
+              onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) })}
+              keyboardType="numeric"
+              error={!!error}
+            />
+          </>
+        );
 
-      <Text style={[styles.label, { color: theme.colors.onSurface }]}>{t('settings.llm.local.batchSize')}</Text>
-      <TextInput
-        style={[styles.input, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
-        value={settings.batchSize.toString()}
-        onChangeText={(value) => handleUpdate({
-          settings: {
-            ...settings,
-            batchSize: parseInt(value) || 512
-          }
-        })}
-        keyboardType="numeric"
-        placeholder={t('settings.llm.local.batchSizePlaceholder')}
-        placeholderTextColor={theme.colors.onSurfaceVariant}
-      />
-    </View>
-  );
-
-  const renderCloudSettings = (settings: CloudAISettings) => (
-    <View style={styles.section}>
-      <Text style={[styles.label, { color: theme.colors.onSurface }]}>{t('settings.llm.cloud.endpoint')}</Text>
-      <TextInput
-        style={[styles.input, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
-        value={settings.endpoint}
-        onChangeText={(value) => handleUpdate({
-          settings: {
-            ...settings,
-            endpoint: value
-          }
-        })}
-        placeholder={t('settings.llm.cloud.endpointPlaceholder')}
-        placeholderTextColor={theme.colors.onSurfaceVariant}
-      />
-
-      <Text style={[styles.label, { color: theme.colors.onSurface }]}>{t('settings.llm.cloud.apiKey')}</Text>
-      <TextInput
-        style={[styles.input, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
-        value={settings.apiKey}
-        onChangeText={(value) => handleUpdate({
-          settings: {
-            ...settings,
-            apiKey: value
-          }
-        })}
-        secureTextEntry
-        placeholder={t('settings.llm.cloud.apiKeyPlaceholder')}
-        placeholderTextColor={theme.colors.onSurfaceVariant}
-      />
-
-      <Text style={[styles.label, { color: theme.colors.onSurface }]}>{t('settings.llm.cloud.maxTokens')}</Text>
-      <TextInput
-        style={[styles.input, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
-        value={settings.maxTokens.toString()}
-        onChangeText={(value) => handleUpdate({
-          settings: {
-            ...settings,
-            maxTokens: parseInt(value) || 2048
-          }
-        })}
-        keyboardType="numeric"
-        placeholder={t('settings.llm.cloud.maxTokensPlaceholder')}
-        placeholderTextColor={theme.colors.onSurfaceVariant}
-      />
-    </View>
-  );
+      case 'local':
+        return (
+          <>
+            <TextInput
+              label={t('models.parameters.temperature')}
+              value={config.settings.temperature.toString()}
+              onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) })}
+              keyboardType="numeric"
+              error={!!error}
+            />
+            <TextInput
+              label={t('models.parameters.threads')}
+              value={config.settings.threads.toString()}
+              onChangeText={(value) => handleSettingsUpdate({ threads: parseInt(value, 10) })}
+              keyboardType="numeric"
+              error={!!error}
+            />
+            <TextInput
+              label={t('models.parameters.batchSize')}
+              value={config.settings.batchSize.toString()}
+              onChangeText={(value) => handleSettingsUpdate({ batchSize: parseInt(value, 10) })}
+              keyboardType="numeric"
+              error={!!error}
+            />
+          </>
+        );
+    }
+  };
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <View style={styles.header}>
-        <Text style={[styles.title, { color: theme.colors.onSurface }]}>{t('settings.llm.title')}</Text>
-        <Switch
-          value={config.enabled}
-          onValueChange={(value) => handleUpdate({ enabled: value })}
-          disabled={loading}
-        />
-      </View>
-
-      {error && (
-        <Text style={[styles.error, { color: theme.colors.error }]}>{error}</Text>
+    <View style={styles.container}>
+      <List.Item
+        title={t(`providers.${providerId}.title`)}
+        description={t(`providers.${providerId}.description`)}
+        right={() => (
+          <Switch
+            value={config.enabled}
+            onValueChange={(enabled) => onUpdate.enable({ enabled })}
+          />
+        )}
+      />
+      
+      {config.enabled && (
+        <View style={styles.content}>
+          {renderSettings()}
+          {error && (
+            <HelperText type="error" visible={!!error}>
+              {error}
+            </HelperText>
+          )}
+        </View>
       )}
-
-      {isLocal(config.settings) ? renderLocalSettings(config.settings) : renderCloudSettings(config.settings)}
-
-      <View style={styles.section}>
-        <Text style={[styles.label, { color: theme.colors.onSurface }]}>{t('settings.llm.temperature')}</Text>
-        <TextInput
-          style={[styles.input, { backgroundColor: theme.colors.surfaceVariant, color: theme.colors.onSurface }]}
-          value={config.settings.temperature.toString()}
-          onChangeText={(value) => handleUpdate({
-            settings: {
-              ...config.settings,
-              temperature: parseFloat(value) || 0.7
-            }
-          })}
-          keyboardType="numeric"
-          placeholder={t('settings.llm.temperaturePlaceholder')}
-          placeholderTextColor={theme.colors.onSurfaceVariant}
-        />
-      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
+    marginVertical: 4,
+  },
+  content: {
     padding: 16,
-  },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  title: {
-    fontSize: 20,
-    fontWeight: 'bold',
-  },
-  section: {
-    marginBottom: 16,
-  },
-  label: {
-    fontSize: 16,
-    marginBottom: 8,
-  },
-  input: {
-    height: 40,
-    borderWidth: 1,
-    borderRadius: 4,
-    paddingHorizontal: 8,
-  },
-  error: {
-    marginBottom: 16,
-    fontSize: 14,
-  },
+    gap: 16
+  }
 }); 

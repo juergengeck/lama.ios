@@ -271,6 +271,55 @@ Copyright © 2024 Refinio. All rights reserved.
 
 ## Known Issues & Troubleshooting
 
+### Recipe Type Registration
+The system uses both versioned and unversioned object types. Understanding the difference is crucial:
+
+#### Versioned Objects
+Objects that need version tracking and history:
+- `LLM`: Core model metadata with versioning
+- `LLMProviderConfig`: Provider configuration that changes over time
+
+These require:
+1. `$type$`, `$version$`, and `$id$` fields
+2. Registration in `OneVersionedObjectInterfaces`
+3. Registration in `RecipeTypes`
+4. Full recipe definition with validation rules
+
+#### Unversioned Objects
+Transient or immutable objects:
+- `LLMProcessingStatus`: Processing state information
+- `LLMResponse`: Immutable response data
+- `LocalLLMConfig`: Static configuration data
+
+These require:
+1. `$type$` field only
+2. Registration in `OneUnversionedObjectInterfaces`
+3. Recipe definition for validation
+
+### Recipe Registration Order
+The system follows a strict registration order:
+
+1. Core recipes from one.core
+2. Core recipes from one.models
+3. Application recipes in order:
+   - Core versioned types (LLM)
+   - Provider configurations (LLMProviderConfig)
+   - Supporting unversioned types
+   - Communication types
+
+### Common Issues
+
+#### Type "undefined" not found in recipes
+This error occurs when:
+1. A type is not registered in the correct interface (versioned vs unversioned)
+2. Recipe registration order is incorrect
+3. Type definitions don't match recipe definitions
+
+To resolve:
+1. Check if the type should be versioned (has `$version$` and `$id$`)
+2. Ensure registration in correct interface in `src/types/one.ts`
+3. Verify recipe registration order in `src/recipes/index.ts`
+
 ### Recipe Type Error
 When importing models, you may encounter the following error:
 ```

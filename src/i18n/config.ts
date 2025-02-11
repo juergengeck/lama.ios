@@ -12,52 +12,34 @@ import settingsFR from '../locales/fr/settings.json';
 import commonDE from '../locales/de/common.json';
 import commonEN from '../locales/en/common.json';
 import commonFR from '../locales/fr/common.json';
-import journalDE from '../locales/de/journal.json';
-import journalEN from '../locales/en/journal.json';
-import journalFR from '../locales/fr/journal.json';
-import messagesDE from '../locales/de/messages.json';
-import messagesEN from '../locales/en/messages.json';
-import messagesFR from '../locales/fr/messages.json';
 import buttonsDE from '../locales/de/ui/buttons.json';
 import buttonsEN from '../locales/en/ui/buttons.json';
 import buttonsFR from '../locales/fr/ui/buttons.json';
-import registrationDE from '../locales/de/auth/registration.json';
-import registrationEN from '../locales/en/auth/registration.json';
-import registrationFR from '../locales/fr/auth/registration.json';
-import calendarDE from '../locales/de/calendar.json';
-import calendarEN from '../locales/en/calendar.json';
-import calendarFR from '../locales/fr/calendar.json';
+import llmEN from '../locales/en/llm.json';
+import llmDE from '../locales/de/llm.json';
+import llmFR from '../locales/fr/llm.json';
 
 const resources = {
   de: {
     navigation: navigationDE,
     settings: settingsDE,
     common: commonDE,
-    journal: journalDE,
-    messages: messagesDE,
     buttons: buttonsDE,
-    registration: registrationDE,
-    calendar: calendarDE
+    llm: llmDE
   },
   en: {
     navigation: navigationEN,
     settings: settingsEN,
     common: commonEN,
-    journal: journalEN,
-    messages: messagesEN,
     buttons: buttonsEN,
-    registration: registrationEN,
-    calendar: calendarEN
+    llm: llmEN
   },
   fr: {
     navigation: navigationFR,
     settings: settingsFR,
     common: commonFR,
-    journal: journalFR,
-    messages: messagesFR,
     buttons: buttonsFR,
-    registration: registrationFR,
-    calendar: calendarFR
+    llm: llmFR
   }
 };
 
@@ -76,15 +58,11 @@ i18n
     lng: initialLanguage,
     fallbackLng: defaultLanguage,
     defaultNS: 'common',
-    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration', 'calendar'],
     interpolation: {
       escapeValue: false,
     },
-    compatibilityJSON: 'v3',  // Force v3 compatibility mode
     returnNull: false,
-    react: {
-      useSuspense: false // This helps with modal rendering
-    }
+    compatibilityJSON: 'v3',
   });
 
 export default i18n; 

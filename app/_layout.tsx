@@ -5,16 +5,17 @@
  * Provides OneProvider context to child routes.
  */
 
-import { AppState, View, StyleSheet } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import '@refinio/one.core/lib/system/load-expo';
 import { initializePlatform, createInstance } from '@src/initialization';
-import { OneProvider } from '@src/providers/app';
+import { OneProvider } from '@src/providers/app/OneProvider';
 import { AppThemeProvider } from '@src/providers/app/AppTheme';
 import { SettingsProvider } from '@src/providers/app/SettingsProvider';
 import { NotificationProvider } from '@src/components/notification/SnackbarNotification';
-import { useRouter, Slot, SplashScreen } from 'expo-router';
+import { useRouter, Slot, SplashScreen, Stack } from 'expo-router';
 import { useState, useEffect } from 'react';
 import type MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 // Prevent auto-hiding of splash screen
 SplashScreen.preventAutoHideAsync();
@@ -88,13 +89,17 @@ export default function RootLayout() {
 
   return (
     <OneProvider authenticator={authenticator}>
-      <AppThemeProvider>
-        <SettingsProvider>
-          <NotificationProvider>
-            <Slot />
-          </NotificationProvider>
-        </SettingsProvider>
-      </AppThemeProvider>
+      <GestureHandlerRootView style={{ flex: 1 }}>
+        <AppThemeProvider>
+          <SettingsProvider>
+            <NotificationProvider>
+              <Stack screenOptions={{ headerShown: false }}>
+                <Slot />
+              </Stack>
+            </NotificationProvider>
+          </SettingsProvider>
+        </AppThemeProvider>
+      </GestureHandlerRootView>
     </OneProvider>
   );
 }

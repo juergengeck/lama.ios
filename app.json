@@ -12,7 +12,7 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "one.refinio.lama",
+      "bundleIdentifier": "dev.gecko.lama",
       "buildNumber": "1",
       "newArchEnabled": true,
       "infoPlist": {
@@ -27,23 +27,22 @@
         "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to use the camera",
         "NSPhotoLibraryUsageDescription": "Allow $(PRODUCT_NAME) to access your photos",
         "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos"
-      }
+      },
+      "appleTeamId": "33LCU2GTFG"
     },
     "android": {
       "backgroundColor": "#ffffff",
       "package": "one.refinio.lama",
       "newArchEnabled": true,
       "permissions": [
-        "INTERNET",
-        "ACCESS_NETWORK_STATE",
-        "READ_EXTERNAL_STORAGE",
-        "WRITE_EXTERNAL_STORAGE",
+        "android.permission.INTERNET",
+        "android.permission.ACCESS_NETWORK_STATE",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
-        "android.permission.INTERNET",
         "android.permission.BLUETOOTH",
         "android.permission.BLUETOOTH_ADMIN",
-        "android.permission.BLUETOOTH_CONNECT"
+        "android.permission.BLUETOOTH_CONNECT",
+        "android.permission.RECORD_AUDIO"
       ]
     },
     "web": {

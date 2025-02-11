@@ -5,23 +5,28 @@ import type { Recipe, Person } from '@refinio/one.core/lib/recipes.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
 import type { LLM } from './llm.js';
+import type { 
+    LLMProviderConfig,
+    LLMProcessingStatus,
+    LLMResponse,
+    LocalLLMConfig 
+} from '../recipes/LLMRecipes.js';
 
 // Register with one.core recipes
 declare module '@refinio/one.core/lib/recipes' {
     interface RecipeTypes {
-        'LLM': LLM
+        // Versioned objects
+        'LLM': LLM;
+        'LLMProviderConfig': LLMProviderConfig;
+    }
+
+    interface UnversionedRecipeTypes {
+        // Unversioned objects (transient state/responses)
+        'LLMProcessingStatus': LLMProcessingStatus;
+        'LLMResponse': LLMResponse;
+        'LocalLLMConfig': LocalLLMConfig;
     }
 }
 
-declare module '@OneObjectInterfaces' {
-    interface OneVersionedObjectInterfaces {
-        LLM: LLM
-    }
-}
-
-// Register with one.core's storage system
-declare module '@OneCoreTypes' {
-    interface OneVersionedObjectInterfaces {
-        LLM: LLM
-    }
-} 
+// Export types for convenience
+export type { LLM, LLMProviderConfig, LLMProcessingStatus, LLMResponse, LocalLLMConfig }; 

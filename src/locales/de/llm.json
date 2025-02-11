@@ -1,0 +1,47 @@
+{
+  "title": "LLM-Einstellungen",
+  "models": {
+    "title": "Modelle",
+    "import": {
+      "title": "Modell importieren",
+      "fromFile": "Aus Datei importieren",
+      "fromUrl": "Von URL importieren",
+      "error": {
+        "noFile": "Keine Datei ausgewählt",
+        "noUrl": "Keine URL angegeben",
+        "importFailed": "Import fehlgeschlagen",
+        "alreadyExists": "Modell existiert bereits",
+        "setupFailed": "Modell-Setup fehlgeschlagen",
+        "typeRegistration": "Typregistrierung fehlgeschlagen",
+        "simulatorNotSupported": "Im Simulator nicht unterstützt",
+        "accelerationNotAvailable": "Hardware-Beschleunigung nicht verfügbar",
+        "notSupported": "Modell nicht unterstützt",
+        "simulatorMessage": "Lokale Modelle werden im Simulator nicht unterstützt",
+        "accelerationMessage": "Ihr Gerät unterstützt die erforderliche Hardware-Beschleunigung nicht"
+      }
+    },
+    "parameters": "Parameter",
+    "size": "Größe",
+    "loading": "Lade Modelle...",
+    "noModelManager": "Modell-Manager nicht verfügbar",
+    "error": {
+      "listFailed": "Auflisten der Modelle fehlgeschlagen",
+      "deleteFailed": "Löschen des Modells fehlgeschlagen",
+      "noAIModelsDescription": "Keine KI-Modelle installiert. Importieren Sie ein Modell, um zu beginnen."
+    }
+  },
+  "recommended": "Empfohlene Modelle",
+  "providers": {
+    "title": "KI-Anbieter",
+    "cloud": {
+      "title": "Cloud KI",
+      "description": "Cloud-basierte KI-Modelle verwenden",
+      "apiKey": {
+        "title": "API-Schlüssel"
+      }
+    },
+    "error": {
+      "updateFailed": "Aktualisierung der Anbietereinstellungen fehlgeschlagen"
+    }
+  }
+} 

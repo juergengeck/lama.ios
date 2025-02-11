@@ -1,15 +1,11 @@
 /**
  * LLM Recipes Module
  * 
- * Defines the recipes and interfaces for LLM-related objects in the system.
- * This includes:
- * - LLM messages and responses
- * - Model configuration
- * - Processing status
+ * Defines interfaces for LLM-related objects in the system.
+ * The actual recipes are imported from one.core.
  */
 
-import type { Recipe, OneObjectTypeNames, BLOB } from '@refinio/one.core/lib/recipes.js';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
+import type { Recipe } from '@refinio/one.core/lib/recipes.js';
 import type { LLM } from '../types/llm';
 
 /**
@@ -40,139 +36,27 @@ export interface CloudLLMSettings extends BaseLLMSettings {
 }
 
 /**
- * Recipe for LLM message processing status
+ * Settings for Anthropic models
  */
-export const LLMProcessingStatusRecipe: Recipe = {
-  name: 'LLMProcessingStatus' as OneObjectTypeNames,
-  $type$: 'Recipe',
-  rule: [
-    {
-      itemprop: 'messageId',
-      itemtype: { type: 'string' },
-      optional: false
-    },
-    {
-      itemprop: 'provider',
-      itemtype: { type: 'string' },
-      optional: false
-    },
-    {
-      itemprop: 'startTime',
-      itemtype: { type: 'number' },
-      optional: false
-    }
-  ]
-};
-
-/**
- * Recipe for LLM message response
- */
-export const LLMResponseRecipe: Recipe = {
-  name: 'LLMResponse' as OneObjectTypeNames,
-  $type$: 'Recipe',
-  rule: [
-    {
-      itemprop: 'messageId',
-      itemtype: { type: 'string' },
-      optional: false
-    },
-    {
-      itemprop: 'provider',
-      itemtype: { type: 'string' },
-      optional: false
-    },
-    {
-      itemprop: 'model',
-      itemtype: { type: 'string' },
-      optional: false
-    },
-    {
-      itemprop: 'tokens',
-      itemtype: { type: 'number' },
-      optional: false
-    },
-    {
-      itemprop: 'processingTime',
-      itemtype: { type: 'number' },
-      optional: false
-    },
-    {
-      itemprop: 'content',
-      itemtype: { type: 'string' },
-      optional: false
-    }
-  ]
-};
-
-/**
- * Recipe for local LLM model configuration
- */
-export const LocalLLMConfigRecipe: Recipe = {
-  name: 'LocalLLMConfig' as OneObjectTypeNames,
-  $type$: 'Recipe',
-  rule: [
-    {
-      itemprop: 'modelBlobHash',
-      itemtype: { type: 'string' },
-      optional: false
-    },
-    {
-      itemprop: 'threads',
-      itemtype: { type: 'number' },
-      optional: false
-    },
-    {
-      itemprop: 'batchSize',
-      itemtype: { type: 'number' },
-      optional: false
-    },
-    {
-      itemprop: 'temperature',
-      itemtype: { type: 'number' },
-      optional: false
-    }
-  ]
-};
-
-/**
- * Provider configuration for LLM
- */
-export interface LLMProviderConfig {
-  $type$: 'LLMProviderConfig';
-  $version$: number;
-  $id$: string;
-  modelName: string;
-  capabilities: string[];
-  enabled: boolean;
-  settings: LocalLLMSettings | CloudLLMSettings;
-  lastUpdated: number;
+export interface AnthropicSettings extends BaseLLMSettings {
+  apiKey: string;
+  model: 'claude3' | 'claude2' | 'claudeInstant';
+  maxTokens: number;
 }
 
-export const LLMProviderConfigRecipe: Recipe = {
-  name: 'LLMProviderConfig' as OneObjectTypeNames,
-  $type$: 'Recipe',
-  rule: [
-    { itemprop: '$type$', itemtype: { type: 'string', regexp: /^LLMProviderConfig$/ } },
-    { itemprop: '$version$', itemtype: { type: 'integer' } },
-    { itemprop: '$id$', itemtype: { type: 'string' } },
-    { itemprop: 'modelName', itemtype: { type: 'string' } },
-    { itemprop: 'capabilities', itemtype: { type: 'array', item: { type: 'string' } } },
-    { itemprop: 'enabled', itemtype: { type: 'boolean' } },
-    { itemprop: 'settings', itemtype: { type: 'object', rules: [
-      { itemprop: 'modelPath', itemtype: { type: 'string' }, optional: true },
-      { itemprop: 'threads', itemtype: { type: 'integer' }, optional: true },
-      { itemprop: 'batchSize', itemtype: { type: 'integer' }, optional: true },
-      { itemprop: 'temperature', itemtype: { type: 'number' }, optional: true },
-      { itemprop: 'endpoint', itemtype: { type: 'string' }, optional: true },
-      { itemprop: 'maxTokens', itemtype: { type: 'integer' }, optional: true },
-      { itemprop: 'apiKey', itemtype: { type: 'string' }, optional: true }
-    ]}},
-    { itemprop: 'lastUpdated', itemtype: { type: 'integer' } }
-  ]
-};
+/**
+ * Settings for Hugging Face models
+ */
+export interface HuggingFaceSettings extends BaseLLMSettings {
+  apiKey: string;
+  endpoint: string;
+  model: string;
+  temperature: number;
+  maxTokens: number;
+}
 
 /**
- * Interface for LLM processing status
+ * Interface for LLM message processing status
  */
 export interface LLMProcessingStatus {
   $type$: 'LLMProcessingStatus';
@@ -199,15 +83,74 @@ export interface LLMResponse {
  */
 export interface LocalLLMConfig {
   $type$: 'LocalLLMConfig';
-  modelBlobHash: BLOB;
+  modelBlobHash: string;
   threads: number;
   batchSize: number;
   temperature: number;
 }
 
-export default [
-  LLMProcessingStatusRecipe,
-  LLMResponseRecipe,
-  LocalLLMConfigRecipe,
-  LLMProviderConfigRecipe
-]; 
+/**
+ * LLM Provider Configuration
+ * Represents a single LLM provider's configuration
+ */
+export interface LLMProviderConfig {
+  $type$: 'LLMProviderConfig';
+  $version$: number;
+  $id$: string;
+  
+  // Basic provider info
+  name: string;
+  modelName: string;  // Name of the model being used
+  type: 'local' | 'cloud' | 'anthropic' | 'huggingface';
+  enabled?: boolean;
+  capabilities: string[];
+  lastUpdated?: number;
+
+  // Common settings
+  temperature: number;
+  maxTokens: number;
+  
+  // Provider-specific settings
+  settings: CloudLLMSettings | AnthropicSettings | HuggingFaceSettings | LocalLLMSettings;
+
+  personId?: string;
+}
+
+/**
+ * Provider-specific configuration types
+ */
+export type CloudProviderConfig = Omit<LLMProviderConfig, 'type' | 'settings'> & {
+  type: 'cloud';
+  settings: CloudLLMSettings;
+};
+
+export type AnthropicProviderConfig = Omit<LLMProviderConfig, 'type' | 'settings'> & {
+  type: 'anthropic';
+  settings: AnthropicSettings;
+};
+
+export type HuggingFaceProviderConfig = Omit<LLMProviderConfig, 'type' | 'settings'> & {
+  type: 'huggingface';
+  settings: HuggingFaceSettings;
+};
+
+export type LocalProviderConfig = Omit<LLMProviderConfig, 'type' | 'settings'> & {
+  type: 'local';
+  settings: LocalLLMSettings;
+};
+
+/**
+ * Update types for specific operations
+ */
+export type EnableProviderUpdate = {
+  enabled: boolean;
+};
+
+export type UpdateProviderSettingsCommand<T extends LLMProviderConfig['type']> = {
+  type: T;
+  settings: T extends 'cloud' ? CloudLLMSettings :
+           T extends 'anthropic' ? AnthropicSettings :
+           T extends 'huggingface' ? HuggingFaceSettings :
+           T extends 'local' ? LocalLLMSettings :
+           never;
+}; 

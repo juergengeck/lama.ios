@@ -55,9 +55,9 @@ export function useLLMSettings() {
     initLLM();
   }, [instance]);
 
-  const handleUpdate = useCallback(async (
-    providerId: string, 
-    config: Partial<LLMProviderConfig>
+  const handleUpdate = useCallback(async <T extends LLMProviderConfig['type']>(
+    providerId: T, 
+    config: Partial<LLMProviderConfig> & { type: T, settings?: any }
   ) => {
     if (!llmManager) {
       console.error('[useLLMSettings] LLM manager not ready');

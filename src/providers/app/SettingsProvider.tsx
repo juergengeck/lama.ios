@@ -2,15 +2,30 @@ import React, { createContext, useContext, useCallback, useState, useEffect } fr
 import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
 import type { LLMSummaryConfig } from '@src/types/llm';
-import type { LLMProviderConfig } from '@src/recipes/LLMRecipes';
+import type { 
+  LLMProviderConfig, 
+  EnableProviderUpdate,
+  UpdateProviderSettingsCommand,
+  CloudProviderConfig,
+  AnthropicProviderConfig,
+  HuggingFaceProviderConfig,
+  LocalProviderConfig
+} from '@src/recipes/LLMRecipes';
 import { useInstance } from './useInstance';
-import i18n from '@src/i18n/config';
+import i18n from '@src/i18n';
+import { LLMManager } from '@src/services/LLMManager';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 
 interface Model extends BaseModel {
   propertyTree: {
     getValue: (key: string) => Promise<string | null>;
     setValue: (key: string, value: string) => Promise<void>;
   };
+  leuteModel: LeuteModel;
+  channelManager: ChannelManager;
+  topicModel: TopicModel;
 }
 
 interface SettingsContextType {
@@ -21,10 +36,21 @@ interface SettingsContextType {
   setDarkMode: (enabled: boolean) => Promise<void>;
   
   // LLM settings
-  providerConfigs: Record<string, LLMProviderConfig>;
+  providerConfigs: {
+    cloud: CloudProviderConfig;
+    anthropic: AnthropicProviderConfig;
+    huggingface: HuggingFaceProviderConfig;
+    local: LocalProviderConfig;
+  };
   summaryConfig: LLMSummaryConfig;
-  updateProvider: (providerId: string, config: Partial<LLMProviderConfig>) => Promise<void>;
-  updateSummary: (config: Partial<LLMSummaryConfig>) => Promise<void>;
+  updateProvider: {
+    enable: (providerId: string, update: EnableProviderUpdate) => Promise<void>;
+    updateSettings: <T extends LLMProviderConfig['type']>(
+      providerId: T, 
+      update: UpdateProviderSettingsCommand<T>
+    ) => Promise<void>;
+  };
+  updateSummary: (config: LLMSummaryConfig) => Promise<void>;
   
   // Loading states
   isLoading: boolean;
@@ -50,37 +76,64 @@ interface SettingsProviderProps {
 }
 
 // Default configurations
-const defaultProviderConfigs = {
-  local: {
-    $type$: 'LLMProviderConfig' as const,
-    $version$: 1,
-    $id$: 'local',
-    modelName: 'llama2',
-    capabilities: ['chat', 'code', 'summarize'],
-    enabled: false,
-    settings: {
-      modelPath: '',
-      modelName: '',
-      threads: 4,
-      batchSize: 512,
-      temperature: 0.7
-    },
-    lastUpdated: Date.now()
-  },
+const defaultProviderConfigs: Record<string, LLMProviderConfig> = {
   cloud: {
     $type$: 'LLMProviderConfig' as const,
     $version$: 1,
     $id$: 'cloud',
+    name: 'cloud',
     modelName: 'gpt-4',
-    capabilities: ['chat', 'code', 'summarize'],
+    type: 'cloud',
     enabled: false,
+    capabilities: ['chat', 'inference'],
+    lastUpdated: Date.now(),
+    temperature: 0.7,
+    maxTokens: 2048,
     settings: {
+      temperature: 0.7,
       endpoint: '',
       maxTokens: 2048,
+      apiKey: ''
+    }
+  },
+  anthropic: {
+    $type$: 'LLMProviderConfig' as const,
+    $version$: 1,
+    $id$: 'anthropic',
+    name: 'anthropic',
+    modelName: 'claude-3',
+    type: 'anthropic',
+    enabled: false,
+    capabilities: ['chat', 'inference'],
+    lastUpdated: Date.now(),
+    temperature: 0.7,
+    maxTokens: 4096,
+    settings: {
+      temperature: 0.7,
+      maxTokens: 4096,
       apiKey: '',
-      temperature: 0.7
-    },
-    lastUpdated: Date.now()
+      model: 'claude3'
+    }
+  },
+  huggingface: {
+    $type$: 'LLMProviderConfig' as const,
+    $version$: 1,
+    $id$: 'huggingface',
+    name: 'huggingface',
+    modelName: 'mistral-7b',
+    type: 'huggingface',
+    enabled: false,
+    capabilities: ['chat', 'inference'],
+    lastUpdated: Date.now(),
+    temperature: 0.7,
+    maxTokens: 2048,
+    settings: {
+      temperature: 0.7,
+      apiKey: '',
+      endpoint: 'https://api-inference.huggingface.co/models/',
+      model: '',
+      maxTokens: 2048
+    }
   }
 };
 
@@ -101,7 +154,86 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   // Settings state
   const [language, setLanguageState] = useState('en');
   const [darkMode, setDarkModeState] = useState(false);
-  const [providerConfigs, setProviderConfigs] = useState<Record<string, LLMProviderConfig>>(defaultProviderConfigs);
+  const [providerConfigs, setProviderConfigs] = useState<SettingsContextType['providerConfigs']>({
+    cloud: {
+      $type$: 'LLMProviderConfig',
+      $version$: 1,
+      $id$: 'cloud',
+      name: 'cloud',
+      modelName: 'gpt-4',
+      type: 'cloud',
+      enabled: false,
+      capabilities: ['chat', 'inference'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 2048,
+      settings: {
+        temperature: 0.7,
+        endpoint: '',
+        maxTokens: 2048,
+        apiKey: ''
+      }
+    },
+    anthropic: {
+      $type$: 'LLMProviderConfig',
+      $version$: 1,
+      $id$: 'anthropic',
+      name: 'anthropic',
+      modelName: 'claude-3',
+      type: 'anthropic',
+      enabled: false,
+      capabilities: ['chat', 'inference'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 4096,
+      settings: {
+        temperature: 0.7,
+        maxTokens: 4096,
+        apiKey: '',
+        model: 'claude3'
+      }
+    },
+    huggingface: {
+      $type$: 'LLMProviderConfig',
+      $version$: 1,
+      $id$: 'huggingface',
+      name: 'huggingface',
+      modelName: 'mistral-7b',
+      type: 'huggingface',
+      enabled: false,
+      capabilities: ['chat', 'inference'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 2048,
+      settings: {
+        temperature: 0.7,
+        apiKey: '',
+        endpoint: 'https://api-inference.huggingface.co/models/',
+        model: '',
+        maxTokens: 2048
+      }
+    },
+    local: {
+      $type$: 'LLMProviderConfig',
+      $version$: 1,
+      $id$: 'local',
+      name: 'local',
+      modelName: 'llama-2-7b',
+      type: 'local',
+      enabled: false,
+      capabilities: ['chat', 'inference'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 2048,
+      settings: {
+        temperature: 0.7,
+        modelPath: '',
+        modelName: '',
+        threads: 4,
+        batchSize: 512
+      }
+    }
+  });
   const [summaryConfig, setSummaryConfig] = useState<LLMSummaryConfig>(defaultSummaryConfig);
 
   // Sync with system color scheme
@@ -115,7 +247,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
 
   // Update i18n language when language state changes
   useEffect(() => {
-    i18n.changeLanguage(language).catch(err => {
+    i18n.changeLanguage(language).catch((err: Error) => {
       console.error('[Settings] Failed to update i18n language:', err);
     });
   }, [language]);
@@ -145,7 +277,29 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         // Load AI settings
         const savedProviderConfigs = await instance.propertyTree.getValue('aiProviders');
         if (savedProviderConfigs) {
-          setProviderConfigs(JSON.parse(savedProviderConfigs));
+          // Merge saved configs with defaults to ensure all required fields exist
+          const parsedConfigs = JSON.parse(savedProviderConfigs);
+          const mergedConfigs = {
+            cloud: { ...defaultProviderConfigs.cloud, ...parsedConfigs.cloud } as CloudProviderConfig,
+            anthropic: { ...defaultProviderConfigs.anthropic, ...parsedConfigs.anthropic } as AnthropicProviderConfig,
+            huggingface: { ...defaultProviderConfigs.huggingface, ...parsedConfigs.huggingface } as HuggingFaceProviderConfig,
+            local: { ...defaultProviderConfigs.local, ...parsedConfigs.local } as LocalProviderConfig
+          };
+          setProviderConfigs(mergedConfigs);
+        } else {
+          // If no saved configs exist, use defaults
+          setProviderConfigs({
+            cloud: defaultProviderConfigs.cloud as CloudProviderConfig,
+            anthropic: defaultProviderConfigs.anthropic as AnthropicProviderConfig,
+            huggingface: defaultProviderConfigs.huggingface as HuggingFaceProviderConfig,
+            local: defaultProviderConfigs.local as LocalProviderConfig
+          });
+          
+          // Save default configs
+          await instance.propertyTree.setValue(
+            'aiProviders',
+            JSON.stringify(defaultProviderConfigs)
+          );
         }
         
         const savedSummaryConfig = await instance.propertyTree.getValue('aiSummary');
@@ -199,55 +353,156 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     }
   }, [instance?.propertyTree]);
 
-  const updateProvider = useCallback(async (
-    providerId: string, 
-    config: Partial<LLMProviderConfig>
-  ) => {
-    if (!instance?.propertyTree) return;
-    
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      const newConfigs = {
-        ...providerConfigs,
-        [providerId]: {
-          ...providerConfigs[providerId],
-          ...config,
-        },
-      };
-      
-      await instance.propertyTree.setValue('aiProviders', JSON.stringify(newConfigs));
-      setProviderConfigs(newConfigs);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update provider');
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [instance?.propertyTree, providerConfigs]);
+  // Update provider settings
+  const updateProvider = {
+    enable: async (providerId: string, update: EnableProviderUpdate) => {
+      setIsLoading(true);
+      setError(null);
 
-  const updateSummary = useCallback(async (config: Partial<LLMSummaryConfig>) => {
+      if (!instance) {
+        throw new Error('Model instance not available');
+      }
+
+      try {
+        // Type guard to ensure providerId is a valid key
+        if (!['cloud', 'anthropic', 'huggingface', 'local'].includes(providerId)) {
+          throw new Error(`Invalid provider: ${providerId}`);
+        }
+
+        // Get current config from state with proper typing
+        const config = providerConfigs[providerId as keyof typeof providerConfigs];
+        if (!config) {
+          throw new Error(`Provider not configured: ${providerId}`);
+        }
+
+        const updatedConfig = {
+          ...config,
+          enabled: update.enabled,
+          lastUpdated: Date.now()
+        };
+
+        // If enabling the provider, ensure profile and topic exist
+        if (update.enabled) {
+          // Get LLM manager instance
+          const me = await instance.leuteModel.me();
+          const profile = await me.mainProfile();
+          if (!profile) {
+            throw new Error('Profile not available');
+          }
+
+          const llmManager = await LLMManager.getInstance(
+            profile.personId,
+            instance.channelManager,
+            instance.leuteModel,
+            instance.topicModel
+          );
+
+          // Create or find identity for the provider
+          const displayName = providerId === 'anthropic' ? 'Claude' :
+                            providerId === 'cloud' ? 'GPT-4' :
+                            providerId === 'huggingface' ? 'HuggingFace' :
+                            'Local AI';
+
+          const personId = await llmManager.createLLMIdentity(displayName);
+          updatedConfig.personId = personId;
+
+          // Create topic for the provider
+          await llmManager.createModelTopic({
+            ...updatedConfig,
+            personId
+          });
+        }
+
+        // Save to storage - store the entire providers object
+        const updatedProviders = {
+          ...providerConfigs,
+          [providerId]: updatedConfig
+        };
+
+        await instance.propertyTree.setValue(
+          'llm.providers',
+          JSON.stringify(updatedProviders)
+        );
+
+        // Update state
+        setProviderConfigs(updatedProviders);
+      } catch (err) {
+        console.error('[Settings] Failed to update provider:', err);
+        setError(err instanceof Error ? err.message : 'Failed to update provider');
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    },
+
+    updateSettings: async <T extends LLMProviderConfig['type']>(
+      providerId: T,
+      update: UpdateProviderSettingsCommand<T>
+    ) => {
+      setIsLoading(true);
+      setError(null);
+
+      if (!instance) {
+        throw new Error('Model instance not available');
+      }
+
+      try {
+        // Type guard to ensure providerId is a valid key
+        if (!['cloud', 'anthropic', 'huggingface', 'local'].includes(providerId)) {
+          throw new Error(`Invalid provider: ${providerId}`);
+        }
+
+        // Get current config from state with proper typing
+        const config = providerConfigs[providerId as keyof typeof providerConfigs];
+        if (!config) {
+          throw new Error(`Provider not configured: ${providerId}`);
+        }
+
+        const updatedConfig = {
+          ...config,
+          ...update,
+          lastUpdated: Date.now()
+        };
+
+        // Save to storage - store the entire providers object
+        const updatedProviders = {
+          ...providerConfigs,
+          [providerId]: updatedConfig
+        };
+
+        await instance.propertyTree.setValue(
+          'llm.providers',
+          JSON.stringify(updatedProviders)
+        );
+
+        // Update state
+        setProviderConfigs(updatedProviders);
+      } catch (err) {
+        console.error('[Settings] Failed to update provider settings:', err);
+        setError(err instanceof Error ? err.message : 'Failed to update provider settings');
+        throw err;
+      } finally {
+        setIsLoading(false);
+      }
+    }
+  };
+
+  const updateSummary = useCallback(async (config: LLMSummaryConfig) => {
     if (!instance?.propertyTree) return;
     
     setIsLoading(true);
     setError(null);
     
     try {
-      const newConfig = {
-        ...summaryConfig,
-        ...config,
-      };
-      
-      await instance.propertyTree.setValue('aiSummary', JSON.stringify(newConfig));
-      setSummaryConfig(newConfig);
+      await instance.propertyTree.setValue('aiSummary', JSON.stringify(config));
+      setSummaryConfig(config);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update summary config');
       throw err;
     } finally {
       setIsLoading(false);
     }
-  }, [instance?.propertyTree, summaryConfig]);
+  }, [instance?.propertyTree]);
 
   const importSettings = useCallback(async (settings: any) => {
     if (!instance?.propertyTree) return;

@@ -156,6 +156,23 @@
       "error": {
         "updateFailed": "Failed to update summary settings"
       }
+    },
+    "llm": {
+      "title": "LLM Settings",
+      "models": {
+        "import": {
+          "title": "Import Model",
+          "fromFile": "Import from File",
+          "fromUrl": "Import from URL",
+          "error": {
+            "noFile": "No file selected",
+            "noUrl": "No URL provided"
+          }
+        },
+        "parameters": "Parameters",
+        "size": "Size"
+      },
+      "recommended": "Recommended Models"
     }
   },
   "common": {

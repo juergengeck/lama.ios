@@ -1,0 +1,81 @@
+{
+  "title": "LLM Settings",
+  "models": {
+    "title": "Models",
+    "import": {
+      "title": "Import Model",
+      "fromFile": "Import from File",
+      "fromUrl": "Import from URL",
+      "error": {
+        "noFile": "No file selected",
+        "noUrl": "No URL provided",
+        "importFailed": "Failed to import model",
+        "alreadyExists": "Model already exists",
+        "setupFailed": "Model setup failed",
+        "typeRegistration": "Type registration failed",
+        "simulatorNotSupported": "Not supported in simulator",
+        "accelerationNotAvailable": "Hardware acceleration not available",
+        "notSupported": "Model not supported",
+        "simulatorMessage": "Local models are not supported in the simulator",
+        "accelerationMessage": "Your device does not support the required hardware acceleration"
+      }
+    },
+    "parameters": "Parameters",
+    "size": "Size",
+    "loading": "Loading models...",
+    "noModelManager": "Model manager not available",
+    "error": {
+      "listFailed": "Failed to list models",
+      "deleteFailed": "Failed to delete model",
+      "noAIModelsDescription": "No AI models are currently installed. Import a model to get started."
+    }
+  },
+  "recommended": "Recommended Models",
+  "providers": {
+    "title": "AI Providers",
+    "cloud": {
+      "title": "Cloud AI",
+      "description": "Use cloud-based AI models",
+      "apiKey": {
+        "title": "API Key"
+      }
+    },
+    "anthropic": {
+      "title": "Anthropic",
+      "description": "Use Claude and other Anthropic models",
+      "apiKey": {
+        "title": "API Key",
+        "description": "Your Anthropic API key"
+      },
+      "model": {
+        "title": "Model",
+        "description": "Select Anthropic model to use",
+        "claude3": "Claude 3",
+        "claude2": "Claude 2",
+        "claudeInstant": "Claude Instant"
+      }
+    },
+    "huggingface": {
+      "title": "Hugging Face",
+      "description": "Use Hugging Face inference endpoints",
+      "apiKey": {
+        "title": "API Key",
+        "description": "Your Hugging Face API key"
+      },
+      "endpoint": {
+        "title": "Endpoint URL",
+        "description": "Your model's inference endpoint URL"
+      },
+      "model": {
+        "title": "Model",
+        "description": "Select or enter model identifier"
+      }
+    },
+    "error": {
+      "updateFailed": "Failed to update provider settings",
+      "invalidApiKey": "Invalid API key",
+      "invalidEndpoint": "Invalid endpoint URL",
+      "connectionFailed": "Failed to connect to service"
+    }
+  }
+} 

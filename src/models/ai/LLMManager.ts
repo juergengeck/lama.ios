@@ -189,7 +189,7 @@ export class LLMManager {
         }
       },
       'LLMManager.onModelsUpdated',
-      'LLM'
+      '*'  // Listen for all types since we filter in the callback
     );
   }
 
@@ -218,6 +218,103 @@ export class LLMManager {
    */
   public static clearInstance(): void {
     this.instance = null;
+  }
+
+  /**
+   * Core method to import a model from any source
+   * @private
+   */
+  private async importModelCore(params: {
+    sourcePath: string;
+    targetPath: string;
+    metadata: Partial<LLM>;
+    fileInfo: { size: number };
+  }): Promise<LLM> {
+    const { sourcePath, targetPath, metadata, fileInfo } = params;
+
+    // Copy file to our storage if needed
+    if (sourcePath !== targetPath) {
+      console.log('[LLMManager] Copying file to:', targetPath);
+      await FileSystem.copyAsync({ from: sourcePath, to: targetPath });
+      console.log('[LLMManager] File copied successfully');
+    }
+
+    // Read GGUF header
+    const ggufInfo = await this.readGGUFHeader(targetPath);
+
+    // Generate model ID
+    const modelId = await calculateIdHashOfObj({
+      type: 'LLM',
+      name: metadata.name || 'Unknown Model',
+      timestamp: Date.now()
+    });
+
+    // Check if model already exists and get personId
+    const existingModels = await this.listModels();
+    const existingModel = existingModels.find(m => m.name === metadata.name);
+    const personId = existingModel ? existingModel.personId : 
+                    await this.createLLMIdentity(metadata.name || 'Unknown Model');
+
+    // Create complete metadata
+    const completeMetadata: LLM = {
+      $type$: 'LLM',
+      $version$: 1,
+      $id$: modelId,
+      name: metadata.name || 'Unknown Model',
+      filename: metadata.filename || sourcePath.split('/').pop() || 'Unknown',
+      modelType: metadata.modelType || 'local',
+      deleted: false,
+      createdAt: new Date().toISOString(),
+      size: fileInfo.size,
+      capabilities: metadata.capabilities || ['chat', 'inference'],
+      lastInitialized: Date.now(),
+      lastUsed: new Date().toISOString(),
+      usageCount: 0,
+      personId: personId,
+      architecture: metadata.architecture || ggufInfo.architecture || 'unknown',
+      parameters: metadata.parameters || ggufInfo.parameters || 0,
+      contextLength: metadata.contextLength || ggufInfo.contextLength || 2048,
+      threads: metadata.threads || 4,
+      quantization: metadata.quantization || ggufInfo.quantization || 'unknown',
+      backend: metadata.backend || ggufInfo.backend || 'mlx',
+      localModel: {
+        path: targetPath,
+        loaded: false,
+        backend: metadata.backend || ggufInfo.backend || 'mlx'
+      }
+    };
+
+    // Store metadata
+    const result = await storeVersionedObject(completeMetadata);
+
+    // Create journal entry
+    const journalEntry: JournalEntry = {
+      $type$: 'JournalEntry',
+      id: await calculateIdHashOfObj({
+        type: 'llm-model-imported',
+        timestamp: Date.now(),
+        modelId: result.hash
+      }),
+      timestamp: Date.now(),
+      type: 'llm-model-imported',
+      data: {
+        modelName: completeMetadata.name,
+        modelType: completeMetadata.modelType,
+        architecture: completeMetadata.architecture,
+        capabilities: completeMetadata.capabilities,
+        parameters: completeMetadata.parameters
+      }
+    };
+    await this.channelManager.postToChannel('journal', journalEntry);
+
+    // Create model topic
+    await this.createModelTopic(completeMetadata);
+
+    // Emit events
+    this.onModelImported.emit(completeMetadata);
+    this.onModelsUpdated.emit();
+
+    return completeMetadata;
   }
 
   /**
@@ -266,82 +363,21 @@ export class LLMManager {
       }
       const destPath = `${modelDir}/${filename}`;
 
-      // Copy file to our storage
-      console.log('[LLMManager] Copying file to:', destPath);
-      await FileSystem.copyAsync({ from: tempPath, to: destPath });
-      console.log('[LLMManager] File copied successfully');
+      // Import using core method
+      const result = await this.importModelCore({
+        sourcePath: tempPath,
+        targetPath: destPath,
+        metadata: knownModel || {
+          name: filename.replace(/\.gguf$/, ''),
+          filename
+        },
+        fileInfo
+      });
 
       // Clean up temp file
       await FileSystem.deleteAsync(tempPath);
 
-      // Read GGUF header
-      const ggufInfo = await this.readGGUFHeader(destPath);
-
-      // Create metadata
-      const modelId = await calculateIdHashOfObj({
-        type: 'LLM',
-        name: filename.replace(/\.gguf$/, ''),
-        timestamp: Date.now()
-      });
-
-      const metadata: LLM = knownModel || {
-        $type$: 'LLM',
-        $version$: 1,
-        $id$: modelId,
-        name: filename.replace(/\.gguf$/, ''),
-        filename,
-        modelType: 'local',
-        deleted: false,
-        createdAt: new Date().toISOString(),
-        size: fileInfo.size,
-        capabilities: ['chat', 'inference'],
-        lastInitialized: Date.now(),
-        lastUsed: new Date().toISOString(),
-        usageCount: 0,
-        personId: '' as SHA256IdHash<Person>,
-        architecture: ggufInfo.architecture,
-        parameters: ggufInfo.parameters,
-        contextLength: ggufInfo.contextLength,
-        threads: ggufInfo.threads,
-        quantization: ggufInfo.quantization,
-        backend: ggufInfo.backend,
-        localModel: {
-          path: destPath,
-          loaded: false,
-          backend: ggufInfo.backend
-        }
-      };
-
-      // Check if model already exists and get personId
-      const existingModels = await this.listModels();
-      const existingModel = existingModels.find(m => m.name === metadata.name);
-      const personId = existingModel ? existingModel.personId : await this.createLLMIdentity(metadata.name);
-
-      // Store as versioned object
-      const result = await storeVersionedObject(metadata);
-      this.onModelImported.emit(metadata);
-
-      // Create journal entry for new model
-      const journalEntry: JournalEntry = {
-        $type$: 'JournalEntry',
-        id: await calculateIdHashOfObj({
-          type: 'llm-model-imported',
-          timestamp: Date.now(),
-          modelId: result.hash
-        }),
-        timestamp: Date.now(),
-        type: 'llm-model-imported',
-        data: {
-          modelName: metadata.name,
-          modelType: metadata.modelType,
-          architecture: metadata.architecture,
-          capabilities: metadata.capabilities,
-          parameters: metadata.parameters
-        }
-      };
-      await this.channelManager.postToChannel('journal', journalEntry);
-
-      return metadata;
+      return result;
     } catch (error) {
       console.error('[LLMManager] Import failed:', error);
       throw error;
@@ -352,17 +388,17 @@ export class LLMManager {
    * Import a model from a file
    */
   async importFromFile(fileUri: string, metadata: Partial<LLM>): Promise<void> {
-    console.log('[LLMManager] Starting model import from file:', {
-      fileUri,
-      metadata: {
-        ...metadata,
-        $type$: metadata.$type$,
-        name: metadata.name,
-        modelType: metadata.modelType
-      }
-    });
-
     try {
+      console.log('[LLMManager] Starting model import from file:', {
+        fileUri,
+        metadata: {
+          ...metadata,
+          $type$: metadata.$type$,
+          name: metadata.name,
+          modelType: metadata.modelType
+        }
+      });
+
       // Extract metadata from filename if not provided
       if (!metadata.name || !metadata.modelType) {
         console.log('[LLMManager] Extracting metadata from filename');
@@ -372,119 +408,77 @@ export class LLMManager {
       }
 
       // Validate metadata has required fields
-      console.log('[LLMManager] Validating metadata fields:', {
-        hasType: Boolean(metadata.$type$),
-        type: metadata.$type$,
-        hasName: Boolean(metadata.name),
-        hasModelType: Boolean(metadata.modelType)
-      });
-
-      if (!metadata.$type$) {
-        console.log('[LLMManager] Setting default type: LLM');
-        metadata.$type$ = 'LLM';
-      }
-
       if (!metadata.name || !metadata.modelType) {
-        const error = new Error('Invalid model metadata: missing required fields');
-        console.error('[LLMManager] Validation failed:', error);
-        throw error;
+        throw new Error('Invalid model metadata: missing required fields');
       }
 
       // Get file info
-      console.log('[LLMManager] Getting file info for:', fileUri);
       const fileInfo = await FileSystem.getInfoAsync(fileUri, { size: true });
-      if (!fileInfo.exists) {
-        const error = new Error('File not found');
-        console.error('[LLMManager] File check failed:', error);
-        throw error;
+      if (!fileInfo.exists || !('size' in fileInfo)) {
+        throw new Error('File not found or size unknown');
       }
 
-      // Read GGUF header for additional metadata
-      console.log('[LLMManager] Reading GGUF header');
-      const ggufMetadata = await this.readGGUFHeader(fileUri);
-      console.log('[LLMManager] GGUF metadata:', ggufMetadata);
+      // Create models directory if it doesn't exist
+      const modelDir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
+      await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
 
-      // Create LLM identity if needed
-      console.log('[LLMManager] Creating LLM identity');
-      const personId = await this.createLLMIdentity(metadata.name);
-      console.log('[LLMManager] Created LLM identity:', personId);
+      // Determine target path
+      const filename = fileUri.split('/').pop() || 'Unknown';
+      const targetPath = `${modelDir}/${filename}`;
 
-      // Generate unique ID for model
-      console.log('[LLMManager] Generating model ID');
-      const modelId = await calculateIdHashOfObj({
-        $type$: 'LLM',
-        name: metadata.name,
-        modelType: metadata.modelType,
-        timestamp: Date.now()
+      // Import using core method
+      await this.importModelCore({
+        sourcePath: fileUri,
+        targetPath,
+        metadata,
+        fileInfo
       });
-      console.log('[LLMManager] Generated model ID:', modelId);
-
-      // Merge metadata
-      console.log('[LLMManager] Creating full metadata object');
-      const fullMetadata: LLM = {
-        $type$: 'LLM',
-        $version$: 1,
-        $id$: modelId,
-        name: metadata.name || 'Unknown Model',
-        filename: fileUri,
-        modelType: 'local',
-        deleted: false,
-        createdAt: new Date().toISOString(),
-        size: fileInfo.size || 0,
-        capabilities: ['chat', 'inference'],
-        lastInitialized: Date.now(),
-        lastUsed: new Date().toISOString(),
-        usageCount: 0,
-        personId: personId,
-        architecture: metadata.architecture || 'unknown',
-        parameters: metadata.parameters || 0,
-        contextLength: metadata.contextLength || 2048,
-        threads: metadata.threads || 4,
-        quantization: metadata.quantization,
-        backend: metadata.backend || 'mlx',
-        localModel: {
-          path: fileUri,
-          loaded: false,
-          backend: metadata.backend || 'mlx'
-        }
-      };
-
-      console.log('[LLMManager] Final metadata before validation:', {
-        type: fullMetadata.$type$,
-        version: fullMetadata.$version$,
-        id: fullMetadata.$id$,
-        name: fullMetadata.name,
-        modelType: fullMetadata.modelType,
-        architecture: fullMetadata.architecture,
-        backend: fullMetadata.backend,
-        personId: fullMetadata.personId
-      });
-
-      // Store model
-      console.log('[LLMManager] Storing model');
-      const modelPath = await this.storeModel(fullMetadata);
-      console.log('[LLMManager] Model stored at:', modelPath);
-
-      // Create AI topic
-      console.log('[LLMManager] Creating model topic');
-      await this.createModelTopic(fullMetadata);
-
-      // Notify listeners
-      console.log('[LLMManager] Notifying listeners');
-      this.onModelImported.emit(fullMetadata);
-      this.onModelsUpdated.emit();
-
-      console.log('[LLMManager] Model import completed successfully');
-
     } catch (error) {
       console.error('[LLMManager] Import failed:', error);
-      if (error instanceof Error) {
-        console.error('[LLMManager] Error details:', {
-          name: error.name,
-          message: error.message,
-          stack: error.stack
-        });
+      throw error;
+    }
+  }
+
+  /**
+   * Import a model from an asset
+   */
+  async importFromAsset(assetId: number, metadata: Partial<LLM>): Promise<LLM> {
+    try {
+      console.log('[LLMManager] Starting model import from asset:', assetId);
+
+      // Download asset
+      const asset = await Asset.fromModule(assetId);
+      await asset.downloadAsync();
+      if (!asset.localUri) {
+        throw new Error('Failed to download asset');
       }
+
+      // Get file info
+      const fileInfo = await FileSystem.getInfoAsync(asset.localUri, { size: true });
+      if (!fileInfo.exists || !('size' in fileInfo)) {
+        throw new Error('Asset file not found or size unknown');
+      }
+
+      // Create models directory if it doesn't exist
+      const modelDir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
+      await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+
+      // Determine filename and path
+      const filename = metadata.filename || 'model.gguf';
+      const targetPath = `${modelDir}/${filename}`;
+
+      // Import using core method
+      return await this.importModelCore({
+        sourcePath: asset.localUri,
+        targetPath,
+        metadata: {
+          ...metadata,
+          name: metadata.name || filename.replace(/\.gguf$/, '')
+        },
+        fileInfo
+      });
+    } catch (error) {
+      console.error('[LLMManager] Import failed:', error);
       throw error;
     }
   }
@@ -547,25 +541,40 @@ export class LLMManager {
    * List all models owned by this user
    */
   async listModels(): Promise<LLM[]> {
-    const models: LLM[] = [];
-    const dir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
-    const files = await FileSystem.readDirectoryAsync(dir);
-    
-    for (const file of files) {
-      if (!file.endsWith('.json')) continue;
-      try {
-        const path = `${dir}/${file}`;
-        const content = await FileSystem.readAsStringAsync(path);
-        const model = JSON.parse(content) as LLM;
-        if (model.$type$ === 'LLM' && !model.deleted) {
-          models.push(model);
-        }
-      } catch (err) {
-        console.warn('Failed to read model file:', file, err);
+    try {
+      const dir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
+      
+      // Create models directory if it doesn't exist
+      const dirInfo = await FileSystem.getInfoAsync(dir);
+      if (!dirInfo.exists) {
+        await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+        return []; // Return empty array for first run
       }
+      
+      const models: LLM[] = [];
+      const files = await FileSystem.readDirectoryAsync(dir);
+      
+      for (const file of files) {
+        if (!file.endsWith('.json')) continue;
+        try {
+          const path = `${dir}/${file}`;
+          const content = await FileSystem.readAsStringAsync(path);
+          const model = JSON.parse(content);
+          // Type guard for LLM objects
+          if (model && typeof model === 'object' && '$type$' in model && 
+              model.$type$ === 'LLM' && !model.deleted) {
+            models.push(model as LLM);
+          }
+        } catch (err) {
+          console.warn('Failed to read model file:', file, err);
+        }
+      }
+      
+      return models;
+    } catch (err) {
+      console.log('[LLMManager] Note: No models available yet:', err);
+      return []; // Return empty array instead of throwing
     }
-    
-    return models;
   }
 
   /**
@@ -595,119 +604,6 @@ export class LLMManager {
   private async findModel(versionHash: string): Promise<LLM | undefined> {
     const model = await getObjectByIdHash<LLM>(versionHash as SHA256IdHash<LLM>);
     return model?.obj;
-  }
-
-  /**
-   * Import a model from an asset
-   */
-  async importFromAsset(assetId: number, metadata: Partial<LLM>): Promise<LLM> {
-    try {
-      console.log('[LLMManager] Starting model import from asset:', assetId);
-
-      // Download asset to temp file
-      const tempDir = `${await getStorageDir(STORAGE.PRIVATE)}/temp`;
-      await FileSystem.makeDirectoryAsync(tempDir, { intermediates: true });
-      const tempPath = `${tempDir}/asset.gguf`;
-
-      const asset = await Asset.fromModule(assetId);
-      await asset.downloadAsync();
-      if (!asset.localUri) {
-        throw new Error('Failed to download asset');
-      }
-
-      // Get file info
-      const fileInfo = await FileSystem.getInfoAsync(asset.localUri, { size: true });
-      if (!fileInfo.exists || !('size' in fileInfo)) {
-        throw new Error('Asset file not found or size unknown');
-      }
-
-      // Create models directory if it doesn't exist
-      const modelDir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
-      await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
-
-      // Determine filename
-      const filename = metadata.filename || 'model.gguf';
-      const name = metadata.name || filename.replace(/\.gguf$/, '');
-      const destPath = `${modelDir}/${filename}`;
-
-      // Copy file to our storage
-      console.log('[LLMManager] Copying file to:', destPath);
-      await FileSystem.copyAsync({ from: asset.localUri, to: destPath });
-      console.log('[LLMManager] File copied successfully');
-
-      // Read GGUF header
-      const ggufInfo = await this.readGGUFHeader(destPath);
-      if (!ggufInfo) {
-        await FileSystem.deleteAsync(destPath);
-        throw new Error('Failed to read GGUF header');
-      }
-
-      // Create complete metadata
-      const completeModelId = await calculateIdHashOfObj({
-        type: 'LLM',
-        name,
-        timestamp: Date.now()
-      });
-
-      const completeMetadata: LLM = {
-        $type$: 'LLM',
-        $version$: 1,
-        $id$: completeModelId,
-        name,
-        filename,
-        modelType: 'local',
-        deleted: false,
-        createdAt: new Date().toISOString(),
-        size: fileInfo.size,
-        capabilities: ['chat', 'inference'],
-        lastInitialized: Date.now(),
-        lastUsed: new Date().toISOString(),
-        usageCount: 0,
-        personId: await this.leuteModel.myMainIdentity(),
-        architecture: metadata.architecture || ggufInfo.architecture,
-        contextLength: metadata.contextLength || ggufInfo.contextLength || 2048,
-        threads: metadata.threads || 4,
-        parameters: metadata.parameters || ggufInfo.parameters,
-        quantization: metadata.quantization || ggufInfo.quantization,
-        backend: metadata.backend || 'llama',
-        localModel: {
-          path: destPath,
-          loaded: false,
-          backend: metadata.backend || 'llama'
-        }
-      };
-
-      // Store metadata
-      const result = await storeVersionedObject(completeMetadata);
-
-      // Create journal entry for new model
-      const journalEntry: JournalEntry = {
-        $type$: 'JournalEntry',
-        id: await calculateIdHashOfObj({
-          type: 'llm-model-imported',
-          timestamp: Date.now(),
-          modelId: result.hash
-        }),
-        timestamp: Date.now(),
-        type: 'llm-model-imported',
-        data: {
-          modelName: completeMetadata.name,
-          modelType: completeMetadata.modelType,
-          architecture: completeMetadata.architecture,
-          capabilities: completeMetadata.capabilities,
-          parameters: completeMetadata.parameters
-        }
-      };
-      await this.channelManager.postToChannel('journal', journalEntry);
-
-      // Emit event
-      this.onModelImported.emit(completeMetadata);
-
-      return completeMetadata;
-    } catch (error) {
-      console.error('[LLMManager] Import failed:', error);
-      throw error;
-    }
   }
 
   /**
@@ -879,105 +775,63 @@ export class LLMManager {
       await this.leuteModel.addSomeoneElse(someone);
 
       // Wait for events with timeout
-      const waitForContact = new Promise<SHA256IdHash<Person>>((resolve, reject) => {
-        let personHash: string | null = null;
-        let someoneHash: string | null = null;
-        let profileHash: string | null = null;
-        let resolved = false;
+      await new Promise<void>((resolve, reject) => {
+        const timeout = setTimeout(() => {
+          reject(new Error('Timeout waiting for contact creation events'));
+        }, 10000);
 
-        // Set up timeout for error handling
-        const timeoutId = setTimeout(() => {
-          if (!resolved) {
-            console.error('[LLMManager] Timeout waiting for contact creation. Events received:', {
-              person: personHash ? 'yes' : 'no',
-              someone: someoneHash ? 'yes' : 'no',
-              profile: profileHash ? 'yes' : 'no'
-            });
-            cleanup();
-            reject(new Error('Timeout waiting for contact creation'));
-          }
-        }, 5000); // 5 second timeout
-
-        const checkAndResolve = async () => {
-          if (personHash && someoneHash && profileHash) {
-            const existingId = await findInContacts();
-            if (existingId) {
-              resolved = true;
-              clearTimeout(timeoutId);
-              cleanup();
-              resolve(existingId);
-            }
-          }
-        };
-
-        // Set up event listeners
-        const unsubscribePerson = objectEvents.onNewVersion(
-          async (result: VersionedObjectResult<Person>) => {
-            if (result.obj.$type$ === 'Person') {
-              console.log('[LLMManager] Received Person event:', result.hash);
-              personHash = result.hash.toString();
-              await checkAndResolve();
-            }
-          },
-          'LLMManager.waitForContact.Person',
-          'Person'
-        );
-
-        const unsubscribeSomeone = objectEvents.onNewVersion(
-          async (result: VersionedObjectResult<Someone>) => {
-            if (result.obj.$type$ === 'Someone') {
-              console.log('[LLMManager] Received Someone event:', result.hash);
-              someoneHash = result.hash.toString();
-              await checkAndResolve();
-            }
-          },
-          'LLMManager.waitForContact.Someone',
-          'Someone'
-        );
-
-        const unsubscribeProfile = objectEvents.onNewVersion(
-          async (result: VersionedObjectResult<Profile>) => {
-            if (result.obj.$type$ === 'Profile') {
-              console.log('[LLMManager] Received Profile event:', result.hash);
-              profileHash = result.hash.toString();
-              await checkAndResolve();
-            }
-          },
-          'LLMManager.waitForContact.Profile',
-          'Profile'
-        );
+        let personEvent = false;
+        let someoneEvent = false;
+        let profileEvent = false;
 
         const cleanup = () => {
-          unsubscribePerson();
-          unsubscribeSomeone();
-          unsubscribeProfile();
+          clearTimeout(timeout);
+          disconnectProfile();
+          disconnectObjects();
         };
+
+        const onProfileUpdate = (profile: Profile) => {
+          if (profile.personId === personId) {
+            console.log('[LLMManager] Profile event received');
+            profileEvent = true;
+            if (personEvent && someoneEvent && profileEvent) {
+              cleanup();
+              resolve();
+            }
+          }
+        };
+
+        const onObjectCreated = (result: VersionedObjectResult) => {
+          if (result.obj.$type$ === 'Person' && result.idHash === personId) {
+            console.log('[LLMManager] Person event received');
+            personEvent = true;
+          } else if (result.obj.$type$ === 'Someone' && result.idHash === someone) {
+            console.log('[LLMManager] Someone event received');
+            someoneEvent = true;
+          }
+          if (personEvent && someoneEvent && profileEvent) {
+            cleanup();
+            resolve();
+          }
+        };
+
+        const disconnectProfile = this.leuteModel.onProfileUpdate.listen(onProfileUpdate);
+        const disconnectObjects = objectEvents.onNewVersion(onObjectCreated, 'LLMManager.waitForContact', '*');
+      }).catch(async (error) => {
+        console.error('[LLMManager] Error waiting for contact creation:', error);
+        // Check if contact was actually created despite timeout
+        const contact = await findInContacts();
+        if (contact) {
+          console.log('[LLMManager] Contact was created despite timeout');
+          return contact;
+        }
+        throw error;
       });
 
-      try {
-        return await waitForContact;
-      } catch (timeoutErr) {
-        // Final check in case events were missed
-        const finalCheck = await findInContacts();
-        if (finalCheck) {
-          console.log('[LLMManager] Found identity in final check');
-          return finalCheck;
-        }
-        throw timeoutErr;
-      }
-    } catch (err) {
-      // Handle person already exists error
-      if (err instanceof Error && err.message === 'Person already exists') {
-        console.log('[LLMManager] Person exists, checking contacts...');
-        const existingId = await findInContacts();
-        if (existingId) {
-          return existingId;
-        }
-        throw new Error('Person exists but not found in contacts');
-      }
-      
-      console.error('[LLMManager] Failed to create/find identity:', err);
-      throw err;
+      return personId;
+    } catch (error) {
+      console.error('[LLMManager] Error creating LLM identity:', error);
+      throw error;
     }
   }
 
@@ -989,90 +843,40 @@ export class LLMManager {
   }
 
   async importModel(file: FileSystem.FileInfo): Promise<void> {
-    // Get model directory
-    const modelDir = await getStorageDir(STORAGE.PRIVATE);
-    const targetPath = `${modelDir}/models/${file.uri.split('/').pop()}`;
+    try {
+      // Get model directory
+      const modelDir = await getStorageDir(STORAGE.PRIVATE);
+      const targetPath = `${modelDir}/models/${file.uri.split('/').pop()}`;
 
-    // Copy model file
-    await FileSystem.copyAsync({
-      from: file.uri,
-      to: targetPath
-    });
-
-    // Create model instance to get info
-    const model = new LamaOneModel(targetPath);
-    await model.initialize();
-    const modelInfo = await model.getModelInfo();
-    
-    // Create AI identity if needed
-    const mainIdentity = await this.leuteModel.myMainIdentity();
-    
-    // Store model metadata
-    const importModelId = await calculateIdHashOfObj({
-      type: 'LLM',
-      name: modelInfo.name || file.uri.split('/').pop() || 'Unknown Model',
-      timestamp: Date.now()
-    });
-
-    const metadata: LLM = {
-      $type$: 'LLM',
-      $version$: 1,
-      $id$: importModelId,
-      name: modelInfo.name || file.uri.split('/').pop() || 'Unknown Model',
-      filename: file.uri.split('/').pop() || 'Unknown',
-      modelType: 'local',
-      deleted: false,
-      createdAt: new Date().toISOString(),
-      size: modelInfo.size,
-      capabilities: modelInfo.capabilities || ['chat'],
-      lastInitialized: Date.now(),
-      lastUsed: new Date().toISOString(),
-      usageCount: 0,
-      personId: mainIdentity,
-      architecture: modelInfo.backend || 'unknown',
-      parameters: 1100000000,
-      contextLength: 2048,
-      threads: 4,
-      localModel: {
-        path: targetPath,
-        loaded: true,
-        backend: modelInfo.backend as ModelBackend
+      // Get file info
+      const fileInfo = await FileSystem.getInfoAsync(file.uri, { size: true });
+      if (!fileInfo.exists || !('size' in fileInfo)) {
+        throw new Error('File not found or size unknown');
       }
-    };
 
-    await storeVersionedObject(metadata);
-    
-    // Initialize AI topics
-    await this.createModelTopic(metadata);
-    
-    // Update provider config
-    const settings: LocalLLMSettings = {
-      modelPath: metadata.localModel?.path || '',
-      modelName: metadata.name || '',
-      threads: metadata.threads || 4,
-      batchSize: 512,
-      temperature: 0.7
-    };
-    
-    const providerConfig: LLMProviderConfig = {
-      $type$: 'LLMProviderConfig',
-      $version$: 1,
-      $id$: await calculateIdHashOfObj({
-        type: 'provider-config',
-        modelName: metadata.name,
-        timestamp: Date.now()
-      }),
-      modelName: metadata.name,
-      capabilities: metadata.capabilities,
-      enabled: true,
-      lastUpdated: Math.floor(Date.now()),
-      settings
-    };
-    
-    // Store provider config
-    await storeVersionedObject(providerConfig);
+      // Create model instance to get info
+      const model = new LamaOneModel(file.uri);
+      await model.initialize();
+      const modelInfo = await model.getModelInfo();
 
-    // Clean up
-    await model.cleanup();
+      // Import using core method
+      await this.importModelCore({
+        sourcePath: file.uri,
+        targetPath,
+        metadata: {
+          name: modelInfo.name || file.uri.split('/').pop() || 'Unknown Model',
+          modelType: 'local',
+          capabilities: modelInfo.capabilities || ['chat'],
+          backend: modelInfo.backend as ModelBackend
+        },
+        fileInfo
+      });
+
+      // Clean up
+      await model.cleanup();
+    } catch (error) {
+      console.error('[LLMManager] Import failed:', error);
+      throw error;
+    }
   }
 } 

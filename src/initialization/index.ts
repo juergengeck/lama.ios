@@ -18,7 +18,7 @@ import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { AppModel } from '@src/models/AppModel';
 import { LLMManager } from '@src/models/ai/LLMManager';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
-import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
+import type { Recipe, OneObjectTypeNames, OneVersionedObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors';
@@ -50,9 +50,9 @@ let initializationInProgress = false;
 
 // Update recipe maps
 const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
-  ['Someone', new Set(['personId', 'mainProfile', 'identities'])],
-  ['Profile', new Set(['personId', 'owner'])],
-  ['LLM', new Set(['name', 'personId', 'someoneId', 'backend', 'localModel'])]
+  ['Someone' as OneObjectTypeNames, new Set(['personId', 'mainProfile', 'identities'])],
+  ['Profile' as OneObjectTypeNames, new Set(['personId', 'owner'])],
+  ['LLM' as OneObjectTypeNames, new Set(['name', 'personId', 'someoneId', 'backend', 'localModel'])]
 ]);
 
 // Early debug logging
@@ -245,26 +245,11 @@ export async function clearModel(): Promise<void> {
       
       console.log('[Init] App model and instance cleared successfully');
     } catch (err) {
-      console.error('[Init] Error clearing app model:', err);
-      if (err instanceof Error) {
+      // Only log cleanup errors if they're not about missing instance
+      if (err instanceof Error && !err.message.includes('without an active instance')) {
+        console.error('[Init] Error clearing app model:', err);
         console.error('[Init] Error stack:', err.stack);
       }
-      // Still try to cleanup even if shutdown fails
-      try {
-        LLMManager.clearInstance();
-        model = undefined;
-        await closeAndDeleteCurrentInstance();
-      } catch (cleanupErr) {
-        console.error('[Init] Error during forced cleanup:', cleanupErr);
-      }
-      throw err;
-    }
-  } else {
-    console.log('[Init] No app model to clear, checking for lingering instance');
-    try {
-      await closeAndDeleteCurrentInstance();
-    } catch (err) {
-      console.warn('[Init] Error cleaning up lingering instance:', err);
     }
   }
 }
@@ -303,8 +288,11 @@ function setupAuthStateHandler(auth: MultiUser): void {
         await new Promise(resolve => setTimeout(resolve, 100));
       }
     } catch (err) {
-      console.error('[Init] Error in auth state handler:', err);
-      if (err instanceof Error) {
+      // Only log errors that aren't about missing user/instance
+      if (err instanceof Error && 
+          !err.message.includes('User does not exist') &&
+          !err.message.includes('without an active instance')) {
+        console.error('[Init] Error in auth state handler:', err);
         console.error('[Init] Error stack:', err.stack);
       }
       // Don't rethrow - we want to keep the auth state handler running
@@ -316,13 +304,13 @@ function setupAuthStateHandler(auth: MultiUser): void {
 }
 
 /**
- * Creates or returns existing authenticator instance
+ * Creates a new authenticator instance
  */
 export async function createInstance(): Promise<MultiUser> {
-  console.log('[Init] Starting createInstance');
+  console.log('[Init] Creating new authenticator instance');
   
   if (authenticator) {
-    console.log('[Init] Returning existing authenticator');
+    console.log('[Init] Returning existing authenticator instance');
     return authenticator;
   }
 
@@ -341,20 +329,21 @@ export async function createInstance(): Promise<MultiUser> {
       directory: APP_CONFIG.name,
       recipes,
       reverseMaps: RECIPE_MAPS,
-      // AIMetadata reverse maps are now only registered here
-      reverseMapsForIdObjects: new Map([
-        ['AIMetadata', new Set(['filename'])]
+      // LLM reverse maps for filename
+      reverseMapsForIdObjects: new Map<OneVersionedObjectTypeNames, Set<string>>([
+        ['LLM' as OneVersionedObjectTypeNames, new Set(['filename'])]
       ])
     });
     
     // Set up auth state handler
     setupAuthStateHandler(authenticator);
     
-    console.log('[Init] MultiUser instance created successfully');
+    console.log('[Init] Authenticator created and initialized');
     return authenticator;
   } catch (err) {
-    console.error('[Init] Failed to create instance:', err);
-    if (err instanceof Error) {
+    // Only log errors that aren't about missing user
+    if (err instanceof Error && !err.message.includes('User does not exist')) {
+      console.error('[Init] Failed to create authenticator:', err);
       console.error('[Init] Error stack:', err.stack);
     }
     throw err;

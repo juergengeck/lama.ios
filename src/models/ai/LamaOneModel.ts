@@ -1,6 +1,7 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent, ModelInfo } from './types';
 import * as FileSystem from 'expo-file-system';
+import { Platform } from 'react-native';
 
 /**
  * Clean implementation for local LLM inference using llama.rn
@@ -74,12 +75,10 @@ export class LamaOneModel {
       
       // Initialize with optimal defaults
       const config = {
-        model: cleanPath,
-        contextSize: 2048,
-        batchSize: 512,
+        model: cleanPath,  // Use cleaned path here
         threads: 4,
         use_mlock: true,
-        n_gpu_layers: 1, // Enable Metal on iOS if available
+        n_gpu_layers: Platform.OS === 'ios' ? 99 : 0, // Your device supports Metal (Apple9)
       };
       
       // Initialize model

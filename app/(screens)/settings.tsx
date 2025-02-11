@@ -34,12 +34,12 @@ import { useInstance } from '@src/providers/app/useInstance';
 import { useTranslation } from 'react-i18next';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { closeInstance } from '@refinio/one.core/lib/instance.js';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { SafeAreaView, Edge } from 'react-native-safe-area-context';
 import { createThemedStyles } from '@src/constants/ThemeStyles';
 
 // Components
 import { LanguageSelector } from '@src/components/settings/LanguageSelector';
-import { LLMModelManager } from '@src/components/settings/LLMModelManager';
+import { LLMSettings } from '@src/components/settings/LLMSettings';
 import { BackupSection } from '@src/components/settings/BackupSection';
 import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
 
@@ -175,7 +175,10 @@ export default function SettingsScreen() {
   }
 
   return (
-    <SafeAreaView style={themedStyles.screenContainer}>
+    <SafeAreaView 
+      style={themedStyles.screenContainer}
+      edges={['top', 'left', 'right']}
+    >
       <ScrollView 
         contentInsetAdjustmentBehavior="automatic"
       >
@@ -217,14 +220,17 @@ export default function SettingsScreen() {
           />
         </View>
 
-        {/* LLM Models */}
+        {/* Language Models */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.llm.models.title').toUpperCase()}
+          {t('settings.llm.title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
-          <LLMModelManager
-            loading={isLoading}
-            error={error || undefined}
+          <List.Item
+            title={t('settings.llm.title')}
+            description={t('settings.llm.description')}
+            style={themedStyles.settingsItem}
+            onPress={() => router.push('/(screens)/llm-settings')}
+            right={props => <List.Icon {...props} icon="chevron-right" />}
           />
         </View>
 

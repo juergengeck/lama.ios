@@ -72,6 +72,16 @@ export function createThemedStyles(theme: MD3Theme) {
       marginLeft: 16,
     },
 
+    // Settings content styles
+    settingsContent: {
+      padding: 16,
+      gap: 16,
+      backgroundColor: Platform.select({
+        ios: theme.dark ? 'rgba(255, 255, 255, 0.03)' : 'rgba(0, 0, 0, 0.03)',
+        default: 'transparent',
+      }),
+    },
+
     // Surface styles
     surfaceContainer: {
       marginHorizontal: 16,

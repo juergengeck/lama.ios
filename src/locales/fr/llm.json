@@ -1,0 +1,47 @@
+{
+  "title": "Paramètres LLM",
+  "models": {
+    "title": "Modèles",
+    "import": {
+      "title": "Importer un modèle",
+      "fromFile": "Importer depuis un fichier",
+      "fromUrl": "Importer depuis une URL",
+      "error": {
+        "noFile": "Aucun fichier sélectionné",
+        "noUrl": "Aucune URL fournie",
+        "importFailed": "Échec de l'importation",
+        "alreadyExists": "Le modèle existe déjà",
+        "setupFailed": "Échec de la configuration du modèle",
+        "typeRegistration": "Échec de l'enregistrement du type",
+        "simulatorNotSupported": "Non pris en charge dans le simulateur",
+        "accelerationNotAvailable": "Accélération matérielle non disponible",
+        "notSupported": "Modèle non pris en charge",
+        "simulatorMessage": "Les modèles locaux ne sont pas pris en charge dans le simulateur",
+        "accelerationMessage": "Votre appareil ne prend pas en charge l'accélération matérielle requise"
+      }
+    },
+    "parameters": "Paramètres",
+    "size": "Taille",
+    "loading": "Chargement des modèles...",
+    "noModelManager": "Gestionnaire de modèles non disponible",
+    "error": {
+      "listFailed": "Échec de la liste des modèles",
+      "deleteFailed": "Échec de la suppression du modèle",
+      "noAIModelsDescription": "Aucun modèle d'IA n'est installé. Importez un modèle pour commencer."
+    }
+  },
+  "recommended": "Modèles recommandés",
+  "providers": {
+    "title": "Fournisseurs d'IA",
+    "cloud": {
+      "title": "IA Cloud",
+      "description": "Utiliser des modèles d'IA basés sur le cloud",
+      "apiKey": {
+        "title": "Clé API"
+      }
+    },
+    "error": {
+      "updateFailed": "Échec de la mise à jour des paramètres du fournisseur"
+    }
+  }
+} 
