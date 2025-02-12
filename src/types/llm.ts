@@ -8,8 +8,9 @@ import type { Recipe, OneObjectTypeNames, BLOB, Person, RecipeRule } from '@refi
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js'
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
 import type { OEvent } from '@refinio/one.models/lib/misc/OEvent'
-import type { LLMProviderConfig, BaseLLMSettings, LocalLLMSettings, CloudLLMSettings } from '../recipes/LLMRecipes'
+import type { LLMProviderConfig, BaseLLMSettings, LocalLLMSettings, CloudLLMSettings } from '../recipes/llm-types'
 import type { GenerateParams, GenerateResult } from '../models/ai/types'
+import type { LLM } from '../recipes/llm'
 
 /**
  * Configuration for summary generation
@@ -79,38 +80,6 @@ export interface LocalModelConfig extends BaseModelConfig {
 }
 
 /**
- * Core LLM definition - versioned object type
- */
-export interface LLM {
-    $type$: 'LLM';
-    $version$: number;
-    $id$: string;
-    name: string;
-    filename: string;
-    modelType: 'local' | 'cloud';
-    deleted: boolean;
-    createdAt: string;
-    size: number;
-    capabilities: string[];
-    lastInitialized: number;
-    lastUsed: string;
-    usageCount: number;
-    personId: SHA256IdHash<Person>;
-    someoneId?: SHA256IdHash<Someone>;
-    architecture: string;
-    parameters: number;
-    contextLength: number;
-    threads: number;
-    quantization?: string;
-    backend?: ModelBackend;
-    localModel?: {
-        path: string;
-        loaded: boolean;
-        backend?: ModelBackend;
-    };
-}
-
-/**
  * Runtime model information
  */
 export interface ModelInfo {
@@ -128,21 +97,16 @@ export interface ModelInfo {
 }
 
 /**
- * Provider capabilities
+ * LLM capability types
  */
-export interface LLMCapability {
-    isAvailable: boolean;
-    requiresNetwork: boolean;
-    maxContextSize?: number;
-    supportsStreaming: boolean;
-}
+export type LLMCapability = 'chat' | 'inference' | 'tool_calling' | 'summarize' | 'code';
 
 /**
- * Provider interface that all LLM providers must implement
+ * LLM provider interface that all providers must implement
  */
 export interface LLMProvider {
     name: string;
-    capabilities: LLMCapability;
+    capabilities: LLMCapability[];
     initialize(): Promise<void>;
     generate(params: GenerateParams): Promise<GenerateResult>;
     cleanup(): Promise<void>;

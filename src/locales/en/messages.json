@@ -3,9 +3,21 @@
   "topics": {
     "title": "Topics",
     "empty": "No topics yet",
-    "add": "Add Topic"
+    "add": "Add Topic",
+    "new": "New Topic",
+    "name": "Topic Name",
+    "namePlaceholder": "Enter topic name",
+    "create": "Create Topic",
+    "defaultName": "Untitled Topic",
+    "noMessages": "No messages in this topic",
+    "loading": "Loading topic...",
+    "participantCount": "{{count}} participants",
+    "participantCount_one": "{{count}} participant"
   },
   "empty": "No messages yet",
   "loading": "Loading messages...",
-  "error": "Failed to load messages"
+  "error": {
+    "failed": "Failed to load messages",
+    "unauthorized": "Please sign in to view messages"
+  }
 } 

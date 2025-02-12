@@ -51,24 +51,131 @@ export class ChatModel {
 
   /**
    * Send a message in the current topic room
+   * Updates UI immediately and persists asynchronously
    */
   async sendMessage(text: string) {
-    if (!this.currentTopicRoom) return;
+    if (!this.currentTopicRoom || !text.trim()) return;
 
     const myId = await this.leuteModel.myMainIdentity();
-    await this.currentTopicRoom.sendMessage(text.trim(), myId);
-    await this.refreshMessages();
+    const topicId = this.currentTopicRoom.topic.id;
+    const timestamp = Date.now();
+
+    // Create temporary message for UI
+    const tempMessage: UIMessage = {
+      $type$: 'ChatMessage',
+      hash: `temp-${timestamp}`,
+      authorIdHash: myId,
+      timestamp,
+      content: text.trim(),
+      text: text.trim(),
+      sender: myId,
+      isUser: true,
+      isMarkdown: false,
+      status: 'sending'
+    };
+
+    // Update UI immediately
+    const currentMessages = this.messages.get(topicId) || [];
+    this.messages.set(topicId, [...currentMessages, tempMessage]);
+    this.onMessagesUpdate.emit();
+
+    try {
+      // Persist message asynchronously
+      await this.currentTopicRoom.sendMessage(text.trim(), myId);
+      
+      // Update temp message status
+      const updatedMessages = this.messages.get(topicId) || [];
+      const messageIndex = updatedMessages.findIndex(m => m.hash === tempMessage.hash);
+      if (messageIndex !== -1) {
+        updatedMessages[messageIndex] = {
+          ...updatedMessages[messageIndex],
+          status: 'sent'
+        };
+        this.messages.set(topicId, updatedMessages);
+        this.onMessagesUpdate.emit();
+      }
+
+      // Refresh messages to get server-assigned IDs and timestamps
+      await this.refreshMessages();
+    } catch (error) {
+      // Update temp message to show error
+      const updatedMessages = this.messages.get(topicId) || [];
+      const messageIndex = updatedMessages.findIndex(m => m.hash === tempMessage.hash);
+      if (messageIndex !== -1) {
+        updatedMessages[messageIndex] = {
+          ...updatedMessages[messageIndex],
+          status: 'error'
+        };
+        this.messages.set(topicId, updatedMessages);
+        this.onMessagesUpdate.emit();
+      }
+      throw error;
+    }
   }
 
   /**
    * Send a message with attachments in the current topic room
+   * Updates UI immediately and persists asynchronously
    */
   async sendMessageWithAttachments(text: string, attachmentHashes: SHA256Hash[]) {
     if (!this.currentTopicRoom) return;
 
     const myId = await this.leuteModel.myMainIdentity();
-    await this.currentTopicRoom.sendMessageWithAttachmentAsHash(text.trim(), attachmentHashes, myId);
-    await this.refreshMessages();
+    const topicId = this.currentTopicRoom.topic.id;
+    const timestamp = Date.now();
+
+    // Create temporary message for UI
+    const tempMessage: UIMessage = {
+      $type$: 'ChatMessage',
+      hash: `temp-${timestamp}`,
+      authorIdHash: myId,
+      timestamp,
+      content: text.trim(),
+      text: text.trim(),
+      sender: myId,
+      attachments: attachmentHashes,
+      isUser: true,
+      isMarkdown: false,
+      status: 'sending'
+    };
+
+    // Update UI immediately
+    const currentMessages = this.messages.get(topicId) || [];
+    this.messages.set(topicId, [...currentMessages, tempMessage]);
+    this.onMessagesUpdate.emit();
+
+    try {
+      // Persist message asynchronously
+      await this.currentTopicRoom.sendMessageWithAttachmentAsHash(text.trim(), attachmentHashes, myId);
+      
+      // Update temp message status
+      const updatedMessages = this.messages.get(topicId) || [];
+      const messageIndex = updatedMessages.findIndex(m => m.hash === tempMessage.hash);
+      if (messageIndex !== -1) {
+        updatedMessages[messageIndex] = {
+          ...updatedMessages[messageIndex],
+          status: 'sent'
+        };
+        this.messages.set(topicId, updatedMessages);
+        this.onMessagesUpdate.emit();
+      }
+
+      // Refresh messages to get server-assigned IDs and timestamps
+      await this.refreshMessages();
+    } catch (error) {
+      // Update temp message to show error
+      const updatedMessages = this.messages.get(topicId) || [];
+      const messageIndex = updatedMessages.findIndex(m => m.hash === tempMessage.hash);
+      if (messageIndex !== -1) {
+        updatedMessages[messageIndex] = {
+          ...updatedMessages[messageIndex],
+          status: 'error'
+        };
+        this.messages.set(topicId, updatedMessages);
+        this.onMessagesUpdate.emit();
+      }
+      throw error;
+    }
   }
 
   /**
@@ -80,9 +187,17 @@ export class ChatModel {
     const messages = await this.currentTopicRoom.retrieveAllMessages();
     const myId = await this.leuteModel.myMainIdentity();
 
+    // Keep temporary messages that haven't been synced yet
+    const currentMessages = this.messages.get(this.currentTopicRoom.topic.id) || [];
+    const tempMessages = currentMessages.filter(m => m.hash.startsWith('temp-'));
+
+    // Combine server messages with temp messages
     this.messages.set(
       this.currentTopicRoom.topic.id,
-      messages.map(msg => transformToUIMessage(msg.data, myId))
+      [
+        ...messages.map(msg => transformToUIMessage(msg.data, myId)),
+        ...tempMessages
+      ].sort((a, b) => a.timestamp - b.timestamp)
     );
     this.onMessagesUpdate.emit();
   }

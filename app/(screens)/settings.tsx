@@ -72,15 +72,6 @@ export default function SettingsScreen() {
   const { theme, styles: themedStyles, isDarkMode, toggleTheme } = useAppTheme();
   const { providerConfigs, summaryConfig, updateProvider, updateSummary, language, setLanguage, isLoading, error, exportSettings, importSettings } = useSettings();
 
-  // Debug output
-  console.log('[Settings] Translation namespace:', 'settings');
-  console.log('[Settings] Raw keys:', {
-    title: t('settings.title'),
-    languageTitle: t('settings.language.title'),
-    appearanceTitle: t('settings.appearance.title'),
-    aiTitle: t('settings.ai.title')
-  });
-
   const { instance } = useInstance() as { instance: Model | undefined };
 
   // Reset PIN state

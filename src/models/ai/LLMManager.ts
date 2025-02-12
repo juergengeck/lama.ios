@@ -1,9 +1,12 @@
+import { createPerson } from '@refinio/one.models/lib/misc/person.js';
 import { getStorageDir } from '@refinio/one.core/lib/system/storage-base';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import { storeVersionedObject, getObjectByIdHash, type VersionedObjectResult } from '@refinio/one.core/lib/storage-versioned-objects';
+import { iterateObjects } from '@refinio/one.core/lib/util/iterate-objects';
 import { createError } from '@refinio/one.core/lib/errors';
-import type { LLM } from '../../types/llm';
+import type { LLM } from '../../recipes/llm';
 import { LLMRecipe } from '../../recipes/llm';
+import type { LLMProviderConfig, AnthropicSettings, AnthropicProviderConfig } from '../../recipes/llm-types';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
 import * as FileSystem from 'expo-file-system';
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
@@ -26,9 +29,12 @@ import type { ModelBackend } from '../../types/llm';
 import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import type { PersonName } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
-import type { LLMProviderConfig, LocalLLMSettings } from '../../recipes/LLMRecipes';
 import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile';
+import { ClaudeService } from '@src/services/ClaudeService';
+import type PropertyTree from '@refinio/one.models/lib/models/SettingsModel.js';
+import type { OneObjectTypeNames, OneVersionedObjectInterfaces } from '@refinio/one.core/lib/recipes';
+import type { LLMProviderConfig as LLMProviderConfigRecipe } from '../../recipes/LLMProviderConfigRecipe';
 
 /**
  * Known model definition with validation info
@@ -63,8 +69,7 @@ const KNOWN_MODELS: LLM[] = [
     {
         $type$: 'LLM',
         $version$: 1,
-        $id$: 'tinyllama-1.1b-chat-v1.0-coreml' as SHA256IdHash<LLM>,
-        name: 'TinyLlama 1.1B (CoreML)',
+        name: 'TinyLlama 1.1B (CoreML)',  // Used for ID calculation
         filename: 'tinyllama-1.1b-chat-v1.0.mlpackage',
         modelType: 'local',
         deleted: false,
@@ -90,8 +95,7 @@ const KNOWN_MODELS: LLM[] = [
     {
         $type$: 'LLM',
         $version$: 1,
-        $id$: 'tinyllama-1.1b-chat-v1.0-gguf' as SHA256IdHash<LLM>,
-        name: 'TinyLlama 1.1B',
+        name: 'TinyLlama 1.1B',  // Used for ID calculation
         filename: 'tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf',
         modelType: 'local',
         deleted: false,
@@ -149,6 +153,7 @@ interface ModelMetadata {
 export class LLMManager {
   private static instance: LLMManager | null = null;
   private loadingModels = new Map<string, boolean>();
+  private claudeService: ClaudeService | null = null;
   
   /**
    * Event emitted when a new model is imported
@@ -169,17 +174,20 @@ export class LLMManager {
   private readonly channelManager: ChannelManager;
   private readonly topicModel: TopicModel;
   private readonly ownerPersonId: SHA256IdHash<Person>;
+  private readonly propertyTree: PropertyTree;
 
   constructor(
     ownerPersonId: SHA256IdHash<Person>,
     channelManager: ChannelManager,
     leuteModel: LeuteModel,
-    topicModel: TopicModel
+    topicModel: TopicModel,
+    propertyTree: PropertyTree
   ) {
     this.ownerPersonId = ownerPersonId;
     this.leuteModel = leuteModel;
     this.channelManager = channelManager;
     this.topicModel = topicModel;
+    this.propertyTree = propertyTree;
 
     // Register for object events
     objectEvents.onNewVersion(
@@ -191,6 +199,20 @@ export class LLMManager {
       'LLMManager.onModelsUpdated',
       '*'  // Listen for all types since we filter in the callback
     );
+
+    // Wait for channel manager to be initialized before initializing providers
+    this.channelManager.onUpdated.listen(() => {
+      // Check if we have channels available, indicating initialization is complete
+      this.channelManager.channels({}).then(channels => {
+        if (channels.length >= 0) {  // If we can query channels, the manager is initialized
+          this.initializeStoredProviders().catch(err => {
+            console.error('[LLMManager] Failed to initialize stored providers:', err);
+          });
+        }
+      }).catch(err => {
+        console.error('[LLMManager] Failed to check channel initialization:', err);
+      });
+    });
   }
 
   /**
@@ -199,16 +221,18 @@ export class LLMManager {
    * @param channelManager Channel manager instance
    * @param leuteModel LeuteModel instance
    * @param topicModel Topic model instance
+   * @param propertyTree Property tree instance
    * @throws Error if ownerPersonId is not provided
    */
   public static async getInstance(
     ownerPersonId: SHA256IdHash<Person>,
     channelManager: ChannelManager,
     leuteModel: LeuteModel,
-    topicModel: TopicModel
+    topicModel: TopicModel,
+    propertyTree: PropertyTree
   ): Promise<LLMManager> {
     if (!this.instance) {
-      this.instance = new LLMManager(ownerPersonId, channelManager, leuteModel, topicModel);
+      this.instance = new LLMManager(ownerPersonId, channelManager, leuteModel, topicModel, propertyTree);
     }
     return this.instance;
   }
@@ -259,8 +283,7 @@ export class LLMManager {
     const completeMetadata: LLM = {
       $type$: 'LLM',
       $version$: 1,
-      $id$: modelId,
-      name: metadata.name || 'Unknown Model',
+      name: metadata.name || 'Unknown Model',  // Used for ID calculation
       filename: metadata.filename || sourcePath.split('/').pop() || 'Unknown',
       modelType: metadata.modelType || 'local',
       deleted: false,
@@ -290,11 +313,7 @@ export class LLMManager {
     // Create journal entry
     const journalEntry: JournalEntry = {
       $type$: 'JournalEntry',
-      id: await calculateIdHashOfObj({
-        type: 'llm-model-imported',
-        timestamp: Date.now(),
-        modelId: result.hash
-      }),
+      $version$: 1,
       timestamp: Date.now(),
       type: 'llm-model-imported',
       data: {
@@ -733,105 +752,209 @@ export class LLMManager {
   /**
    * Create or find an identity for the LLM
    * @param name Display name for the LLM
+   * @param email Optional email for the identity
    * @returns Promise resolving to the person ID
    */
-  private async createLLMIdentity(name: string): Promise<SHA256IdHash<Person>> {
-    const findInContacts = async (): Promise<SHA256IdHash<Person> | null> => {
+  public async createLLMIdentity(name: string, email?: string): Promise<SHA256IdHash<Person>> {
+    try {
+      // First try to create or get existing person
+      console.log('[LLMManager] Creating or finding identity for:', name);
+      
+      let personId: SHA256IdHash<Person>;
+      try {
+        personId = await createPerson(email || name);
+      } catch (err) {
+        if (err instanceof Error && err.message.includes('Person already exists')) {
+          // This is actually a success case - createPerson returns the existing ID
+          // even when throwing this error. We can use this ID.
+          personId = err.cause as SHA256IdHash<Person>;
+          if (!personId) {
+            // If for some reason we don't have the ID in the error cause,
+            // try one more time to create which should return the existing ID
+            personId = await createPerson(email || name) as SHA256IdHash<Person>;
+          }
+        } else {
+          throw err; // Only rethrow if it's not a "Person already exists" error
+        }
+      }
+
+      // Now that we have a personId, try to find them in contacts first
       const allContacts = await this.leuteModel.others();
       for (const contact of allContacts) {
-        const displayName = await contact.getMainProfileDisplayName();
-        if (displayName === name) {
+        const identities = contact.identities();
+        if (identities && identities.includes(personId)) {
+          console.log('[LLMManager] Found existing identity in contacts');
+          return personId;
+        }
+      }
+
+      // If we get here, the person exists but isn't in contacts
+      // Create profile and someone objects if needed
+      try {
+        console.log('[LLMManager] Creating profile and someone objects');
+        await this.ensureProfileAndSomeone(personId, name);
+        return personId;
+      } catch (profileErr) {
+        // One last check in contacts in case of race condition
+        const updatedContacts = await this.leuteModel.others();
+        for (const contact of updatedContacts) {
           const identities = contact.identities();
-          if (identities && identities.length > 0) {
-            console.log('[LLMManager] Found existing identity for:', name);
-            return identities[0];
+          if (identities && identities.includes(personId)) {
+            return personId;
           }
         }
+        // Only throw if we really couldn't find or create the profile
+        if (profileErr instanceof Error && !profileErr.message.includes('already exists')) {
+          throw profileErr;
+        }
+        // If it's an "already exists" error, we can still use the personId
+        return personId;
       }
-      return null;
-    };
+    } catch (err) {
+      // Only log and rethrow if it's not a "Person already exists" error
+      if (err instanceof Error && !err.message.includes('Person already exists')) {
+        console.error('[LLMManager] Error creating LLM identity:', err);
+        throw err;
+      }
+      // For "Person already exists", just return the ID from the error cause
+      return (err as Error).cause as SHA256IdHash<Person>;
+    }
+  }
 
+  /**
+   * Helper to ensure profile and someone objects exist for a person
+   * @param personId The person ID to ensure objects for
+   * @param name Display name to use
+   * @returns The person ID
+   */
+  private async ensureProfileAndSomeone(personId: SHA256IdHash<Person>, name: string): Promise<SHA256IdHash<Person>> {
     try {
-      // First try to find in contacts
-      const existingId = await findInContacts();
-      if (existingId) {
-        return existingId;
-      }
-
-      // If not found, create a new identity
-      console.log('[LLMManager] Creating new identity for:', name);
-      const someone = await this.leuteModel.createSomeoneWithShallowIdentity(name);
-      const someoneModel = await SomeoneModel.constructFromLatestVersion(someone);
-      const identities = someoneModel.identities();
-      if (!identities || identities.length === 0) {
-        throw new Error('Failed to create identity for LLM');
-      }
-      const personId = identities[0];
-      
-      // Create profile and add as contact
       console.log('[LLMManager] Creating profile for:', name);
-      await this.leuteModel.createProfileForPerson(personId, personId);
-      console.log('[LLMManager] Adding contact for:', name);
-      await this.leuteModel.addSomeoneElse(someone);
+      
+      // Create profile owned by the owner
+      const profile = await ProfileModel.constructWithNewProfile(
+        personId,
+        this.ownerPersonId,
+        'default'
+      );
+      console.log('[LLMManager] Profile created:', profile.idHash);
 
-      // Wait for events with timeout
-      await new Promise<void>((resolve, reject) => {
-        const timeout = setTimeout(() => {
-          reject(new Error('Timeout waiting for contact creation events'));
-        }, 10000);
+      // Create someone with the profile
+      console.log('[LLMManager] Creating someone object');
+      const someone = await SomeoneModel.constructWithNewSomeone(
+        name,
+        profile.idHash
+      );
+      console.log('[LLMManager] Someone created:', someone.idHash);
 
-        let personEvent = false;
-        let someoneEvent = false;
-        let profileEvent = false;
+      // Get initial contacts for comparison
+      const beforeContacts = await this.leuteModel.others();
+      console.log('[LLMManager] Current contacts:', beforeContacts.length);
 
-        const cleanup = () => {
-          clearTimeout(timeout);
-          disconnectProfile();
-          disconnectObjects();
-        };
+      // Add as contact
+      console.log('[LLMManager] Adding to contacts');
+      await this.leuteModel.addSomeoneElse(someone.idHash);
 
-        const onProfileUpdate = (profile: Profile) => {
-          if (profile.personId === personId) {
-            console.log('[LLMManager] Profile event received');
-            profileEvent = true;
-            if (personEvent && someoneEvent && profileEvent) {
-              cleanup();
-              resolve();
-            }
-          }
-        };
+      // Get updated contacts and verify
+      const afterContacts = await this.leuteModel.others();
+      console.log('[LLMManager] Contacts after add:', afterContacts.length);
 
-        const onObjectCreated = (result: VersionedObjectResult) => {
-          if (result.obj.$type$ === 'Person' && result.idHash === personId) {
-            console.log('[LLMManager] Person event received');
-            personEvent = true;
-          } else if (result.obj.$type$ === 'Someone' && result.idHash === someone) {
-            console.log('[LLMManager] Someone event received');
-            someoneEvent = true;
-          }
-          if (personEvent && someoneEvent && profileEvent) {
-            cleanup();
-            resolve();
-          }
-        };
-
-        const disconnectProfile = this.leuteModel.onProfileUpdate.listen(onProfileUpdate);
-        const disconnectObjects = objectEvents.onNewVersion(onObjectCreated, 'LLMManager.waitForContact', '*');
-      }).catch(async (error) => {
-        console.error('[LLMManager] Error waiting for contact creation:', error);
-        // Check if contact was actually created despite timeout
-        const contact = await findInContacts();
-        if (contact) {
-          console.log('[LLMManager] Contact was created despite timeout');
-          return contact;
-        }
-        throw error;
+      // Verify contact was added
+      const addedContact = afterContacts.find(contact => {
+        const identities = contact.identities();
+        return identities && identities.includes(personId);
       });
 
+      if (!addedContact) {
+        // Check if the contact exists in the model's internal state
+        const others = await this.leuteModel.others();
+        const existingContact = others.find(contact => {
+          const identities = contact.identities();
+          return identities && identities.includes(personId);
+        });
+
+        if (!existingContact) {
+          throw new Error('Contact not found after addition');
+        }
+      }
+
+      console.log('[LLMManager] Contact verified successfully');
+
+      // Create a one-to-one topic for chat
+      console.log('[LLMManager] Creating chat topic');
+      const topic = await this.topicModel.createOneToOneTopic(
+        this.ownerPersonId,
+        personId,
+        this.ownerPersonId  // Owner is the channel owner
+      );
+      console.log('[LLMManager] Topic created:', topic.id);
+
+      // Create journal entries with proper ID hashing
+      const profileEntryId = await calculateIdHashOfObj({
+        type: 'ai-profile-created',
+        timestamp: Date.now(),
+        personId,
+        profileId: profile.idHash
+      });
+
+      const topicEntryId = await calculateIdHashOfObj({
+        type: 'ai-topic-created',
+        timestamp: Date.now(),
+        personId,
+        topicId: topic.id
+      });
+
+      const profileJournalEntry: JournalEntry = {
+        $type$: 'JournalEntry',
+        $version$: 1,
+        timestamp: Date.now(),
+        type: 'ai-profile-created',
+        data: {
+          personId,
+          profileId: profile.idHash,
+          someoneId: someone.idHash,
+          name,
+          type: 'llm-assistant'
+        }
+      };
+
+      const topicJournalEntry: JournalEntry = {
+        $type$: 'JournalEntry',
+        $version$: 1,
+        timestamp: Date.now(),
+        type: 'ai-topic-created',
+        data: {
+          personId,
+          topicId: topic.id,
+          name,
+          type: 'one-to-one'
+        }
+      };
+
+      // Post journal entries to channel
+      console.log('[LLMManager] Creating journal entries');
+      await Promise.all([
+        this.channelManager.postToChannel('journal', profileJournalEntry),
+        this.channelManager.postToChannel('journal', topicJournalEntry)
+      ]);
+      console.log('[LLMManager] Journal entries created');
+
       return personId;
-    } catch (error) {
-      console.error('[LLMManager] Error creating LLM identity:', error);
-      throw error;
+    } catch (err) {
+      console.error('[LLMManager] Error in ensureProfileAndSomeone:', err);
+      
+      // Check if profile/contact already exists
+      const others = await this.leuteModel.others();
+      console.log('[LLMManager] Checking existing contacts:', others.length);
+      for (const other of others) {
+        const identities = other.identities();
+        if (identities && identities.includes(personId)) {
+          console.log('[LLMManager] Found existing profile for person');
+          return personId;
+        }
+      }
+      
+      throw err;
     }
   }
 
@@ -878,5 +1001,128 @@ export class LLMManager {
       console.error('[LLMManager] Import failed:', error);
       throw error;
     }
+  }
+
+  /**
+   * Initialize stored providers from ONE objects
+   * @public
+   */
+  public async initializeStoredProviders(): Promise<void> {
+    try {
+      // Get provider configs from ONE storage
+      const configs = await this.channelManager.getObjectsWithType('LLMProviderConfig');
+      if (!configs || configs.length === 0) {
+        console.log('[LLMManager] No provider configs found');
+        return;
+      }
+
+      // Initialize enabled providers
+      for (const config of configs) {
+        const providerConfig = config.data as LLMProviderConfig;
+        if (providerConfig.enabled) {
+          try {
+            console.log(`[LLMManager] Initializing provider: ${providerConfig.name}`);
+            
+            if (providerConfig.type === 'anthropic') {
+              // Get API key from secure storage
+              const apiKey = await this.propertyTree.getValue('anthropic_api_key');
+              if (!apiKey) {
+                console.warn('[LLMManager] No Anthropic API key found in secure storage');
+                continue;
+              }
+
+              const anthropicConfig = providerConfig as AnthropicProviderConfig;
+              await this.initializeClaudeService({
+                apiKey,
+                model: anthropicConfig.settings.model || 'claude-3-sonnet',
+                email: anthropicConfig.settings.email || '',
+                maxTokens: anthropicConfig.settings.maxTokens || 4096,
+                temperature: anthropicConfig.settings.temperature || 0.7
+              });
+              console.log('[LLMManager] Claude service initialized successfully');
+            }
+            // Add other provider initializations here
+          } catch (err) {
+            console.error(`[LLMManager] Failed to initialize provider ${providerConfig.name}:`, err);
+            // Continue with other providers even if one fails
+            continue;
+          }
+        }
+      }
+    } catch (err) {
+      console.error('[LLMManager] Failed to initialize stored providers:', err);
+      throw err;
+    }
+  }
+
+  /**
+   * Initialize Claude service with settings
+   * @throws Error if initialization fails
+   */
+  private async initializeClaudeService(settings: AnthropicSettings): Promise<void> {
+    try {
+      if (!settings.apiKey) {
+        throw new Error('API key is required for Claude service');
+      }
+
+      // Validate settings
+      const model = settings.model || 'claude-3-sonnet';
+      const validModels = ['claude-3-opus', 'claude-3-sonnet', 'claude-3-haiku'];
+      if (!validModels.includes(model)) {
+        throw new Error(`Invalid Claude model: ${model}. Must be one of: ${validModels.join(', ')}`);
+      }
+
+      // Create or get Claude identity with consistent email format
+      const email = settings.email || 'claude@anthropic.ai';
+      const personId = await this.createLLMIdentity('Claude', email);
+
+      // Initialize service
+      this.claudeService = new ClaudeService(
+        settings.apiKey,
+        model,
+        this.channelManager,
+        personId
+      );
+
+      // Create journal entry for initialization
+      await this.createJournalEntry('llm-provider-initialized', {
+        provider: 'anthropic',
+        model,
+        capabilities: ['chat', 'inference', 'tool_calling', 'code']
+      });
+
+      console.log('[LLMManager] Claude service initialized successfully');
+    } catch (err) {
+      console.error('[LLMManager] Failed to initialize Claude service:', err);
+      this.claudeService = null; // Reset service on failure
+      throw err;
+    }
+  }
+
+  /**
+   * Get the Claude service instance
+   * @throws Error if Claude service is not initialized
+   */
+  public getClaudeService(): ClaudeService {
+    if (!this.claudeService) {
+      throw new Error('Claude service not initialized');
+    }
+    return this.claudeService;
+  }
+
+  /**
+   * Create a journal entry
+   * The timestamp field is used for ID calculation (isId: true in recipe)
+   */
+  private async createJournalEntry(type: string, data: object): Promise<void> {
+    const entry: JournalEntry = {
+      $type$: 'JournalEntry',
+      $version$: 1,
+      timestamp: Date.now(),  // Used for ID calculation
+      type,
+      data
+    };
+
+    await this.channelManager.postToChannel('journal', entry);
   }
 } 

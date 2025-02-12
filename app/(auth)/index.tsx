@@ -1,5 +1,6 @@
 import { Redirect } from 'expo-router';
+import { routes } from '@app/routes';
 
-export default function Index() {
-  return <Redirect href="./login" />;
+export default function AuthIndex() {
+  return <Redirect href={routes.auth.login} />;
 } 

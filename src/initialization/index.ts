@@ -82,7 +82,7 @@ export async function initializePlatform(): Promise<void> {
   try {
     earlyDebug('Starting platform initialization');
     
-    // Initialize object events first if not already initialized
+    // Initialize object events if not already initialized
     if (!objectEventsInitialized) {
       earlyDebug('Initializing object events');
       try {
@@ -145,34 +145,6 @@ export async function initModel(auth: MultiUser): Promise<Model> {
       throw new Error('Cannot initialize model - user not logged in');
     }
 
-    // Register all recipes first
-    earlyDebug('Registering application recipes');
-    
-    // Register core recipes first
-    const coreRecipes = [
-      ...(Array.isArray(RecipesStable) ? RecipesStable : []),
-      ...(Array.isArray(RecipesExperimental) ? RecipesExperimental : [])
-    ];
-
-    earlyDebug('Registering core recipes');
-    for (const recipe of coreRecipes) {
-      if (recipe && typeof recipe === 'object' && 'name' in recipe && !hasRecipe(recipe.name)) {
-        addRecipeToRuntime(recipe);
-      }
-    }
-
-    // Then register application recipes
-    earlyDebug('Registering application recipes');
-    if (ALL_RECIPES && Array.isArray(ALL_RECIPES)) {
-      for (const recipe of ALL_RECIPES) {
-        if (recipe && typeof recipe === 'object' && 'name' in recipe && !hasRecipe(recipe.name)) {
-          addRecipeToRuntime(recipe);
-        }
-      }
-    }
-    
-    earlyDebug('Recipes registered');
-
     // Initialize LLMManager first
     console.log('[Init] Initializing LLMManager');
     const newModel = new AppModel(COMMSERVER_URL);
@@ -185,7 +157,8 @@ export async function initModel(auth: MultiUser): Promise<Model> {
         profile.personId,
         newModel.channelManager,
         newModel.leuteModel,
-        newModel.topicModel
+        newModel.topicModel,
+        newModel.propertyTree
     );
     console.log('[Init] LLMManager initialized');
 
@@ -224,33 +197,17 @@ export function getModel(): AppModel | undefined {
 }
 
 /**
- * Safely shuts down and clears the model
+ * Clears the current model instance
  */
 export async function clearModel(): Promise<void> {
   console.log('[Init] Clearing app model');
   if (model) {
     try {
-      console.log('[Init] Shutting down existing app model');
-      // First shutdown the model which will cleanup all sub-models
       await model.shutdown();
-      
-      // Clear LLMManager instance
-      LLMManager.clearInstance();
-      
-      // Clear the model reference
-      model = undefined;
-      
-      // Finally cleanup the instance
-      await closeAndDeleteCurrentInstance();
-      
-      console.log('[Init] App model and instance cleared successfully');
     } catch (err) {
-      // Only log cleanup errors if they're not about missing instance
-      if (err instanceof Error && !err.message.includes('without an active instance')) {
-        console.error('[Init] Error clearing app model:', err);
-        console.error('[Init] Error stack:', err.stack);
-      }
+      console.error('[Init] Error during model shutdown:', err);
     }
+    model = undefined;
   }
 }
 
@@ -268,8 +225,6 @@ function setupAuthStateHandler(auth: MultiUser): void {
         console.log('[Init] Cleaning up before login');
         // Ensure clean slate before login
         await clearModel();
-        // Wait for cleanup to complete
-        await new Promise(resolve => setTimeout(resolve, 100));
       } else if (toState === 'logged_in') {
         console.log('[Init] Initializing app model after login');
         // Check if we already have a model
@@ -284,8 +239,6 @@ function setupAuthStateHandler(auth: MultiUser): void {
       } else if (toState === 'logged_out' || toState === 'logging_out') {
         console.log('[Init] Cleaning up after logout');
         await clearModel();
-        // Wait for cleanup to complete
-        await new Promise(resolve => setTimeout(resolve, 100));
       }
     } catch (err) {
       // Only log errors that aren't about missing user/instance
@@ -315,21 +268,19 @@ export async function createInstance(): Promise<MultiUser> {
   }
 
   try {
-    console.log('[Init] Loading recipes');
+    // Combine all recipes for MultiUser to handle registration
     const recipes: Recipe[] = [
       ...RecipesStable,
       ...RecipesExperimental,
-      ...ALL_RECIPES, // Our application recipes including LLM
+      ...ALL_RECIPES
     ];
-    console.log('[Init] Recipes loaded:', recipes.length);
 
-    // Create MultiUser instance - Someone type registration is handled by MultiUser
+    // Create MultiUser instance - it will handle recipe registration
     console.log('[Init] Creating MultiUser instance');
     authenticator = new MultiUser({
       directory: APP_CONFIG.name,
       recipes,
       reverseMaps: RECIPE_MAPS,
-      // LLM reverse maps for filename
       reverseMapsForIdObjects: new Map<OneVersionedObjectTypeNames, Set<string>>([
         ['LLM' as OneVersionedObjectTypeNames, new Set(['filename'])]
       ])
@@ -360,23 +311,6 @@ export function getAuthenticator(): MultiUser {
     throw new Error('Authenticator not initialized');
   }
   return authenticator;
-}
-
-/**
- * Initialize recipes and reverse maps
- */
-export function registerRecipes() {
-  // Register all recipes
-  ALL_RECIPES.forEach(recipe => {
-    if (!hasRecipe(recipe.name)) {
-      addRecipeToRuntime(recipe);
-    }
-  });
-
-  // Register reverse maps
-  RECIPE_MAPS.forEach((fields, recipeName) => {
-    addEnabledRvMapType(recipeName, fields);
-  });
 }
 
 export default {

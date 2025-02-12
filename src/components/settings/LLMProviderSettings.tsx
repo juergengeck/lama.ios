@@ -1,7 +1,7 @@
-import React from 'react';
+import React, { useCallback, useMemo } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useTranslation } from 'react-i18next';
-import { TextInput, HelperText, List, Switch } from 'react-native-paper';
+import { TextInput, HelperText, List, Switch, ActivityIndicator } from 'react-native-paper';
 import type { 
   LLMProviderConfig, 
   CloudProviderConfig,
@@ -9,8 +9,12 @@ import type {
   HuggingFaceProviderConfig,
   LocalProviderConfig,
   EnableProviderUpdate,
-  UpdateProviderSettingsCommand
-} from '@src/recipes/LLMRecipes';
+  UpdateProviderSettingsCommand,
+  AnthropicSettings,
+  CloudLLMSettings,
+  HuggingFaceSettings,
+  LocalLLMSettings
+} from '../../recipes/llm-types';
 
 interface LLMProviderSettingsProps<T extends LLMProviderConfig['type']> {
   providerId: T;
@@ -24,27 +28,48 @@ interface LLMProviderSettingsProps<T extends LLMProviderConfig['type']> {
     updateSettings: (update: UpdateProviderSettingsCommand<T>) => void;
   };
   error?: string;
+  isInitializing?: boolean;
 }
 
 export function LLMProviderSettings<T extends LLMProviderConfig['type']>({ 
   providerId, 
   config, 
   onUpdate, 
-  error 
+  error,
+  isInitializing = false
 }: LLMProviderSettingsProps<T>) {
   const { t } = useTranslation('llm');
 
-  if (!config) return null;
+  // Memoize settings to prevent unnecessary re-renders
+  const currentSettings = useMemo(() => config?.settings || {}, [config]) as T extends 'local' ? LocalLLMSettings :
+    T extends 'cloud' ? CloudLLMSettings :
+    T extends 'anthropic' ? AnthropicSettings :
+    T extends 'huggingface' ? HuggingFaceSettings :
+    never;
 
-  const handleSettingsUpdate = (settingsUpdate: Partial<typeof config.settings>) => {
+  const handleSettingsUpdate = useCallback(<K extends keyof typeof currentSettings>(
+    key: K,
+    value: typeof currentSettings[K]
+  ) => {
+    if (!config) return;
+
+    // Only update if value actually changed
+    if (currentSettings[key] === value) return;
+
     onUpdate.updateSettings({
-      type: config.type,
       settings: {
-        ...config.settings,
-        ...settingsUpdate
+        ...currentSettings,
+        [key]: value
       }
-    } as UpdateProviderSettingsCommand<T>);
-  };
+    });
+  }, [config, currentSettings, onUpdate]);
+
+  const handleEnableChange = useCallback((enabled: boolean) => {
+    if (config?.enabled === enabled) return;
+    onUpdate.enable({ enabled });
+  }, [config?.enabled, onUpdate]);
+
+  if (!config) return null;
 
   const renderSettings = () => {
     switch (config.type) {
@@ -54,22 +79,25 @@ export function LLMProviderSettings<T extends LLMProviderConfig['type']>({
             <TextInput
               label={t('providers.cloud.apiKey.title')}
               value={config.settings.apiKey}
-              onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+              onChangeText={(value) => handleSettingsUpdate('apiKey', value)}
               secureTextEntry
               error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('providers.cloud.endpoint.title')}
               value={config.settings.endpoint}
-              onChangeText={(value) => handleSettingsUpdate({ endpoint: value })}
+              onChangeText={(value) => handleSettingsUpdate('endpoint', value)}
               error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('models.parameters.temperature')}
-              value={config.settings.temperature.toString()}
-              onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) })}
+              value={String(config.settings.temperature ?? 0.7)}
+              onChangeText={(value) => handleSettingsUpdate('temperature', parseFloat(value))}
               keyboardType="numeric"
               error={!!error}
+              disabled={isInitializing}
             />
           </>
         );
@@ -80,22 +108,36 @@ export function LLMProviderSettings<T extends LLMProviderConfig['type']>({
             <TextInput
               label={t('providers.anthropic.apiKey.title')}
               value={config.settings.apiKey}
-              onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+              onChangeText={(value) => handleSettingsUpdate('apiKey', value)}
               secureTextEntry
               error={!!error}
+              disabled={isInitializing}
+            />
+            <TextInput
+              label={t('providers.anthropic.email.title')}
+              value={config.settings.email ?? ''}
+              onChangeText={(value) => handleSettingsUpdate('email', value)}
+              keyboardType="email-address"
+              autoCapitalize="none"
+              autoCorrect={false}
+              spellCheck={false}
+              error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('providers.anthropic.model.title')}
-              value={config.settings.model}
-              onChangeText={(value) => handleSettingsUpdate({ model: value as 'claude3' | 'claude2' | 'claudeInstant' })}
+              value={config.settings.model ?? ''}
+              onChangeText={(value) => handleSettingsUpdate('model', value)}
               error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('models.parameters.temperature')}
-              value={config.settings.temperature.toString()}
-              onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) })}
+              value={String(config.settings.temperature ?? 0.7)}
+              onChangeText={(value) => handleSettingsUpdate('temperature', parseFloat(value))}
               keyboardType="numeric"
               error={!!error}
+              disabled={isInitializing}
             />
           </>
         );
@@ -106,28 +148,32 @@ export function LLMProviderSettings<T extends LLMProviderConfig['type']>({
             <TextInput
               label={t('providers.huggingface.apiKey.title')}
               value={config.settings.apiKey}
-              onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+              onChangeText={(value) => handleSettingsUpdate('apiKey', value)}
               secureTextEntry
               error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('providers.huggingface.endpoint.title')}
               value={config.settings.endpoint}
-              onChangeText={(value) => handleSettingsUpdate({ endpoint: value })}
+              onChangeText={(value) => handleSettingsUpdate('endpoint', value)}
               error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('providers.huggingface.model.title')}
-              value={config.settings.model}
-              onChangeText={(value) => handleSettingsUpdate({ model: value })}
+              value={config.settings.model ?? ''}
+              onChangeText={(value) => handleSettingsUpdate('model', value)}
               error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('models.parameters.temperature')}
-              value={config.settings.temperature.toString()}
-              onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) })}
+              value={String(config.settings.temperature ?? 0.7)}
+              onChangeText={(value) => handleSettingsUpdate('temperature', parseFloat(value))}
               keyboardType="numeric"
               error={!!error}
+              disabled={isInitializing}
             />
           </>
         );
@@ -137,24 +183,27 @@ export function LLMProviderSettings<T extends LLMProviderConfig['type']>({
           <>
             <TextInput
               label={t('models.parameters.temperature')}
-              value={config.settings.temperature.toString()}
-              onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) })}
+              value={String(config.settings.temperature ?? 0.7)}
+              onChangeText={(value) => handleSettingsUpdate('temperature', parseFloat(value))}
               keyboardType="numeric"
               error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('models.parameters.threads')}
-              value={config.settings.threads.toString()}
-              onChangeText={(value) => handleSettingsUpdate({ threads: parseInt(value, 10) })}
+              value={String(config.settings.threads)}
+              onChangeText={(value) => handleSettingsUpdate('threads', parseInt(value, 10))}
               keyboardType="numeric"
               error={!!error}
+              disabled={isInitializing}
             />
             <TextInput
               label={t('models.parameters.batchSize')}
-              value={config.settings.batchSize.toString()}
-              onChangeText={(value) => handleSettingsUpdate({ batchSize: parseInt(value, 10) })}
+              value={String(config.settings.batchSize)}
+              onChangeText={(value) => handleSettingsUpdate('batchSize', parseInt(value, 10))}
               keyboardType="numeric"
               error={!!error}
+              disabled={isInitializing}
             />
           </>
         );
@@ -165,12 +214,17 @@ export function LLMProviderSettings<T extends LLMProviderConfig['type']>({
     <View style={styles.container}>
       <List.Item
         title={t(`providers.${providerId}.title`)}
-        description={t(`providers.${providerId}.description`)}
+        description={isInitializing ? t('providers.status.initializing') : t(`providers.${providerId}.description`)}
         right={() => (
-          <Switch
-            value={config.enabled}
-            onValueChange={(enabled) => onUpdate.enable({ enabled })}
-          />
+          isInitializing ? (
+            <ActivityIndicator style={styles.loader} />
+          ) : (
+            <Switch
+              value={config.enabled}
+              onValueChange={handleEnableChange}
+              disabled={isInitializing}
+            />
+          )
         )}
       />
       
@@ -195,5 +249,8 @@ const styles = StyleSheet.create({
   content: {
     padding: 16,
     gap: 16
+  },
+  loader: {
+    marginRight: 8
   }
 }); 

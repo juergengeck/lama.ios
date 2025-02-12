@@ -1,4 +1,10 @@
 {
+  "me": "Mon Profil",
+  "others": "Autres Contacts",
+  "noContacts": "Pas encore de contacts",
+  "noResults": "Aucun contact trouvé",
+  "search": "Rechercher des contacts",
+  "unnamed": "Contact sans nom",
   "new": {
     "title": "Ajouter un contact",
     "identifier": "ID du contact ou e-mail",

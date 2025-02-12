@@ -3,9 +3,21 @@
   "topics": {
     "title": "Sujets",
     "empty": "Pas encore de sujets",
-    "add": "Ajouter un sujet"
+    "add": "Ajouter un sujet",
+    "new": "Nouveau sujet",
+    "name": "Nom du sujet",
+    "namePlaceholder": "Entrez le nom du sujet",
+    "create": "Créer le sujet",
+    "defaultName": "Sujet sans titre",
+    "noMessages": "Pas de messages dans ce sujet",
+    "loading": "Chargement du sujet...",
+    "participantCount": "{{count}} participants",
+    "participantCount_one": "{{count}} participant"
   },
   "empty": "Pas encore de messages",
   "loading": "Chargement des messages...",
-  "error": "Erreur lors du chargement des messages"
+  "error": {
+    "failed": "Erreur lors du chargement des messages",
+    "unauthorized": "Veuillez vous connecter pour voir les messages"
+  }
 } 

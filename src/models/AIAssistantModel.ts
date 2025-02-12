@@ -1,18 +1,17 @@
 import type { ChatMessage, Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js'
 import type { Person, Recipe, OneObjectTypeNames, BLOB } from '@refinio/one.core/lib/recipes.js'
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'
-import type { LLMAssistantTopic, AISummaryConfig, LocalModelConfig, CloudModelConfig, ModelBackend } from '../types/llm'
-import type { LLM } from '../types/llm'
-import type { LLMProviderConfig, LocalAISettings } from '../recipes/AIRecipes'
+import type { LLMAssistantTopic, LLMSummaryConfig, LocalModelConfig, CloudModelConfig, ModelBackend } from '../types/llm'
+import type { LLM } from '../types/one'
+import type { LLMProviderConfig, LocalLLMSettings, BaseLLMSettings, LLMProcessingStatus, LLMResponse, CloudLLMSettings, LLMCapability } from '../recipes/llm-types'
 import { LLMManager } from './ai/LLMManager'
 import { LamaOneModel } from './ai/LamaOneModel'
 import type { GenerateParams, GenerateResult, ModelState } from './ai/types'
-import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js'
+import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js'
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile'
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
-import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js'
-import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js'
-import type { AIProcessingStatus, AIResponse } from '../recipes/AIRecipes.js'
+import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js'
+import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js'
 import { storeUnversionedObject, getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js'
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js'
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js'
@@ -23,12 +22,13 @@ import { createError } from '@refinio/one.core/lib/errors.js'
 import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel'
 import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel'
 import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js'
-import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js'
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object'
 import * as FileSystem from 'expo-file-system'
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js'
 import type { JournalEntry } from '../recipes/JournalRecipes'
 import type { PersonDescriptionTypes } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions'
 import * as BufferUtils from '@refinio/one.core/lib/system/expo/buffer'
+import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js'
 
 interface MessageData {
   sender: string
@@ -81,32 +81,33 @@ function convertToAITopic(topic: Topic, metadata: LLM): LLMAssistantTopic {
  * Handles owner identity for management and LLM identity for chat
  */
 export class AIAssistantModel {
-  private topicModel: TopicModel
+  private readonly topicModel: TopicModel
   private readonly leuteModel: LeuteModel
-  private readonly _channelManager: ChannelManager
+  private readonly channelManager: ChannelManager
+  private readonly ownerPersonId: SHA256IdHash<Person>
+  private readonly ownerProfileId: SHA256IdHash<Profile>
+  private readonly propertyTree: PropertyTreeStore
   private currentRoom?: TopicRoom
   private currentTopic?: LLMAssistantTopic
   private myPersonId?: SHA256IdHash<Person>  // Owner's personId for management
   private unsubscribe?: () => void
   private llamaInstance?: LamaOneModel
-  
-  // Owner's identity for managing LLMs
-  private readonly _ownerPersonId: SHA256IdHash<Person>
-  private readonly _profileId: SHA256IdHash<Profile>
   private model: LLM | null = null;
 
   constructor(
-    topicModel: TopicModel, 
-    leuteModel: LeuteModel, 
+    topicModel: TopicModel,
+    leuteModel: LeuteModel,
     channelManager: ChannelManager,
     ownerPersonId: SHA256IdHash<Person>,
-    profileId: SHA256IdHash<Profile>
+    ownerProfileId: SHA256IdHash<Profile>,
+    propertyTree: PropertyTreeStore
   ) {
     this.topicModel = topicModel
     this.leuteModel = leuteModel
-    this._channelManager = channelManager
-    this._ownerPersonId = ownerPersonId
-    this._profileId = profileId
+    this.channelManager = channelManager
+    this.ownerPersonId = ownerPersonId
+    this.ownerProfileId = ownerProfileId
+    this.propertyTree = propertyTree
 
     // Initialize with best available model
     this.initializeBestModel().catch(err => {
@@ -115,24 +116,17 @@ export class AIAssistantModel {
   }
 
   /**
-   * Get the owner's personId
-   */
-  get ownerPersonId(): SHA256IdHash<Person> {
-    return this._ownerPersonId;
-  }
-
-  /**
    * Get the owner's profile ID
    */
   get profileId(): SHA256IdHash<Profile> {
-    return this._profileId;
+    return this.ownerProfileId;
   }
 
   /**
    * Get the channel manager instance
    */
-  get channelManager(): ChannelManager {
-    return this._channelManager;
+  getChannelManager(): ChannelManager {
+    return this.channelManager;
   }
 
   /**
@@ -153,7 +147,8 @@ export class AIAssistantModel {
       this.ownerPersonId,
       this.channelManager,
       this.leuteModel,
-      this.topicModel
+      this.topicModel,
+      this.propertyTree
     );
 
     // Store current model to get version hash
@@ -261,13 +256,9 @@ export class AIAssistantModel {
     }
 
     // Initialize model
-    const model: LLM = {
+    const model = {
       $type$: 'LLM',
-      id: modelConfig.id || await calculateIdHashOfObj({
-        $type$: 'LLM',
-        name: modelConfig.name,
-        filename: modelConfig.filename
-      }),
+      $version$: 1,
       name: modelConfig.name,
       filename: modelConfig.filename,
       modelType: modelConfig.modelType,
@@ -284,11 +275,14 @@ export class AIAssistantModel {
       contextLength: modelConfig.contextLength,
       threads: modelConfig.threads,
       quantization: modelConfig.quantization,
-      localModel: modelConfig.localModel
-    };
+      localModel: modelConfig.localModel ? {
+        path: modelConfig.localModel.path,
+        loaded: false
+      } : undefined
+    } as const;
 
     // Store metadata and get version hash
-    const result = await storeVersionedObject(model);
+    const result = await storeVersionedObject(model as unknown as LLM);
     const versionHash = result.hash;
 
     // Get model path from manager
@@ -296,7 +290,8 @@ export class AIAssistantModel {
       this.ownerPersonId,
       this.channelManager,
       this.leuteModel,
-      this.topicModel
+      this.topicModel,
+      this.propertyTree
     );
     const modelPath = await llmManager.getModelPath(versionHash);
     if (!modelPath) {
@@ -305,8 +300,14 @@ export class AIAssistantModel {
 
     // Update model path with version hash if needed
     if (model.localModel) {
-      model.localModel.path = await llmManager.getModelPath(result.hash);
-      await storeVersionedObject(model);
+      const updatedModel = {
+        ...result.obj,
+        localModel: {
+          ...result.obj.localModel,
+          path: await llmManager.getModelPath(result.hash)
+        }
+      };
+      await storeVersionedObject(updatedModel);
     }
   }
 
@@ -331,7 +332,7 @@ export class AIAssistantModel {
     if (this.unsubscribe) {
       this.unsubscribe();
     }
-    this.unsubscribe = this._channelManager.onUpdated.listen(() => {
+    this.unsubscribe = this.channelManager.onUpdated.listen(() => {
       this.handleNewMessage(topicId);
     });
 
@@ -369,8 +370,8 @@ export class AIAssistantModel {
     if (!this.currentRoom || !this.myPersonId) return
 
     // Create and store processing status
-    const processingStatus: AIProcessingStatus = {
-      $type$: 'AIProcessingStatus',
+    const processingStatus: LLMProcessingStatus = {
+      $type$: 'LLMProcessingStatus',
       messageId: message.channelEntryHash,
       provider: metadata.modelType,
       startTime: Date.now()
@@ -404,8 +405,8 @@ export class AIAssistantModel {
       }
 
       // Create and store AI response
-      const aiResponse: AIResponse = {
-        $type$: 'AIResponse',
+      const response: LLMResponse = {
+        $type$: 'LLMResponse',
         messageId: message.channelEntryHash,
         provider: metadata.modelType,
         model: metadata.name || 'unknown',
@@ -414,7 +415,7 @@ export class AIAssistantModel {
         content: result.text
       }
 
-      const { hash: responseHash } = await storeUnversionedObject(aiResponse)
+      const { hash: responseHash } = await storeUnversionedObject(response)
       await this.currentRoom.sendMessageWithAttachmentAsHash(
         result.text,
         [responseHash],
@@ -469,25 +470,34 @@ export class AIAssistantModel {
       );
 
       // 2. Create provider config
-      const providerConfig: LLMProviderConfig = {
-        $type$: 'LLMProviderConfig',
-        modelName: metadata.name,
-        capabilities: ['chat', 'code', 'summarize'],
-        enabled: true,
-        lastUpdated: Date.now(),
-        settings: {
-          modelPath: metadata.localModel?.path || '',
-          modelName: metadata.name || 'unknown',
-          threads: metadata.threads || 4,
-          batchSize: 512,
-          temperature: 0.7
-        }
+      const settings: LocalLLMSettings = {
+        modelPath: metadata.localModel?.path || '',
+        modelName: metadata.name || '',
+        threads: metadata.threads || 4,
+        batchSize: 512,
+        temperature: 0.7,
+        maxTokens: metadata.contextLength || 2048
       };
 
-      await this.updateProviderConfig(providerConfig);
+      const config = {
+        $type$: 'LLMProviderConfig',
+        $version$: 1,
+        name: metadata.name,
+        modelName: metadata.name,
+        type: 'local',
+        capabilities: metadata.capabilities || [],
+        enabled: true,
+        lastUpdated: Date.now(),
+        temperature: 0.7,
+        maxTokens: metadata.contextLength || 2048,
+        settings
+      } as const;
 
-      // 3. Enable provider
-      await this.setProviderEnabled('local', true);
+      // Store the config - one.core will handle ID calculation based on name field
+      const result = await storeVersionedObject(config as unknown as LLMProviderConfig);
+      
+      // Update provider config with stored version
+      await this.updateProviderConfig(result.obj);
 
       console.log('[AIAssistantModel] AI assistant setup complete');
 
@@ -536,52 +546,44 @@ export class AIAssistantModel {
       // Create new AI topic
       const mainIdentity = await this.leuteModel.myMainIdentity();
       const topic = await this.topicModel.createOneToOneTopic(
-        this._ownerPersonId,
+        this.ownerPersonId,
         mainIdentity,
-        this._ownerPersonId  // Owner is the channel owner
+        this.ownerPersonId  // Owner is the channel owner
       );
 
       // Add AI assistant metadata
       const aiTopicData = convertToAITopic(topic, {
         $type$: 'LLM',
-        id: await calculateIdHashOfObj({
-          $type$: 'LLM',
-          name: modelInfo.name || 'AI Assistant',
-          filename: modelInfo.path || ''
-        }),
+        $version$: 1,
         name: modelInfo.name || 'AI Assistant',
         filename: modelInfo.path || '',
         modelType: 'local',
         deleted: false,
         createdAt: new Date().toISOString(),
         size: modelInfo.size || 0,
-        capabilities: modelInfo.capabilities || ['chat'],  // Keep all capabilities including tool_calling
+        capabilities: modelInfo.capabilities || ['chat'],
         lastInitialized: Date.now(),
         lastUsed: new Date().toISOString(),
         usageCount: 0,
         personId: mainIdentity,
         architecture: modelInfo.backend || 'unknown',
-        parameters: 1100000000,  // Known parameter count for TinyLlama
-        contextLength: 2048,  // Known context length for TinyLlama
+        parameters: 1100000000,
+        contextLength: 2048,
         threads: 4,
-        localModel: {
-          path: modelInfo.path || '',
-          loaded: false,
-          backend: modelInfo.backend as ModelBackend
-        }
-      });
+        localModel: modelInfo.path ? {
+          path: modelInfo.path,
+          loaded: false
+        } : undefined
+      } as const);
 
-      // Store the AI topic metadata
-      await storeVersionedObject(aiTopicData);
+      // Store the AI topic metadata - one.core will handle ID calculation based on name field
+      const result = await storeVersionedObject(aiTopicData.metadata as unknown as LLM);
+      aiTopicData.metadata = result.obj;
 
       // Create journal entry for new topic
-      const journalEntry: JournalEntry = {
+      const journalEntry = {
         $type$: 'JournalEntry',
-        id: await calculateIdHashOfObj({
-          type: 'llm-topic-created',
-          timestamp: Date.now(),
-          topicId: topic.id
-        }),
+        $version$: 1,
         timestamp: Date.now(),
         type: 'llm-topic-created',
         data: {
@@ -593,8 +595,10 @@ export class AIAssistantModel {
           parameters: aiTopicData.metadata.parameters,
           size: aiTopicData.metadata.size
         }
-      };
-      await this.channelManager.postToChannel('journal', journalEntry);
+      } as const;
+
+      // Store the journal entry - one.core will handle ID calculation based on timestamp field
+      await storeVersionedObject(journalEntry as unknown as JournalEntry);
     }
   }
 
@@ -611,7 +615,8 @@ export class AIAssistantModel {
       this.ownerPersonId,
       this.channelManager,
       this.leuteModel,
-      this.topicModel
+      this.topicModel,
+      this.propertyTree
     );
 
     // Create AI assistant model
@@ -620,36 +625,39 @@ export class AIAssistantModel {
       this.leuteModel,
       this.channelManager,
       this.ownerPersonId,
-      this._profileId
+      this.ownerProfileId,
+      this.propertyTree
     );
 
     // Create metadata
-    const metadata: LLM = {
+    const metadata = {
       $type$: 'LLM',
+      $version$: 1,
       name: displayName || `ai-${modelType}-${Date.now()}`,
-      filename: modelConfig.filename,
+      filename: modelConfig.filename || '',
       modelType,
       deleted: false,
       createdAt: new Date().toISOString(),
-      size: modelConfig.size,
+      size: modelConfig.size || 0,
       capabilities: modelConfig.capabilities || [],
       lastInitialized: Date.now(),
       lastUsed: new Date().toISOString(),
       usageCount: 0,
-      architecture: modelConfig.architecture,
-      parameters: modelConfig.parameters,
-      contextLength: modelConfig.contextLength,
-      threads: modelConfig.threads,
+      architecture: modelConfig.architecture || 'unknown',
+      parameters: modelConfig.parameters || 0,
+      contextLength: modelConfig.contextLength || 2048,
+      threads: modelConfig.threads || 4,
       quantization: modelConfig.quantization,
+      backend: modelConfig.backend as ModelBackend | undefined,
       localModel: modelConfig.localModel ? {
         path: modelConfig.localModel.path,
         loaded: false
       } : undefined,
       personId: modelConfig.personId as SHA256IdHash<Person>
-    };
+    } as const;
 
     // Store metadata and get version hash
-    const result = await storeVersionedObject(metadata);
+    const result = await storeVersionedObject(metadata as unknown as LLM);
 
     // Return the person ID for reference
     return modelConfig.personId as SHA256IdHash<Person>;
@@ -672,39 +680,68 @@ export class AIAssistantModel {
   }
 
   /**
-   * Enable or disable an AI provider
-   * This is a compatibility method that updates the metadata
+   * Set up an AI assistant for a provider
+   * @param providerId The provider ID (e.g., 'anthropic', 'cloud')
+   * @param enabled Whether to enable or disable the provider
    */
   async setProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
-    const me = await this.leuteModel.me();
-    const profile = await me.mainProfile();
-    if (!profile?.loadedVersion) return;
+    try {
+      console.log(`[AIAssistantModel] ${enabled ? 'Enabling' : 'Disabling'} provider:`, providerId);
 
-    const metadata = profile.loadedVersion as unknown as LLM;
-    if (!metadata) return;
+      if (enabled) {
+        // Create AI contact for the provider if it doesn't exist
+        const displayName = providerId === 'anthropic' ? 'Claude' : 
+                          providerId === 'cloud' ? 'Cloud AI' :
+                          providerId === 'huggingface' ? 'HuggingFace AI' : 
+                          'AI Assistant';
 
-    if (metadata.modelType === providerId) {
-      const config: LLMProviderConfig = {
-        $type$: 'LLMProviderConfig',
-        modelName: metadata.name,
-        capabilities: metadata.capabilities,
-        enabled,
-        lastUpdated: Date.now(),
-        settings: providerId === 'local' ? {
-          modelPath: metadata.localModel?.path || '',
-          modelName: metadata.name || '',
-          threads: metadata.threads || 4,
-          batchSize: 512,
-          temperature: 0.7
-        } : {
-          endpoint: '',
-          maxTokens: metadata.contextLength || 2048,
-          apiKey: '',
-          temperature: 0.7
-        }
-      };
+        // Create basic metadata for the AI assistant
+        const metadata: LLM = {
+          $type$: 'LLM',
+          $version$: 1,
+          name: displayName,
+          filename: `${providerId}-${Date.now()}`,
+          modelType: providerId as 'cloud' | 'anthropic' | 'huggingface' | 'local',
+          deleted: false,
+          createdAt: new Date().toISOString(),
+          size: 0,
+          capabilities: ['chat'],
+          lastInitialized: Date.now(),
+          lastUsed: new Date().toISOString(),
+          usageCount: 0,
+          architecture: 'cloud',
+          parameters: 0,
+          contextLength: 8192,
+          threads: 1,
+          personId: await this.leuteModel.myMainIdentity()
+        };
 
-      await this.updateProviderConfig(config);
+        // Create the AI contact
+        await this.createAIContact(displayName, providerId as 'cloud' | 'local', metadata);
+
+        // Initialize AI topics
+        await this.initializeAITopics();
+
+        // Create journal entry for provider enablement
+        const journalEntry = {
+          $type$: 'JournalEntry',
+          $version$: 1,
+          timestamp: Date.now(),
+          type: 'llm-provider-enabled',
+          data: {
+            providerId,
+            name: displayName,
+            capabilities: metadata.capabilities
+          }
+        } as const;
+
+        await this.channelManager.postToChannel('journal', journalEntry);
+      }
+
+      console.log(`[AIAssistantModel] Provider ${providerId} ${enabled ? 'enabled' : 'disabled'} successfully`);
+    } catch (error) {
+      console.error(`[AIAssistantModel] Failed to ${enabled ? 'enable' : 'disable'} provider:`, error);
+      throw error;
     }
   }
 
@@ -732,7 +769,7 @@ export class AIAssistantModel {
         metadata.threads = settings.threads;
       }
       
-      metadata.lastInitialized = config.lastUpdated;
+      metadata.lastInitialized = config.lastUpdated!;
       metadata.capabilities = config.capabilities;
 
       await profile.onUpdate(async () => {
@@ -752,7 +789,9 @@ export class AIAssistantModel {
     const llmManager = await LLMManager.getInstance(
       metadata.personId as SHA256IdHash<Person>,
       this.channelManager,
-      this.leuteModel
+      this.leuteModel,
+      this.topicModel,
+      this.propertyTree
     );
 
     // Create temporary file
@@ -842,7 +881,8 @@ export class AIAssistantModel {
         this.ownerPersonId,
         this.channelManager,
         this.leuteModel,
-        this.topicModel
+        this.topicModel,
+        this.propertyTree
       );
 
       // List available models

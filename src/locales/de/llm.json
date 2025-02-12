@@ -40,6 +40,19 @@
         "title": "API-Schlüssel"
       }
     },
+    "anthropic": {
+      "title": "Claude",
+      "description": "Anthropics Claude KI-Assistent",
+      "apiKey": {
+        "title": "API-Schlüssel"
+      },
+      "email": {
+        "title": "E-Mail des API-Schlüssel-Besitzers"
+      },
+      "model": {
+        "title": "Modell"
+      }
+    },
     "error": {
       "updateFailed": "Aktualisierung der Anbietereinstellungen fehlgeschlagen"
     }

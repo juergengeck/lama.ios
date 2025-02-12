@@ -1,5 +1,66 @@
-import type { Recipe, RecipeRule } from '@refinio/one.core/lib/recipes.js'
-import type { LLM } from '../types/llm'
+import type { Recipe, RecipeRule, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js'
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks'
+import type { Person } from '@refinio/one.core/lib/recipes.js'
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
+import type { ModelBackend } from '../types/llm'
+
+/**
+ * LLM type definition matching the recipe
+ * This is the single source of truth for the LLM type
+ * The name field is used for ID calculation (isId: true)
+ */
+export interface LLM {
+    $type$: 'LLM';
+    $version$: number;
+    name: string;  // isId: true in recipe - used for ID calculation
+    filename: string;
+    modelType: 'local' | 'cloud' | 'anthropic' | 'huggingface';
+    deleted: boolean;
+    createdAt: string;
+    size: number;
+    capabilities: string[];
+    lastInitialized: number;
+    lastUsed: string;
+    usageCount: number;
+    personId: SHA256IdHash<Person>;
+    someoneId?: SHA256IdHash<Someone>;
+    architecture: string;
+    parameters: number;
+    contextLength: number;
+    threads: number;
+    quantization?: string;
+    backend?: ModelBackend;
+    localModel?: {
+        path: string;
+        loaded: boolean;
+        backend?: ModelBackend;
+    };
+}
+
+// Register with one.core recipes
+declare module '@refinio/one.core/lib/recipes' {
+    interface RecipeTypes {
+        'LLM': LLM;
+    }
+
+    interface OneVersionedObjectTypeNames {
+        'LLM': true;
+    }
+
+    interface OneVersionedObjectInterfaces {
+        'LLM': LLM;
+    }
+}
+
+declare module '@OneObjectInterfaces' {
+    interface OneVersionedObjectInterfaces {
+        LLM: LLM;
+    }
+
+    interface OneIdObjectInterfaces {
+        LLM: Pick<LLM, 'name'>;  // Only name is used for ID calculation
+    }
+}
 
 /**
  * Recipe for Large Language Models (LLMs)
@@ -8,7 +69,7 @@ import type { LLM } from '../types/llm'
  */
 export const LLMRecipe: Recipe = {
     $type$: 'Recipe',
-    name: 'LLM',
+    name: 'LLM' as OneObjectTypeNames,
     rule: [
         {
             itemprop: '$type$',
@@ -17,10 +78,6 @@ export const LLMRecipe: Recipe = {
         {
             itemprop: '$version$',
             itemtype: { type: 'integer' }
-        },
-        {
-            itemprop: '$id$',
-            itemtype: { type: 'string' }
         },
         {
             itemprop: 'name',
@@ -33,7 +90,7 @@ export const LLMRecipe: Recipe = {
         },
         {
             itemprop: 'modelType',
-            itemtype: { type: 'string', regexp: /^(local|cloud)$/ }
+            itemtype: { type: 'string', regexp: /^(local|cloud|anthropic|huggingface)$/ }
         },
         {
             itemprop: 'deleted',

@@ -1,0 +1,32 @@
+{
+  "title": "Profil",
+  "edit": {
+    "title": "Profil bearbeiten",
+    "name": {
+      "label": "Name",
+      "placeholder": "Namen eingeben"
+    },
+    "email": {
+      "label": "E-Mail",
+      "placeholder": "E-Mail-Adresse eingeben"
+    }
+  },
+  "status": {
+    "online": "Online",
+    "offline": "Offline",
+    "lastSeen": "Zuletzt gesehen {{time}}"
+  },
+  "actions": {
+    "save": "Änderungen speichern",
+    "cancel": "Abbrechen",
+    "edit": "Profil bearbeiten"
+  },
+  "errors": {
+    "saveFailed": "Profil konnte nicht gespeichert werden",
+    "loadFailed": "Profil konnte nicht geladen werden",
+    "invalidEmail": "Ungültige E-Mail-Adresse"
+  },
+  "success": {
+    "saved": "Profil erfolgreich aktualisiert"
+  }
+} 

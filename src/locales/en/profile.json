@@ -1,0 +1,32 @@
+{
+  "title": "Profile",
+  "edit": {
+    "title": "Edit Profile",
+    "name": {
+      "label": "Name",
+      "placeholder": "Enter your name"
+    },
+    "email": {
+      "label": "Email",
+      "placeholder": "Enter your email"
+    }
+  },
+  "status": {
+    "online": "Online",
+    "offline": "Offline",
+    "lastSeen": "Last seen {{time}}"
+  },
+  "actions": {
+    "save": "Save Changes",
+    "cancel": "Cancel",
+    "edit": "Edit Profile"
+  },
+  "errors": {
+    "saveFailed": "Failed to save profile",
+    "loadFailed": "Failed to load profile",
+    "invalidEmail": "Invalid email address"
+  },
+  "success": {
+    "saved": "Profile updated successfully"
+  }
+} 

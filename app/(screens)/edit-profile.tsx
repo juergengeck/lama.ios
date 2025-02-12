@@ -1,20 +1,41 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { TextInput, Button, Text } from 'react-native-paper';
+import { TextInput, Button, Text, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { useTheme } from '@src/providers/app/AppTheme';
 import { useInstance } from '@src/providers/app/useInstance';
+import { Namespaces } from '@src/i18n/namespaces';
 
 export default function EditProfileScreen() {
   const router = useRouter();
-  const { t } = useTranslation();
-  const { theme } = useTheme();
+  const { t } = useTranslation(Namespaces.PROFILE);
+  const theme = useTheme();
   const { instance } = useInstance();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Load current profile data
+  useEffect(() => {
+    const loadProfile = async () => {
+      if (!instance?.propertyTree) return;
+      
+      try {
+        const me = await instance.leuteModel.me();
+        const currentName = await me.getMainProfileDisplayName();
+        const currentEmail = await instance.propertyTree.getValue('profile.email');
+        
+        setName(currentName || '');
+        setEmail(currentEmail || '');
+      } catch (err) {
+        console.error('[EditProfile] Failed to load profile:', err);
+        setError(t('errors.loadFailed'));
+      }
+    };
+
+    loadProfile();
+  }, [instance, t]);
 
   const handleSave = async () => {
     if (!instance?.propertyTree) return;
@@ -23,11 +44,23 @@ export default function EditProfileScreen() {
     setError(null);
     
     try {
-      await instance.propertyTree.setValue('profile.name', name);
-      await instance.propertyTree.setValue('profile.email', email);
+      // Validate email format - allow empty email or basic format check
+      if (email && !email.match(/^[^@\s]+@[^@\s]+$/)) {
+        throw new Error(t('errors.invalidEmail'));
+      }
+
+      // Update profile
+      const me = await instance.leuteModel.me();
+      if (name) {
+        await me.setMainProfileDisplayName(name);
+      }
+      if (email) {
+        await instance.propertyTree.setValue('profile.email', email);
+      }
+
       router.back();
     } catch (err) {
-      setError(t('errors.saveFailed'));
+      setError(err instanceof Error ? err.message : t('errors.saveFailed'));
       console.error('[EditProfile] Failed to save profile:', err);
     } finally {
       setIsLoading(false);
@@ -43,7 +76,8 @@ export default function EditProfileScreen() {
       )}
 
       <TextInput
-        label={t('profile.name')}
+        label={t('edit.name.label')}
+        placeholder={t('edit.name.placeholder')}
         value={name}
         onChangeText={setName}
         mode="outlined"
@@ -51,7 +85,8 @@ export default function EditProfileScreen() {
       />
 
       <TextInput
-        label={t('profile.email')}
+        label={t('edit.email.label')}
+        placeholder={t('edit.email.placeholder')}
         value={email}
         onChangeText={setEmail}
         mode="outlined"
@@ -68,7 +103,7 @@ export default function EditProfileScreen() {
           disabled={isLoading}
           style={styles.button}
         >
-          {t('common.save')}
+          {t('actions.save')}
         </Button>
         
         <Button
@@ -77,7 +112,7 @@ export default function EditProfileScreen() {
           disabled={isLoading}
           style={styles.button}
         >
-          {t('common.cancel')}
+          {t('actions.cancel')}
         </Button>
       </View>
     </View>

@@ -1,194 +1,141 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { MD3DarkTheme, MD3LightTheme, Provider as PaperProvider } from 'react-native-paper';
+import { MD3DarkTheme, MD3LightTheme, Provider as PaperProvider, MD3Theme } from 'react-native-paper';
 import { useInstance } from './useInstance';
 import { Colors } from '@src/constants/Colors';
-import { createThemedStyles } from '@src/constants/ThemeStyles';
+import { StyleSheet } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
 import type { SettingStoreApi } from '@refinio/one.core/lib/storage-base-common.js';
 
-interface Model extends BaseModel {
+interface AppModel extends BaseModel {
   propertyTree: SettingStoreApi;
 }
 
-type ThemeContextType = {
-  isDarkMode: boolean;
-  toggleTheme: () => Promise<void>;
-  isLoading: boolean;
-  error: string | null;
-  theme: ReturnType<typeof createCustomTheme>;
-  styles: ReturnType<typeof createThemedStyles>;
-};
+interface ThemeContextType {
+  theme: MD3Theme;
+  styles: ReturnType<typeof createStyles>;
+  toggleTheme: () => void;
+}
 
-const defaultTheme = createCustomTheme(false);
-const defaultStyles = createThemedStyles(defaultTheme);
-
-const ThemeContext = createContext<ThemeContextType>({
-  isDarkMode: false,
-  toggleTheme: async () => {},
-  isLoading: false,
-  error: null,
-  theme: defaultTheme,
-  styles: defaultStyles,
-});
+const ThemeContext = createContext<ThemeContextType | undefined>(undefined);
 
 export const useTheme = () => {
   const context = useContext(ThemeContext);
   if (!context) {
-    throw new Error('useTheme must be used within an AppThemeProvider');
+    throw new Error('useTheme must be used within a ThemeProvider');
   }
   return context;
 };
 
-interface AppThemeProviderProps {
-  children: React.ReactNode;
-}
+const createStyles = (theme: MD3Theme) => StyleSheet.create({
+  screenContainer: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
+  },
+  error: {
+    marginHorizontal: 16,
+    marginBottom: 16,
+    color: theme.colors.error,
+  },
+  settingsSection: {
+    marginBottom: 16,
+    marginHorizontal: 16,
+    backgroundColor: theme.colors.surface,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  settingsSectionTitle: {
+    marginHorizontal: 16,
+    marginVertical: 8,
+    color: theme.colors.primary,
+  },
+  settingsItem: {
+    paddingHorizontal: 16,
+  },
+  settingsItemLast: {
+    borderBottomWidth: 0,
+  },
+  settingsContent: {
+    padding: 16,
+    gap: 16,
+  },
+  modalContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+  },
+  modalContent: {
+    backgroundColor: theme.colors.surface,
+    padding: 16,
+    borderRadius: 8,
+    width: '80%',
+    maxWidth: 400,
+  },
+  modalTitle: {
+    fontSize: 20,
+    marginBottom: 16,
+  },
+  modalButtonContainer: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    marginTop: 16,
+    gap: 8,
+  },
+  modalButton: {
+    minWidth: 64,
+  },
+  loader: {
+    marginRight: 8,
+  },
+});
 
-/**
- * Creates a custom theme by merging our color tokens with React Native Paper's theme
- */
-function createCustomTheme(isDark: boolean) {
-  const baseTheme = isDark ? MD3DarkTheme : MD3LightTheme;
-  const colorScheme = isDark ? 'dark' : 'light';
-  const colors = Colors[colorScheme];
-
-  return {
-    ...baseTheme,
-    colors: {
-      ...baseTheme.colors,
-      primary: colors.primary,
-      primaryContainer: colors.primaryContainer,
-      onPrimary: colors.onPrimary,
-      onPrimaryContainer: colors.onPrimaryContainer,
-      secondary: colors.secondary,
-      secondaryContainer: colors.secondaryContainer,
-      onSecondary: colors.onSecondary,
-      onSecondaryContainer: colors.onSecondaryContainer,
-      background: colors.background,
-      surface: colors.surface,
-      surfaceVariant: colors.surfaceVariant,
-      onSurface: colors.onSurface,
-      onSurfaceVariant: colors.onSurfaceVariant,
-      error: colors.error,
-      notification: colors.notification,
-      // Additional custom colors available through theme.colors
-      card: colors.card,
-      cardAlt: colors.cardAlt,
-      textSecondary: colors.textSecondary,
-      textTertiary: colors.textTertiary,
-      textInverse: colors.textInverse,
-      border: colors.border,
-      divider: colors.divider,
-      success: colors.success,
-      warning: colors.warning,
-      info: colors.info,
-      scrim: colors.scrim,
-      modalBackground: colors.modalBackground,
-    },
-    roundness: 8,
-  };
-}
-
-/**
- * App Theme Provider Component
- * 
- * Manages the application's theme state and provides theme context to the app.
- * Handles theme persistence and theme switching.
- * 
- * @component
- */
-export function AppThemeProvider({ children }: AppThemeProviderProps) {
+export function AppThemeProvider({ children }: { children: React.ReactNode }) {
+  const { instance } = useInstance();
   const [isDarkMode, setIsDarkMode] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [theme, setTheme] = useState(defaultTheme);
-  const [styles, setStyles] = useState(defaultStyles);
-  const { instance } = useInstance() as { instance: Model | undefined };
 
-  const updateTheme = useCallback((isDark: boolean) => {
-    const newTheme = createCustomTheme(isDark);
-    setTheme(newTheme);
-    setStyles(createThemedStyles(newTheme));
-    setIsDarkMode(isDark);
-  }, []);
-
-  /**
-   * Loads theme settings from storage
-   */
-  const loadThemeSettings = useCallback(async () => {
-    if (!instance?.propertyTree) {
-      console.log('[AppTheme] No propertyTree available');
-      return;
-    }
-    
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      // Get the dark mode setting
-      console.log('[AppTheme] Loading theme settings...');
-      const darkMode = await instance.propertyTree.getValue('darkMode');
-      console.log('[AppTheme] Loaded darkMode:', darkMode);
-      const isDark = darkMode === 'true';
-      updateTheme(isDark);
-    } catch (error) {
-      console.error('[AppTheme] Failed to load theme settings:', error);
-      setError(error instanceof Error ? error.message : 'Failed to load theme settings');
-    } finally {
-      setIsLoading(false);
-    }
-  }, [instance?.propertyTree, updateTheme]);
-
-  // Load initial theme settings
   useEffect(() => {
-    if (instance?.propertyTree) {
-      loadThemeSettings();
-    }
-  }, [instance?.propertyTree, loadThemeSettings]);
+    const loadThemePreference = async () => {
+      if (!instance?.propertyTree) return;
+      try {
+        const storedTheme = await instance.propertyTree.getValue('darkMode');
+        setIsDarkMode(storedTheme === 'true');
+      } catch (error) {
+        console.error('Failed to load theme preference:', error);
+      }
+    };
 
-  /**
-   * Toggles between light and dark mode
-   */
+    loadThemePreference();
+  }, [instance?.propertyTree]);
+
   const toggleTheme = useCallback(async () => {
-    if (!instance?.propertyTree) {
-      console.log('[AppTheme] No propertyTree available for toggle');
-      return;
-    }
-    
-    setIsLoading(true);
-    setError(null);
-    
+    if (!instance?.propertyTree) return;
     try {
-      const newDarkMode = !isDarkMode;
-      console.log('[AppTheme] Toggling theme to:', newDarkMode);
-      
-      // Update the theme immediately for better UX
-      updateTheme(newDarkMode);
-      
-      // Save the setting
-      console.log('[AppTheme] Saving theme setting...');
-      await instance.propertyTree.setValue('darkMode', String(newDarkMode));
-      console.log('[AppTheme] Theme setting saved');
+      const newTheme = !isDarkMode;
+      setIsDarkMode(newTheme);
+      await instance.propertyTree.setValue('darkMode', String(newTheme));
     } catch (error) {
-      console.error('[AppTheme] Failed to toggle theme:', error);
-      // Revert on error
-      updateTheme(isDarkMode);
-      setError(error instanceof Error ? error.message : 'Failed to toggle theme');
-    } finally {
-      setIsLoading(false);
+      console.error('Failed to save theme preference:', error);
     }
-  }, [instance?.propertyTree, isDarkMode, updateTheme]);
+  }, [isDarkMode, instance?.propertyTree]);
 
-  const contextValue = {
-    isDarkMode,
-    toggleTheme,
-    isLoading,
-    error,
-    theme,
-    styles,
+  const theme = isDarkMode ? {
+    ...MD3DarkTheme,
+    colors: {
+      ...MD3DarkTheme.colors,
+      ...Colors.dark,
+    },
+  } : {
+    ...MD3LightTheme,
+    colors: {
+      ...MD3LightTheme.colors,
+      ...Colors.light,
+    },
   };
+
+  const styles = createStyles(theme);
 
   return (
-    <ThemeContext.Provider value={contextValue}>
+    <ThemeContext.Provider value={{ theme, styles, toggleTheme }}>
       <PaperProvider theme={theme}>
         {children}
       </PaperProvider>

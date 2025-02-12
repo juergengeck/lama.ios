@@ -41,11 +41,13 @@
       }
     },
     "anthropic": {
-      "title": "Anthropic",
-      "description": "Use Claude and other Anthropic models",
+      "title": "Claude",
+      "description": "Anthropic's Claude AI Assistant",
       "apiKey": {
-        "title": "API Key",
-        "description": "Your Anthropic API key"
+        "title": "API Key"
+      },
+      "email": {
+        "title": "API Key Owner's Email"
       },
       "model": {
         "title": "Model",

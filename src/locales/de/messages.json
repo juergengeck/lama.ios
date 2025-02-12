@@ -3,9 +3,21 @@
   "topics": {
     "title": "Themen",
     "empty": "Noch keine Themen",
-    "add": "Thema hinzufügen"
+    "add": "Thema hinzufügen",
+    "new": "Neues Thema",
+    "name": "Themenname",
+    "namePlaceholder": "Themenname eingeben",
+    "create": "Thema erstellen",
+    "defaultName": "Unbenanntes Thema",
+    "noMessages": "Keine Nachrichten in diesem Thema",
+    "loading": "Thema wird geladen...",
+    "participantCount": "{{count}} Teilnehmer",
+    "participantCount_one": "{{count}} Teilnehmer"
   },
   "empty": "Noch keine Nachrichten",
   "loading": "Nachrichten werden geladen...",
-  "error": "Fehler beim Laden der Nachrichten"
+  "error": {
+    "failed": "Fehler beim Laden der Nachrichten",
+    "unauthorized": "Bitte melden Sie sich an, um Nachrichten zu sehen"
+  }
 } 

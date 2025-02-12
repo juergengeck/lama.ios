@@ -9,11 +9,13 @@ export const Namespaces = {
   JOURNAL: 'journal',
   MESSAGES: 'messages',
   CONTACTS: 'contacts',
+  PROFILE: 'profile',
   UI: {
     BUTTONS: 'buttons'
   },
   AUTH: {
-    REGISTRATION: 'registration'
+    LOGIN: 'auth/login',
+    REGISTRATION: 'auth/registration'
   }
 } as const;
 

@@ -138,10 +138,10 @@ export default function SignupPage() {
           Sign Up
         </Button>
         
-        <Link href="/(auth)/login" asChild>
-          <Text style={[styles.link, { color: theme.colors.primary }]}>
+        <Link href={routes.auth.login}>
+          <Button mode="text" style={styles.link}>
             Already have an account? Login
-          </Text>
+          </Button>
         </Link>
       </View>
     </KeyboardAvoidingView>

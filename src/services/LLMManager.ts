@@ -53,8 +53,10 @@ export class LLMManager {
 
   /**
    * Creates or finds an identity for an LLM provider
+   * @param displayName The display name for the identity
+   * @param email Optional email for the identity
    */
-  public async createLLMIdentity(displayName: string): Promise<SHA256IdHash<Person>> {
+  public async createLLMIdentity(displayName: string, email?: string): Promise<SHA256IdHash<Person>> {
     try {
       // Check if identity already exists
       const others = await this.leuteModel.others();
@@ -69,7 +71,7 @@ export class LLMManager {
       }
 
       // Create new identity if none exists
-      const someoneId = await this.leuteModel.createSomeoneWithShallowIdentity(displayName);
+      const someoneId = await this.leuteModel.createSomeoneWithShallowIdentity(email || displayName);
       const someone = await SomeoneModel.constructFromLatestVersion(someoneId);
       const identities = someone.identities();
       if (!identities || identities.length === 0) {

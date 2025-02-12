@@ -3,55 +3,54 @@
  * Following the pattern from one.core to properly integrate with one.core types
  */
 
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { Person } from '@refinio/one.core/lib/recipes';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
+import type { LLM } from './src/recipes/llm';
+import type { 
+    LLMProviderConfig, 
+    LLMProcessingStatus, 
+    LLMResponse, 
+    LocalLLMConfig 
+} from './src/recipes/llm-types';
+import type { AIMetadata, AICapability } from './src/types/one';
+
 declare module '@OneCoreTypes' {
     export interface OneCertificateInterfaces {}
 
     export interface OneLicenseInterfaces {}
 
     export interface OneUnversionedObjectInterfaces extends OneCertificateInterfaces {
-        LLMProcessingStatus: {
-            $type$: 'LLMProcessingStatus';
-            messageId: string;
-            provider: string;
-            startTime: number;
-        };
-        LLMResponse: {
-            $type$: 'LLMResponse';
-            messageId: string;
-            provider: string;
-            model: string;
-            tokens: number;
-            processingTime: number;
-            content: string;
-        };
-        LLMProviderConfig: {
-            $type$: 'LLMProviderConfig';
-            $version$: number;
-            $id$: string;
-            modelName: string;
-            capabilities: string[];
-            enabled: boolean;
-            settings: LocalLLMSettings | CloudLLMSettings;
-            lastUpdated: number;
-        };
-        LocalLLMConfig: {
-            $type$: 'LocalLLMConfig';
-            modelBlobHash: import('@refinio/one.core/lib/recipes').BLOB;
-            threads: number;
-            batchSize: number;
-            temperature: number;
-        };
+        AIMetadata: AIMetadata;
+        AICapability: AICapability;
+        LLMProcessingStatus: LLMProcessingStatus;
+        LLMResponse: LLMResponse;
+        LocalLLMConfig: LocalLLMConfig;
     }
 
     export interface OneIdObjectInterfaces {
-        LLMMetadataId: Pick<LLMMetadata, '$type$' | 'personId'>;
+        AIMetadata: {
+            $type$: 'AIMetadata';
+            filename: string;
+        };
+        LLMProviderConfig: {
+            $type$: 'LLMProviderConfig';
+            name: string;  // Used for ID calculation
+        };
+        LLM: {
+            $type$: 'LLM';
+            name: string;  // Used for ID calculation
+        };
     }
 
     export interface OneVersionedObjectInterfaces {
+        AIMetadata: AIMetadata;
+        LLMProviderConfig: LLMProviderConfig;
+        LLM: LLM;
         LLMMetadata: {
             $type$: 'LLMMetadata';
-            personId: import('@refinio/one.core/lib/recipes').SHA256IdHash<'Person'>;
-            someoneId: import('@refinio/one.core/lib/recipes').SHA256IdHash<'Someone'>;
+            personId: SHA256IdHash<'Person'>;
+            someoneId: SHA256IdHash<'Someone'>;
             modelType: string;
             capabilities: string[];
             lastInitialized: number;

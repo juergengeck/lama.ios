@@ -8,6 +8,9 @@ declare module '@/utils/platform' {
 declare module 'react-i18next' {
     export function useTranslation(ns?: string): {
         t: (key: string, options?: Record<string, any>) => string;
+        i18n: {
+            changeLanguage: (lang: string) => Promise<void>;
+        };
     };
     export const initReactI18next: {
         type: any;

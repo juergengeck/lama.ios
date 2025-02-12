@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { View } from 'react-native';
 import { List, ActivityIndicator, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
@@ -29,25 +29,24 @@ export function LanguageSelector({
   const theme = useTheme();
   const { styles } = useAppTheme();
 
-  // Debug output
-  console.log('[LanguageSelector] Translation namespace:', 'settings');
-  console.log('[LanguageSelector] Raw keys:', {
+  // Memoize translations to prevent re-renders
+  const translations = useMemo(() => ({
     current: t('settings.language.current'),
     en: t('settings.language.en'),
     de: t('settings.language.de'),
     fr: t('settings.language.fr')
-  });
+  }), [t]);
 
-  const languages = [
-    { code: 'en', name: t('settings.language.en'), icon: '🇬🇧' },
-    { code: 'de', name: t('settings.language.de'), icon: '🇩🇪' },
-    { code: 'fr', name: t('settings.language.fr'), icon: '🇫🇷' }
-  ];
+  const languages = useMemo(() => [
+    { code: 'en', name: translations.en, icon: '🇬🇧' },
+    { code: 'de', name: translations.de, icon: '🇩🇪' },
+    { code: 'fr', name: translations.fr, icon: '🇫🇷' }
+  ], [translations]);
 
   return (
     <>
       <List.Item
-        title={t('settings.language.current')}
+        title={translations.current}
         description={error || languages.find(l => l.code === selectedLanguage)?.name}
         descriptionStyle={error ? { color: theme.colors.error } : undefined}
         left={props => <List.Icon {...props} icon="translate" />}

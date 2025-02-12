@@ -1,19 +1,29 @@
-import type { ChatMessage as OneChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { ChatMessage } from './types';
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 
-interface MessageWithMetadata extends OneChatMessage {
+export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'seen' | 'error';
+
+interface MessageAttachment {
+  type: string;
+  [key: string]: unknown;
+}
+
+interface MessageWithMetadata {
   _metadata?: {
     creationTime: Date;
     channelEntryHash: string;
   };
+  text: string;
+  sender: SHA256IdHash<Person>;
+  attachments?: MessageAttachment[];
 }
 
 interface UIMessage extends ChatMessage {
   isUser: boolean;
   isMarkdown: boolean;
   hash: string;
+  status?: MessageStatus;
 }
 
 /**
@@ -33,20 +43,18 @@ export function transformToUIMessage(
     sender: message.sender,
     attachments: message.attachments,
     isUser: message.sender === myPersonId,
-    isMarkdown: message.attachments?.some(a => a.type === 'ai') ?? false
+    isMarkdown: message.attachments?.some((a: MessageAttachment) => a.type === 'ai') ?? false,
+    status: 'sent'
   };
 }
 
 /**
  * Transform a UI message to leute.one format
  */
-export function transformToOneMessage(message: UIMessage): OneChatMessage {
+export function transformToOneMessage(message: UIMessage): MessageWithMetadata {
   return {
-    $type$: 'ChatMessage',
-    text: message.content,
-    sender: message.authorIdHash,
+    text: message.text,
+    sender: message.sender,
     attachments: message.attachments
   };
-}
-
-export type { MessageWithMetadata, UIMessage }; 
+} 

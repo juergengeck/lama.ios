@@ -1,48 +1,22 @@
 import { Redirect } from 'expo-router';
-import { useInstance } from '@src/providers/app/useInstance';
+import { useOne } from '@src/providers/app/OneProvider';
+import { useEffect, useState } from 'react';
+import { View, ActivityIndicator } from 'react-native';
+import { useTheme } from '@src/providers/app/AppTheme';
 
-type Routes = {
-  auth: {
-    login: string;
-    signup: string;
-  };
-  tabs: {
-    journal: string;
-    profile: string;
-    settings: string;
-  };
-  onboarding: string;
-  questionnaire: string;
-  screens: {
-    welcome: string;
-    settings: string;
-    dataManagement: string;
-    consent: string;
-    health: string;
-    tasks: string;
-    editProfile: string;
-    languageSelection: string;
-    about: string;
-    chat: string;
-    inquiriesAndStudies: string;
-    llmSettings: string;
-  };
-};
-
-export const routes: Routes = {
+export const routes = {
   auth: {
     login: '/(auth)/login',
     signup: '/(auth)/signup',
+    welcome: '/(auth)/welcome',
   },
   tabs: {
+    index: '/(tabs)/',
     journal: '/(tabs)/journal',
     profile: '/(tabs)/profile',
     settings: '/(screens)/settings',
   },
-  onboarding: '/(onboarding)',
-  questionnaire: '/questionnaire',
   screens: {
-    welcome: '/(screens)/welcome',
     settings: '/(screens)/settings',
     dataManagement: '/(screens)/data-management',
     consent: '/(screens)/consent',
@@ -58,22 +32,69 @@ export const routes: Routes = {
 };
 
 /**
- * Root route component that redirects to the appropriate route based on auth state
+ * Root route component that handles basic app routing
+ * Manages initialization states and auth flow
  */
 export default function Root() {
-  const { isAuthenticated, authState } = useInstance();
-  
-  console.log('[Routes] Current auth state:', authState);
-  
-  // During initialization, don't redirect yet
-  if (authState === undefined) {
-    console.log('[Routes] Auth state undefined, waiting for initialization');
-    return null;
+  const { authenticator, isInitializing } = useOne();
+  const { theme } = useTheme();
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+  useEffect(() => {
+    if (!authenticator) return;
+
+    let mounted = true;
+    console.log('[Routes] Setting up auth state handler');
+
+    // Check initial state
+    const currentState = authenticator.authState.currentState;
+    console.log('[Routes] Initial auth state:', currentState);
+    if (mounted) {
+      setIsAuthenticated(currentState === 'logged_in');
+      setIsAuthReady(true);
+    }
+
+    // Listen for auth state changes
+    const unsubscribe = authenticator.authState.onStateChange((fromState: string, toState: string) => {
+      console.log(`[Routes] Auth state changed: ${fromState} -> ${toState}`);
+      if (!mounted) return;
+
+      if (toState === 'logged_in') {
+        setIsAuthenticated(true);
+      } else if (toState === 'logged_out') {
+        setIsAuthenticated(false);
+      }
+      setIsAuthReady(true);
+    });
+
+    return () => {
+      mounted = false;
+      unsubscribe();
+    };
+  }, [authenticator]);
+
+  // Show loading while initializing
+  if (isInitializing || !isAuthReady) {
+    return (
+      <View style={{ 
+        flex: 1, 
+        justifyContent: 'center', 
+        alignItems: 'center', 
+        backgroundColor: theme.colors.background 
+      }}>
+        <ActivityIndicator size="large" color={theme.colors.primary} />
+      </View>
+    );
   }
-  
-  // Show welcome page if not authenticated
-  const targetRoute = isAuthenticated ? routes.tabs.journal : routes.screens.welcome;
-  console.log('[Routes] Redirecting to:', targetRoute);
-  
-  return <Redirect href={targetRoute} />;
+
+  // Not authenticated - go to login
+  if (!isAuthenticated) {
+    console.log('[Routes] Not authenticated, redirecting to login');
+    return <Redirect href={routes.auth.login} />;
+  }
+
+  // Authenticated - go to main app
+  console.log('[Routes] Authenticated, redirecting to start screen');
+  return <Redirect href={routes.tabs.index} />;
 } 

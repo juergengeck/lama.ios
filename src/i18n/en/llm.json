@@ -1,0 +1,59 @@
+{
+  "title": "Language Models",
+  "providers": {
+    "title": "AI Providers",
+    "status": {
+      "initializing": "Initializing..."
+    },
+    "cloud": {
+      "title": "Cloud AI",
+      "description": "Use cloud-based AI models",
+      "apiKey": {
+        "title": "API Key",
+        "description": "Your API key for cloud services"
+      },
+      "endpoint": {
+        "title": "Endpoint",
+        "description": "Custom endpoint URL (optional)"
+      }
+    },
+    "anthropic": {
+      "title": "Anthropic",
+      "description": "Use Claude AI models",
+      "apiKey": {
+        "title": "API Key",
+        "description": "Your Anthropic API key"
+      },
+      "model": {
+        "title": "Model",
+        "description": "Select Claude model version"
+      }
+    },
+    "huggingface": {
+      "title": "HuggingFace",
+      "description": "Use HuggingFace models",
+      "apiKey": {
+        "title": "API Key",
+        "description": "Your HuggingFace API key"
+      },
+      "endpoint": {
+        "title": "Endpoint",
+        "description": "Custom endpoint URL (optional)"
+      },
+      "model": {
+        "title": "Model",
+        "description": "Select HuggingFace model"
+      }
+    }
+  },
+  "models": {
+    "title": "Model Management",
+    "parameters": "Parameters",
+    "import": {
+      "title": "Import Model",
+      "fromFile": "Import from file",
+      "fromUrl": "Download"
+    }
+  },
+  "recommended": "Recommended Models"
+} 

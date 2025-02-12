@@ -109,10 +109,10 @@ export default function LoginScreen() {
           Login
         </Button>
 
-        <Link href={routes.auth.signup} asChild>
-          <Text style={[styles.link, { color: theme.colors.primary }]}>
+        <Link href={routes.auth.signup}>
+          <Button mode="text" style={styles.link}>
             Don't have an account? Sign up
-          </Text>
+          </Button>
         </Link>
       </View>
     </KeyboardAvoidingView>
