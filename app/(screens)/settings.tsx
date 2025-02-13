@@ -26,39 +26,17 @@
  * Based on one.leute settings implementation.
  */
 
-import React, { useState, useCallback } from 'react';
-import { View, StyleSheet, ScrollView, Alert, Platform } from 'react-native';
-import { Text, IconButton, List, Switch, Portal, Dialog, TextInput, HelperText, useTheme } from 'react-native-paper';
+import React from 'react';
+import { View, StyleSheet, ScrollView, Alert, Switch, Text, TouchableOpacity, useColorScheme } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useInstance } from '@src/providers/app/useInstance';
 import { useTranslation } from 'react-i18next';
-import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
-import { closeInstance } from '@refinio/one.core/lib/instance.js';
-import { SafeAreaView, Edge } from 'react-native-safe-area-context';
-import { createThemedStyles } from '@src/constants/ThemeStyles';
+import { useSettings } from '@src/providers/app/SettingsProvider';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useOne } from '@src/providers/app/OneProvider';
 
 // Components
 import { LanguageSelector } from '@src/components/settings/LanguageSelector';
-import { LLMSettings } from '@src/components/settings/LLMSettings';
-import { BackupSection } from '@src/components/settings/BackupSection';
-import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
-
-// Types
-import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
-import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
-import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
-import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
-
-// Hooks
-import { useSettings } from '@src/providers/app/SettingsProvider';
-
-interface Model extends BaseModel {
-  propertyTree: PropertyTreeStore;
-  authState: StateMachine<AuthState, AuthEvent>;
-  one: {
-    logout: () => void;
-  };
-}
 
 /**
  * Settings screen component that manages all app settings and user preferences
@@ -67,255 +45,123 @@ interface Model extends BaseModel {
  */
 export default function SettingsScreen() {
   const { t } = useTranslation('settings');
-  const tCommon = useTranslation('common').t;
   const router = useRouter();
-  const { theme, styles: themedStyles, isDarkMode, toggleTheme } = useAppTheme();
-  const { providerConfigs, summaryConfig, updateProvider, updateSummary, language, setLanguage, isLoading, error, exportSettings, importSettings } = useSettings();
+  const { instance } = useInstance();
+  const { authenticator } = useOne();
+  const { 
+    language, 
+    setLanguage, 
+    darkMode, 
+    setDarkMode,
+    isLoading,
+  } = useSettings();
 
-  const { instance } = useInstance() as { instance: Model | undefined };
+  const colorScheme = useColorScheme();
+  const isDark = darkMode ?? colorScheme === 'dark';
 
-  // Reset PIN state
-  const [pinDialogVisible, setPinDialogVisible] = useState(false);
-  const [pinInput, setPinInput] = useState('');
-  const [currentPin, setCurrentPin] = useState('');
-
-  // Generate random 4-letter PIN
-  const generatePin = () => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
-    let pin = '';
-    for (let i = 0; i < 4; i++) {
-      pin += chars.charAt(Math.floor(Math.random() * chars.length));
-    }
-    return pin;
-  };
-
-  /**
-   * Handles the app reset process with PIN verification
-   * 
-   * @note This is a destructive operation that will delete all user data
-   * @warning This operation cannot be undone
-   */
-  const handleReset = useCallback(() => {
-    const pin = generatePin();
-    setCurrentPin(pin);
-    setPinInput('');
-    setPinDialogVisible(true);
-    Alert.alert(
-      t('resetTitle'),
-      t('resetMessage', { pin })
-    );
-  }, [t]);
-
-  /**
-   * Handles the logout process
-   * 
-   * @note This is a system-level operation that should be used with caution
-   * @warning Does not clean up local data - use reset for full cleanup
-   */
-  const handleLogout = useCallback(async () => {
-    try {
-      if (instance?.one) {
-        // First trigger logout
-        await instance.one.logout();
-        // Wait for cleanup to complete
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
-      router.replace('/(auth)/login');
-    } catch (error) {
-      console.error('[Settings] Logout failed:', error);
-      Alert.alert(
-        t('settings.user.logout'),
-        t('settings.user.logoutError', { defaultValue: 'Failed to logout' })
-      );
-    }
-  }, [instance, router, t]);
-
-  const handlePinConfirm = useCallback(async () => {
-    if (pinInput === currentPin) {
-      setPinDialogVisible(false);
-      
-      try {
-        if (instance?.one) {
-          // First trigger logout
-          await instance.one.logout();
-          // Wait for cleanup to complete
-          await new Promise(resolve => setTimeout(resolve, 100));
-        }
-        // Then close instance
-        await closeInstance();
-        // Wait for cleanup to complete
-        await new Promise(resolve => setTimeout(resolve, 100));
-        router.replace('/(auth)/login');
-      } catch (error) {
-        console.error('[Settings] Reset failed:', error);
-        Alert.alert(
-          t('settings.user.reset', { defaultValue: 'Reset Account' }),
-          t('settings.user.resetError', { defaultValue: 'Failed to reset account' })
-        );
-      }
-    } else {
-      Alert.alert(
-        t('settings.user.reset', { defaultValue: 'Reset Account' }),
-        t('wrongPin', { defaultValue: 'Incorrect PIN' })
-      );
-    }
-  }, [currentPin, pinInput, instance, router, t]);
-
-  if (!theme) {
-    return null;
-  }
+  const styles = StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: isDark ? '#000000' : '#F2F2F7',
+    },
+    group: {
+      marginTop: 16,
+      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
+      borderRadius: 10,
+      overflow: 'hidden',
+      marginHorizontal: 16,
+    },
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      paddingHorizontal: 16,
+      minHeight: 44,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: isDark ? '#38383A' : '#C6C6C8',
+    },
+    rowLast: {
+      borderBottomWidth: 0,
+    },
+    label: {
+      fontSize: 17,
+      color: isDark ? '#FFFFFF' : '#000000',
+    },
+    header: {
+      fontSize: 13,
+      color: isDark ? '#98989F' : '#6D6D72',
+      marginTop: 32,
+      marginBottom: 8,
+      marginLeft: 16,
+      textTransform: 'uppercase',
+      fontWeight: '600',
+    },
+    chevron: {
+      color: isDark ? '#98989F' : '#8E8E93',
+    },
+    destructive: {
+      color: isDark ? '#FF453A' : '#FF3B30',
+    },
+    tint: {
+      color: isDark ? '#0A84FF' : '#007AFF',
+    },
+  });
 
   return (
-    <SafeAreaView 
-      style={themedStyles.screenContainer}
-      edges={['top', 'left', 'right']}
-    >
-      <ScrollView 
-        contentInsetAdjustmentBehavior="automatic"
-      >
-        {error && (
-          <HelperText type="error" style={themedStyles.error}>
-            {error}
-          </HelperText>
-        )}
-
-        {/* Appearance Settings */}
-        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.appearance.title').toUpperCase()}
-        </Text>
-        <View style={themedStyles.settingsSection}>
-          <List.Item
-            title={t('settings.appearance.darkMode.title')}
-            description={t('settings.appearance.darkMode.description')}
-            style={themedStyles.settingsItem}
-            right={() => (
-              <Switch
-                value={isDarkMode}
-                onValueChange={toggleTheme}
-                disabled={isLoading}
-                color={theme.colors.primary}
-              />
-            )}
-          />
+    <SafeAreaView style={styles.container} edges={['top', 'left', 'right']}>
+      <ScrollView>
+        <View style={styles.group}>
+          <Text style={styles.header}>{t('appearance.title')}</Text>
+          <View style={styles.row}>
+            <Text style={styles.label}>{t('appearance.darkMode.title')}</Text>
+            <Switch
+              value={darkMode}
+              onValueChange={setDarkMode}
+              disabled={isLoading}
+            />
+          </View>
         </View>
 
-        {/* Language Settings */}
-        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.language.title').toUpperCase()}
-        </Text>
-        <View style={themedStyles.settingsSection}>
+        <View style={styles.group}>
+          <Text style={styles.header}>{t('language.title')}</Text>
           <LanguageSelector
             selectedLanguage={language}
             onLanguageChange={setLanguage}
             isLoading={isLoading}
+            isDark={isDark}
           />
         </View>
 
-        {/* Language Models */}
-        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.llm.title').toUpperCase()}
-        </Text>
-        <View style={themedStyles.settingsSection}>
-          <List.Item
-            title={t('settings.llm.title')}
-            description={t('settings.llm.description')}
-            style={themedStyles.settingsItem}
+        <View style={styles.group}>
+          <Text style={styles.header}>{t('llm.title')}</Text>
+          <TouchableOpacity 
+            style={styles.row}
             onPress={() => router.push('/(screens)/llm-settings')}
-            right={props => <List.Icon {...props} icon="chevron-right" />}
-          />
+          >
+            <Text style={styles.label}>{t('llm.title')}</Text>
+            <Text style={styles.chevron}>›</Text>
+          </TouchableOpacity>
         </View>
 
-        {/* Data Management */}
-        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.dataManagement.title').toUpperCase()}
-        </Text>
-        <View style={themedStyles.settingsSection}>
-          <List.Item
-            title={t('settings.dataManagement.export.title')}
-            description={t('settings.dataManagement.export.description')}
-            style={themedStyles.settingsItem}
-            right={() => (
-              <IconButton
-                icon="download"
-                iconColor={theme.colors.primary}
-                onPress={exportSettings}
-                disabled={isLoading}
-              />
-            )}
-          />
-          <List.Item
-            title={t('settings.dataManagement.import.title')}
-            description={t('settings.dataManagement.import.description')}
-            style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
-            right={() => (
-              <IconButton
-                icon="upload"
-                iconColor={theme.colors.primary}
-                onPress={importSettings}
-                disabled={isLoading}
-              />
-            )}
-          />
+        <View style={styles.group}>
+          <Text style={styles.header}>{t('account.title')}</Text>
+          <TouchableOpacity 
+            style={styles.row}
+            onPress={() => authenticator?.logout()}
+          >
+            <Text style={[styles.label, styles.tint]}>
+              {t('account.logout.title')}
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity 
+            style={[styles.row, styles.rowLast]}
+            onPress={() => Alert.alert(t('resetTitle'), t('resetMessage'))}
+          >
+            <Text style={[styles.label, styles.destructive]}>
+              {t('account.reset.title')}
+            </Text>
+          </TouchableOpacity>
         </View>
-
-        {/* User Settings */}
-        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.user.title').toUpperCase()}
-        </Text>
-        <View style={themedStyles.settingsSection}>
-          <List.Item
-            title={t('settings.user.logout')}
-            description={t('settings.user.logoutDescription')}
-            style={themedStyles.settingsItem}
-            right={() => (
-              <IconButton
-                icon="logout"
-                iconColor={theme.colors.error}
-                onPress={handleLogout}
-                disabled={isLoading}
-              />
-            )}
-          />
-          <List.Item
-            title={t('settings.user.reset')}
-            description={t('settings.user.resetDescription')}
-            style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
-            right={() => (
-              <IconButton
-                icon="delete"
-                iconColor={theme.colors.error}
-                onPress={handleReset}
-                disabled={isLoading}
-              />
-            )}
-          />
-        </View>
-
-        <Portal>
-          <Dialog visible={pinDialogVisible} onDismiss={() => setPinDialogVisible(false)}>
-            <Dialog.Title>{t('settings.user.resetConfirmTitle')}</Dialog.Title>
-            <Dialog.Content>
-              <TextInput
-                label={t('settings.user.resetPinLabel')}
-                value={pinInput}
-                onChangeText={setPinInput}
-                autoCapitalize="characters"
-                maxLength={4}
-              />
-            </Dialog.Content>
-            <Dialog.Actions>
-              <IconButton
-                icon="close"
-                onPress={() => setPinDialogVisible(false)}
-              />
-              <IconButton
-                icon="check"
-                onPress={handlePinConfirm}
-                disabled={pinInput.length !== 4}
-              />
-            </Dialog.Actions>
-          </Dialog>
-        </Portal>
       </ScrollView>
     </SafeAreaView>
   );

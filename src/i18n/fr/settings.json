@@ -1,0 +1,37 @@
+{
+  "title": "Paramètres",
+  "appearance": {
+    "title": "Apparence",
+    "darkMode": {
+      "title": "Mode sombre",
+      "description": "Activer le mode sombre pour une meilleure visibilité en faible luminosité"
+    }
+  },
+  "language": {
+    "title": "Langue",
+    "current": "Langue actuelle",
+    "en": "English",
+    "de": "Deutsch",
+    "fr": "Français"
+  },
+  "llm": {
+    "title": "Modèles de langue",
+    "description": "Configurer les paramètres des modèles de langue IA"
+  },
+  "account": {
+    "title": "Compte",
+    "logout": {
+      "title": "Déconnexion",
+      "description": "Se déconnecter de votre compte"
+    },
+    "reset": {
+      "title": "Réinitialiser",
+      "description": "Réinitialiser toutes les données et paramètres"
+    }
+  },
+  "resetTitle": "Confirmation de réinitialisation",
+  "resetMessage": "Veuillez entrer le code PIN suivant pour confirmer la réinitialisation : {{pin}}",
+  "resetPinLabel": "Entrer le code PIN",
+  "resetPinError": "Code PIN incorrect",
+  "resetConfirmTitle": "Confirmer la réinitialisation"
+} 

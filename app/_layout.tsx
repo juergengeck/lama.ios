@@ -5,17 +5,19 @@
  * Provides OneProvider context to child routes.
  */
 
+import React from 'react';
 import { View, StyleSheet, Text } from 'react-native';
 import '@refinio/one.core/lib/system/load-expo';
 import { initializePlatform, createInstance } from '@src/initialization';
 import { OneProvider } from '@src/providers/app/OneProvider';
-import { AppThemeProvider } from '@src/providers/app/AppTheme';
+import { AppThemeProvider, useTheme } from '@src/providers/app/AppTheme';
 import { SettingsProvider } from '@src/providers/app/SettingsProvider';
 import { Slot, SplashScreen } from 'expo-router';
 import { useState, useEffect } from 'react';
 import type MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import i18n from '@src/i18n/config';
+import { useInstance } from '@src/providers/app/useInstance';
 
 // Prevent auto-hiding of splash screen
 SplashScreen.preventAutoHideAsync();
@@ -129,11 +131,11 @@ export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1 }}>
       <OneProvider authenticator={authenticator}>
-        <AppThemeProvider>
-          <SettingsProvider>
+        <SettingsProvider>
+          <AppThemeProvider>
             <Slot />
-          </SettingsProvider>
-        </AppThemeProvider>
+          </AppThemeProvider>
+        </SettingsProvider>
       </OneProvider>
     </GestureHandlerRootView>
   );
@@ -142,7 +144,7 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
+    backgroundColor: '#1c1c1e', // Dark background
   },
   errorContainer: {
     flex: 1,
@@ -153,12 +155,12 @@ const styles = StyleSheet.create({
   errorText: {
     fontSize: 18,
     fontWeight: 'bold',
-    color: '#ff0000',
+    color: '#ff453a', // System red color
     marginBottom: 10,
   },
   errorMessage: {
     fontSize: 16,
-    color: '#666',
+    color: '#ebebf5', // Light text for dark mode
     textAlign: 'center',
   },
 });

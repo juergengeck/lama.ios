@@ -3,46 +3,131 @@ import { MLXModel } from './MLXModel';
 import { Platform } from 'react-native';
 import { AIProvider } from './types';
 import type { LLM } from '../../recipes/llm';
-import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
+import { storeVersionedObject, getCurrentVersion, storeIdObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { JournalEntry } from '../../recipes/JournalRecipes';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
-import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import type { Topic, ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
-import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { Person, Recipe, OneObjectTypeNames, BLOB } from '@refinio/one.core/lib/recipes.js';
 import type SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { createPerson } from '@refinio/one.models/lib/misc/person.js';
 import { LLMManager } from './LLMManager';
-import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
-
-// ... existing imports ...
+import type { LLMAssistantTopic, LLMSummaryConfig, LocalModelConfig, CloudModelConfig, ModelBackend } from '../../types/llm';
+import type { LLMProviderConfig, LocalLLMSettings, BaseLLMSettings, LLMProcessingStatus, LLMResponse, CloudLLMSettings, LLMCapability } from '../../recipes/llm-types';
+import { LamaOneModel } from './LamaOneModel';
+import type { GenerateParams, GenerateResult, ModelState } from './types';
+import { storeUnversionedObject, getObject } from '@refinio/one.core/lib/storage-unversioned-objects';
+import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js';
+import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
+import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
+import { getStorageDir } from '@refinio/one.core/lib/system/storage-base.js';
+import { createError } from '@refinio/one.core/lib/errors.js';
+import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
+import * as FileSystem from 'expo-file-system';
+import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
+import type { PersonDescriptionTypes } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions';
+import * as BufferUtils from '@refinio/one.core/lib/system/expo/buffer';
+import type { SettingsManager } from '../../settings/SettingsManager';
 
 export class AIAssistantModel {
+  private readonly topicModel: TopicModel;
   private readonly leuteModel: LeuteModel;
   private readonly channelManager: ChannelManager;
-  private readonly topicModel: TopicModel;
   private readonly ownerPersonId: SHA256IdHash<Person>;
-  private readonly propertyTree: PropertyTreeStore;
+  private readonly ownerProfileId: SHA256IdHash<Profile>;
+  private readonly settingsManager: SettingsManager;
+  private currentRoom?: TopicRoom;
+  private currentTopic?: LLMAssistantTopic;
+  private myPersonId?: SHA256IdHash<Person>;  // Owner's personId for management
+  private unsubscribe?: () => void;
+  private llamaInstance?: LamaOneModel;
+  private modelState: { model: LLM | null } = { model: null };  // Use mutable state object
 
   constructor(
+    topicModel: TopicModel,
     leuteModel: LeuteModel,
     channelManager: ChannelManager,
-    topicModel: TopicModel,
     ownerPersonId: SHA256IdHash<Person>,
-    propertyTree: PropertyTreeStore
+    ownerProfileId: SHA256IdHash<Profile>,
+    settingsManager: SettingsManager
   ) {
+    this.topicModel = topicModel;
     this.leuteModel = leuteModel;
     this.channelManager = channelManager;
-    this.topicModel = topicModel;
     this.ownerPersonId = ownerPersonId;
-    this.propertyTree = propertyTree;
+    this.ownerProfileId = ownerProfileId;
+    this.settingsManager = settingsManager;
+
+    // Initialize with best available model
+    this.initializeBestModel().catch((err: Error) => {
+      console.log('[AIAssistantModel] Note: Could not auto-load model:', err);
+    });
   }
 
-  // ... existing properties ...
+  /**
+   * Set the current model
+   */
+  private async setModel(model: LLM): Promise<void> {
+    // Clean up existing model first
+    if (this.llamaInstance) {
+      await this.llamaInstance.cleanup();
+      this.llamaInstance = undefined;
+    }
+    
+    this.modelState.model = model;  // Modify mutable state object
+  }
+
+  /**
+   * Get current model
+   */
+  public getModel(): LLM | null {
+    return this.modelState.model;
+  }
+
+  /**
+   * Initialize the best available model based on settings
+   */
+  private async initializeBestModel(): Promise<void> {
+    try {
+      // Get LLMManager instance
+      const llmManager = await LLMManager.getInstance(
+        this.ownerPersonId,
+        this.channelManager,
+        this.leuteModel,
+        this.topicModel,
+        this.settingsManager
+      );
+
+      // List available models
+      const models = await llmManager.listModels();
+      if (!models.length) {
+        console.log('[AIAssistantModel] No models available for auto-loading');
+        return;
+      }
+
+      // Find the most recently used model
+      const lastUsedModel = models.reduce((best, current) => {
+        if (!best) return current;
+        const bestTime = new Date(best.lastUsed).getTime();
+        const currentTime = new Date(current.lastUsed).getTime();
+        return currentTime > bestTime ? current : best;
+      });
+
+      if (lastUsedModel) {
+        console.log('[AIAssistantModel] Auto-loading model:', lastUsedModel.name);
+        await this.setModel(lastUsedModel);
+      }
+    } catch (error) {
+      console.warn('[AIAssistantModel] Auto-load failed:', error);
+      throw error;
+    }
+  }
 
   private getModelImplementation(metadata: LLM): AIProvider {
     if (!metadata.localModel?.path) {
@@ -152,7 +237,7 @@ export class AIAssistantModel {
           this.channelManager,
           this.leuteModel,
           this.topicModel,
-          this.propertyTree
+          this.settingsManager
         );
 
         // Create AI contact for the provider if it doesn't exist
@@ -219,25 +304,25 @@ export class AIAssistantModel {
   }
 
   private async createAIContact(providerId: string, metadata: LLM): Promise<{ profile: ProfileModel; someone: SomeoneModel }> {
-    // Create person ID for the AI
-    const personId = await createPerson(providerId);
+    // Get LLMManager instance for proper identity creation
+    const llmManager = await LLMManager.getInstance(
+      this.ownerPersonId,
+      this.channelManager,
+      this.leuteModel,
+      this.topicModel,
+      this.settingsManager
+    );
     
-    // Create someone with shallow identity
-    const someoneId = await this.leuteModel.createSomeoneWithShallowIdentity(personId);
-    
-    // Create profile for the person
-    await this.leuteModel.createProfileForPerson(personId, this.ownerPersonId);
+    // Create identity using LLMManager's proper flow
+    const personId = await llmManager.createLLMIdentity(providerId);
     
     // Get the profile and someone objects
     const someone = await this.leuteModel.getSomeone(personId);
     const profile = await this.leuteModel.getMainProfile(personId);
     
     if (!someone || !profile) {
-      throw new Error('Failed to create profile or someone');
+      throw new Error('Failed to get profile or someone');
     }
-    
-    // Add to contacts
-    await this.leuteModel.addSomeoneElse(someone.idHash);
     
     return { profile, someone };
   }

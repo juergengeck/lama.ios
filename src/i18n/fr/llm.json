@@ -1,0 +1,95 @@
+{
+  "title": "Modèles de langue",
+  "description": "Configurer les paramètres des modèles de langue IA",
+  "providers": {
+    "title": "Fournisseurs IA",
+    "status": {
+      "initializing": "Initialisation...",
+      "ready": "Prêt",
+      "error": "Erreur d'initialisation",
+      "disabled": "Désactivé"
+    },
+    "cloud": {
+      "title": "IA Cloud",
+      "description": "Utiliser des modèles IA basés sur le cloud",
+      "apiKey": "Clé API",
+      "endpoint": "URL du point de terminaison",
+      "maxTokens": "Tokens maximum",
+      "temperature": "Température"
+    },
+    "openai": {
+      "title": "OpenAI",
+      "description": "Configurer les paramètres de l'API OpenAI",
+      "apiKey": "Clé API",
+      "model": "Modèle",
+      "organization": "ID d'organisation",
+      "maxTokens": "Tokens maximum",
+      "temperature": "Température"
+    },
+    "anthropic": {
+      "title": "Anthropic",
+      "description": "Configurer les paramètres de l'API Anthropic",
+      "apiKey": "Clé API",
+      "email": "Email",
+      "model": "Modèle",
+      "maxTokens": "Tokens maximum",
+      "temperature": "Température"
+    },
+    "huggingface": {
+      "title": "HuggingFace",
+      "description": "Configurer les paramètres de l'API HuggingFace",
+      "apiKey": "Clé API",
+      "endpoint": "URL du point de terminaison",
+      "model": "Modèle",
+      "maxTokens": "Tokens maximum",
+      "temperature": "Température"
+    },
+    "local": {
+      "title": "IA Locale",
+      "description": "Configurer les paramètres du modèle IA local",
+      "modelPath": "Chemin du modèle",
+      "modelName": "Nom du modèle",
+      "threads": "Threads",
+      "batchSize": "Taille du lot",
+      "maxTokens": "Tokens maximum",
+      "temperature": "Température"
+    }
+  },
+  "models": {
+    "title": "Gestion des modèles",
+    "parameters": {
+      "title": "Paramètres",
+      "description": "Configurer les paramètres du modèle",
+      "temperature": "Température",
+      "temperatureDescription": "Créativité du modèle (0.0 - 1.0)",
+      "maxTokens": "Tokens maximum",
+      "maxTokensDescription": "Longueur maximale de la réponse"
+    },
+    "import": {
+      "title": "Importer un modèle",
+      "fromFile": "Importer depuis un fichier",
+      "fromUrl": "Télécharger"
+    }
+  },
+  "recommended": "Modèles recommandés",
+  "status": {
+    "initializing": "Initialisation des modèles de langue...",
+    "error": "Échec de l'initialisation des modèles de langue"
+  },
+  "summary": {
+    "title": "Paramètres de résumé",
+    "description": "Configurer la génération de résumés IA",
+    "enabled": "Activer les résumés",
+    "maxTokens": "Tokens maximum",
+    "temperature": "Température",
+    "topP": "Top P",
+    "frequencyPenalty": "Pénalité de fréquence",
+    "presencePenalty": "Pénalité de présence"
+  },
+  "errors": {
+    "initialization": "Échec de l'initialisation du modèle de langue",
+    "apiKey": "Clé API invalide",
+    "connection": "Erreur de connexion",
+    "unknown": "Une erreur inconnue s'est produite"
+  }
+} 

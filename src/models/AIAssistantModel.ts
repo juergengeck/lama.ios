@@ -28,7 +28,7 @@ import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.j
 import type { JournalEntry } from '../recipes/JournalRecipes'
 import type { PersonDescriptionTypes } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions'
 import * as BufferUtils from '@refinio/one.core/lib/system/expo/buffer'
-import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js'
+import type { SettingsManager } from '../settings/SettingsManager'
 
 interface MessageData {
   sender: string
@@ -86,7 +86,7 @@ export class AIAssistantModel {
   private readonly channelManager: ChannelManager
   private readonly ownerPersonId: SHA256IdHash<Person>
   private readonly ownerProfileId: SHA256IdHash<Profile>
-  private readonly propertyTree: PropertyTreeStore
+  private readonly settingsManager: SettingsManager
   private currentRoom?: TopicRoom
   private currentTopic?: LLMAssistantTopic
   private myPersonId?: SHA256IdHash<Person>  // Owner's personId for management
@@ -100,14 +100,14 @@ export class AIAssistantModel {
     channelManager: ChannelManager,
     ownerPersonId: SHA256IdHash<Person>,
     ownerProfileId: SHA256IdHash<Profile>,
-    propertyTree: PropertyTreeStore
+    settingsManager: SettingsManager
   ) {
     this.topicModel = topicModel
     this.leuteModel = leuteModel
     this.channelManager = channelManager
     this.ownerPersonId = ownerPersonId
     this.ownerProfileId = ownerProfileId
-    this.propertyTree = propertyTree
+    this.settingsManager = settingsManager
 
     // Initialize with best available model
     this.initializeBestModel().catch(err => {
@@ -148,7 +148,7 @@ export class AIAssistantModel {
       this.channelManager,
       this.leuteModel,
       this.topicModel,
-      this.propertyTree
+      this.settingsManager
     );
 
     // Store current model to get version hash
@@ -291,7 +291,7 @@ export class AIAssistantModel {
       this.channelManager,
       this.leuteModel,
       this.topicModel,
-      this.propertyTree
+      this.settingsManager
     );
     const modelPath = await llmManager.getModelPath(versionHash);
     if (!modelPath) {
@@ -616,7 +616,7 @@ export class AIAssistantModel {
       this.channelManager,
       this.leuteModel,
       this.topicModel,
-      this.propertyTree
+      this.settingsManager
     );
 
     // Create AI assistant model
@@ -626,7 +626,7 @@ export class AIAssistantModel {
       this.channelManager,
       this.ownerPersonId,
       this.ownerProfileId,
-      this.propertyTree
+      this.settingsManager
     );
 
     // Create metadata
@@ -791,7 +791,7 @@ export class AIAssistantModel {
       this.channelManager,
       this.leuteModel,
       this.topicModel,
-      this.propertyTree
+      this.settingsManager
     );
 
     // Create temporary file
@@ -882,7 +882,7 @@ export class AIAssistantModel {
         this.channelManager,
         this.leuteModel,
         this.topicModel,
-        this.propertyTree
+        this.settingsManager
       );
 
       // List available models

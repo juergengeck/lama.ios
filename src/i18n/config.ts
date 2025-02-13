@@ -3,30 +3,30 @@ import { initReactI18next } from 'react-i18next';
 import * as Localization from 'expo-localization';
 
 // Import translations
-import navigationDE from '../locales/de/navigation.json';
-import navigationEN from '../locales/en/navigation.json';
-import navigationFR from '../locales/fr/navigation.json';
-import settingsDE from '../locales/de/settings.json';
-import settingsEN from '../locales/en/settings.json';
-import settingsFR from '../locales/fr/settings.json';
-import commonDE from '../locales/de/common.json';
-import commonEN from '../locales/en/common.json';
-import commonFR from '../locales/fr/common.json';
-import buttonsDE from '../locales/de/ui/buttons.json';
-import buttonsEN from '../locales/en/ui/buttons.json';
-import buttonsFR from '../locales/fr/ui/buttons.json';
-import llmEN from '../locales/en/llm.json';
-import llmDE from '../locales/de/llm.json';
-import llmFR from '../locales/fr/llm.json';
-import contactsEN from '../locales/en/contacts.json';
-import contactsDE from '../locales/de/contacts.json';
-import contactsFR from '../locales/fr/contacts.json';
-import messagesEN from '../locales/en/messages.json';
-import messagesDE from '../locales/de/messages.json';
-import messagesFR from '../locales/fr/messages.json';
-import profileEN from '../locales/en/profile.json';
-import profileDE from '../locales/de/profile.json';
-import profileFR from '../locales/fr/profile.json';
+import navigationDE from './de/navigation.json';
+import navigationEN from './en/navigation.json';
+import navigationFR from './fr/navigation.json';
+import settingsDE from './de/settings.json';
+import settingsEN from './en/settings.json';
+import settingsFR from './fr/settings.json';
+import commonDE from './de/common.json';
+import commonEN from './en/common.json';
+import commonFR from './fr/common.json';
+import buttonsDE from './de/ui/buttons.json';
+import buttonsEN from './en/ui/buttons.json';
+import buttonsFR from './fr/ui/buttons.json';
+import llmEN from './en/llm.json';
+import llmDE from './de/llm.json';
+import llmFR from './fr/llm.json';
+import contactsEN from './en/contacts.json';
+import contactsDE from './de/contacts.json';
+import contactsFR from './fr/contacts.json';
+import messagesEN from './en/messages.json';
+import messagesDE from './de/messages.json';
+import messagesFR from './fr/messages.json';
+import profileEN from './en/profile.json';
+import profileDE from './de/profile.json';
+import profileFR from './fr/profile.json';
 
 const resources = {
   de: {
@@ -77,7 +77,9 @@ i18nInstance.init({
   resources,
   lng: initialLanguage,
   fallbackLng: defaultLanguage,
-  defaultNS: 'common',
+  defaultNS: 'settings',
+  fallbackNS: 'settings',
+  ns: ['settings', 'llm', 'navigation', 'common', 'buttons', 'contacts', 'messages', 'profile'],
   interpolation: {
     escapeValue: false,
   },

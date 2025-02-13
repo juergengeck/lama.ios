@@ -1,59 +1,95 @@
 {
   "title": "Language Models",
+  "description": "Configure AI language model settings",
   "providers": {
     "title": "AI Providers",
     "status": {
-      "initializing": "Initializing..."
+      "initializing": "Initializing...",
+      "ready": "Ready",
+      "error": "Error initializing provider",
+      "disabled": "Disabled"
     },
     "cloud": {
       "title": "Cloud AI",
       "description": "Use cloud-based AI models",
-      "apiKey": {
-        "title": "API Key",
-        "description": "Your API key for cloud services"
-      },
-      "endpoint": {
-        "title": "Endpoint",
-        "description": "Custom endpoint URL (optional)"
-      }
+      "apiKey": "API Key",
+      "endpoint": "Endpoint URL",
+      "maxTokens": "Max Tokens",
+      "temperature": "Temperature"
+    },
+    "openai": {
+      "title": "OpenAI",
+      "description": "Configure OpenAI API settings",
+      "apiKey": "API Key",
+      "model": "Model",
+      "organization": "Organization ID",
+      "maxTokens": "Max Tokens",
+      "temperature": "Temperature"
     },
     "anthropic": {
       "title": "Anthropic",
-      "description": "Use Claude AI models",
-      "apiKey": {
-        "title": "API Key",
-        "description": "Your Anthropic API key"
-      },
-      "model": {
-        "title": "Model",
-        "description": "Select Claude model version"
-      }
+      "description": "Configure Anthropic API settings",
+      "apiKey": "API Key",
+      "email": "Email",
+      "model": "Model",
+      "maxTokens": "Max Tokens",
+      "temperature": "Temperature"
     },
     "huggingface": {
       "title": "HuggingFace",
-      "description": "Use HuggingFace models",
-      "apiKey": {
-        "title": "API Key",
-        "description": "Your HuggingFace API key"
-      },
-      "endpoint": {
-        "title": "Endpoint",
-        "description": "Custom endpoint URL (optional)"
-      },
-      "model": {
-        "title": "Model",
-        "description": "Select HuggingFace model"
-      }
+      "description": "Configure HuggingFace API settings",
+      "apiKey": "API Key",
+      "endpoint": "Endpoint URL",
+      "model": "Model",
+      "maxTokens": "Max Tokens",
+      "temperature": "Temperature"
+    },
+    "local": {
+      "title": "Local AI",
+      "description": "Configure local AI model settings",
+      "modelPath": "Model Path",
+      "modelName": "Model Name",
+      "threads": "Threads",
+      "batchSize": "Batch Size",
+      "maxTokens": "Max Tokens",
+      "temperature": "Temperature"
     }
   },
   "models": {
     "title": "Model Management",
-    "parameters": "Parameters",
+    "parameters": {
+      "title": "Parameters",
+      "description": "Configure model parameters",
+      "temperature": "Temperature",
+      "temperatureDescription": "Model creativity (0.0 - 1.0)",
+      "maxTokens": "Max Tokens",
+      "maxTokensDescription": "Maximum response length"
+    },
     "import": {
       "title": "Import Model",
       "fromFile": "Import from file",
       "fromUrl": "Download"
     }
   },
-  "recommended": "Recommended Models"
+  "recommended": "Recommended Models",
+  "status": {
+    "initializing": "Initializing language models...",
+    "error": "Failed to initialize language models"
+  },
+  "summary": {
+    "title": "Summary Settings",
+    "description": "Configure AI summary generation settings",
+    "enabled": "Enable Summaries",
+    "maxTokens": "Max Tokens",
+    "temperature": "Temperature",
+    "topP": "Top P",
+    "frequencyPenalty": "Frequency Penalty",
+    "presencePenalty": "Presence Penalty"
+  },
+  "errors": {
+    "initialization": "Failed to initialize language model",
+    "apiKey": "Invalid API key",
+    "connection": "Connection error",
+    "unknown": "Unknown error occurred"
+  }
 } 

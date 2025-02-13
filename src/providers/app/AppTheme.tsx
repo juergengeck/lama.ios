@@ -1,17 +1,33 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
-import { MD3DarkTheme, MD3LightTheme, Provider as PaperProvider, MD3Theme } from 'react-native-paper';
+import { MD3DarkTheme, MD3LightTheme, Provider as PaperProvider, MD3Theme, adaptNavigationTheme } from 'react-native-paper';
 import { useInstance } from './useInstance';
 import { Colors } from '@src/constants/Colors';
-import { StyleSheet } from 'react-native';
+import { StyleSheet, Platform } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
-import type { SettingStoreApi } from '@refinio/one.core/lib/storage-base-common.js';
+import { useSettings } from './SettingsProvider';
+
+interface SwitchTheme {
+  thumbColor?: string | { light: string; dark: string };
+  trackColor?: {
+    true: string;
+    false: string;
+  };
+  ios_backgroundColor?: string;
+}
+
+interface CustomMD3Theme extends MD3Theme {
+  switchTheme?: SwitchTheme;
+}
 
 interface AppModel extends BaseModel {
-  propertyTree: SettingStoreApi;
+  settingsManager: {
+    getValue: (key: string) => Promise<any>;
+    setValue: (key: string, value: any) => Promise<void>;
+  };
 }
 
 interface ThemeContextType {
-  theme: MD3Theme;
+  theme: CustomMD3Theme;
   styles: ReturnType<typeof createStyles>;
   toggleTheme: () => void;
 }
@@ -26,7 +42,7 @@ export const useTheme = () => {
   return context;
 };
 
-const createStyles = (theme: MD3Theme) => StyleSheet.create({
+const createStyles = (theme: CustomMD3Theme) => StyleSheet.create({
   screenContainer: {
     flex: 1,
     backgroundColor: theme.colors.background,
@@ -90,52 +106,65 @@ const createStyles = (theme: MD3Theme) => StyleSheet.create({
 });
 
 export function AppThemeProvider({ children }: { children: React.ReactNode }) {
-  const { instance } = useInstance();
-  const [isDarkMode, setIsDarkMode] = useState(false);
+  const { darkMode, setDarkMode } = useSettings();
 
-  useEffect(() => {
-    const loadThemePreference = async () => {
-      if (!instance?.propertyTree) return;
-      try {
-        const storedTheme = await instance.propertyTree.getValue('darkMode');
-        setIsDarkMode(storedTheme === 'true');
-      } catch (error) {
-        console.error('Failed to load theme preference:', error);
-      }
-    };
-
-    loadThemePreference();
-  }, [instance?.propertyTree]);
-
-  const toggleTheme = useCallback(async () => {
-    if (!instance?.propertyTree) return;
-    try {
-      const newTheme = !isDarkMode;
-      setIsDarkMode(newTheme);
-      await instance.propertyTree.setValue('darkMode', String(newTheme));
-    } catch (error) {
-      console.error('Failed to save theme preference:', error);
-    }
-  }, [isDarkMode, instance?.propertyTree]);
-
-  const theme = isDarkMode ? {
+  const darkTheme: CustomMD3Theme = {
     ...MD3DarkTheme,
     colors: {
       ...MD3DarkTheme.colors,
-      ...Colors.dark,
+      ...Colors.dark
     },
-  } : {
+    isV3: true,
+    switchTheme: {
+      thumbColor: Platform.select({
+        ios: '#FFFFFF',
+        default: MD3DarkTheme.colors.primary
+      }),
+      trackColor: Platform.select({
+        ios: {
+          true: '#34C759',
+          false: 'rgba(120, 120, 128, 0.16)'
+        },
+        default: {
+          true: MD3DarkTheme.colors.primaryContainer,
+          false: MD3DarkTheme.colors.surfaceVariant
+        }
+      }),
+      ios_backgroundColor: '#3e3e3e'
+    }
+  };
+
+  const lightTheme: CustomMD3Theme = {
     ...MD3LightTheme,
     colors: {
       ...MD3LightTheme.colors,
-      ...Colors.light,
+      ...Colors.light
     },
+    isV3: true,
+    switchTheme: {
+      thumbColor: Platform.select({
+        ios: '#FFFFFF',
+        default: MD3LightTheme.colors.primary
+      }),
+      trackColor: Platform.select({
+        ios: {
+          true: '#34C759',
+          false: 'rgba(120, 120, 128, 0.16)'
+        },
+        default: {
+          true: MD3LightTheme.colors.primaryContainer,
+          false: MD3LightTheme.colors.surfaceVariant
+        }
+      }),
+      ios_backgroundColor: '#e9e9ea'
+    }
   };
 
+  const theme = darkMode ? darkTheme : lightTheme;
   const styles = createStyles(theme);
 
   return (
-    <ThemeContext.Provider value={{ theme, styles, toggleTheme }}>
+    <ThemeContext.Provider value={{ theme, styles, toggleTheme: () => setDarkMode(!darkMode) }}>
       <PaperProvider theme={theme}>
         {children}
       </PaperProvider>

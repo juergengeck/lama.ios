@@ -17,6 +17,7 @@ import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { LLMManager } from './ai/LLMManager';
 import type { AIAssistantModel } from './AIAssistantModel';
+import type { SettingsManager } from '../settings/SettingsManager';
 
 export interface Model extends BaseModel {
     questionnaireModel: QuestionnaireModel;
@@ -29,7 +30,10 @@ export interface Model extends BaseModel {
     authState: StateMachine<AuthState, AuthEvent>;
     channelManager: ChannelManager;
     aiAssistantModel: AIAssistantModel;
+    settingsManager: SettingsManager;
     getModelManager(): LLMManager;
     init(): Promise<void>;
     shutdown(): Promise<void>;
-} 
+}
+
+export default Model; 

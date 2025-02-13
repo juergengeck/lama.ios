@@ -1,0 +1,37 @@
+{
+  "title": "Einstellungen",
+  "appearance": {
+    "title": "Erscheinungsbild",
+    "darkMode": {
+      "title": "Dunkelmodus",
+      "description": "Aktivieren Sie den dunklen Modus für eine bessere Ansicht bei schwachem Licht"
+    }
+  },
+  "language": {
+    "title": "Sprache",
+    "current": "Aktuelle Sprache",
+    "en": "English",
+    "de": "Deutsch",
+    "fr": "Français"
+  },
+  "llm": {
+    "title": "Sprachmodelle",
+    "description": "KI-Sprachmodelleinstellungen konfigurieren"
+  },
+  "account": {
+    "title": "Konto",
+    "logout": {
+      "title": "Abmelden",
+      "description": "Von Ihrem Konto abmelden"
+    },
+    "reset": {
+      "title": "Zurücksetzen",
+      "description": "Alle Daten und Einstellungen zurücksetzen"
+    }
+  },
+  "resetTitle": "Zurücksetzen bestätigen",
+  "resetMessage": "Bitte geben Sie die folgende PIN ein, um das Zurücksetzen zu bestätigen: {{pin}}",
+  "resetPinLabel": "PIN eingeben",
+  "resetPinError": "Falsche PIN",
+  "resetConfirmTitle": "Zurücksetzen bestätigen"
+} 

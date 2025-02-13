@@ -1,9 +1,12 @@
 import { useInstance } from '@src/providers/app';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
+import type { Model } from '../models/Model';
+import type { Settings } from '../settings/types';
+import type { JournalModel } from '../models/journal/JournalModel';
 
 interface Profile {
   model: ProfileModel;
@@ -15,140 +18,107 @@ interface Profile {
   lastSeen?: Date;
 }
 
+export async function getMyEmail(instance: Model | undefined): Promise<string | undefined> {
+  if (!instance) return undefined;
+  const profile = await instance.settingsManager.getValue('profile');
+  return profile?.email;
+}
+
 export function useProfiles() {
   const { instance } = useInstance();
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<Error | null>(null);
+  const [isInitialized, setIsInitialized] = useState(false);
 
-  useEffect(() => {
-    if (!instance?.leuteModel || !instance?.journalModel) return;
-
-    const loadProfiles = async () => {
-      try {
+  const loadProfiles = useCallback(async (showLoading = false) => {
+    if (!instance?.leuteModel) return;
+    
+    try {
+      if (showLoading) {
         setIsLoading(true);
-        setError(null);
+      }
+      setError(null);
 
-        // Get my profile
-        const me = await instance.leuteModel.me();
-        const myProfile = await me.mainProfile();
-        const myName = await me.getMainProfileDisplayName() || 'Unnamed';
-        const myEmail = await instance.propertyTree.getValue('profile.email') || undefined;
-        
-        // Set my status to online
-        await myProfile.setStatus('online', 'app');
-        await myProfile.saveAndLoad();
+      // Get my profile
+      const me = await instance.leuteModel.me();
+      const myProfile = await me.mainProfile();
+      const myName = await me.getMainProfileDisplayName() || 'Unnamed';
+      const myEmail = await getMyEmail(instance);
+      
+      // Set my status to online
+      await myProfile.setStatus('online', 'app');
+      await myProfile.saveAndLoad();
 
-        // Only post status update if journal model is ready
-        if (instance.journalModel['state'] === 'ready') {
-          const statusEntry = {
-            $type$: 'JournalEntry',
-            $version$: 1,
-            type: 'status.change',
-            timestamp: Date.now(),
-            data: {
-              personId: myProfile.personId,
-              status: 'online',
-              location: 'app'
-            }
+      // Get others' profiles
+      const others = await instance.leuteModel.others();
+      const otherProfiles = await Promise.all(
+        others.map(async (someone) => {
+          const profile = await someone.mainProfile();
+          const name = await someone.getMainProfileDisplayName() || 'Unnamed';
+          const status = profile.getStatus();
+          const isOnline = status?.value === 'online';
+          const lastSeen = status ? new Date(status.timestamp) : undefined;
+          
+          return {
+            model: profile,
+            personId: profile.personId,
+            name,
+            isOnline,
+            lastSeen
           };
-          const statusId = await calculateIdHashOfObj(statusEntry);
-          await instance.channelManager.postToChannel('journal', {
-            ...statusEntry,
-            id: statusId
-          });
-        }
+        })
+      );
 
-        // Get others' profiles
-        const others = await instance.leuteModel.others();
-        const otherProfiles = await Promise.all(
-          others.map(async (someone) => {
-            const profile = await someone.mainProfile();
-            const name = await someone.getMainProfileDisplayName() || 'Unnamed';
-            const status = profile.getStatus();
-            const isOnline = status?.value === 'online';
-            const lastSeen = status ? new Date(status.timestamp) : undefined;
-            
-            return {
-              model: profile,
-              personId: profile.personId,
-              name,
-              isOnline,
-              lastSeen
-            };
-          })
-        );
+      // Combine my profile with others
+      setProfiles([
+        {
+          model: myProfile,
+          personId: myProfile.personId,
+          name: myName,
+          email: myEmail,
+          isOnline: true,
+          lastSeen: new Date()
+        },
+        ...otherProfiles
+      ]);
 
-        // Combine my profile with others
-        setProfiles([
-          {
-            model: myProfile,
-            personId: myProfile.personId,
-            name: myName,
-            email: myEmail,
-            isOnline: true,
-            lastSeen: new Date()
-          },
-          ...otherProfiles
-        ]);
-      } catch (err) {
-        console.error('Failed to load profiles:', err);
-        setError(err instanceof Error ? err : new Error('Failed to load profiles'));
-      } finally {
+      if (!isInitialized) {
+        setIsInitialized(true);
+      }
+    } catch (err) {
+      console.error('Failed to load profiles:', err);
+      setError(err instanceof Error ? err : new Error('Failed to load profiles'));
+    } finally {
+      if (showLoading) {
         setIsLoading(false);
       }
-    };
-
-    // Check if journal model is already ready
-    if (instance.journalModel['state'] === 'ready') {
-      loadProfiles();
-    } else {
-      // Wait for journal model to be ready
-      const unsubscribeJournal = instance.journalModel.onStateChange.listen((state) => {
-        if (state === 'ready') {
-          loadProfiles();
-          unsubscribeJournal();
-        }
-      });
     }
+  }, [instance, isInitialized]);
 
-    // Subscribe to profile updates
+  useEffect(() => {
+    if (!instance?.leuteModel) return;
+
+    // Initial load with loading indicator
+    loadProfiles(true);
+
+    // Subscribe to profile updates - no loading indicator for updates
     const unsubscribeLeute = instance.leuteModel.onUpdated(() => {
-      // Only reload if journal model is ready
-      if (instance.journalModel['state'] === 'ready') {
-        loadProfiles();
-      }
+      loadProfiles(false);
     });
 
     // Set status to offline when unmounting
     return () => {
       unsubscribeLeute();
-      if (instance?.leuteModel && instance.journalModel['state'] === 'ready') {
+      if (instance?.leuteModel) {
         instance.leuteModel.me().then(async me => {
           const myProfile = await me.mainProfile();
           await myProfile.setStatus('offline', 'app');
           await myProfile.saveAndLoad();
-
-          // Post offline status
-          const offlineEntry = {
-            $type$: 'JournalEntry',
-            type: 'status.change',
-            timestamp: Date.now(),
-            data: {
-              personId: myProfile.personId,
-              status: 'offline',
-              location: 'app'
-            }
-          };
-          const offlineId = await calculateIdHashOfObj(offlineEntry);
-          await instance.channelManager.postToChannel('journal', {
-            ...offlineEntry,
-            id: offlineId
-          });
         }).catch(console.error);
       }
     };
-  }, [instance]);
+  }, [instance, loadProfiles]);
 
   return { profiles, isLoading, error };
 }

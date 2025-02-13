@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { useTheme } from '@react-navigation/native';
+import { useTheme } from '@src/providers/app/AppTheme';
 import { Text } from './Themed';
 
 interface LoadingViewProps {
@@ -8,12 +8,12 @@ interface LoadingViewProps {
 }
 
 const LoadingView: React.FC<LoadingViewProps> = ({ message }) => {
-  const theme = useTheme();
+  const { theme } = useTheme();
   
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <ActivityIndicator size="large" color={theme.colors.primary} />
-      {message && <Text style={styles.message}>{message}</Text>}
+      {message && <Text style={[styles.message, { color: theme.colors.onSurface }]}>{message}</Text>}
     </View>
   );
 };

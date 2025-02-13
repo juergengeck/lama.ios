@@ -1,9 +1,10 @@
 import { storeArrayBufferAsBlob, readBlobAsArrayBuffer } from '@refinio/one.core/lib/storage-blob';
 import { getInstanceDirectory } from '@refinio/one.core/lib/instance';
 import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks';
-import type { BLOB } from '@refinio/one.core/lib/recipes';
+import type { BLOB } from '@refinio/one.core/lib/recipes.js';
 import type { AudioBlobDescriptor } from '../../recipes/AudioRecipes';
 import type { Model } from '@src/models/Model';
+import type { Settings } from '@src/settings/types';
 
 /**
  * Audio metadata interface
@@ -53,7 +54,14 @@ export class AudioManager {
       const path = this.getAudioPath(result.hash);
       
       if (metadata) {
-        await this.model.propertyTree.setValue(`audio.${result.hash}`, JSON.stringify(metadata));
+        const settings = await this.model.settingsManager.getValue('audio');
+        await this.model.settingsManager.setValue('audio', {
+          ...settings,
+          files: {
+            ...settings?.files,
+            [result.hash]: metadata
+          }
+        });
       }
 
       return { hash: result.hash, path };
@@ -83,7 +91,14 @@ export class AudioManager {
    */
   async deleteAudio(hash: SHA256Hash<BLOB>): Promise<void> {
     try {
-      await this.model.propertyTree.setValue(`audio.${hash}`, '');
+      const settings = await this.model.settingsManager.getValue('audio');
+      if (settings?.files) {
+        const { [hash]: _, ...remainingFiles } = settings.files;
+        await this.model.settingsManager.setValue('audio', {
+          ...settings,
+          files: remainingFiles
+        });
+      }
     } catch (error) {
       throw new Error(`Failed to delete audio: ${error}`);
     }
@@ -110,27 +125,16 @@ export class AudioManager {
    */
   async listAudio(): Promise<StoredAudio[]> {
     try {
-      const audioFiles: StoredAudio[] = [];
-      const prefix = 'audio.';
-      
-      // Get all keys with our prefix
-      const keys = Array.from(this.model.propertyTree.keyValueStore.keys())
-        .filter(key => key.startsWith(prefix));
-      
-      for (const key of keys) {
-        const hash = key.replace(prefix, '') as SHA256Hash<BLOB>;
-        const value = this.model.propertyTree.getValue(key);
-        if (value && value !== '') {
-          const metadata = JSON.parse(value);
-          audioFiles.push({
-            hash,
-            path: this.getAudioPath(hash),
-            metadata
-          });
-        }
+      const settings = await this.model.settingsManager.getValue('audio');
+      if (!settings?.files) {
+        return [];
       }
-      
-      return audioFiles;
+
+      return Object.entries(settings.files).map(([hash, metadata]) => ({
+        hash: hash as SHA256Hash<BLOB>,
+        path: this.getAudioPath(hash as SHA256Hash<BLOB>),
+        metadata
+      }));
     } catch (error) {
       throw new Error(`Failed to list audio files: ${error}`);
     }

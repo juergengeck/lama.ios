@@ -20,7 +20,13 @@ export default function ScreensLayout() {
                     headerStyle: {
                         backgroundColor: theme.colors.background,
                     },
+                    headerTitleStyle: {
+                        color: theme.colors.onBackground,
+                    },
                     headerLargeTitle: true,
+                    headerLargeTitleStyle: {
+                        color: theme.colors.onBackground,
+                    },
                     headerLargeTitleShadowVisible: false,
                     headerBackVisible: false,
                     contentStyle: {
@@ -33,7 +39,7 @@ export default function ScreensLayout() {
                 <Stack.Screen
                     name="settings"
                     options={{
-                        headerTitle: t('settings.title'),
+                        headerTitle: t('title'),
                         headerRight: () => (
                             <IconButton
                                 icon="home"

@@ -15,10 +15,11 @@ import type {
   HuggingFaceSettings,
   LocalLLMSettings,
   LLM,
-  LLMCapability
+  LLMCapability,
+  OpenAIProviderConfig
 } from '@src/recipes/llm-types';
 import { useInstance } from './useInstance';
-import i18n from '@src/i18n/config';
+import i18nInstance from '@src/i18n/config';
 import { LLMManager } from '@src/models/ai/LLMManager';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
@@ -39,10 +40,16 @@ import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel
 import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import type { Settings } from '@src/settings/types';
+import { SettingsManager } from '../../settings/SettingsManager';
+import * as SecureStore from 'expo-secure-store';
+import { SECURE_STORE, defaultProviderConfigs, defaultSummaryConfig } from '@src/settings/constants';
+import { SecureSettingsType, PropertyTreeSettingsType, DEFAULT_SETTINGS } from '@src/settings/types';
+import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 
 type Model = AppModel;
 
-interface SettingsContextType {
+interface SettingsContextValue {
   // General settings
   language: string;
   setLanguage: (lang: string) => Promise<void>;
@@ -50,635 +57,496 @@ interface SettingsContextType {
   setDarkMode: (enabled: boolean) => Promise<void>;
   
   // LLM settings
-  providerConfigs: {
-    cloud: CloudProviderConfig;
-    anthropic: AnthropicProviderConfig;
-    huggingface: HuggingFaceProviderConfig;
-    local: LocalProviderConfig;
-  };
-  summaryConfig: LLMSummaryConfig;
+  providerConfigs: Settings['ai']['providers'];
+  summaryConfig: Settings['ai']['summaryConfig'];
   updateProvider: {
-    enable: (providerId: string, update: EnableProviderUpdate) => Promise<void>;
-    updateSettings: <T extends LLMProviderConfig['type']>(
-      providerId: T, 
-      update: UpdateProviderSettingsCommand<T>
-    ) => Promise<void>;
+    enable: (providerId: LLMProviderConfig['type'], update: EnableProviderUpdate) => Promise<void>;
+    updateSettings: <T extends LLMProviderConfig['type']>(providerId: T, update: UpdateProviderSettingsCommand<T>) => Promise<void>;
   };
-  updateSummary: (config: LLMSummaryConfig) => Promise<void>;
+  updateSummary: (config: Settings['ai']['summaryConfig']) => Promise<void>;
   
   // Loading states
   isLoading: boolean;
-  error: string | null;
-  
-  // Import/Export
-  importSettings: (settings: any) => Promise<void>;
-  exportSettings: () => Promise<string>;
+  initializingProviders: Set<LLMProviderConfig['type']>;
+  error?: string;
 }
 
-const SettingsContext = createContext<SettingsContextType | null>(null);
+const SettingsContext = createContext<SettingsContextValue | null>(null);
 
-export const useSettings = () => {
+export function useSettings() {
   const context = useContext(SettingsContext);
   if (!context) {
     throw new Error('useSettings must be used within a SettingsProvider');
   }
   return context;
-};
+}
 
 interface SettingsProviderProps {
   children: React.ReactNode;
 }
 
-// Create default provider configs
-const emptyProviderConfigs = {
-  cloud: {
-    $type$: 'LLMProviderConfig',
-    $version$: 1,
-    name: '',  // Will be set based on endpoint/model
-    modelName: 'Cloud AI',  // Display name
-    type: 'cloud',
-    enabled: false,
-    capabilities: ['chat', 'inference', 'tool_calling'] as LLMCapability[],
-    lastUpdated: Date.now(),
-    temperature: 0.7,
-    maxTokens: 2048,
-    settings: {
-      temperature: 0.7,
-      apiKey: '',
-      endpoint: '',
-      maxTokens: 2048
-    }
-  } as CloudProviderConfig,
-  anthropic: {
-    $type$: 'LLMProviderConfig',
-    $version$: 1,
-    name: 'claude-3-sonnet',  // Set from model name
-    modelName: 'Claude',  // Display name
-    type: 'anthropic',
-    enabled: false,
-    capabilities: ['chat', 'inference', 'tool_calling', 'code'] as LLMCapability[],
-    lastUpdated: Date.now(),
-    temperature: 0.7,
-    maxTokens: 4096,
-    settings: {
-      temperature: 0.7,
-      apiKey: '',
-      email: '',
-      model: 'claude-3-sonnet',
-      maxTokens: 4096
-    }
-  } as AnthropicProviderConfig,
-  huggingface: {
-    $type$: 'LLMProviderConfig',
-    $version$: 1,
-    name: '',  // Will be set based on model
-    modelName: 'Hugging Face',  // Display name
-    type: 'huggingface',
-    enabled: false,
-    capabilities: ['inference'] as LLMCapability[],
-    lastUpdated: Date.now(),
-    temperature: 0.7,
-    maxTokens: 2048,
-    settings: {
-      temperature: 0.7,
-      apiKey: '',
-      endpoint: 'https://api-inference.huggingface.co/models/',
-      model: '',
-      maxTokens: 2048
-    }
-  } as HuggingFaceProviderConfig,
-  local: {
-    $type$: 'LLMProviderConfig',
-    $version$: 1,
-    name: '',  // Will be set based on model name
-    modelName: 'Local AI',  // Display name
-    type: 'local',
-    enabled: false,
-    capabilities: ['chat', 'inference'] as LLMCapability[],
-    lastUpdated: Date.now(),
-    temperature: 0.7,
-    maxTokens: 2048,
-    settings: {
-      temperature: 0.7,
-      modelPath: '',
-      modelName: '',
-      threads: 4,
-      batchSize: 512,
-      maxTokens: 2048
-    }
-  } as LocalProviderConfig
-};
-
-const defaultSummaryConfig: LLMSummaryConfig = {
-  enabled: false,
-  maxTokens: 100,
-  temperature: 0.7,
-  topP: 1,
-  frequencyPenalty: 0,
-  presencePenalty: 0,
-};
-
 // Create a merged update type that includes both enable and settings
 type ProviderUpdate = EnableProviderUpdate & Partial<UpdateProviderSettingsCommand<LLMProviderConfig['type']>>;
 
+interface SettingsProviderState {
+  isLoading: boolean;
+  providerConfigs: Settings['ai']['providers'];
+  initializingProviders: Set<LLMProviderConfig['type']>;
+  error?: string;
+}
+
 export function SettingsProvider({ children }: SettingsProviderProps) {
   const { instance } = useInstance();
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<SettingsProviderState>({
+    isLoading: true,
+    providerConfigs: defaultProviderConfigs,
+    initializingProviders: new Set(),
+  });
   const [llmManager, setLLMManager] = useState<LLMManager | null>(null);
-  const [providerConfigs, setProviderConfigs] = useState<typeof emptyProviderConfigs>(emptyProviderConfigs);
-  
-  // Settings state
-  const [language, setLanguageState] = useState('en');
-  const [darkMode, setDarkModeState] = useState(false);
-  const [summaryConfig, setSummaryConfig] = useState<LLMSummaryConfig>(defaultSummaryConfig);
+  const [language, setLanguageState] = useState<string>(DEFAULT_SETTINGS.system.language);
+  const [darkMode, setDarkModeState] = useState<boolean>(DEFAULT_SETTINGS.system.darkMode);
+  const [summaryConfig, setSummaryConfig] = useState<Settings['ai']['summaryConfig']>(defaultSummaryConfig);
 
-  // Sync with system color scheme
-  const colorScheme = useColorScheme();
-  
-  // Update theme when dark mode changes
+  // Load settings from SecureStore at startup
   useEffect(() => {
-    // Theme changes are now handled by React Native's theme provider
-    // No need to manually toggle classes
-  }, [darkMode]);
-
-  // Update language when language state changes
-  useEffect(() => {
-    if (language && i18n) {
-      i18n.changeLanguage(language).catch((err: Error) => {
-        console.error('[Settings] Failed to update i18n language:', err);
-      });
-    }
-  }, [language]);
-
-  // Load initial settings
-  useEffect(() => {
-    if (!instance?.propertyTree) return;
-
-    const loadSettings = async () => {
-      setIsLoading(true);
-      setError(null);
-      
+    async function loadSecureSettings() {
       try {
-        // Load language
-        const savedLanguage = await instance.propertyTree.getValue('language');
-        if (savedLanguage) {
-          setLanguageState(savedLanguage);
+        const [storedLanguage, storedDarkMode, storedApiKeys] = await Promise.all([
+          SecureStore.getItemAsync(SECURE_STORE.KEYS.LANGUAGE),
+          SecureStore.getItemAsync(SECURE_STORE.KEYS.DARK_MODE),
+          SecureStore.getItemAsync(SECURE_STORE.KEYS.API_KEYS)
+        ]);
+
+        if (storedLanguage) {
+          setLanguageState(storedLanguage);
+          await i18nInstance.changeLanguage(storedLanguage);
+        }
+        if (storedDarkMode !== null) {
+          setDarkModeState(storedDarkMode === 'true');
         }
         
-        // Load dark mode
-        const savedDarkMode = await instance.propertyTree.getValue('darkMode');
-        if (savedDarkMode) {
-          const isDarkMode = savedDarkMode === 'true';
-          setDarkModeState(isDarkMode);
+        // Load API keys into provider configs
+        if (storedApiKeys) {
+          const apiKeys = JSON.parse(storedApiKeys) as Record<string, string>;
+          const currentConfigs = state.providerConfigs;
+          
+          const updatedConfigs = {
+            ...currentConfigs,
+            openai: currentConfigs.openai && {
+              type: 'openai' as const,
+              enabled: currentConfigs.openai.enabled,
+              settings: {
+                model: currentConfigs.openai.settings.model,
+                apiKey: apiKeys.openai || '',
+                maxTokens: currentConfigs.openai.settings.maxTokens,
+                temperature: currentConfigs.openai.settings.temperature,
+                organization: currentConfigs.openai.settings.organization
+              }
+            } as OpenAIProviderConfig,
+            anthropic: currentConfigs.anthropic && {
+              type: 'anthropic' as const,
+              enabled: currentConfigs.anthropic.enabled,
+              settings: {
+                model: currentConfigs.anthropic.settings.model,
+                apiKey: apiKeys.anthropic || '',
+                email: currentConfigs.anthropic.settings.email,
+                maxTokens: currentConfigs.anthropic.settings.maxTokens,
+                temperature: currentConfigs.anthropic.settings.temperature
+              }
+            } as AnthropicProviderConfig,
+            huggingface: currentConfigs.huggingface && {
+              type: 'huggingface' as const,
+              enabled: currentConfigs.huggingface.enabled,
+              settings: {
+                endpoint: currentConfigs.huggingface.settings.endpoint,
+                apiKey: apiKeys.huggingface || '',
+                model: currentConfigs.huggingface.settings.model,
+                maxTokens: currentConfigs.huggingface.settings.maxTokens,
+                temperature: currentConfigs.huggingface.settings.temperature
+              } as HuggingFaceSettings
+            } as HuggingFaceProviderConfig,
+            cloud: currentConfigs.cloud && {
+              type: 'cloud' as const,
+              enabled: currentConfigs.cloud.enabled,
+              settings: {
+                endpoint: currentConfigs.cloud.settings.endpoint,
+                apiKey: apiKeys.cloud || '',
+                maxTokens: currentConfigs.cloud.settings.maxTokens,
+                temperature: currentConfigs.cloud.settings.temperature
+              } as CloudLLMSettings
+            } as CloudProviderConfig
+          } as Settings['ai']['providers'];
+
+          setState(prev => ({
+            ...prev,
+            providerConfigs: updatedConfigs
+          }));
         }
-        
-        // Load provider configs from storage or use defaults
-        const savedProviderConfigs = await instance.propertyTree.getValue('providerConfigs');
-        if (savedProviderConfigs) {
-          setProviderConfigs(JSON.parse(savedProviderConfigs));
+      } catch (error) {
+        console.error('[Settings] Failed to load secure settings:', error);
+      }
+    }
+
+    loadSecureSettings();
+  }, [state.providerConfigs]);
+
+  // Sync settings with PropertyTree when available
+  useEffect(() => {
+    const settingsManager = instance?.settingsManager;
+    if (!settingsManager) return;
+
+    async function syncSettings() {
+      try {
+        // Load system settings
+        const system = await settingsManager!.getValue('system');
+        if (!system) {
+          // Initialize with current values
+          await settingsManager!.setValue('system', {
+            language,
+            darkMode,
+            version: 1
+          });
         } else {
-          // Initialize with empty configs first
-          setProviderConfigs(emptyProviderConfigs);
-        }
-        
-        const savedSummaryConfig = await instance.propertyTree.getValue('aiSummary');
-        if (savedSummaryConfig) {
-          setSummaryConfig(JSON.parse(savedSummaryConfig));
-        }
-      } catch (err) {
-        console.error('[Settings] Failed to load settings:', err);
-        setError(err instanceof Error ? err.message : 'Failed to load settings');
-      } finally {
-        setIsLoading(false);
-      }
-    };
-
-    loadSettings();
-  }, [instance?.propertyTree]);
-
-  // Initialize LLM manager when instance is ready
-  useEffect(() => {
-    let mounted = true;
-
-    async function initLLM() {
-      console.log('[SettingsProvider] Starting LLM initialization...');
-      console.log('[SettingsProvider] Instance state:', instance?.state.currentState);
-      console.log('[SettingsProvider] Required services:', {
-        topicModel: !!instance?.topicModel,
-        leuteModel: !!instance?.leuteModel,
-        channelManager: !!instance?.channelManager,
-        aiAssistantModel: !!instance?.aiAssistantModel
-      });
-
-      // Wait for instance to be fully initialized
-      if (!instance || instance.state.currentState !== 'Initialised') {
-        console.log('[SettingsProvider] Instance not ready, waiting...');
-        return;
-      }
-
-      if (!instance.topicModel || !instance.leuteModel || !instance.channelManager || !instance.aiAssistantModel) {
-        console.log('[SettingsProvider] Required services not ready:', {
-          topicModel: !!instance.topicModel,
-          leuteModel: !!instance.leuteModel,
-          channelManager: !!instance.channelManager,
-          aiAssistantModel: !!instance.aiAssistantModel
-        });
-        return;
-      }
-
-      try {
-        setIsLoading(true);
-        setError(null);
-
-        // Get owner's main identity
-        console.log('[SettingsProvider] Getting owner identity...');
-        const me = await instance.leuteModel.me();
-        const mainIdentity = await me.mainIdentity();
-        const profile = await me.mainProfile();
-        console.log('[SettingsProvider] Got owner profile:', {
-          personId: profile?.personId,
-          hasLoadedVersion: !!profile?.loadedVersion
-        });
-
-        if (!profile?.loadedVersion) {
-          throw new Error('Could not get owner profile');
+          // Update state with PropertyTree values
+          setLanguageState(system.language);
+          setDarkModeState(system.darkMode);
+          await i18nInstance.changeLanguage(system.language);
         }
 
-        // Initialize LLM manager
-        console.log('[SettingsProvider] Initializing LLM manager...');
-        const manager = await LLMManager.getInstance(
-          profile.personId,
-          instance.channelManager,
-          instance.leuteModel,
-          instance.topicModel,
-          instance.propertyTree
-        );
-
-        if (mounted) {
-          setLLMManager(manager);
-          console.log('[SettingsProvider] LLM manager initialized successfully');
+        // Load AI settings
+        const ai = await settingsManager!.getValue('ai');
+        if (!ai) {
+          // Initialize with defaults
+          const defaultAi: Settings['ai'] = {
+            providers: defaultProviderConfigs,
+            summaryConfig: defaultSummaryConfig,
+            version: 1
+          };
+          await settingsManager!.setValue('ai', defaultAi);
+          setState(prev => ({
+            ...prev,
+            providerConfigs: defaultProviderConfigs,
+            isLoading: false
+          }));
+          setSummaryConfig(defaultSummaryConfig);
+        } else {
+          setState(prev => ({
+            ...prev,
+            providerConfigs: ai.providers,
+            isLoading: false
+          }));
+          setSummaryConfig(ai.summaryConfig);
         }
-
-      } catch (err) {
-        console.error('[SettingsProvider] Failed to initialize LLM:', err);
-        if (mounted) {
-          setError(err instanceof Error ? err.message : 'Failed to initialize LLM');
-        }
-      } finally {
-        if (mounted) {
-          setIsLoading(false);
-        }
+      } catch (error) {
+        console.error('[Settings] Failed to sync settings:', error);
+        setState(prev => ({
+          ...prev,
+          error: error instanceof Error ? error.message : 'Failed to sync settings',
+          isLoading: false
+        }));
       }
     }
 
-    // Set up state change listener
-    console.log('[SettingsProvider] Setting up instance state listener...');
-    const unsubscribe = instance?.onUpdated.listen(() => {
-      console.log('[SettingsProvider] Instance updated, state:', instance.state.currentState);
-      if (instance.state.currentState === 'Initialised') {
-        initLLM();
+    syncSettings();
+
+    // Subscribe to settings updates
+    const unsubscribe = settingsManager!.onSettingsUpdated.listen(async (key) => {
+      if (key === 'system') {
+        const system = await settingsManager!.getValue('system');
+        if (system) {
+          setLanguageState(system.language);
+          setDarkModeState(system.darkMode);
+          await i18nInstance.changeLanguage(system.language);
+        }
+      } else if (key === 'ai') {
+        const ai = await settingsManager!.getValue('ai');
+        if (ai) {
+          setState(prev => ({
+            ...prev,
+            providerConfigs: ai.providers
+          }));
+          setSummaryConfig(ai.summaryConfig);
+        }
       }
     });
 
-    // Initial check
+    return () => unsubscribe();
+  }, [instance?.settingsManager]);
+
+  // Initialize LLM manager
+  useEffect(() => {
+    const { settingsManager, channelManager, leuteModel, topicModel } = instance || {};
+    if (!settingsManager || !channelManager || !leuteModel || !topicModel) {
+      return;
+    }
+
+    async function initLLM() {
+      try {
+        setState(prev => ({ ...prev, isLoading: true }));
+        
+        const me = await leuteModel!.me();
+        const profile = await me.mainProfile();
+        
+        if (!profile?.personId) {
+          throw new Error('Could not get owner profile');
+        }
+
+        // Type assertions since we've checked all dependencies above
+        const manager = await LLMManager.getInstance(
+          profile.personId,
+          channelManager as ChannelManager,
+          leuteModel as LeuteModel,
+          topicModel as TopicModel,
+          settingsManager as SettingsManager
+        );
+
+        setLLMManager(manager);
+        setState(prev => ({ ...prev, isLoading: false }));
+      } catch (error) {
+        console.error('[Settings] Failed to initialize LLM:', error);
+        setState(prev => ({
+          ...prev,
+          error: error instanceof Error ? error.message : 'Failed to initialize LLM',
+          isLoading: false
+        }));
+      }
+    }
+
     initLLM();
+  }, [instance?.settingsManager, instance?.channelManager, instance?.leuteModel, instance?.topicModel]);
 
-    return () => {
-      mounted = false;
-      unsubscribe?.();
-    };
-  }, [instance]);
+  // Handle language change
+  const setLanguage = useCallback(async (lang: string) => {
+    try {
+      setState(prev => ({ ...prev, isLoading: true }));
 
-  // Handle provider updates
-  const handleProviderEnable = async (
-    providerId: string,
-    update: ProviderUpdate
-  ): Promise<void> => {
-    console.log('[SettingsProvider] handleProviderEnable called:', { providerId, update });
+      // Update SecureStore
+      await SecureStore.setItemAsync(SECURE_STORE.KEYS.LANGUAGE, lang);
+      
+      // Update state
+      setLanguageState(lang);
+      
+      // Update i18n
+      await i18nInstance.changeLanguage(lang);
 
-    if (!instance?.propertyTree) {
-      throw new Error('Property tree not available');
+      // Sync with PropertyTree if available
+      if (instance?.settingsManager) {
+        const system = await instance.settingsManager.getValue('system') || {
+          darkMode,
+          version: 1
+        };
+        await instance.settingsManager.setValue('system', {
+          ...system,
+          language: lang
+        });
+      }
+    } catch (error) {
+      setState(prev => ({
+        ...prev,
+        error: error instanceof Error ? error.message : 'Failed to update language'
+      }));
+    } finally {
+      setState(prev => ({ ...prev, isLoading: false }));
     }
+  }, [instance?.settingsManager, darkMode]);
 
-    if (!llmManager) {
-      throw new Error('LLM manager not initialized');
-    }
+  // Handle dark mode change
+  const setDarkMode = useCallback(async (enabled: boolean) => {
+    try {
+      setState(prev => ({ ...prev, isLoading: true }));
 
-    const currentState = { ...providerConfigs };
-    const currentConfig = currentState[providerId as keyof typeof currentState];
-    if (!currentConfig) {
-      throw new Error(`Unknown provider: ${providerId}`);
+      // Update SecureStore
+      await SecureStore.setItemAsync(SECURE_STORE.KEYS.DARK_MODE, String(enabled));
+      
+      // Update state
+      setDarkModeState(enabled);
+
+      // Sync with PropertyTree if available
+      if (instance?.settingsManager) {
+        const system = await instance.settingsManager.getValue('system') || {
+          language,
+          version: 1
+        };
+        await instance.settingsManager.setValue('system', {
+          ...system,
+          darkMode: enabled
+        });
+      }
+    } catch (error) {
+      setState(prev => ({
+        ...prev,
+        error: error instanceof Error ? error.message : 'Failed to update dark mode'
+      }));
+    } finally {
+      setState(prev => ({ ...prev, isLoading: false }));
     }
+  }, [instance?.settingsManager, language]);
+
+  // Handle provider enable/disable
+  const handleProviderEnable = useCallback(async (
+    providerId: LLMProviderConfig['type'],
+    update: EnableProviderUpdate
+  ) => {
+    if (!instance?.settingsManager) return;
 
     try {
-      setIsLoading(true);
-      setError(null);
+      setState(prev => ({
+        ...prev,
+        initializingProviders: new Set([...prev.initializingProviders, providerId])
+      }));
 
-      // Get owner's identity
-      console.log('[SettingsProvider] Getting owner profile...');
-      const me = await instance.leuteModel.me();
-      const profile = await me.mainProfile();
-      if (!profile) {
-        throw new Error('Could not get owner profile');
-      }
-      console.log('[SettingsProvider] Got owner profile:', profile.personId);
-
-      // Validate provider settings
-      console.log('[SettingsProvider] Validating provider settings...');
-      if (update.enabled && update.settings) {
-        if (providerId === 'anthropic') {
-          const settings = update.settings as AnthropicSettings;
-          if (!settings.apiKey) {
-            throw new Error('API key is required for Anthropic provider');
-          }
-        }
-        // Add validation for other providers here
-      }
-
-      // Create updated config
-      console.log('[SettingsProvider] Creating updated config...');
+      const ai = await instance.settingsManager.getValue('ai');
+      const currentConfig = ai?.providers[providerId] || defaultProviderConfigs[providerId];
+      
       const updatedConfig = {
         ...currentConfig,
         enabled: update.enabled,
         lastUpdated: Date.now()
       };
 
-      if (update.settings) {
-        updatedConfig.settings = {
-          ...currentConfig.settings,
-          ...update.settings
-        };
-      }
-
-      // Store in property tree
-      console.log('[SettingsProvider] Storing updated config in property tree...');
-      const updatedConfigs = {
-        ...currentState,
-        [providerId]: updatedConfig
+      const updatedAi: Settings['ai'] = {
+        providers: {
+          ...(ai?.providers || {}),
+          [providerId]: updatedConfig
+        },
+        summaryConfig: ai?.summaryConfig || defaultSummaryConfig,
+        version: 1
       };
-      await instance.propertyTree.setValue('providerConfigs', JSON.stringify(updatedConfigs));
 
-      // Update local state
-      console.log('[SettingsProvider] Updating local state...');
-      setProviderConfigs(updatedConfigs as typeof providerConfigs);
+      await instance.settingsManager.setValue('ai', updatedAi);
 
-      if (update.enabled) {
-        // Initialize the provider in LLM manager
-        console.log('[SettingsProvider] Initializing provider in LLM manager...');
-        if (providerId === 'anthropic' && update.settings) {
-          const settings = update.settings as AnthropicSettings;
-          try {
-            // Store settings in property tree for Claude service to pick up
-            await instance.propertyTree.setValue('anthropic', JSON.stringify({
-              apiKey: settings.apiKey,
-              email: settings.email || '',
-              model: settings.model || 'claude-3-sonnet',
-              maxTokens: settings.maxTokens || 4096,
-              temperature: settings.temperature || 0.7
-            }));
+      setState(prev => ({
+        ...prev,
+        providerConfigs: updatedAi.providers
+      }));
 
-            // Trigger LLM manager to initialize the service
-            await llmManager.initializeStoredProviders();
-            console.log('[SettingsProvider] Claude service initialized successfully');
-          } catch (err) {
-            console.error('[SettingsProvider] Failed to initialize Claude service:', err);
-            // Revert the config changes on failure
-            const revertedConfigs = {
-              ...currentState,
-              [providerId]: {
-                ...currentConfig,
-                enabled: false
-              }
-            };
-            await instance.propertyTree.setValue('providerConfigs', JSON.stringify(revertedConfigs));
-            setProviderConfigs(revertedConfigs as typeof providerConfigs);
-            throw err;
-          }
-        }
-        // Add initialization for other providers here
+      if (update.enabled && llmManager) {
+        await llmManager.initializeStoredProviders();
       }
-
-      console.log('[SettingsProvider] Provider update completed successfully');
-    } catch (err) {
-      console.error('[SettingsProvider] Failed to update provider:', err);
-      setError(err instanceof Error ? err.message : 'Failed to update provider');
-      throw err;
+    } catch (error) {
+      setState(prev => ({
+        ...prev,
+        error: error instanceof Error ? error.message : 'Failed to update provider'
+      }));
     } finally {
-      setIsLoading(false);
+      setState(prev => ({
+        ...prev,
+        initializingProviders: new Set(
+          [...state.initializingProviders].filter(id => id !== providerId)
+        )
+      }));
     }
-  };
+  }, [instance?.settingsManager, llmManager]);
 
-  // Handle provider settings updates
-  const handleProviderSettingsUpdate = async <T extends LLMProviderConfig['type']>(
+  // Handle provider settings update
+  const handleProviderSettingsUpdate = useCallback(async <T extends LLMProviderConfig['type']>(
     providerId: T,
     update: UpdateProviderSettingsCommand<T>
   ) => {
-    if (!llmManager) {
-      console.warn('[SettingsProvider] LLM manager not initialized');
-      return;
-    }
-
-    if (!instance?.propertyTree) {
-      console.warn('[SettingsProvider] Instance not ready');
-      return;
-    }
-
-    const currentConfig = providerConfigs[providerId];
-    if (!currentConfig) {
-      console.warn(`[SettingsProvider] No config found for provider ${providerId}`);
-      return;
-    }
+    if (!instance?.settingsManager) return;
 
     try {
-      setIsLoading(true);
-      setError(null);
+      setState(prev => ({
+        ...prev,
+        initializingProviders: new Set([...prev.initializingProviders, providerId])
+      }));
 
-      // Create updated config
+      const ai = await instance.settingsManager.getValue('ai');
+      const defaultConfig = defaultProviderConfigs[providerId];
+      const currentConfig = ai?.providers[providerId] || defaultConfig;
+      
+      if (!currentConfig) {
+        throw new Error(`No configuration found for provider ${providerId}`);
+      }
+
+      // Store API key in SecureStore if present
+      if ('apiKey' in update.settings) {
+        const storedApiKeys = await SecureStore.getItemAsync(SECURE_STORE.KEYS.API_KEYS);
+        const apiKeys = storedApiKeys ? JSON.parse(storedApiKeys) : {};
+        await SecureStore.setItemAsync(SECURE_STORE.KEYS.API_KEYS, JSON.stringify({
+          ...apiKeys,
+          [providerId]: update.settings.apiKey
+        }));
+      }
+      
       const updatedConfig = {
         ...currentConfig,
         settings: {
           ...currentConfig.settings,
           ...update.settings
-        }
+        },
+        lastUpdated: Date.now()
       };
 
-      // Only validate email format when enabling the provider
-      if (providerId === 'anthropic' && 'email' in update.settings) {
-        const email = update.settings.email as string;
-        // Allow empty email during typing
-        if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          setError('Please enter a valid email address');
-          // Don't return - allow invalid email during typing
-        }
-      }
+      const updatedAi: Settings['ai'] = {
+        providers: {
+          ...(ai?.providers || {}),
+          [providerId]: updatedConfig
+        },
+        summaryConfig: ai?.summaryConfig || defaultSummaryConfig,
+        version: 1
+      };
 
-      // Update name based on provider type and settings
-      if (providerId === 'cloud' && 'endpoint' in update.settings && update.settings.endpoint) {
-        updatedConfig.name = update.settings.endpoint.toLowerCase().replace(/[^a-z0-9]/g, '-');
-        updatedConfig.modelName = update.settings.endpoint;
-      } else if (providerId === 'local' && 'modelName' in update.settings && update.settings.modelName) {
-        updatedConfig.name = update.settings.modelName.toLowerCase().replace(/[^a-z0-9]/g, '-');
-        updatedConfig.modelName = update.settings.modelName;
-      } else if (providerId === 'huggingface' && 'model' in update.settings && update.settings.model) {
-        updatedConfig.name = update.settings.model.toLowerCase().replace(/[^a-z0-9]/g, '-');
-        updatedConfig.modelName = update.settings.model;
-      } else if (providerId === 'anthropic' && 'model' in update.settings && update.settings.model) {
-        updatedConfig.name = update.settings.model.toLowerCase().replace(/[^a-z0-9]/g, '-');
-        updatedConfig.modelName = update.settings.model;
-      }
+      await instance.settingsManager.setValue('ai', updatedAi);
 
-      // Store in property tree
-      await instance.propertyTree.setValue('providerConfigs', JSON.stringify({
-        ...providerConfigs,
-        [providerId]: updatedConfig
-      }));
-
-      // Update local state after successful storage
-      setProviderConfigs(prev => ({
+      setState(prev => ({
         ...prev,
-        [providerId]: updatedConfig
+        providerConfigs: updatedAi.providers
       }));
 
-    } catch (err) {
-      console.error(`[SettingsProvider] Failed to update provider ${providerId} settings:`, err);
-      setError(err instanceof Error ? err.message : 'Failed to update provider settings');
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  // Settings handlers
-  const setLanguage = useCallback(async (lang: string) => {
-    if (!instance?.propertyTree) return;
-    
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      await instance.propertyTree.setValue('language', lang);
-      setLanguageState(lang);
-      await i18n.changeLanguage(lang);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update language');
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [instance?.propertyTree]);
-
-  const setDarkMode = useCallback(async (enabled: boolean) => {
-    if (!instance?.propertyTree) return;
-    
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      await instance.propertyTree.setValue('darkMode', enabled ? 'true' : 'false');
-      setDarkModeState(enabled);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update dark mode');
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [instance?.propertyTree]);
-
-  // Memoize provider configs to prevent unnecessary re-renders
-  const updateProvider = useMemo(() => ({
-    enable: handleProviderEnable,
-    updateSettings: handleProviderSettingsUpdate
-  }), [handleProviderEnable, handleProviderSettingsUpdate]);
-
-  const updateSummary = useCallback(async (config: LLMSummaryConfig) => {
-    if (!instance?.propertyTree) return;
-    
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      await instance.propertyTree.setValue('aiSummary', JSON.stringify(config));
-      setSummaryConfig(config);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update summary config');
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [instance?.propertyTree]);
-
-  const importSettings = useCallback(async (settings: any) => {
-    if (!instance?.propertyTree) return;
-    
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      if (settings.language) {
-        await instance.propertyTree.setValue('language', settings.language);
-        setLanguageState(settings.language);
-        await i18n.changeLanguage(settings.language);
+      if (llmManager) {
+        await llmManager.initializeStoredProviders();
       }
-      
-      if (settings.darkMode !== undefined) {
-        await instance.propertyTree.setValue('darkMode', settings.darkMode ? 'true' : 'false');
-        setDarkModeState(settings.darkMode);
-      }
-      
-      if (settings.providerConfigs) {
-        // Only update in-memory state for provider configs
-        // They will be stored as versioned objects when enabled
-        setProviderConfigs(settings.providerConfigs);
-      }
-      
-      if (settings.summaryConfig) {
-        await instance.propertyTree.setValue('aiSummary', JSON.stringify(settings.summaryConfig));
-        setSummaryConfig(settings.summaryConfig);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to import settings');
-      throw err;
+    } catch (error) {
+      setState(prev => ({
+        ...prev,
+        error: error instanceof Error ? error.message : 'Failed to update provider settings'
+      }));
     } finally {
-      setIsLoading(false);
+      setState(prev => ({
+        ...prev,
+        initializingProviders: new Set(
+          [...state.initializingProviders].filter(id => id !== providerId)
+        )
+      }));
     }
-  }, [instance?.propertyTree]);
+  }, [instance?.settingsManager, llmManager]);
 
-  const exportSettings = useCallback(async () => {
-    return JSON.stringify({
-      language,
-      darkMode,
-      providerConfigs,
-      summaryConfig,
-    }, null, 2);
-  }, [language, darkMode, providerConfigs, summaryConfig]);
-
-  const value = useMemo(() => ({
+  const value = useMemo<SettingsContextValue>(() => ({
     language,
     setLanguage,
     darkMode,
     setDarkMode,
-    providerConfigs,
+    providerConfigs: state.providerConfigs,
     summaryConfig,
-    updateProvider,
-    updateSummary,
-    isLoading,
-    error,
-    importSettings,
-    exportSettings,
+    updateProvider: {
+      enable: handleProviderEnable,
+      updateSettings: handleProviderSettingsUpdate
+    },
+    updateSummary: async (config) => {
+      if (!instance?.settingsManager) return;
+      const ai = await instance.settingsManager.getValue('ai');
+      const updatedAi: Settings['ai'] = {
+        providers: ai?.providers || defaultProviderConfigs,
+        summaryConfig: config,
+        version: 1
+      };
+      await instance.settingsManager.setValue('ai', updatedAi);
+      setSummaryConfig(config);
+    },
+    isLoading: state.isLoading,
+    initializingProviders: state.initializingProviders,
+    error: state.error
   }), [
     language,
-    setLanguage,
     darkMode,
-    setDarkMode,
-    providerConfigs,
+    state.providerConfigs,
     summaryConfig,
-    updateProvider,
-    updateSummary,
-    isLoading,
-    error,
-    importSettings,
-    exportSettings,
+    state.isLoading,
+    state.initializingProviders,
+    state.error,
+    handleProviderEnable,
+    handleProviderSettingsUpdate
   ]);
 
   return (

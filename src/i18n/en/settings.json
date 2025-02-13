@@ -1,0 +1,37 @@
+{
+  "title": "Settings",
+  "appearance": {
+    "title": "Appearance",
+    "darkMode": {
+      "title": "Dark Mode",
+      "description": "Enable dark mode for a better viewing experience in low light"
+    }
+  },
+  "language": {
+    "title": "Language",
+    "current": "Current Language",
+    "en": "English",
+    "de": "Deutsch",
+    "fr": "Français"
+  },
+  "llm": {
+    "title": "Language Models",
+    "description": "Configure AI language model settings"
+  },
+  "account": {
+    "title": "Account",
+    "logout": {
+      "title": "Logout",
+      "description": "Sign out of your account"
+    },
+    "reset": {
+      "title": "Reset",
+      "description": "Reset all data and settings"
+    }
+  },
+  "resetTitle": "Reset Confirmation",
+  "resetMessage": "Please enter the following PIN to confirm reset: {{pin}}",
+  "resetPinLabel": "Enter PIN",
+  "resetPinError": "Incorrect PIN",
+  "resetConfirmTitle": "Confirm Reset"
+} 

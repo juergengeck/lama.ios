@@ -1,0 +1,95 @@
+{
+  "title": "Sprachmodelle",
+  "description": "KI-Sprachmodelleinstellungen konfigurieren",
+  "providers": {
+    "title": "KI-Anbieter",
+    "status": {
+      "initializing": "Initialisierung...",
+      "ready": "Bereit",
+      "error": "Fehler bei der Initialisierung",
+      "disabled": "Deaktiviert"
+    },
+    "cloud": {
+      "title": "Cloud KI",
+      "description": "Cloud-basierte KI-Modelle verwenden",
+      "apiKey": "API-Schlüssel",
+      "endpoint": "Endpunkt-URL",
+      "maxTokens": "Maximale Token",
+      "temperature": "Temperatur"
+    },
+    "openai": {
+      "title": "OpenAI",
+      "description": "OpenAI API-Einstellungen konfigurieren",
+      "apiKey": "API-Schlüssel",
+      "model": "Modell",
+      "organization": "Organisations-ID",
+      "maxTokens": "Maximale Token",
+      "temperature": "Temperatur"
+    },
+    "anthropic": {
+      "title": "Anthropic",
+      "description": "Anthropic API-Einstellungen konfigurieren",
+      "apiKey": "API-Schlüssel",
+      "email": "E-Mail",
+      "model": "Modell",
+      "maxTokens": "Maximale Token",
+      "temperature": "Temperatur"
+    },
+    "huggingface": {
+      "title": "HuggingFace",
+      "description": "HuggingFace API-Einstellungen konfigurieren",
+      "apiKey": "API-Schlüssel",
+      "endpoint": "Endpunkt-URL",
+      "model": "Modell",
+      "maxTokens": "Maximale Token",
+      "temperature": "Temperatur"
+    },
+    "local": {
+      "title": "Lokale KI",
+      "description": "Lokale KI-Modelleinstellungen konfigurieren",
+      "modelPath": "Modellpfad",
+      "modelName": "Modellname",
+      "threads": "Threads",
+      "batchSize": "Batch-Größe",
+      "maxTokens": "Maximale Token",
+      "temperature": "Temperatur"
+    }
+  },
+  "models": {
+    "title": "Modellverwaltung",
+    "parameters": {
+      "title": "Parameter",
+      "description": "Modellparameter konfigurieren",
+      "temperature": "Temperatur",
+      "temperatureDescription": "Kreativität des Modells (0.0 - 1.0)",
+      "maxTokens": "Maximale Token",
+      "maxTokensDescription": "Maximale Länge der Antwort"
+    },
+    "import": {
+      "title": "Modell importieren",
+      "fromFile": "Aus Datei importieren",
+      "fromUrl": "Herunterladen"
+    }
+  },
+  "recommended": "Empfohlene Modelle",
+  "status": {
+    "initializing": "Initialisiere Sprachmodelle...",
+    "error": "Fehler beim Initialisieren der Sprachmodelle"
+  },
+  "summary": {
+    "title": "Zusammenfassungseinstellungen",
+    "description": "KI-Zusammenfassungsgenerierung konfigurieren",
+    "enabled": "Zusammenfassungen aktivieren",
+    "maxTokens": "Maximale Token",
+    "temperature": "Temperatur",
+    "topP": "Top P",
+    "frequencyPenalty": "Häufigkeitsstrafe",
+    "presencePenalty": "Präsenzstrafe"
+  },
+  "errors": {
+    "initialization": "Sprachmodell konnte nicht initialisiert werden",
+    "apiKey": "Ungültiger API-Schlüssel",
+    "connection": "Verbindungsfehler",
+    "unknown": "Unbekannter Fehler aufgetreten"
+  }
+} 

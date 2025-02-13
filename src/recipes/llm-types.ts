@@ -27,7 +27,42 @@ export interface BaseLLMSettings {
 }
 
 /**
- * Settings for local LLM provider
+ * OpenAI provider settings
+ */
+export interface OpenAISettings extends BaseLLMSettings {
+  apiKey: string;
+  model: string;
+  organization?: string;
+}
+
+/**
+ * Cloud provider settings
+ */
+export interface CloudLLMSettings extends BaseLLMSettings {
+  apiKey: string;
+  endpoint: string;
+}
+
+/**
+ * Anthropic provider settings
+ */
+export interface AnthropicSettings extends BaseLLMSettings {
+  apiKey: string;
+  email: string;
+  model: string;
+}
+
+/**
+ * HuggingFace provider settings
+ */
+export interface HuggingFaceSettings extends BaseLLMSettings {
+  apiKey: string;
+  endpoint: string;
+  model: string;
+}
+
+/**
+ * Local provider settings
  */
 export interface LocalLLMSettings extends BaseLLMSettings {
   modelPath: string;
@@ -37,49 +72,65 @@ export interface LocalLLMSettings extends BaseLLMSettings {
 }
 
 /**
- * Settings for cloud LLM provider
+ * Base configuration for all LLM providers
  */
-export interface CloudLLMSettings extends BaseLLMSettings {
-  apiKey: string;
-  endpoint: string;
+export interface LLMProviderConfig {
+  $type$: 'LLMProviderConfig';
+  $version$: number;
+  name: string;  // Used for ID calculation by one.core
+  modelName: string;
+  type: 'cloud' | 'anthropic' | 'huggingface' | 'local' | 'openai';
+  enabled: boolean;
+  capabilities: LLMCapability[];
+  lastUpdated: number;
+  temperature: number;
+  maxTokens: number;
+  settings: CloudLLMSettings | AnthropicSettings | HuggingFaceSettings | LocalLLMSettings | OpenAISettings;
 }
 
 /**
- * Settings for Anthropic's Claude API
- * @see https://docs.anthropic.com/claude/reference/getting-started-with-the-api
+ * Provider-specific configurations
  */
-export interface AnthropicSettings extends BaseLLMSettings {
-  /**
-   * Anthropic API key for authentication
-   * Required - obtain from https://console.anthropic.com/
-   * Format: 'sk-ant-...'
-   */
-  apiKey: string;
+export interface CloudProviderConfig extends LLMProviderConfig {
+  type: 'cloud';
+  settings: CloudLLMSettings;
+}
 
-  /**
-   * Email address of the person responsible for this API key
-   * Required for audit trail - tracks who is accountable for API key usage
-   * This field is part of our compliance and security tracking
-   */
-  email: string;
+export interface AnthropicProviderConfig extends LLMProviderConfig {
+  type: 'anthropic';
+  settings: AnthropicSettings;
+}
 
-  /**
-   * Claude model identifier to use
-   * Required - specifies which Claude model version to use
-   * Common values: 'claude-3-opus', 'claude-3-sonnet', 'claude-3-haiku'
-   * @see https://docs.anthropic.com/claude/docs/models-overview
-   */
-  model: string;
+export interface HuggingFaceProviderConfig extends LLMProviderConfig {
+  type: 'huggingface';
+  settings: HuggingFaceSettings;
+}
+
+export interface LocalProviderConfig extends LLMProviderConfig {
+  type: 'local';
+  settings: LocalLLMSettings;
+}
+
+export interface OpenAIProviderConfig extends LLMProviderConfig {
+  type: 'openai';
+  settings: OpenAISettings;
 }
 
 /**
- * Settings for HuggingFace provider
+ * Provider update commands
  */
-export interface HuggingFaceSettings extends BaseLLMSettings {
-  apiKey: string;
-  endpoint: string;
-  model: string;
+export interface EnableProviderUpdate {
+  enabled: boolean;
 }
+
+export type UpdateProviderSettingsCommand<T extends LLMProviderConfig['type']> = {
+  settings: T extends 'openai' ? Partial<OpenAISettings> :
+           T extends 'anthropic' ? Partial<AnthropicSettings> :
+           T extends 'huggingface' ? Partial<HuggingFaceSettings> :
+           T extends 'local' ? Partial<LocalLLMSettings> :
+           T extends 'cloud' ? Partial<CloudLLMSettings> :
+           never;
+};
 
 /**
  * Interface for LLM message processing status
@@ -114,64 +165,6 @@ export interface LocalLLMConfig {
   batchSize: number;
   temperature: number;
 }
-
-/**
- * Base configuration for all LLM providers
- */
-export interface LLMProviderConfig {
-  $type$: 'LLMProviderConfig';
-  $version$: number;
-  name: string;  // Used for ID calculation by one.core
-  modelName: string;
-  type: 'cloud' | 'anthropic' | 'huggingface' | 'local';
-  enabled: boolean;
-  capabilities: LLMCapability[];
-  lastUpdated: number;
-  temperature: number;
-  maxTokens: number;
-  settings: CloudLLMSettings | AnthropicSettings | HuggingFaceSettings | LocalLLMSettings;
-}
-
-/**
- * Provider-specific configurations
- */
-export interface CloudProviderConfig extends LLMProviderConfig {
-  type: 'cloud';
-  settings: CloudLLMSettings;
-}
-
-export interface AnthropicProviderConfig extends LLMProviderConfig {
-  type: 'anthropic';
-  settings: AnthropicSettings;
-}
-
-export interface HuggingFaceProviderConfig extends LLMProviderConfig {
-  type: 'huggingface';
-  settings: HuggingFaceSettings;
-}
-
-export interface LocalProviderConfig extends LLMProviderConfig {
-  type: 'local';
-  settings: LocalLLMSettings;
-}
-
-/**
- * Command to enable/disable a provider
- */
-export interface EnableProviderUpdate {
-  enabled: boolean;
-}
-
-/**
- * Command to update provider settings
- */
-export type UpdateProviderSettingsCommand<T extends LLMProviderConfig['type']> = {
-  settings: T extends 'local' ? LocalLLMSettings :
-           T extends 'cloud' ? CloudLLMSettings :
-           T extends 'anthropic' ? AnthropicSettings :
-           T extends 'huggingface' ? HuggingFaceSettings :
-           never;
-};
 
 // Re-export types
 export type { LLM, LLMCapability }; 

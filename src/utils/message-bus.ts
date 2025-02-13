@@ -39,14 +39,16 @@ export function setupMessageBusDebug() {
 
     // Set up error listeners for all buses
     Object.entries(buses).forEach(([name, bus]) => {
-        // Listen for errors
-        bus.on('error.*', (src: string, ...data: unknown[]) => {
-            console.error(`[${name} Error] ${src}:`, ...data);
-        });
+        // Listen for errors, except for Storage
+        if (name !== 'Storage') {
+            bus.on('error.*', (src: string, ...data: unknown[]) => {
+                console.error(`[${name} Error] ${src}:`, ...data);
+            });
+        }
 
         // Listen for critical events and registration/storage events
         if (name === 'Init' || name === 'crypto-helpers' || 
-            name === 'Registration' || name === 'Storage' || name === 'MultiUser') {
+            name === 'Registration' || name === 'MultiUser') {
             bus.on('critical.*', (src: string, ...data: unknown[]) => {
                 console.log(`[${name}] ${src}:`, ...data);
             });

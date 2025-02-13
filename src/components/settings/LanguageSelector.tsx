@@ -1,14 +1,14 @@
 import React, { useMemo } from 'react';
-import { View } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { List, ActivityIndicator, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 
-interface LanguageSelectorProps {
+export interface LanguageSelectorProps {
   selectedLanguage: string;
-  onLanguageChange: (language: string) => void;
-  isLoading?: boolean;
-  error?: string | null;
+  onLanguageChange: (lang: string) => Promise<void>;
+  isLoading: boolean;
+  isDark: boolean;
 }
 
 /**
@@ -19,38 +19,34 @@ interface LanguageSelectorProps {
  * 
  * @component
  */
-export function LanguageSelector({ 
-  selectedLanguage, 
-  onLanguageChange,
-  isLoading = false,
-  error = null
-}: LanguageSelectorProps) {
+export function LanguageSelector({ selectedLanguage, onLanguageChange, isLoading, isDark }: LanguageSelectorProps) {
   const { t } = useTranslation('settings');
   const theme = useTheme();
-  const { styles } = useAppTheme();
+  const { styles: appStyles } = useAppTheme();
 
-  // Memoize translations to prevent re-renders
-  const translations = useMemo(() => ({
-    current: t('settings.language.current'),
-    en: t('settings.language.en'),
-    de: t('settings.language.de'),
-    fr: t('settings.language.fr')
-  }), [t]);
+  const styles = StyleSheet.create({
+    divider: {
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: theme.colors.outline,
+      opacity: 0.12,
+      marginHorizontal: 16
+    }
+  });
 
   const languages = useMemo(() => [
-    { code: 'en', name: translations.en, icon: '🇬🇧' },
-    { code: 'de', name: translations.de, icon: '🇩🇪' },
-    { code: 'fr', name: translations.fr, icon: '🇫🇷' }
-  ], [translations]);
+    { code: 'en', name: t('language.en'), icon: '🇬🇧' },
+    { code: 'de', name: t('language.de'), icon: '🇩🇪' },
+    { code: 'fr', name: t('language.fr'), icon: '🇫🇷' }
+  ], [t]);
+
+  const selectedLang = languages.find(l => l.code === selectedLanguage);
 
   return (
     <>
       <List.Item
-        title={translations.current}
-        description={error || languages.find(l => l.code === selectedLanguage)?.name}
-        descriptionStyle={error ? { color: theme.colors.error } : undefined}
-        left={props => <List.Icon {...props} icon="translate" />}
-        style={styles.settingsItem}
+        title={t('language.current')}
+        description={selectedLang ? selectedLang.name : t('language.en')}
+        style={appStyles.settingsItem}
         right={props => 
           isLoading ? (
             <ActivityIndicator 
@@ -66,18 +62,18 @@ export function LanguageSelector({
           <List.Item
             title={`${language.icon}  ${language.name}`}
             onPress={() => !isLoading && onLanguageChange(language.code)}
-            disabled={isLoading}
+            disabled={isLoading || language.code === selectedLanguage}
             style={[
-              styles.settingsItem,
-              index === languages.length - 1 && styles.settingsItemLast
+              appStyles.settingsItem,
+              index === languages.length - 1 && appStyles.settingsItemLast
             ]}
             right={props => 
-              selectedLanguage === language.code ? 
-                <List.Icon {...props} icon="check" /> : 
-                null
+              selectedLanguage === language.code ? (
+                <List.Icon {...props} icon="check" />
+              ) : null
             }
           />
-          {index < languages.length - 1 && <View style={styles.settingsDivider} />}
+          {index < languages.length - 1 && <View style={styles.divider} />}
         </React.Fragment>
       ))}
     </>

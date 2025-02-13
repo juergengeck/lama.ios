@@ -20,6 +20,8 @@ export const Colors = {
     surfaceVariant: '#E1E2EC',
     onSurface: '#1C1B1F',
     onSurfaceVariant: '#44474F',
+    surfaceDisabled: '#F2F2F7',
+    onSurfaceDisabled: '#8E8E93',
     
     // Card and container colors
     card: '#FFFFFF',
@@ -68,7 +70,9 @@ export const Colors = {
     surface: '#1C1C1E',
     surfaceVariant: '#2C2C2E',
     onSurface: '#FFFFFF',
-    onSurfaceVariant: '#E3E3E8',
+    onSurfaceVariant: '#CCCCCC',
+    surfaceDisabled: '#1C1C1E',
+    onSurfaceDisabled: '#636366',
     
     // Card and container colors
     card: '#1C1C1E',
@@ -77,15 +81,15 @@ export const Colors = {
     // Text colors
     text: '#FFFFFF',
     textPrimary: '#FFFFFF',
-    textSecondary: '#A0A0A5',
-    textTertiary: '#68686A',
+    textSecondary: '#CCCCCC',
+    textTertiary: '#999999',
     textInverse: '#000000',
     
     // Border and divider colors
-    border: '#38383A',
-    divider: '#2C2C2E',
-    outline: '#38383A',
-    outlineVariant: '#2C2C2E',
+    border: '#636366',
+    divider: '#636366',
+    outline: '#636366',
+    outlineVariant: '#636366',
     
     // Status colors
     success: '#32D74B',
@@ -99,6 +103,16 @@ export const Colors = {
     // Overlay colors
     scrim: 'rgba(0, 0, 0, 0.5)',
     modalBackground: 'rgba(0, 0, 0, 0.7)',
+    
+    // Additional surface colors for proper dark mode
+    elevation: {
+      level0: '#000000',
+      level1: '#1C1C1E',
+      level2: '#2C2C2E',
+      level3: '#3A3A3C',
+      level4: '#3A3A3C',
+      level5: '#3A3A3C'
+    }
   },
 } as const;
 

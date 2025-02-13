@@ -3,287 +3,384 @@
  * 
  * Provides interface for configuring language model providers and settings.
  * Includes:
- * - AI Provider configuration (Cloud, Anthropic, HuggingFace)
+ * - AI Provider configuration (Cloud, Anthropic, HuggingFace, OpenAI)
  * - Model management (import, download, delete)
  * - General LLM settings (temperature, tokens, etc)
  */
 
-import React from 'react';
-import { ScrollView, View, StyleSheet } from 'react-native';
+import React, { useState, useCallback } from 'react';
+import { ScrollView, View, StyleSheet, Switch, Text, TouchableOpacity, TextInput, useColorScheme } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '@src/providers/app/SettingsProvider';
+import { useOne } from '@src/providers/app/OneProvider';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useTheme } from '@src/providers/app/AppTheme';
-import { IconButton, Text, List, Surface, Button, Switch, TextInput, HelperText, ActivityIndicator } from 'react-native-paper';
-import type { LLMProviderConfig } from '@src/recipes/LLMRecipes';
-import { useLLMSettings } from '@src/hooks/ai/useLLMSettings';
+
+// Types
+import type { 
+  LLMProviderConfig, 
+  OpenAIProviderConfig,
+  CloudProviderConfig,
+  AnthropicProviderConfig,
+  HuggingFaceProviderConfig,
+  UpdateProviderSettingsCommand,
+  OpenAISettings,
+  CloudLLMSettings,
+  AnthropicSettings,
+  HuggingFaceSettings,
+} from '@src/recipes/llm-types';
+import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
+
+interface ProviderConfigs {
+  openai?: OpenAIProviderConfig;
+  cloud?: CloudProviderConfig;
+  anthropic?: AnthropicProviderConfig;
+  huggingface?: HuggingFaceProviderConfig;
+}
+
+interface AppModel extends BaseModel {
+  owner?: {
+    email?: string;
+  };
+}
+
+// Type guards for provider settings
+const isOpenAISettings = (settings: any): settings is OpenAISettings => {
+  return 'apiKey' in settings && 'model' in settings;
+};
+
+const isAnthropicSettings = (settings: any): settings is AnthropicSettings => {
+  return 'apiKey' in settings && 'model' in settings && 'email' in settings;
+};
+
+const isCloudSettings = (settings: any): settings is CloudLLMSettings => {
+  return 'apiKey' in settings && 'endpoint' in settings;
+};
+
+const isHuggingFaceSettings = (settings: any): settings is HuggingFaceSettings => {
+  return 'apiKey' in settings && 'endpoint' in settings;
+};
 
 export default function LLMSettingsScreen() {
   const { t } = useTranslation('llm');
-  const { providerConfigs, updateProvider, error } = useSettings();
-  const { theme } = useTheme();
   const router = useRouter();
-  const { isLoading, error: llmError } = useLLMSettings();
+  const { instance } = useOne() as { instance?: AppModel };
+  const ownerEmail = instance?.owner?.email;
+  const { 
+    providerConfigs: rawConfigs, 
+    updateProvider, 
+    isLoading,
+    darkMode,
+  } = useSettings();
 
-  const handleProviderToggle = async (providerId: LLMProviderConfig['type'], enabled: boolean) => {
-    try {
-      await updateProvider.enable(providerId, { enabled });
-    } catch (err) {
-      console.error(`[LLMSettings] Failed to toggle provider ${providerId}:`, err);
+  const colorScheme = useColorScheme();
+  const isDark = darkMode ?? colorScheme === 'dark';
+
+  const providerConfigs = rawConfigs as ProviderConfigs;
+  const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
+
+  const canEnableProvider = useCallback((providerId: keyof ProviderConfigs) => {
+    const config = providerConfigs[providerId];
+    if (!config?.settings) return false;
+
+    switch (providerId) {
+      case 'openai':
+        return isOpenAISettings(config.settings) && !!config.settings.apiKey && !!config.settings.model;
+      case 'anthropic':
+        return isAnthropicSettings(config.settings) && !!config.settings.apiKey && !!config.settings.model && !!config.settings.email;
+      case 'cloud':
+        return isCloudSettings(config.settings) && !!config.settings.apiKey && !!config.settings.endpoint;
+      case 'huggingface':
+        return isHuggingFaceSettings(config.settings) && !!config.settings.apiKey && !!config.settings.endpoint;
+      default:
+        return false;
     }
-  };
+  }, [providerConfigs]);
 
-  const handleSettingsUpdate = async (providerId: LLMProviderConfig['type'], settings: any) => {
-    try {
-      const currentConfig = providerConfigs[providerId];
-      if (!currentConfig) return;
+  const handleProviderToggle = useCallback((providerId: keyof ProviderConfigs) => {
+    const config = providerConfigs[providerId];
+    const isEnabled = config?.enabled || false;
 
-      await updateProvider.updateSettings(providerId, {
-        type: providerId,
-        settings: {
-          ...currentConfig.settings,
-          ...settings
-        }
-      });
-    } catch (err) {
-      console.error(`[LLMSettings] Failed to update provider ${providerId} settings:`, err);
+    if (isEnabled) {
+      // Can always disable
+      updateProvider.enable(providerId, { enabled: false });
+    } else if (!canEnableProvider(providerId)) {
+      // If can't enable, expand the settings
+      setExpandedProviders(prev => ({
+        ...prev,
+        [providerId]: true
+      }));
+    } else {
+      // If can enable, do it
+      updateProvider.enable(providerId, { enabled: true });
     }
+  }, [providerConfigs, canEnableProvider, updateProvider]);
+
+  const toggleProvider = (providerId: string) => {
+    setExpandedProviders(prev => ({
+      ...prev,
+      [providerId]: !prev[providerId]
+    }));
   };
 
   const styles = StyleSheet.create({
-    screenContainer: {
+    container: {
       flex: 1,
-      backgroundColor: theme.colors.background,
+      backgroundColor: isDark ? '#000000' : '#F2F2F7',
     },
-    error: {
-      marginHorizontal: 16,
-      marginBottom: 8,
-      color: theme.colors.error,
-    },
-    settingsSection: {
-      marginBottom: 16,
-      marginHorizontal: 16,
-      backgroundColor: theme.colors.surface,
-      borderRadius: 8,
+    group: {
+      marginTop: 16,
+      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
+      borderRadius: 10,
       overflow: 'hidden',
+      marginHorizontal: 16,
     },
-    settingsItem: {
+    row: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
       paddingHorizontal: 16,
+      minHeight: 54,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: isDark ? '#38383A' : '#C6C6C8',
     },
-    settingsItemLast: {
+    rowLast: {
       borderBottomWidth: 0,
     },
-    settingsSectionTitle: {
-      marginHorizontal: 16,
-      marginVertical: 8,
-      color: theme.colors.primary,
+    labelContainer: {
+      flex: 1,
+      marginRight: 16,
+      paddingVertical: 10,
     },
-    settingsContent: {
-      padding: 16,
-      paddingTop: 0,
+    label: {
+      fontSize: 17,
+      color: isDark ? '#FFFFFF' : '#000000',
+      marginBottom: 2,
     },
-    loader: {
-      marginRight: 8,
-    }
+    description: {
+      fontSize: 13,
+      color: isDark ? '#98989F' : '#8E8E93',
+    },
+    header: {
+      fontSize: 13,
+      color: isDark ? '#98989F' : '#6D6D72',
+      marginBottom: 8,
+      marginLeft: 16,
+      textTransform: 'uppercase',
+      marginTop: 35,
+    },
+    input: {
+      paddingHorizontal: 16,
+      paddingVertical: 12,
+      fontSize: 17,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: isDark ? '#38383A' : '#C6C6C8',
+      color: isDark ? '#FFFFFF' : '#000000',
+      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
+    },
+    backButton: {
+      color: isDark ? '#0A84FF' : '#007AFF',
+      marginLeft: 16,
+      fontSize: 32,
+    },
   });
 
   return (
-    <SafeAreaView style={styles.screenContainer}>
+    <SafeAreaView style={styles.container} edges={['left', 'right']}>
       <Stack.Screen
         options={{
           title: t('title'),
           headerLeft: () => (
-            <IconButton
-              icon="chevron-left"
-              onPress={() => router.back()}
-            />
+            <TouchableOpacity onPress={() => router.back()}>
+              <Text style={styles.backButton}>‹</Text>
+            </TouchableOpacity>
           ),
-          headerRight: () => (
-            <IconButton
-              icon="home"
-              onPress={() => router.push('/(tabs)/')}
-            />
-          ),
+          headerStyle: {
+            backgroundColor: isDark ? '#000000' : '#F2F2F7',
+          },
+          headerTitleStyle: {
+            color: isDark ? '#FFFFFF' : '#000000',
+          },
         }}
       />
-      <ScrollView 
-        contentInsetAdjustmentBehavior="automatic"
-      >
-        {/* AI Providers Section */}
-        <Text variant="bodySmall" style={styles.settingsSectionTitle}>
-          {t('providers.title').toUpperCase()}
-        </Text>
-        <View style={styles.settingsSection}>
-          {/* Cloud Provider */}
-          <List.Item
-            title={t('providers.cloud.title')}
-            description={isLoading ? t('providers.status.initializing') : t('providers.cloud.description')}
-            style={styles.settingsItem}
-            right={() => (
-              isLoading ? (
-                <ActivityIndicator style={styles.loader} />
-              ) : (
-                <Switch
-                  value={providerConfigs.cloud?.enabled || false}
-                  onValueChange={(enabled) => handleProviderToggle('cloud', enabled)}
-                  disabled={isLoading || !providerConfigs.cloud?.settings.apiKey}
-                />
-              )
-            )}
-          />
-          <View style={styles.settingsContent}>
-            <TextInput
-              label={t('providers.cloud.apiKey.title')}
-              value={providerConfigs.cloud?.settings.apiKey}
-              onChangeText={(value) => handleSettingsUpdate('cloud', { apiKey: value })}
-              secureTextEntry
+      <ScrollView contentInsetAdjustmentBehavior="automatic">
+        <Text style={styles.header}>{t('providers.title')}</Text>
+        <View style={styles.group}>
+          {/* OpenAI Provider */}
+          <TouchableOpacity 
+            style={styles.row}
+            onPress={() => toggleProvider('openai')}
+          >
+            <View style={styles.labelContainer}>
+              <Text style={styles.label}>{t('providers.openai.title')}</Text>
+              <Text style={styles.description}>{t('providers.openai.description')}</Text>
+            </View>
+            <Switch
+              value={providerConfigs.openai?.enabled || false}
+              onValueChange={() => handleProviderToggle('openai')}
               disabled={isLoading}
             />
-            <TextInput
-              label={t('providers.cloud.endpoint.title')}
-              value={providerConfigs.cloud?.settings.endpoint}
-              onChangeText={(value) => handleSettingsUpdate('cloud', { endpoint: value })}
-              disabled={isLoading}
-            />
-          </View>
+          </TouchableOpacity>
+          {expandedProviders['openai'] && (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.openai.apiKey')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.openai?.settings.apiKey}
+                onChangeText={(value) => updateProvider.updateSettings('openai', {
+                  settings: { ...providerConfigs.openai?.settings, apiKey: value }
+                })}
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.openai.model')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.openai?.settings.model}
+                onChangeText={(value) => updateProvider.updateSettings('openai', {
+                  settings: { ...providerConfigs.openai?.settings, model: value }
+                })}
+                autoCapitalize="none"
+              />
+            </>
+          )}
 
           {/* Anthropic Provider */}
-          <List.Item
-            title={t('providers.anthropic.title')}
-            description={isLoading ? t('providers.status.initializing') : t('providers.anthropic.description')}
-            style={styles.settingsItem}
-            right={() => (
-              isLoading ? (
-                <ActivityIndicator style={styles.loader} />
-              ) : (
-                <Switch
-                  value={providerConfigs.anthropic?.enabled || false}
-                  onValueChange={(enabled) => handleProviderToggle('anthropic', enabled)}
-                  disabled={isLoading || !providerConfigs.anthropic?.settings.apiKey || !providerConfigs.anthropic?.settings.email}
-                />
-              )
-            )}
-          />
-          <View style={styles.settingsContent}>
-            <TextInput
-              label={t('providers.anthropic.apiKey.title')}
-              value={providerConfigs.anthropic?.settings.apiKey}
-              onChangeText={(value) => handleSettingsUpdate('anthropic', { apiKey: value })}
-              secureTextEntry
+          <TouchableOpacity 
+            style={styles.row}
+            onPress={() => toggleProvider('anthropic')}
+          >
+            <View style={styles.labelContainer}>
+              <Text style={styles.label}>{t('providers.anthropic.title')}</Text>
+              <Text style={styles.description}>{t('providers.anthropic.description')}</Text>
+            </View>
+            <Switch
+              value={providerConfigs.anthropic?.enabled || false}
+              onValueChange={() => handleProviderToggle('anthropic')}
               disabled={isLoading}
             />
-            <TextInput
-              label={t('providers.anthropic.email.title')}
-              value={providerConfigs.anthropic?.settings.email}
-              onChangeText={(value) => handleSettingsUpdate('anthropic', { email: value })}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              spellCheck={false}
-              autoComplete="email"
+          </TouchableOpacity>
+          {expandedProviders['anthropic'] && (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.anthropic.apiKey')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.anthropic?.settings.apiKey}
+                onChangeText={(value) => updateProvider.updateSettings('anthropic', {
+                  settings: { ...providerConfigs.anthropic?.settings, apiKey: value }
+                })}
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.anthropic.email')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.anthropic?.settings.email || ownerEmail}
+                onChangeText={(value) => updateProvider.updateSettings('anthropic', {
+                  settings: { ...providerConfigs.anthropic?.settings, email: value }
+                })}
+                keyboardType="email-address"
+                autoCapitalize="none"
+                autoComplete="email"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.anthropic.model')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.anthropic?.settings.model}
+                onChangeText={(value) => updateProvider.updateSettings('anthropic', {
+                  settings: { ...providerConfigs.anthropic?.settings, model: value }
+                })}
+                autoCapitalize="none"
+              />
+            </>
+          )}
+
+          {/* Cloud Provider */}
+          <TouchableOpacity 
+            style={styles.row}
+            onPress={() => toggleProvider('cloud')}
+          >
+            <View style={styles.labelContainer}>
+              <Text style={styles.label}>{t('providers.cloud.title')}</Text>
+              <Text style={styles.description}>{t('providers.cloud.description')}</Text>
+            </View>
+            <Switch
+              value={providerConfigs.cloud?.enabled || false}
+              onValueChange={() => handleProviderToggle('cloud')}
               disabled={isLoading}
             />
-            <TextInput
-              label={t('providers.anthropic.model.title')}
-              value={providerConfigs.anthropic?.settings.model}
-              onChangeText={(value) => handleSettingsUpdate('anthropic', { model: value })}
-              disabled={isLoading}
-            />
-          </View>
+          </TouchableOpacity>
+          {expandedProviders['cloud'] && (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.cloud.apiKey')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.cloud?.settings.apiKey}
+                onChangeText={(value) => updateProvider.updateSettings('cloud', {
+                  settings: { ...providerConfigs.cloud?.settings, apiKey: value }
+                })}
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.cloud.endpoint')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.cloud?.settings.endpoint}
+                onChangeText={(value) => updateProvider.updateSettings('cloud', {
+                  settings: { ...providerConfigs.cloud?.settings, endpoint: value }
+                })}
+                autoCapitalize="none"
+              />
+            </>
+          )}
 
           {/* HuggingFace Provider */}
-          <List.Item
-            title={t('providers.huggingface.title')}
-            description={isLoading ? t('providers.status.initializing') : t('providers.huggingface.description')}
-            style={[styles.settingsItem, styles.settingsItemLast]}
-            right={() => (
-              isLoading ? (
-                <ActivityIndicator style={styles.loader} />
-              ) : (
-                <Switch
-                  value={providerConfigs.huggingface?.enabled || false}
-                  onValueChange={(enabled) => handleProviderToggle('huggingface', enabled)}
-                  disabled={isLoading || !providerConfigs.huggingface?.settings.apiKey}
-                />
-              )
-            )}
-          />
-          <View style={styles.settingsContent}>
-            <TextInput
-              label={t('providers.huggingface.apiKey.title')}
-              value={providerConfigs.huggingface?.settings.apiKey}
-              onChangeText={(value) => handleSettingsUpdate('huggingface', { apiKey: value })}
-              secureTextEntry
+          <TouchableOpacity 
+            style={[styles.row, styles.rowLast]}
+            onPress={() => toggleProvider('huggingface')}
+          >
+            <View style={styles.labelContainer}>
+              <Text style={styles.label}>{t('providers.huggingface.title')}</Text>
+              <Text style={styles.description}>{t('providers.huggingface.description')}</Text>
+            </View>
+            <Switch
+              value={providerConfigs.huggingface?.enabled || false}
+              onValueChange={() => handleProviderToggle('huggingface')}
               disabled={isLoading}
             />
-            <TextInput
-              label={t('providers.huggingface.endpoint.title')}
-              value={providerConfigs.huggingface?.settings.endpoint}
-              onChangeText={(value) => handleSettingsUpdate('huggingface', { endpoint: value })}
-              disabled={isLoading}
-            />
-            <TextInput
-              label={t('providers.huggingface.model.title')}
-              value={providerConfigs.huggingface?.settings.model}
-              onChangeText={(value) => handleSettingsUpdate('huggingface', { model: value })}
-              disabled={isLoading}
-            />
-          </View>
-
-          {(error || llmError) && (
-            <HelperText type="error" visible={!!(error || llmError)}>
-              {error || llmError}
-            </HelperText>
+          </TouchableOpacity>
+          {expandedProviders['huggingface'] && (
+            <>
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.huggingface.apiKey')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.huggingface?.settings.apiKey}
+                onChangeText={(value) => updateProvider.updateSettings('huggingface', {
+                  settings: { ...providerConfigs.huggingface?.settings, apiKey: value }
+                })}
+                secureTextEntry
+                autoCapitalize="none"
+              />
+              <TextInput
+                style={styles.input}
+                placeholder={t('providers.huggingface.endpoint')}
+                placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
+                value={providerConfigs.huggingface?.settings.endpoint}
+                onChangeText={(value) => updateProvider.updateSettings('huggingface', {
+                  settings: { ...providerConfigs.huggingface?.settings, endpoint: value }
+                })}
+                autoCapitalize="none"
+              />
+            </>
           )}
-        </View>
-
-        {/* Model Management Section */}
-        <Text variant="bodySmall" style={styles.settingsSectionTitle}>
-          {t('models.title').toUpperCase()}
-        </Text>
-        <View style={styles.settingsSection}>
-          <List.Item
-            title={t('models.import.title')}
-            description={t('models.import.fromFile')}
-            style={styles.settingsItem}
-            left={props => <List.Icon {...props} icon="file-import" />}
-            onPress={() => {/* Handle import */}}
-            disabled={isLoading}
-          />
-          <List.Item
-            title={t('models.import.title')}
-            description={t('models.import.fromUrl')}
-            style={[styles.settingsItem, styles.settingsItemLast]}
-            left={props => <List.Icon {...props} icon="download" />}
-            onPress={() => {/* Handle download */}}
-            disabled={isLoading}
-          />
-        </View>
-
-        {/* Recommended Models Section */}
-        <Text variant="bodySmall" style={styles.settingsSectionTitle}>
-          {t('recommended').toUpperCase()}
-        </Text>
-        <View style={styles.settingsSection}>
-          <List.Item
-            title="TinyLlama 1.1B"
-            description={t('models.parameters') + ": 1.1B"}
-            style={styles.settingsItem}
-            left={props => <List.Icon {...props} icon="brain" />}
-            right={props => <Button mode="outlined" onPress={() => {/* Handle download */}} disabled={isLoading}>
-              {t('models.import.fromUrl')}
-            </Button>}
-          />
-          <List.Item
-            title="Mistral 7B"
-            description={t('models.parameters') + ": 7B"}
-            style={[styles.settingsItem, styles.settingsItemLast]}
-            left={props => <List.Icon {...props} icon="brain" />}
-            right={props => <Button mode="outlined" onPress={() => {/* Handle download */}} disabled={isLoading}>
-              {t('models.import.fromUrl')}
-            </Button>}
-          />
         </View>
       </ScrollView>
     </SafeAreaView>

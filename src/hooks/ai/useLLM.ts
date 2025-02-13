@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { GenerateParams, GenerateResult, ModelState, GenerationProgressEvent } from '../../models/ai/types';
-import type { LLM } from '@/types/llm';
+import type { LLM } from '../../recipes/llm';
 import { LLMManager } from '../../models/ai/LLMManager';
 import { MLXModel } from '../../models/ai/MLXModel';
-import type { AIAssistantModel } from '../../models/AIAssistantModel';
 import { useOne } from '@src/providers/app/OneProvider';
 
 /**
@@ -30,80 +29,63 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
   // Get the global app model from context
   const { model: appModel } = useOne();
   
-  // Cast the model to AIAssistantModel type for compatibility
-  const aiModel = model as unknown as AIAssistantModel;
+  // Track the current state of the model
+  const [state, setState] = useState<ModelState>('loading');
   
   // Maintain reference to MLX model instance across renders
   const modelRef = useRef<MLXModel>();
-  
-  // Track the current state of the model
-  const [state, setState] = useState<ModelState>('loading');
 
   // Initialize the model when dependencies change
   useEffect(() => {
     const initialize = async () => {
       try {
-        // Verify required dependencies are available
-        if (!aiModel || !appModel?.channelManager || !appModel?.leuteModel || !appModel?.topicModel) {
-          throw new Error('No AI model, channel manager, leute model, or topic model configured');
+        // Get the model manager
+        const modelManager = appModel?.getModelManager();
+        if (!modelManager) {
+          throw new Error('LLM manager not available');
         }
 
-        // Get LLMManager instance for model management
-        const llmManager = await LLMManager.getInstance(
-          aiModel.ownerPersonId,
-          appModel.channelManager,
-          appModel.leuteModel,
-          appModel.topicModel
-        );
-
-        // Get the filesystem path for the model weights
-        const modelPath = await llmManager.getModelPath(model?.name || '');
-        if (!modelPath) {
-          throw new Error('Model path not found');
+        // Get current model from manager if none specified
+        const models = await modelManager.listModels();
+        const currentModel = model || models[0]; // Use first available model if none specified
+        if (!currentModel) {
+          throw new Error('No model available');
         }
 
-        // Create new MLX model instance with configuration
+        // Get model path and create implementation
+        const modelPath = await modelManager.getModelPath(currentModel.name);
         const mlxModel = new MLXModel(modelPath, {
-          contextSize: 2048,  // Maximum context window size
-          batchSize: 512,     // Batch size for inference
-          useGPU: true        // Enable GPU acceleration
+          contextSize: currentModel.contextLength,
+          batchSize: 512
         });
+
+        // Subscribe to progress events
+        const unsubscribe = mlxModel.onProgress((event: GenerationProgressEvent) => {
+          onProgress?.({
+            generatedTokens: event.text.length,
+            partialText: event.text
+          });
+        });
+
         modelRef.current = mlxModel;
+        setState('ready');
 
-        // Set up progress event listener for token generation
-        mlxModel.onProgress.listen(event => {
-          if (onProgress) {
-            onProgress({
-              generatedTokens: event.text.split(/\s+/).length, // Approximate token count
-              partialText: event.text                          // Generated text so far
-            });
-          }
-        });
-
-        // Set up state change listener for model status
-        mlxModel.onStateChange.listen(event => {
-          setState(event.state);
-          if (event.state === 'error' && event.error) {
-            onError?.(new Error(event.error));
-          }
-        });
-
-        // Initialize the model (loads weights and prepares for inference)
-        await mlxModel.initialize();
-      } catch (err) {
-        onError?.(err instanceof Error ? err : new Error('Failed to initialize MLX model'));
+        // Store unsubscribe function for cleanup
+        return () => {
+          unsubscribe();
+          modelRef.current?.cleanup();
+        };
+      } catch (error) {
+        setState('error');
+        onError?.(error instanceof Error ? error : new Error('Failed to initialize model'));
       }
     };
 
-    // Start initialization
-    initialize();
-
-    // Cleanup function to release model resources on unmount
+    const cleanup = initialize();
     return () => {
-      modelRef.current?.cleanup();
-      modelRef.current = undefined;
+      cleanup?.then(cleanupFn => cleanupFn?.());
     };
-  }, [aiModel, onError, onProgress, model, appModel]);
+  }, [appModel, model]);
 
   /**
    * Generate chat responses using the model
@@ -118,6 +100,8 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
     }
 
     try {
+      setState('generating');
+
       // Configure generation parameters for chat
       const params: GenerateParams = {
         messages: messages.map(m => ({ role: m.role as 'system' | 'user' | 'assistant', content: m.content })),
@@ -127,8 +111,11 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
         stopTokens: ['</s>', '\nuser:', '\nassistant:']  // Stop generation at these tokens
       };
 
-      return await modelRef.current.generate(params);
+      const result = await modelRef.current.generate(params);
+      setState('ready');
+      return result;
     } catch (err) {
+      setState('error');
       const error = err instanceof Error ? err : new Error('Chat failed');
       onError?.(error);
       throw error;
@@ -150,6 +137,8 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
     }
 
     try {
+      setState('generating');
+
       // Configure generation parameters for summarization
       const params: GenerateParams = {
         messages: messages.map(m => ({ role: m.role as 'system' | 'user' | 'assistant', content: m.content })),
@@ -159,8 +148,11 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
         stopTokens: ['</s>']    // Stop at end of sequence token
       };
 
-      return await modelRef.current.generate(params);
+      const result = await modelRef.current.generate(params);
+      setState('ready');
+      return result;
     } catch (err) {
+      setState('error');
       const error = err instanceof Error ? err : new Error('Summarization failed');
       onError?.(error);
       throw error;
@@ -169,7 +161,8 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
 
   // Return the hook interface
   return {
-    isInitialized: !!modelRef.current,  // Whether model is ready for use
+    state,                     // Current model state
+    isInitialized: state === 'ready',  // Whether model is ready for use
     isGenerating: state === 'generating', // Whether model is currently generating
     chat,      // Function for chat generation
     summarize  // Function for summary generation
