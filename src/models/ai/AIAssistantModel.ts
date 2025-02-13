@@ -240,41 +240,27 @@ export class AIAssistantModel {
           this.settingsManager
         );
 
-        // Create AI contact for the provider if it doesn't exist
-        const displayName = providerId === 'anthropic' ? 'Claude' : 
-                          providerId === 'cloud' ? 'Cloud AI' :
-                          providerId === 'huggingface' ? 'HuggingFace AI' : 
-                          'AI Assistant';
+        if (!llmManager) {
+          throw new Error('Failed to get LLM manager instance');
+        }
 
-        // Create or get existing LLM identity with consistent email
-        const personId = await llmManager.createLLMIdentity(displayName, `${providerId}@ai.assistant`);
+        // Get provider metadata
+        const metadata = await llmManager.getProviderMetadata(providerId);
+        if (!metadata) {
+          throw new Error(`No metadata found for provider ${providerId}`);
+        }
 
-        // Create basic metadata for the AI assistant
-        const metadata: LLM = {
-          $type$: 'LLM',
-          $version$: 1,
-          name: displayName,
-          filename: `${providerId}-${Date.now()}`,
-          modelType: providerId as 'cloud' | 'anthropic' | 'huggingface' | 'local',
-          deleted: false,
-          createdAt: new Date().toISOString(),
-          size: 0,
-          capabilities: ['chat'],
-          lastInitialized: Date.now(),
-          lastUsed: new Date().toISOString(),
-          usageCount: 0,
-          architecture: 'cloud',
-          parameters: 0,
-          contextLength: 8192,
-          threads: 1,
-          personId
-        };
+        // Get display name
+        const displayName = metadata.displayName || providerId;
 
-        // Store metadata
-        await storeVersionedObject(metadata as unknown as LLM);
-
-        // Initialize AI topics
-        await this.initializeAITopics(personId);
+        // Ensure journal channel exists
+        try {
+          await this.channelManager.createChannel('journal');
+          console.log('[AIAssistantModel] Journal channel created or already exists');
+        } catch (error) {
+          console.error('[AIAssistantModel] Failed to create journal channel:', error);
+          // Don't throw here, as the channel might already exist
+        }
 
         // Create journal entry for provider enablement
         const journalEntry = {

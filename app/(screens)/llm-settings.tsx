@@ -8,13 +8,15 @@
  * - General LLM settings (temperature, tokens, etc)
  */
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import { ScrollView, View, StyleSheet, Switch, Text, TouchableOpacity, TextInput, useColorScheme } from 'react-native';
 import { Stack, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useSettings } from '@src/providers/app/SettingsProvider';
 import { useOne } from '@src/providers/app/OneProvider';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { ActivityIndicator } from 'react-native-paper';
+import { LLMManager, LLMManagerState } from '@src/models/ai/LLMManager';
 
 // Types
 import type { 
@@ -30,6 +32,12 @@ import type {
   HuggingFaceSettings,
 } from '@src/recipes/llm-types';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { SettingsManager } from '@src/settings/SettingsManager';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 
 interface ProviderConfigs {
   openai?: OpenAIProviderConfig;
@@ -41,7 +49,12 @@ interface ProviderConfigs {
 interface AppModel extends BaseModel {
   owner?: {
     email?: string;
+    personId?: SHA256IdHash<Person>;
   };
+  settingsManager?: SettingsManager;
+  channelManager?: ChannelManager;
+  leuteModel?: LeuteModel;
+  topicModel?: TopicModel;
 }
 
 // Type guards for provider settings
@@ -78,9 +91,54 @@ export default function LLMSettingsScreen() {
 
   const providerConfigs = rawConfigs as ProviderConfigs;
   const [expandedProviders, setExpandedProviders] = useState<Record<string, boolean>>({});
+  const [localSettings, setLocalSettings] = useState<ProviderConfigs>(providerConfigs);
+  const [togglingProviders, setTogglingProviders] = useState<Set<string>>(new Set());
+  const [llmState, setLLMState] = useState<LLMManagerState>('initializing');
+  const [error, setError] = useState<string | null>(null);
+
+  // Update local settings when provider configs change
+  useEffect(() => {
+    setLocalSettings(providerConfigs);
+  }, [providerConfigs]);
+
+  // Subscribe to LLM manager state changes
+  useEffect(() => {
+    if (!instance?.settingsManager || !instance.owner?.personId || 
+        !instance.channelManager || !instance.leuteModel || !instance.topicModel) {
+      return;
+    }
+
+    const unsubscribe = LLMManager.getInstance(
+      instance.owner.personId,
+      instance.channelManager,
+      instance.leuteModel,
+      instance.topicModel,
+      instance.settingsManager
+    ).then(manager => {
+      if (!manager) return;
+      
+      // Get initial state
+      setLLMState(manager.getModelState());
+      
+      // Listen for state changes
+      return manager.onStateChange.listen(state => {
+        setLLMState(state);
+        
+        // If we hit an error while toggling, clear the toggling state
+        if (state === 'error') {
+          setTogglingProviders(new Set());
+        }
+      });
+    });
+
+    return () => {
+      unsubscribe.then(unsub => unsub?.());
+    };
+  }, [instance?.settingsManager, instance?.owner?.personId, 
+      instance?.channelManager, instance?.leuteModel, instance?.topicModel]);
 
   const canEnableProvider = useCallback((providerId: keyof ProviderConfigs) => {
-    const config = providerConfigs[providerId];
+    const config = localSettings[providerId];
     if (!config?.settings) return false;
 
     switch (providerId) {
@@ -95,26 +153,105 @@ export default function LLMSettingsScreen() {
       default:
         return false;
     }
-  }, [providerConfigs]);
+  }, [localSettings]);
 
-  const handleProviderToggle = useCallback((providerId: keyof ProviderConfigs) => {
+  const handleProviderToggle = useCallback(async (providerId: keyof ProviderConfigs) => {
     const config = providerConfigs[providerId];
     const isEnabled = config?.enabled || false;
 
-    if (isEnabled) {
-      // Can always disable
-      updateProvider.enable(providerId, { enabled: false });
-    } else if (!canEnableProvider(providerId)) {
-      // If can't enable, expand the settings
+    setTogglingProviders(prev => new Set([...prev, providerId]));
+    
+    try {
+      if (isEnabled) {
+        // Can always disable
+        await updateProvider.enable(providerId, { enabled: false });
+      } else {
+        // Try to enable if settings are valid
+        if (canEnableProvider(providerId)) {
+          const settings = localSettings[providerId]?.settings;
+          if (!settings) return;
+          
+          // First ensure settings are saved and initialized
+          await updateProvider.updateSettings(providerId, { settings });
+          
+          // Then enable the provider and wait for system to be ready
+          await updateProvider.enable(providerId, { enabled: true });
+
+          // Wait for LLM manager to be ready
+          await new Promise<void>((resolve, reject) => {
+            const timeout = setTimeout(() => {
+              reject(new Error('Timeout waiting for LLM manager'));
+            }, 10000); // 10 second timeout
+
+            const checkState = () => {
+              if (llmState === 'ready') {
+                clearTimeout(timeout);
+                resolve();
+              } else if (llmState === 'error') {
+                clearTimeout(timeout);
+                reject(new Error('LLM manager entered error state'));
+              }
+            };
+
+            // Check current state first
+            checkState();
+
+            // Subscribe to state changes
+            const unsubscribe = LLMManager.getInstance(
+              instance?.owner?.personId!,
+              instance?.channelManager!,
+              instance?.leuteModel!,
+              instance?.topicModel!,
+              instance?.settingsManager!
+            ).then(manager => {
+              return manager?.onStateChange.listen(state => {
+                if (state === 'ready' || state === 'error') {
+                  unsubscribe.then(unsub => unsub?.());
+                  checkState();
+                }
+              });
+            });
+          });
+        } else {
+          // If can't enable, expand the settings
+          setExpandedProviders(prev => ({
+            ...prev,
+            [providerId]: true
+          }));
+        }
+      }
+    } catch (error) {
+      console.error(`[LLMSettings] Failed to ${isEnabled ? 'disable' : 'enable'} ${providerId}:`, error);
+      // If can't enable, expand the settings and show error state
       setExpandedProviders(prev => ({
         ...prev,
         [providerId]: true
       }));
-    } else {
-      // If can enable, do it
-      updateProvider.enable(providerId, { enabled: true });
+      setError(error instanceof Error ? error.message : 'Failed to toggle provider');
+    } finally {
+      // Only clear toggling state if we're in a final state (ready or error)
+      if (llmState === 'ready' || llmState === 'error') {
+        setTogglingProviders(prev => {
+          const next = new Set(prev);
+          next.delete(providerId);
+          return next;
+        });
+      }
     }
-  }, [providerConfigs, canEnableProvider, updateProvider]);
+  }, [providerConfigs, localSettings, canEnableProvider, updateProvider, llmState, instance]);
+
+  const updateLocalSettings = useCallback((providerId: keyof ProviderConfigs, settings: Partial<any>) => {
+    setLocalSettings(prev => ({
+      ...prev,
+      [providerId]: {
+        ...prev[providerId],
+        settings: {
+          ...prev[providerId]?.settings,
+          ...settings
+        }
+      }
+    }));
+  }, []);
 
   const toggleProvider = (providerId: string) => {
     setExpandedProviders(prev => ({
@@ -215,11 +352,15 @@ export default function LLMSettingsScreen() {
               <Text style={styles.label}>{t('providers.openai.title')}</Text>
               <Text style={styles.description}>{t('providers.openai.description')}</Text>
             </View>
-            <Switch
-              value={providerConfigs.openai?.enabled || false}
-              onValueChange={() => handleProviderToggle('openai')}
-              disabled={isLoading}
-            />
+            {togglingProviders.has('openai') ? (
+              <ActivityIndicator size="small" style={{ marginRight: 8 }} />
+            ) : (
+              <Switch
+                value={providerConfigs.openai?.enabled || false}
+                onValueChange={() => handleProviderToggle('openai')}
+                disabled={isLoading}
+              />
+            )}
           </TouchableOpacity>
           {expandedProviders['openai'] && (
             <>
@@ -227,10 +368,8 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.openai.apiKey')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.openai?.settings.apiKey}
-                onChangeText={(value) => updateProvider.updateSettings('openai', {
-                  settings: { ...providerConfigs.openai?.settings, apiKey: value }
-                })}
+                value={localSettings.openai?.settings.apiKey}
+                onChangeText={(value) => updateLocalSettings('openai', { apiKey: value })}
                 secureTextEntry
                 autoCapitalize="none"
               />
@@ -238,10 +377,8 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.openai.model')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.openai?.settings.model}
-                onChangeText={(value) => updateProvider.updateSettings('openai', {
-                  settings: { ...providerConfigs.openai?.settings, model: value }
-                })}
+                value={localSettings.openai?.settings.model}
+                onChangeText={(value) => updateLocalSettings('openai', { model: value })}
                 autoCapitalize="none"
               />
             </>
@@ -256,11 +393,15 @@ export default function LLMSettingsScreen() {
               <Text style={styles.label}>{t('providers.anthropic.title')}</Text>
               <Text style={styles.description}>{t('providers.anthropic.description')}</Text>
             </View>
-            <Switch
-              value={providerConfigs.anthropic?.enabled || false}
-              onValueChange={() => handleProviderToggle('anthropic')}
-              disabled={isLoading}
-            />
+            {togglingProviders.has('anthropic') ? (
+              <ActivityIndicator size="small" style={{ marginRight: 8 }} />
+            ) : (
+              <Switch
+                value={providerConfigs.anthropic?.enabled || false}
+                onValueChange={() => handleProviderToggle('anthropic')}
+                disabled={isLoading}
+              />
+            )}
           </TouchableOpacity>
           {expandedProviders['anthropic'] && (
             <>
@@ -268,10 +409,8 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.anthropic.apiKey')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.anthropic?.settings.apiKey}
-                onChangeText={(value) => updateProvider.updateSettings('anthropic', {
-                  settings: { ...providerConfigs.anthropic?.settings, apiKey: value }
-                })}
+                value={localSettings.anthropic?.settings.apiKey}
+                onChangeText={(value) => updateLocalSettings('anthropic', { apiKey: value })}
                 secureTextEntry
                 autoCapitalize="none"
               />
@@ -279,9 +418,9 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.anthropic.email')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.anthropic?.settings.email || ownerEmail}
-                onChangeText={(value) => updateProvider.updateSettings('anthropic', {
-                  settings: { ...providerConfigs.anthropic?.settings, email: value }
+                value={localSettings.anthropic?.settings.email || ownerEmail || ''}
+                onChangeText={(value) => updateLocalSettings('anthropic', { 
+                  email: value || ownerEmail || '' 
                 })}
                 keyboardType="email-address"
                 autoCapitalize="none"
@@ -291,10 +430,8 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.anthropic.model')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.anthropic?.settings.model}
-                onChangeText={(value) => updateProvider.updateSettings('anthropic', {
-                  settings: { ...providerConfigs.anthropic?.settings, model: value }
-                })}
+                value={localSettings.anthropic?.settings.model}
+                onChangeText={(value) => updateLocalSettings('anthropic', { model: value })}
                 autoCapitalize="none"
               />
             </>
@@ -309,11 +446,15 @@ export default function LLMSettingsScreen() {
               <Text style={styles.label}>{t('providers.cloud.title')}</Text>
               <Text style={styles.description}>{t('providers.cloud.description')}</Text>
             </View>
-            <Switch
-              value={providerConfigs.cloud?.enabled || false}
-              onValueChange={() => handleProviderToggle('cloud')}
-              disabled={isLoading}
-            />
+            {togglingProviders.has('cloud') ? (
+              <ActivityIndicator size="small" style={{ marginRight: 8 }} />
+            ) : (
+              <Switch
+                value={providerConfigs.cloud?.enabled || false}
+                onValueChange={() => handleProviderToggle('cloud')}
+                disabled={isLoading}
+              />
+            )}
           </TouchableOpacity>
           {expandedProviders['cloud'] && (
             <>
@@ -321,10 +462,8 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.cloud.apiKey')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.cloud?.settings.apiKey}
-                onChangeText={(value) => updateProvider.updateSettings('cloud', {
-                  settings: { ...providerConfigs.cloud?.settings, apiKey: value }
-                })}
+                value={localSettings.cloud?.settings.apiKey}
+                onChangeText={(value) => updateLocalSettings('cloud', { apiKey: value })}
                 secureTextEntry
                 autoCapitalize="none"
               />
@@ -332,10 +471,8 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.cloud.endpoint')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.cloud?.settings.endpoint}
-                onChangeText={(value) => updateProvider.updateSettings('cloud', {
-                  settings: { ...providerConfigs.cloud?.settings, endpoint: value }
-                })}
+                value={localSettings.cloud?.settings.endpoint}
+                onChangeText={(value) => updateLocalSettings('cloud', { endpoint: value })}
                 autoCapitalize="none"
               />
             </>
@@ -350,11 +487,15 @@ export default function LLMSettingsScreen() {
               <Text style={styles.label}>{t('providers.huggingface.title')}</Text>
               <Text style={styles.description}>{t('providers.huggingface.description')}</Text>
             </View>
-            <Switch
-              value={providerConfigs.huggingface?.enabled || false}
-              onValueChange={() => handleProviderToggle('huggingface')}
-              disabled={isLoading}
-            />
+            {togglingProviders.has('huggingface') ? (
+              <ActivityIndicator size="small" style={{ marginRight: 8 }} />
+            ) : (
+              <Switch
+                value={providerConfigs.huggingface?.enabled || false}
+                onValueChange={() => handleProviderToggle('huggingface')}
+                disabled={isLoading}
+              />
+            )}
           </TouchableOpacity>
           {expandedProviders['huggingface'] && (
             <>
@@ -362,10 +503,8 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.huggingface.apiKey')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.huggingface?.settings.apiKey}
-                onChangeText={(value) => updateProvider.updateSettings('huggingface', {
-                  settings: { ...providerConfigs.huggingface?.settings, apiKey: value }
-                })}
+                value={localSettings.huggingface?.settings.apiKey}
+                onChangeText={(value) => updateLocalSettings('huggingface', { apiKey: value })}
                 secureTextEntry
                 autoCapitalize="none"
               />
@@ -373,10 +512,8 @@ export default function LLMSettingsScreen() {
                 style={styles.input}
                 placeholder={t('providers.huggingface.endpoint')}
                 placeholderTextColor={isDark ? '#98989F' : '#8E8E93'}
-                value={providerConfigs.huggingface?.settings.endpoint}
-                onChangeText={(value) => updateProvider.updateSettings('huggingface', {
-                  settings: { ...providerConfigs.huggingface?.settings, endpoint: value }
-                })}
+                value={localSettings.huggingface?.settings.endpoint}
+                onChangeText={(value) => updateLocalSettings('huggingface', { endpoint: value })}
                 autoCapitalize="none"
               />
             </>

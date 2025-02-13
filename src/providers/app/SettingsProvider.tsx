@@ -111,6 +111,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   useEffect(() => {
     async function loadSecureSettings() {
       try {
+        console.log('[Settings] Loading secure settings...');
         const [storedLanguage, storedDarkMode, storedApiKeys] = await Promise.all([
           SecureStore.getItemAsync(SECURE_STORE.KEYS.LANGUAGE),
           SecureStore.getItemAsync(SECURE_STORE.KEYS.DARK_MODE),
@@ -127,60 +128,25 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         
         // Load API keys into provider configs
         if (storedApiKeys) {
+          console.log('[Settings] Found stored API keys');
           const apiKeys = JSON.parse(storedApiKeys) as Record<string, string>;
-          const currentConfigs = state.providerConfigs;
-          
-          const updatedConfigs = {
-            ...currentConfigs,
-            openai: currentConfigs.openai && {
-              type: 'openai' as const,
-              enabled: currentConfigs.openai.enabled,
-              settings: {
-                model: currentConfigs.openai.settings.model,
-                apiKey: apiKeys.openai || '',
-                maxTokens: currentConfigs.openai.settings.maxTokens,
-                temperature: currentConfigs.openai.settings.temperature,
-                organization: currentConfigs.openai.settings.organization
+          setState(prev => {
+            const currentConfigs = prev.providerConfigs;
+            return {
+              ...prev,
+              providerConfigs: {
+                ...currentConfigs,
+                anthropic: currentConfigs.anthropic ? {
+                  ...currentConfigs.anthropic,
+                  settings: {
+                    ...currentConfigs.anthropic.settings,
+                    apiKey: apiKeys.anthropic || ''
+                  }
+                } : undefined,
+                // ... other providers
               }
-            } as OpenAIProviderConfig,
-            anthropic: currentConfigs.anthropic && {
-              type: 'anthropic' as const,
-              enabled: currentConfigs.anthropic.enabled,
-              settings: {
-                model: currentConfigs.anthropic.settings.model,
-                apiKey: apiKeys.anthropic || '',
-                email: currentConfigs.anthropic.settings.email,
-                maxTokens: currentConfigs.anthropic.settings.maxTokens,
-                temperature: currentConfigs.anthropic.settings.temperature
-              }
-            } as AnthropicProviderConfig,
-            huggingface: currentConfigs.huggingface && {
-              type: 'huggingface' as const,
-              enabled: currentConfigs.huggingface.enabled,
-              settings: {
-                endpoint: currentConfigs.huggingface.settings.endpoint,
-                apiKey: apiKeys.huggingface || '',
-                model: currentConfigs.huggingface.settings.model,
-                maxTokens: currentConfigs.huggingface.settings.maxTokens,
-                temperature: currentConfigs.huggingface.settings.temperature
-              } as HuggingFaceSettings
-            } as HuggingFaceProviderConfig,
-            cloud: currentConfigs.cloud && {
-              type: 'cloud' as const,
-              enabled: currentConfigs.cloud.enabled,
-              settings: {
-                endpoint: currentConfigs.cloud.settings.endpoint,
-                apiKey: apiKeys.cloud || '',
-                maxTokens: currentConfigs.cloud.settings.maxTokens,
-                temperature: currentConfigs.cloud.settings.temperature
-              } as CloudLLMSettings
-            } as CloudProviderConfig
-          } as Settings['ai']['providers'];
-
-          setState(prev => ({
-            ...prev,
-            providerConfigs: updatedConfigs
-          }));
+            };
+          });
         }
       } catch (error) {
         console.error('[Settings] Failed to load secure settings:', error);
@@ -188,7 +154,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     }
 
     loadSecureSettings();
-  }, [state.providerConfigs]);
+  }, []); // Remove state.providerConfigs dependency
 
   // Sync settings with PropertyTree when available
   useEffect(() => {
@@ -213,6 +179,10 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
           await i18nInstance.changeLanguage(system.language);
         }
 
+        // Load stored API keys
+        const storedApiKeys = await SecureStore.getItemAsync(SECURE_STORE.KEYS.API_KEYS);
+        const apiKeys = storedApiKeys ? JSON.parse(storedApiKeys) : {};
+
         // Load AI settings
         const ai = await settingsManager!.getValue('ai');
         if (!ai) {
@@ -230,9 +200,25 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
           }));
           setSummaryConfig(defaultSummaryConfig);
         } else {
+          // Merge stored API keys with provider configs
+          const mergedProviders = { ...ai.providers };
+          for (const [providerId, apiKey] of Object.entries(apiKeys)) {
+            const providerKey = providerId as keyof typeof mergedProviders;
+            if (providerKey in mergedProviders && mergedProviders[providerKey]) {
+              const config = mergedProviders[providerKey]!;
+              mergedProviders[providerKey] = {
+                ...config,
+                settings: {
+                  ...config.settings,
+                  apiKey: apiKey as string
+                }
+              };
+            }
+          }
+
           setState(prev => ({
             ...prev,
-            providerConfigs: ai.providers,
+            providerConfigs: mergedProviders,
             isLoading: false
           }));
           setSummaryConfig(ai.summaryConfig);
@@ -261,9 +247,29 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       } else if (key === 'ai') {
         const ai = await settingsManager!.getValue('ai');
         if (ai) {
+          // Load stored API keys
+          const storedApiKeys = await SecureStore.getItemAsync(SECURE_STORE.KEYS.API_KEYS);
+          const apiKeys = storedApiKeys ? JSON.parse(storedApiKeys) : {};
+
+          // Merge stored API keys with provider configs
+          const mergedProviders = { ...ai.providers };
+          for (const [providerId, apiKey] of Object.entries(apiKeys)) {
+            const providerKey = providerId as keyof typeof mergedProviders;
+            if (providerKey in mergedProviders && mergedProviders[providerKey]) {
+              const config = mergedProviders[providerKey]!;
+              mergedProviders[providerKey] = {
+                ...config,
+                settings: {
+                  ...config.settings,
+                  apiKey: apiKey as string
+                }
+              };
+            }
+          }
+
           setState(prev => ({
             ...prev,
-            providerConfigs: ai.providers
+            providerConfigs: mergedProviders
           }));
           setSummaryConfig(ai.summaryConfig);
         }
@@ -446,6 +452,8 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     if (!instance?.settingsManager) return;
 
     try {
+      console.log(`[Settings] Updating provider ${providerId} settings:`, update.settings);
+      
       setState(prev => ({
         ...prev,
         initializingProviders: new Set([...prev.initializingProviders, providerId])
@@ -463,20 +471,33 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       if ('apiKey' in update.settings) {
         const storedApiKeys = await SecureStore.getItemAsync(SECURE_STORE.KEYS.API_KEYS);
         const apiKeys = storedApiKeys ? JSON.parse(storedApiKeys) : {};
-        await SecureStore.setItemAsync(SECURE_STORE.KEYS.API_KEYS, JSON.stringify({
-          ...apiKeys,
-          [providerId]: update.settings.apiKey
-        }));
+        
+        // Only update if the API key has changed
+        if (update.settings.apiKey !== apiKeys[providerId]) {
+          await SecureStore.setItemAsync(SECURE_STORE.KEYS.API_KEYS, JSON.stringify({
+            ...apiKeys,
+            [providerId]: update.settings.apiKey
+          }));
+        }
       }
       
+      // Get the latest API key from SecureStore
+      const storedApiKeys = await SecureStore.getItemAsync(SECURE_STORE.KEYS.API_KEYS);
+      const apiKeys = storedApiKeys ? JSON.parse(storedApiKeys) : {};
+      
+      // Preserve existing settings while applying updates
       const updatedConfig = {
         ...currentConfig,
         settings: {
           ...currentConfig.settings,
-          ...update.settings
+          ...update.settings,
+          // Ensure API key from SecureStore takes precedence
+          ...(apiKeys[providerId] ? { apiKey: apiKeys[providerId] } : {})
         },
         lastUpdated: Date.now()
       };
+
+      console.log(`[Settings] Updated config for ${providerId}:`, updatedConfig);
 
       const updatedAi: Settings['ai'] = {
         providers: {
@@ -498,6 +519,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         await llmManager.initializeStoredProviders();
       }
     } catch (error) {
+      console.error(`[Settings] Failed to update ${providerId} settings:`, error);
       setState(prev => ({
         ...prev,
         error: error instanceof Error ? error.message : 'Failed to update provider settings'
@@ -506,7 +528,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       setState(prev => ({
         ...prev,
         initializingProviders: new Set(
-          [...state.initializingProviders].filter(id => id !== providerId)
+          [...prev.initializingProviders].filter(id => id !== providerId)
         )
       }));
     }

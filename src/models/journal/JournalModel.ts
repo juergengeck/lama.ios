@@ -1,6 +1,6 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { QueryOptions } from '@refinio/one.models/lib/models/ChannelManager';
-import ChannelManager from '@refinio/one.models/lib/models/ChannelManager';
+import ChannelManager, { Order } from '@refinio/one.models/lib/models/ChannelManager';
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
 import type { JournalEntry } from '../../recipes/JournalRecipes';
 import type { RawChannelEntry } from '@refinio/one.models/src/models/ChannelManager.js';
@@ -154,22 +154,14 @@ export class JournalModel extends Model {
             const entries = await this.loadExistingEntries();
             console.log('[JournalModel] Loaded initial entries:', entries.length);
 
-            // Emit initial entries in batches
-            const batchSize = 10;
-            for (let i = 0; i < entries.length; i += batchSize) {
-                const batch = entries.slice(i, i + batchSize);
-                batch.forEach(entry => {
-                    this.onUpdated.emit({
-                        type: 'add',
-                        entry,
-                        source: 'initial'
-                    });
+            // Emit all entries at once since they're already sorted
+            entries.forEach(entry => {
+                this.onUpdated.emit({
+                    type: 'add',
+                    entry,
+                    source: 'initial'
                 });
-                // Small delay between batches to allow UI updates
-                if (i + batchSize < entries.length) {
-                    await new Promise(resolve => setTimeout(resolve, 0));
-                }
-            }
+            });
         } catch (error) {
             console.error('[JournalModel] Failed to load initial entries:', error);
             throw error;
@@ -184,7 +176,11 @@ export class JournalModel extends Model {
     private async loadExistingEntries(): Promise<JournalEntry[]> {
         try {
             const entries: JournalEntry[] = [];
-            const iterator = this.channelManager.objectIterator({ channelId: 'journal' });
+            const iterator = this.channelManager.objectIterator({ 
+                channelId: 'journal',
+                count: 1000,
+                orderBy: Order.Descending
+            });
             
             for await (const entry of iterator) {
                 if (entry.data.$type$ === 'JournalEntry') {
@@ -192,8 +188,7 @@ export class JournalModel extends Model {
                 }
             }
             
-            // Sort by timestamp descending (newest first)
-            return entries.sort((a, b) => b.timestamp - a.timestamp);
+            return entries;
         } catch (error) {
             console.error('[JournalModel] Failed to load existing entries:', error);
             throw error;

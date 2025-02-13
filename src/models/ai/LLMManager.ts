@@ -1251,4 +1251,37 @@ export class LLMManager extends Model {
 
       await this.channelManager.postToChannel('journal', entry);
     }
+
+    /**
+     * Get metadata for a specific provider
+     */
+    public async getProviderMetadata(providerId: string): Promise<{
+      displayName: string;
+      capabilities: string[];
+    }> {
+      // Map provider IDs to their display names and capabilities
+      const providerInfo: Record<string, {displayName: string; capabilities: string[]}> = {
+        'anthropic': {
+          displayName: 'Claude',
+          capabilities: ['chat', 'completion']
+        },
+        'cloud': {
+          displayName: 'Cloud AI',
+          capabilities: ['chat', 'completion']
+        },
+        'huggingface': {
+          displayName: 'HuggingFace AI',
+          capabilities: ['chat', 'completion']
+        },
+        'local': {
+          displayName: 'Local AI',
+          capabilities: ['chat', 'completion']
+        }
+      };
+
+      return providerInfo[providerId] || {
+        displayName: providerId,
+        capabilities: ['chat']
+      };
+    }
 } 
