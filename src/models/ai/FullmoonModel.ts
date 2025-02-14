@@ -1,5 +1,6 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-import type { AICapability, AIProvider, GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from './types';
+import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from './types';
+import type { LLMProvider, LLMCapability } from '../../types/llm';
 
 /**
  * Configuration for Fullmoon model
@@ -23,7 +24,7 @@ export interface ModelLoadEvent {
 /**
  * Model for managing local LLM inference using MLX
  */
-export class FullmoonModel implements AIProvider {
+export class FullmoonModel implements LLMProvider {
   private isInitialized = false;
   private config?: FullmoonConfig;
 
@@ -51,14 +52,7 @@ export class FullmoonModel implements AIProvider {
     return 'fullmoon';
   }
 
-  get capabilities(): AICapability {
-    return {
-      isAvailable: true,
-      requiresNetwork: false,
-      maxContextSize: 4096,
-      supportsStreaming: true
-    };
-  }
+  public readonly capabilities: LLMCapability[] = ['chat', 'inference', 'tool_calling'];
 
   /**
    * Set model configuration
@@ -118,14 +112,8 @@ export class FullmoonModel implements AIProvider {
       // TODO: Implement text generation with MLX
       const result = {
         text: '',
-        tokens: 0,
-        completed: true,
-        timings: {
-          start: Date.now(),
-          end: Date.now(),
-          elapsed: 0,
-          tokensPerSecond: 0
-        }
+        timeTaken: 0,
+        tool_calls: undefined
       };
 
       this.onStateChange.emit({ state: 'ready' });

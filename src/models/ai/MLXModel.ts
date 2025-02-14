@@ -1,8 +1,10 @@
 import { NativeModules } from 'react-native';
-import type { LocalAISettings } from '../../types/llm';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-import type { GenerationProgressEvent, ModelLoadEvent, ModelStateEvent, ModelState, GenerateParams, GenerateResult, AICapability, AIProvider } from './types';
+import type { GenerationProgressEvent, ModelLoadEvent, ModelStateEvent, ModelState, GenerateParams, GenerateResult } from './types';
+import type { LLMProvider, LLMCapability } from '../../types/llm';
+import { Platform } from 'react-native';
+import * as FileSystem from 'expo-file-system';
 
 const { LamaOneML } = NativeModules;
 
@@ -21,19 +23,14 @@ export interface MLXMemoryStats {
 /**
  * MLX-based provider for local LLM inference
  */
-export class MLXModel implements AIProvider {
+export class MLXModel implements LLMProvider {
   private modelPath: string;
   private config: MLXConfig;
   private isInitialized: boolean = false;
   private topic?: Topic;
 
   public readonly name = 'MLX';
-  public readonly capabilities: AICapability = {
-    isAvailable: true,
-    requiresNetwork: false,
-    maxContextSize: 2048,
-    supportsStreaming: true
-  };
+  public readonly capabilities: LLMCapability[] = ['chat', 'inference', 'tool_calling'];
 
   /**
    * Event emitted during text generation
@@ -83,7 +80,7 @@ export class MLXModel implements AIProvider {
     try {
       const startTime = Date.now() / 1000;
       const result = await LamaOneML.generate(
-        params.input,
+        params.prompt ?? '',
         params.maxTokens ?? 100,
         params.temperature ?? 0.7,
         params.topP ?? 0.9
@@ -94,13 +91,8 @@ export class MLXModel implements AIProvider {
 
       return {
         text: result,
-        tokens: result.split(/\s+/).length, // Rough estimate
-        timings: {
-          start: startTime,
-          end: endTime,
-          elapsed,
-          tokensPerSecond: result.split(/\s+/).length / elapsed
-        }
+        timeTaken: elapsed,
+        tool_calls: undefined
       };
     } catch (error) {
       console.error('Generation failed:', error);

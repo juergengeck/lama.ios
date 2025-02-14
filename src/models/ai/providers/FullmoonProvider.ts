@@ -1,4 +1,5 @@
-import type { AIProvider, AICapability, GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from '../types';
+import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent } from '../types';
+import type { LLMProvider, LLMCapability } from '../../../types/llm';
 import { FullmoonModel } from '../FullmoonModel';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 
@@ -24,7 +25,7 @@ export interface ModelLoadEvent {
 /**
  * Provider implementation for local LLM inference using Fullmoon
  */
-export class FullmoonProvider implements AIProvider {
+export class FullmoonProvider implements LLMProvider {
   public readonly name = 'fullmoon';
   private model: FullmoonModel;
 
@@ -43,6 +44,8 @@ export class FullmoonProvider implements AIProvider {
    */
   public readonly onLoadProgress = new OEvent<(event: ModelLoadEvent) => void>();
 
+  public readonly capabilities: LLMCapability[] = ['chat', 'inference', 'tool_calling'];
+
   constructor(modelPath: string) {
     this.model = new FullmoonModel();
 
@@ -57,18 +60,6 @@ export class FullmoonProvider implements AIProvider {
       threads: 4,
       batchSize: 512
     });
-  }
-
-  /**
-   * Provider capabilities
-   */
-  get capabilities(): AICapability {
-    return {
-      isAvailable: true, // We'll update this based on Metal support check
-      requiresNetwork: false,
-      maxContextSize: 4096, // This should match the model's context size
-      supportsStreaming: true
-    };
   }
 
   /**

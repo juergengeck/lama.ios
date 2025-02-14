@@ -1,5 +1,6 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent, ModelInfo } from './types';
+import type { LLMProvider, LLMCapability } from '../../types/llm';
 import * as FileSystem from 'expo-file-system';
 import { Platform } from 'react-native';
 
@@ -7,11 +8,14 @@ import { Platform } from 'react-native';
  * Clean implementation for local LLM inference using llama.rn
  * Provides high-level interface while maintaining direct access to native features
  */
-export class LamaOneModel {
+export class LamaOneModel implements LLMProvider {
   private modelPath: string;
   private state: ModelState = 'loading';
   private initialized: boolean = false;
   private context: any = null;
+
+  public readonly name: string = 'llama.rn';
+  public readonly capabilities: LLMCapability[] = ['chat', 'inference', 'tool_calling'];
 
   /**
    * Event emitted during text generation

@@ -1,5 +1,6 @@
-import type { LLMProviderConfig, OpenAISettings, AnthropicSettings, LocalLLMSettings } from '@src/recipes/llm-types';
-import type { LLMSummaryConfig } from '@src/types/llm';
+import type { LLMProviderConfig } from '@src/recipes/llm-types';
+import type { AISummaryConfig } from '@src/types/ai';
+import { ProviderRegistry } from '@src/models/ai/providers/config';
 
 /**
  * Settings types for the application
@@ -11,6 +12,16 @@ import type { LLMSummaryConfig } from '@src/types/llm';
  * These are stored in SecureStore for immediate access
  */
 export interface SecureSettingsType {
+  API_KEYS: Record<string, string>;
+  LANGUAGE: string;
+  DARK_MODE: string;
+}
+
+/**
+ * Runtime settings that require PropertyTree
+ * These are loaded after login
+ */
+export interface PropertyTreeSettingsType {
   system: {
     language: string;
     darkMode: boolean;
@@ -20,24 +31,9 @@ export interface SecureSettingsType {
     apiKeys: Record<string, string>;
     version: number;
   };
-}
-
-/**
- * Runtime settings that require PropertyTree
- * These are loaded after login
- */
-export interface PropertyTreeSettingsType {
   ai: {
-    providers: {
-      [K in LLMProviderConfig['type']]?: {
-        enabled: boolean;
-        settings: K extends 'openai' ? OpenAISettings :
-                 K extends 'anthropic' ? AnthropicSettings :
-                 K extends 'local' ? LocalLLMSettings :
-                 never;
-      };
-    };
-    summaryConfig: LLMSummaryConfig;
+    providers: Record<string, LLMProviderConfig>;
+    summaryConfig: AISummaryConfig;
     version: number;
   };
   profile: {
@@ -56,7 +52,15 @@ export interface PropertyTreeSettingsType {
 /**
  * Combined settings type
  */
-export type Settings = SecureSettingsType & PropertyTreeSettingsType;
+export interface Settings {
+  system: PropertyTreeSettingsType['system'];
+  security: PropertyTreeSettingsType['security'];
+  ai: PropertyTreeSettingsType['ai'];
+}
+
+// Initialize provider registry
+const registry = ProviderRegistry.getInstance();
+registry.initializeDefaultProviders();
 
 /**
  * Default values for all settings
@@ -72,36 +76,20 @@ export const DEFAULT_SETTINGS: Settings = {
     version: 1
   },
   ai: {
-    providers: {
-      openai: {
-        enabled: true,
-        settings: {
-          model: 'gpt-3.5-turbo',
-          temperature: 0.7,
-          maxTokens: 2048,
-          apiKey: '' // Will be populated from SecureStore
-        }
-      }
-    },
+    providers: Object.fromEntries(
+      registry.getProviders().map(provider => [
+        provider.id,
+        registry.createDefaultConfig(provider.id)!
+      ])
+    ),
     summaryConfig: {
       enabled: false,
-      maxTokens: 100,
+      maxTokens: 4096,
       temperature: 0.7,
       topP: 1,
       frequencyPenalty: 0,
       presencePenalty: 0
     },
-    version: 1
-  },
-  profile: {
-    name: '',
-    email: '',
-    avatar: '',
-    version: 1
-  },
-  audio: {
-    enabled: true,
-    volume: 1,
     version: 1
   }
 };

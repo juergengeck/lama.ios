@@ -39,7 +39,7 @@ export const LLMProviderConfigRecipe: Recipe = {
         {
             itemprop: 'name',
             itemtype: { type: 'string' } as ValueType,
-            isId: true  // This field is used for ID calculation by one.core
+            isId: true  // This field is used for ID calculation
         },
         {
             itemprop: 'modelName',
@@ -48,12 +48,11 @@ export const LLMProviderConfigRecipe: Recipe = {
         },
         {
             itemprop: 'type',
-            itemtype: { type: 'string', regexp: /^(local|cloud|anthropic|huggingface)$/ } as ValueType
+            itemtype: { type: 'string', regexp: /^(local|cloud|anthropic|huggingface|openai)$/ } as ValueType
         },
         {
             itemprop: 'enabled',
-            itemtype: { type: 'boolean' } as ValueType,
-            optional: true
+            itemtype: { type: 'boolean' } as ValueType
         },
         {
             itemprop: 'capabilities',
@@ -61,8 +60,7 @@ export const LLMProviderConfigRecipe: Recipe = {
         },
         {
             itemprop: 'lastUpdated',
-            itemtype: { type: 'number' } as ValueType,
-            optional: true
+            itemtype: { type: 'number' } as ValueType
         },
         {
             itemprop: 'temperature',
@@ -77,6 +75,7 @@ export const LLMProviderConfigRecipe: Recipe = {
             itemtype: {
                 type: 'object',
                 rules: [
+                    // Common settings
                     {
                         itemprop: 'temperature',
                         itemtype: { type: 'number', min: 0, max: 1 } as ValueType
@@ -85,7 +84,12 @@ export const LLMProviderConfigRecipe: Recipe = {
                         itemprop: 'maxTokens',
                         itemtype: { type: 'integer', min: 1 } as ValueType
                     },
-                    // Common fields that may be present
+                    {
+                        itemprop: 'email',
+                        itemtype: { type: 'string' } as ValueType,
+                        optional: true
+                    },
+                    // Cloud provider settings
                     {
                         itemprop: 'apiKey',
                         itemtype: { type: 'string' } as ValueType,
@@ -102,12 +106,11 @@ export const LLMProviderConfigRecipe: Recipe = {
                         optional: true
                     },
                     {
-                        itemprop: 'email',
-                        itemtype: { 
-                            type: 'string'
-                        } as ValueType,
+                        itemprop: 'organization',
+                        itemtype: { type: 'string' } as ValueType,
                         optional: true
                     },
+                    // Local provider settings
                     {
                         itemprop: 'modelPath',
                         itemtype: { type: 'string' } as ValueType,
@@ -126,6 +129,11 @@ export const LLMProviderConfigRecipe: Recipe = {
                     {
                         itemprop: 'batchSize',
                         itemtype: { type: 'integer', min: 1 } as ValueType,
+                        optional: true
+                    },
+                    {
+                        itemprop: 'backend',
+                        itemtype: { type: 'string', regexp: /^(mlx|coreml|llama)$/ } as ValueType,
                         optional: true
                     }
                 ]

@@ -1,7 +1,7 @@
 import { CoreMLModel } from './CoreMLModel';
 import { MLXModel } from './MLXModel';
 import { Platform } from 'react-native';
-import { AIProvider } from './types';
+import type { LLMProvider } from '../../types/llm';
 import type { LLM } from '../../recipes/llm';
 import { storeVersionedObject, getCurrentVersion, storeIdObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { JournalEntry } from '../../recipes/JournalRecipes';
@@ -129,32 +129,13 @@ export class AIAssistantModel {
     }
   }
 
-  private getModelImplementation(metadata: LLM): AIProvider {
+  private getModelImplementation(metadata: LLM): LLMProvider {
     if (!metadata.localModel?.path) {
       throw new Error('Model path not found');
     }
 
-    // Check if model specifies a backend
-    const backend = metadata.localModel?.backend || 'mlx'; // Default to MLX
-
-    // On iOS, prefer CoreML for supported models
-    if (Platform.OS === 'ios' && backend === 'coreml') {
-      return new CoreMLModel(metadata.localModel.path, {
-        contextSize: metadata.contextLength,
-        batchSize: 512,
-        memoryLimit: 0 // No limit
-      });
-    }
-
-    // Use MLX as fallback on iOS/macOS
-    if (Platform.OS === 'ios' || Platform.OS === 'macos') {
-      return new MLXModel(metadata.localModel.path, {
-        contextSize: metadata.contextLength,
-        batchSize: 512
-      });
-    }
-
-    throw new Error('No supported model implementation available for this platform');
+    // Always use LamaOneModel with llama.rn
+    return new LamaOneModel(metadata.localModel.path);
   }
 
   async initializeModel(modelConfig: LLM): Promise<void> {
@@ -226,63 +207,27 @@ export class AIAssistantModel {
     }
   }
 
+  /**
+   * Enable or disable a provider
+   * @param providerId The provider ID to enable/disable
+   * @param enabled Whether to enable or disable the provider
+   */
   async setProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
     try {
       console.log(`[AIAssistantModel] ${enabled ? 'Enabling' : 'Disabling'} provider:`, providerId);
 
       if (enabled) {
-        // Get LLMManager instance
-        const llmManager = await LLMManager.getInstance(
+        const manager = await LLMManager.getInstance(
           this.ownerPersonId,
           this.channelManager,
           this.leuteModel,
           this.topicModel,
           this.settingsManager
         );
-
-        if (!llmManager) {
-          throw new Error('Failed to get LLM manager instance');
-        }
-
-        // Get provider metadata
-        const metadata = await llmManager.getProviderMetadata(providerId);
-        if (!metadata) {
-          throw new Error(`No metadata found for provider ${providerId}`);
-        }
-
-        // Get display name
-        const displayName = metadata.displayName || providerId;
-
-        // Ensure journal channel exists
-        try {
-          await this.channelManager.createChannel('journal');
-          console.log('[AIAssistantModel] Journal channel created or already exists');
-        } catch (error) {
-          console.error('[AIAssistantModel] Failed to create journal channel:', error);
-          // Don't throw here, as the channel might already exist
-        }
-
-        // Create journal entry for provider enablement
-        const journalEntry = {
-          $type$: 'JournalEntry',
-          $version$: 1,
-          timestamp: Date.now(),
-          type: 'llm-provider-enabled',
-          data: {
-            providerId,
-            name: displayName,
-            capabilities: metadata.capabilities
-          }
-        } as const;
-
-        // Post journal entry
-        await this.channelManager.postToChannel('journal', journalEntry);
-
-        console.log(`[AIAssistantModel] Provider ${providerId} enabled successfully`);
-      } else {
-        // Handle provider disablement
-        console.log(`[AIAssistantModel] Provider ${providerId} disabled`);
+        await manager.initializeStoredProviders();
       }
+
+      console.log(`[AIAssistantModel] Provider ${providerId} ${enabled ? 'enabled' : 'disabled'} successfully`);
     } catch (error) {
       console.error(`[AIAssistantModel] Failed to ${enabled ? 'enable' : 'disable'} provider:`, error);
       throw error;

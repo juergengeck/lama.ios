@@ -115,29 +115,6 @@ export interface ProgressInfo {
 }
 
 /**
- * AI provider capabilities
- */
-export interface AICapability {
-  isAvailable: boolean;
-  requiresNetwork: boolean;
-  maxContextSize: number;
-  supportsStreaming: boolean;
-  supportsChat: boolean;
-  supportsToolCalling: boolean;
-}
-
-/**
- * AI provider interface
- */
-export interface AIProvider {
-  name: string;
-  capabilities: AICapability;
-  initialize(): Promise<void>;
-  generate(params: GenerateParams): Promise<GenerateResult>;
-  cleanup(): Promise<void>;
-}
-
-/**
  * Model status information
  */
 export interface ModelStatus {

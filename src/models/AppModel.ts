@@ -144,32 +144,39 @@ export class AppModel extends Model {
                 reject(new Error('ChannelManager ready wait timeout'));
             }, timeoutMs);
 
-            const checkChannels = async () => {
-                try {
-                    // First check if we can query channels at all
-                    const channels = await this.channelManager.channels({});
-                    console.log('[AppModel] Channel check result:', channels.map(c => c.id));
-                    
-                    // Check if channel manager is initialized
+            // Listen for channel updates
+            const unsubscribe = this.channelManager.onUpdated(() => {
+                // Check if we can query channels
+                this.channelManager.channels({}).then(channels => {
                     if (channels !== undefined) {
                         clearTimeout(timeout);
+                        unsubscribe();
                         console.log('[AppModel] Channel manager is ready');
                         resolve();
-                        return;
                     }
-                } catch (error) {
+                }).catch(error => {
                     console.log('[AppModel] Channel manager not ready yet:', error);
-                }
+                });
+            });
 
-                if (this._isShuttingDown) {
+            // Also try immediately in case it's already ready
+            this.channelManager.channels({}).then(channels => {
+                if (channels !== undefined) {
                     clearTimeout(timeout);
-                    reject(new Error('Shutdown requested'));
-                } else {
-                    setTimeout(checkChannels, 500);
+                    unsubscribe();
+                    console.log('[AppModel] Channel manager is ready');
+                    resolve();
                 }
-            };
-            
-            checkChannels();
+            }).catch(() => {
+                // Ignore error, we'll wait for the event
+            });
+
+            // Handle shutdown
+            if (this._isShuttingDown) {
+                clearTimeout(timeout);
+                unsubscribe();
+                reject(new Error('Shutdown requested'));
+            }
         });
     }
 
@@ -184,30 +191,30 @@ export class AppModel extends Model {
                 reject(new Error('LeuteModel ready wait timeout'));
             }, timeoutMs);
 
-            const checkLeuteModel = async () => {
-                try {
-                    // Only check state machine state
-                    if (this.leuteModel.state.currentState === 'Initialised') {
-                        clearTimeout(timeout);
-                        console.log('[AppModel] LeuteModel state machine ready');
-                        resolve();
-                        return;
-                    }
-
-                    console.log('[AppModel] LeuteModel state:', this.leuteModel.state.currentState);
-                } catch (error) {
-                    console.log('[AppModel] Error checking LeuteModel state:', error);
-                }
-
-                if (this._isShuttingDown) {
+            // Listen for state changes
+            const unsubscribe = this.leuteModel.state.onStateChange.listen((state) => {
+                if (state === 'Initialised') {
                     clearTimeout(timeout);
-                    reject(new Error('Shutdown requested'));
-                } else {
-                    setTimeout(checkLeuteModel, 500);
+                    unsubscribe();
+                    console.log('[AppModel] LeuteModel state machine ready');
+                    resolve();
                 }
-            };
-            
-            checkLeuteModel();
+            });
+
+            // Check current state in case it's already ready
+            if (this.leuteModel.state.currentState === 'Initialised') {
+                clearTimeout(timeout);
+                unsubscribe();
+                console.log('[AppModel] LeuteModel state machine ready');
+                resolve();
+            }
+
+            // Handle shutdown
+            if (this._isShuttingDown) {
+                clearTimeout(timeout);
+                unsubscribe();
+                reject(new Error('Shutdown requested'));
+            }
         });
     }
 
@@ -414,6 +421,73 @@ export class AppModel extends Model {
      * Get the current LLM manager instance
      */
     public get modelManager(): LLMManager | undefined {
+        return this._modelManager;
+    }
+
+    /**
+     * Get or initialize the LLM manager instance
+     * Required by the Model interface
+     * 
+     * This method ensures:
+     * 1. We have a valid owner profile and ID
+     * 2. The LLMManager is properly initialized with all dependencies
+     * 3. The manager is a singleton instance
+     * 
+     * @throws Error if:
+     * - Profile is not available (not logged in or initialized)
+     * - Required dependencies are missing
+     * - Initialization fails
+     */
+    public getModelManager(): LLMManager {
+        // First verify we have a profile, which is required for the owner ID
+        if (!this._profile) {
+            console.error('[AppModel] Cannot get LLMManager - profile not available');
+            throw new Error('Profile not available - please log in');
+        }
+
+        // Get or create the manager instance
+        if (!this._modelManager) {
+            console.log('[AppModel] Initializing LLMManager with:', {
+                hasProfile: !!this._profile,
+                profileId: this._profile.idHash,
+                personId: this._profile.personId,
+                hasChannelManager: !!this._channelManager,
+                hasLeuteModel: !!this._leuteModel,
+                hasTopicModel: !!this._topicModel,
+                hasSettingsManager: !!this._settingsManager
+            });
+
+            // Verify all required dependencies are available
+            if (!this._channelManager || !this._leuteModel || !this._topicModel || !this._settingsManager) {
+                console.error('[AppModel] Cannot initialize LLMManager - missing dependencies');
+                throw new Error('Required services not available');
+            }
+
+            // Initialize the manager with the owner's person ID and all required dependencies
+            LLMManager.getInstance(
+                this._profile.personId,
+                this._channelManager,
+                this._leuteModel,
+                this._topicModel,
+                this._settingsManager
+            ).then(manager => {
+                console.log('[AppModel] LLMManager initialized successfully');
+                this._modelManager = manager;
+                this._isModelManagerReady = true;
+                this.onModelManagerReady.emit();
+            }).catch(error => {
+                console.error('[AppModel] Failed to initialize LLMManager:', error);
+                this._isModelManagerReady = false;
+                this.onError.emit(error instanceof Error ? error : new Error('Failed to initialize LLMManager'));
+            });
+        }
+
+        // Return the manager instance
+        if (!this._modelManager) {
+            console.error('[AppModel] LLMManager not available');
+            throw new Error('LLMManager not available');
+        }
+
         return this._modelManager;
     }
 

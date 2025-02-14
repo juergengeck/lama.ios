@@ -13,15 +13,16 @@ import type { GenerateParams, GenerateResult } from '../models/ai/types'
 import type { LLM } from '../recipes/llm'
 
 /**
+ * Types for LLM functionality
+ */
+
+/**
  * Configuration for summary generation
  */
 export interface LLMSummaryConfig {
     enabled: boolean;
-    maxTokens: number;
-    temperature: number;
-    topP: number;
-    frequencyPenalty: number;
-    presencePenalty: number;
+    maxLength: number;
+    version: number;
 }
 
 /**

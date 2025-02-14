@@ -3,12 +3,16 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 import * as SecureStore from 'expo-secure-store';
 import { SECURE_STORE } from './constants';
+import { storeVersionedObject, getObjectByIdObj } from '@refinio/one.core/lib/storage-versioned-objects';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import type { LLMProviderConfig } from '@src/recipes/llm-types';
 
 /**
  * Core settings manager that handles all application settings
- * Uses a hybrid approach:
+ * Uses:
  * - SecureStore for boot-time critical settings
- * - PropertyTree for runtime settings
+ * - PropertyTree for simple runtime settings
+ * - Versioned Objects for complex objects (LLM providers etc)
  */
 export class SettingsManager {
   // Events
@@ -84,8 +88,78 @@ export class SettingsManager {
   }
 
   /**
+   * Store a provider configuration as a versioned object
+   */
+  public async storeProviderConfig(providerId: string, config: LLMProviderConfig): Promise<void> {
+    try {
+      // Calculate ID hash based on provider ID
+      const idHash = calculateIdHashOfObj({
+        $type$: 'LLMProviderConfig',
+        name: providerId
+      });
+
+      // Ensure config has correct ID
+      const configToStore: LLMProviderConfig = {
+        ...config,
+        $type$: 'LLMProviderConfig',
+        name: providerId,
+        id: idHash
+      };
+
+      // Store as versioned object
+      await storeVersionedObject(configToStore);
+      
+      // Update settings
+      const currentAi = await this.getValue('ai');
+      if (currentAi) {
+        await this.setValue('ai', {
+          ...currentAi,
+          providers: {
+            ...currentAi.providers,
+            [providerId]: configToStore
+          }
+        });
+      }
+
+      this.onSettingsUpdated.emit('ai');
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(`Failed to store provider config: ${providerId}`);
+      this.onError.emit(err);
+      throw err;
+    }
+  }
+
+  /**
+   * Get a provider configuration from versioned object storage
+   */
+  public async getProviderConfig(providerId: string): Promise<LLMProviderConfig> {
+    try {
+      // Calculate ID hash based on provider ID
+      const idHash = calculateIdHashOfObj({
+        $type$: 'LLMProviderConfig',
+        name: providerId
+      });
+
+      // Get object by ID hash
+      const stored = await getObjectByIdObj({
+        $type$: 'LLMProviderConfig',
+        id: idHash
+      });
+
+      if (!stored?.obj) {
+        throw new Error(`Provider config not found: ${providerId}`);
+      }
+
+      return stored.obj as LLMProviderConfig;
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error(`Failed to get provider config: ${providerId}`);
+      this.onError.emit(err);
+      throw err;
+    }
+  }
+
+  /**
    * Get a setting value with type safety
-   * Automatically uses the appropriate storage based on the setting type
    */
   async getValue<K extends keyof Settings>(key: K): Promise<Settings[K] | null> {
     try {
@@ -121,7 +195,6 @@ export class SettingsManager {
 
   /**
    * Set a setting value with type safety
-   * Automatically uses the appropriate storage based on the setting type
    */
   async setValue<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> {
     try {
@@ -163,5 +236,31 @@ export class SettingsManager {
       this.onError.emit(err);
       throw error;
     }
+  }
+
+  /**
+   * Get a secure setting value
+   * @param key The secure setting key
+   */
+  public async getSecureValue(key: keyof typeof SECURE_STORE.KEYS): Promise<string | null> {
+    return SecureStore.getItemAsync(SECURE_STORE.KEYS[key]);
+  }
+
+  /**
+   * Set a secure setting value
+   * @param key The secure setting key
+   * @param value The value to set
+   */
+  public async setSecureValue(key: keyof typeof SECURE_STORE.KEYS, value: string): Promise<void> {
+    await SecureStore.setItemAsync(SECURE_STORE.KEYS[key], value);
+    
+    // Map secure store keys to settings keys for event emission
+    const settingsKeyMap: Record<keyof typeof SECURE_STORE.KEYS, keyof Settings> = {
+        API_KEYS: 'security',
+        LANGUAGE: 'system',
+        DARK_MODE: 'system'
+    };
+    
+    this.onSettingsUpdated.emit(settingsKeyMap[key]);
   }
 }

@@ -8,21 +8,10 @@ import type { LLM } from './llm';
 import type { LLMCapability } from '../types/llm';
 
 /**
- * Base LLM settings interface that all provider settings extend
+ * Base settings for all LLM providers
  */
 export interface BaseLLMSettings {
-  /** 
-   * Controls randomness in the model's output (0.0 to 1.0)
-   * Lower values make output more focused and deterministic
-   * Higher values make output more creative and varied
-   * Optional - defaults to 1.0 if not specified
-   */
-  temperature?: number;
-
-  /**
-   * Maximum number of tokens to generate in the response
-   * Required to prevent excessive token usage and ensure responses fit within context window
-   */
+  temperature: number;
   maxTokens: number;
 }
 
@@ -36,11 +25,12 @@ export interface OpenAISettings extends BaseLLMSettings {
 }
 
 /**
- * Cloud provider settings
+ * Cloud LLM provider settings
  */
 export interface CloudLLMSettings extends BaseLLMSettings {
   apiKey: string;
   endpoint: string;
+  model: string;
 }
 
 /**
@@ -48,8 +38,8 @@ export interface CloudLLMSettings extends BaseLLMSettings {
  */
 export interface AnthropicSettings extends BaseLLMSettings {
   apiKey: string;
-  email: string;
   model: string;
+  email?: string;  // Optional since it can be derived from owner
 }
 
 /**
@@ -62,13 +52,13 @@ export interface HuggingFaceSettings extends BaseLLMSettings {
 }
 
 /**
- * Local provider settings
+ * Local LLM provider settings
  */
 export interface LocalLLMSettings extends BaseLLMSettings {
   modelPath: string;
   modelName: string;
-  threads: number;
-  batchSize: number;
+  threads?: number;
+  batchSize?: number;
 }
 
 /**

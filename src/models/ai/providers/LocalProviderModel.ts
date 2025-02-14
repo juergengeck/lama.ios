@@ -147,17 +147,28 @@ export class LocalProviderModel extends LLMProviderModel {
     if (this.modelLoaded) return;
 
     try {
-      // Simulate model loading progress
-      for (let i = 0; i <= 100; i += 10) {
-        this.onModelLoading.emit(i);
-        await new Promise(resolve => setTimeout(resolve, 100));
-      }
+      // Emit initial loading state
+      this.onModelLoading.emit(0);
 
+      // Check model file and hardware requirements
+      await Promise.all([
+        this.checkModelFile(),
+        this.checkHardwareRequirements()
+      ]);
+
+      // Emit progress after checks
+      this.onModelLoading.emit(50);
+
+      // TODO: Actual model loading would happen here
+      // For now we just simulate success
       this.modelLoaded = true;
       this.updateResourceUsage({
         memory: this.settings.batchSize * 4, // Simulated memory usage
         threads: this.settings.threads
       });
+
+      // Emit completion
+      this.onModelLoading.emit(100);
 
     } catch (error) {
       const err = error instanceof Error ? error : new Error('Failed to load model');
@@ -214,8 +225,11 @@ export class LocalProviderModel extends LLMProviderModel {
    * Update resource usage tracking
    */
   private updateResourceUsage(usage: ResourceUsage): void {
-    this.resourceUsage = usage;
-    this.onResourcesChanged.emit(usage);
+    this.resourceUsage = {
+      memory: usage.memory ?? 0,
+      threads: usage.threads ?? 0
+    };
+    this.onResourcesChanged.emit(this.resourceUsage);
   }
 }
 
