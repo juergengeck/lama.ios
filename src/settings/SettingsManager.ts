@@ -5,7 +5,7 @@ import * as SecureStore from 'expo-secure-store';
 import { SECURE_STORE } from './constants';
 import { storeVersionedObject, getObjectByIdObj } from '@refinio/one.core/lib/storage-versioned-objects';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
-import type { LLMProviderConfig } from '@src/recipes/llm-types';
+import type { LLMSettings } from '@src/recipes/llm-types';
 
 /**
  * Core settings manager that handles all application settings
@@ -72,12 +72,19 @@ export class SettingsManager {
   public async initialize(): Promise<void> {
     try {
       // Initialize PropertyTree settings with defaults if not present
-      const initPromises = ['ai', 'profile', 'audio'].map(async (key) => {
+      const initPromises = ['profile', 'audio'].map(async (key) => {
         const value = await this.getValue(key as keyof Settings);
         if (!value) {
           await this.setValue(key as keyof Settings, DEFAULT_SETTINGS[key as keyof Settings]);
         }
       });
+
+      // Special handling for AI settings to ensure providers are initialized
+      const ai = await this.getValue('ai');
+      if (!ai || !ai.providers || Object.keys(ai.providers).length === 0) {
+        console.log('[SettingsManager] Initializing default AI providers');
+        await this.setValue('ai', DEFAULT_SETTINGS.ai);
+      }
 
       await Promise.all(initPromises);
     } catch (error) {
@@ -90,7 +97,7 @@ export class SettingsManager {
   /**
    * Store a provider configuration as a versioned object
    */
-  public async storeProviderConfig(providerId: string, config: LLMProviderConfig): Promise<void> {
+  public async storeProviderConfig(providerId: string, config: LLMSettings): Promise<void> {
     try {
       // Calculate ID hash based on provider ID
       const idHash = calculateIdHashOfObj({
@@ -99,11 +106,10 @@ export class SettingsManager {
       });
 
       // Ensure config has correct ID
-      const configToStore: LLMProviderConfig = {
+      const configToStore: LLMSettings = {
         ...config,
-        $type$: 'LLMProviderConfig',
-        name: providerId,
-        id: idHash
+        $type$: 'LLMSettings',
+        name: providerId
       };
 
       // Store as versioned object
@@ -132,7 +138,7 @@ export class SettingsManager {
   /**
    * Get a provider configuration from versioned object storage
    */
-  public async getProviderConfig(providerId: string): Promise<LLMProviderConfig> {
+  public async getProviderConfig(providerId: string): Promise<LLMSettings> {
     try {
       // Calculate ID hash based on provider ID
       const idHash = calculateIdHashOfObj({
@@ -150,7 +156,7 @@ export class SettingsManager {
         throw new Error(`Provider config not found: ${providerId}`);
       }
 
-      return stored.obj as LLMProviderConfig;
+      return stored.obj as LLMSettings;
     } catch (error) {
       const err = error instanceof Error ? error : new Error(`Failed to get provider config: ${providerId}`);
       this.onError.emit(err);

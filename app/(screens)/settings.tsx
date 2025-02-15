@@ -34,6 +34,7 @@ import { useTranslation } from 'react-i18next';
 import { useSettings } from '@src/providers/app/SettingsProvider';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useOne } from '@src/providers/app/OneProvider';
+import { useTheme } from '@src/providers/app/AppTheme';
 
 // Components
 import { LanguageSelector } from '@src/components/settings/LanguageSelector';
@@ -55,6 +56,7 @@ export default function SettingsScreen() {
     setDarkMode,
     isLoading,
   } = useSettings();
+  const { theme } = useTheme();
 
   const colorScheme = useColorScheme();
   const isDark = darkMode ?? colorScheme === 'dark';
@@ -62,11 +64,11 @@ export default function SettingsScreen() {
   const styles = StyleSheet.create({
     container: {
       flex: 1,
-      backgroundColor: isDark ? '#000000' : '#F2F2F7',
+      backgroundColor: theme.colors.background,
     },
     group: {
       marginTop: 16,
-      backgroundColor: isDark ? '#1C1C1E' : '#FFFFFF',
+      backgroundColor: theme.colors.surface,
       borderRadius: 10,
       overflow: 'hidden',
       marginHorizontal: 16,
@@ -78,18 +80,18 @@ export default function SettingsScreen() {
       paddingHorizontal: 16,
       minHeight: 44,
       borderBottomWidth: StyleSheet.hairlineWidth,
-      borderBottomColor: isDark ? '#38383A' : '#C6C6C8',
+      borderBottomColor: theme.colors.surfaceVariant,
     },
     rowLast: {
       borderBottomWidth: 0,
     },
     label: {
       fontSize: 17,
-      color: isDark ? '#FFFFFF' : '#000000',
+      color: theme.colors.onSurface,
     },
     header: {
       fontSize: 13,
-      color: isDark ? '#98989F' : '#6D6D72',
+      color: theme.colors.onSurfaceVariant,
       marginTop: 32,
       marginBottom: 8,
       marginLeft: 16,
@@ -97,13 +99,13 @@ export default function SettingsScreen() {
       fontWeight: '600',
     },
     chevron: {
-      color: isDark ? '#98989F' : '#8E8E93',
+      color: theme.colors.onSurfaceVariant,
     },
     destructive: {
-      color: isDark ? '#FF453A' : '#FF3B30',
+      color: theme.colors.error,
     },
     tint: {
-      color: isDark ? '#0A84FF' : '#007AFF',
+      color: theme.colors.primary,
     },
   });
 

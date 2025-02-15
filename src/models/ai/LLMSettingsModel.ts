@@ -1,228 +1,111 @@
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import type { 
-  LLMProviderConfig, 
-  OpenAISettings,
-  AnthropicSettings,
-  HuggingFaceSettings,
-  CloudLLMSettings,
-  LocalLLMSettings
-} from '@src/recipes/llm-types';
-import { LLMProviderModel } from './LLMProviderModel';
-import { OpenAIProviderModel } from './providers/OpenAIProviderModel';
-import { AnthropicProviderModel } from './providers/AnthropicProviderModel';
-import { HuggingFaceProviderModel } from './providers/HuggingFaceProviderModel';
-import type { Settings } from '@src/settings/types';
+import type { LLMSettings } from '@src/recipes/llm-types';
 import type { SettingsManager } from '@src/settings/SettingsManager';
+import { ProviderRegistry } from './providers/config';
 
 /**
- * Manages LLM provider models and their settings
- * Supports multiple instances of each provider type
+ * Model for managing LLM provider settings
+ * Uses ProviderRegistry as the single source of truth for provider configuration
  */
 export class LLMSettingsModel extends Model {
-  // Events
-  public readonly onProviderUpdated = new OEvent<(providerId: string) => void>();
+  private readonly settingsManager: SettingsManager;
+  private readonly registry: ProviderRegistry;
   public readonly onError = new OEvent<(error: Error) => void>();
 
-  private providers: Map<string, LLMProviderModel> = new Map();
-
-  constructor(
-    private readonly settingsManager: SettingsManager
-  ) {
+  constructor(settingsManager: SettingsManager) {
     super();
+    this.settingsManager = settingsManager;
+    this.registry = ProviderRegistry.getInstance();
   }
 
   /**
-   * Initialize provider models from settings
+   * Get all provider settings in display order
    */
-  public async initialize(): Promise<void> {
+  public async getProviderSettings(): Promise<LLMSettings[]> {
+    const ai = await this.settingsManager.getValue('ai');
+    if (!ai?.providers) {
+      // Return default settings if none stored
+      return this.registry.getOrderedDefaultSettings();
+    }
+    
+    // Get stored settings and sort them
+    const providers = Object.values(ai.providers);
+    return this.registry.sortProviders(providers);
+  }
+
+  /**
+   * Update provider settings
+   */
+  public async updateProvider(type: LLMSettings['type'], update: Partial<LLMSettings>): Promise<void> {
     try {
-      // Get AI settings
       const ai = await this.settingsManager.getValue('ai');
-      if (!ai?.providers) {
-        console.warn('[LLMSettingsModel] No provider configurations found');
-        return;
-      }
+      const currentSettings = ai?.providers?.[type];
+      
+      // If no current settings, start with defaults
+      const baseSettings = currentSettings || this.registry.createDefaultSettings(type);
+      
+      // Create updated settings
+      const updatedSettings: LLMSettings = {
+        ...baseSettings,
+        ...update,
+        lastUpdated: Date.now()
+      };
 
-      // Initialize providers from settings
-      for (const [type, config] of Object.entries(ai.providers)) {
-        if (!config) continue;
-        
-        const provider = await this.createProvider(type, config);
-        if (provider) {
-          this.providers.set(type, provider);
-          
-          // Set up event listeners
-          provider.onSettingsUpdated.listen(async () => {
-            // Get current settings from provider
-            const settings = provider.getSettings();
-            const enabled = provider.isEnabled();
-            
-            // Update config with latest settings
-            const updatedConfig = {
-              ...config,
-              enabled,
-              lastUpdated: Date.now(),
-              settings
-            };
-
-            // Save to settings manager
-            const currentAi = await this.settingsManager.getValue('ai');
-            if (currentAi) {
-              await this.settingsManager.setValue('ai', {
-                ...currentAi,
-                providers: {
-                  ...currentAi.providers,
-                  [type]: updatedConfig
-                }
-              });
-            }
-
-            this.onProviderUpdated.emit(type);
-          });
-
-          provider.onError.listen((err) => {
-            this.onError.emit(err);
-          });
-
-          // Initialize if enabled
-          if (config.enabled) {
-            try {
-              await provider.initialize();
-            } catch (err) {
-              console.error(`[LLMSettingsModel] Failed to initialize provider ${type}:`, err);
-              this.onError.emit(err instanceof Error ? err : new Error(`Failed to initialize provider ${type}`));
-            }
-          }
-        }
-      }
-
-      // Set initial state
-      this.state.triggerEvent('init');
+      // Store updated settings
+      await this.settingsManager.setValue('ai', {
+        ...ai,
+        providers: {
+          ...ai?.providers,
+          [type]: updatedSettings
+        },
+        version: ai?.version || 1
+      });
 
     } catch (error) {
-      const err = error instanceof Error ? error : new Error('Failed to initialize LLM settings');
+      const err = error instanceof Error ? error : new Error('Failed to update provider settings');
       this.onError.emit(err);
       throw err;
-    }
-  }
-
-  /**
-   * Get a provider model by type and name
-   */
-  public getProvider(type: string, name?: string): LLMProviderModel | undefined {
-    if (name) {
-      // Find provider by type and name
-      for (const provider of this.providers.values()) {
-        if (provider.getType() === type && provider.getName() === name) {
-          return provider;
-        }
-      }
-      return undefined;
-    }
-    // Return first provider of type if no name specified
-    return Array.from(this.providers.values()).find(p => p.getType() === type);
-  }
-
-  /**
-   * Get all provider models of a specific type
-   */
-  public getProvidersByType(type: string): LLMProviderModel[] {
-    return Array.from(this.providers.values()).filter(p => p.getType() === type);
-  }
-
-  /**
-   * Get all provider models
-   */
-  public getProviders(): Map<string, LLMProviderModel> {
-    return new Map(this.providers);
-  }
-
-  /**
-   * Create a provider model from config
-   */
-  private async createProvider(
-    type: string, 
-    config: LLMProviderConfig
-  ): Promise<LLMProviderModel | undefined> {
-    try {
-      switch (type) {
-        case 'openai':
-          if (config.type !== 'openai') return undefined;
-          return new OpenAIProviderModel(
-            config.name,
-            config.modelName,
-            config.settings as OpenAISettings,
-            config.enabled
-          );
-        case 'anthropic':
-          if (config.type !== 'anthropic') return undefined;
-          return new AnthropicProviderModel(
-            config.name,
-            config.modelName,
-            config.settings as AnthropicSettings,
-            config.enabled
-          );
-        case 'huggingface':
-          if (config.type !== 'huggingface') return undefined;
-          return new HuggingFaceProviderModel(
-            config.name,
-            config.modelName,
-            config.settings as HuggingFaceSettings,
-            config.enabled
-          );
-        // Add other provider types here
-        default:
-          console.warn(`[LLMSettingsModel] Unknown provider type: ${type}`);
-          return undefined;
-      }
-    } catch (error) {
-      console.error(`[LLMSettingsModel] Failed to create provider ${type}:`, error);
-      return undefined;
     }
   }
 
   /**
    * Enable/disable a provider
    */
-  public async enableProvider(type: LLMProviderConfig['type'], enabled: boolean): Promise<void> {
-    const provider = this.getProvider(type);
-    if (!provider) {
-      throw new Error(`Provider ${type} not found`);
-    }
+  public async enableProvider(type: LLMSettings['type'], enabled: boolean): Promise<void> {
+    await this.updateProvider(type, { enabled });
+  }
 
-    try {
-      if (enabled) {
-        await provider.initialize();
-      } else {
-        await provider.shutdown();
-      }
+  /**
+   * Reset a provider to default settings
+   */
+  public async resetProvider(type: LLMSettings['type']): Promise<void> {
+    const defaultSettings = this.registry.createDefaultSettings(type);
+    await this.updateProvider(type, defaultSettings);
+  }
 
-      // Update settings after state change
-      const settings = provider.getSettings();
-      const currentAi = await this.settingsManager.getValue('ai');
-      if (currentAi) {
-        const updatedConfig = {
-          ...currentAi.providers[type],
-          enabled,
-          lastUpdated: Date.now(),
-          settings
-        };
-
-        await this.settingsManager.setValue('ai', {
-          ...currentAi,
-          providers: {
-            ...currentAi.providers,
-            [type]: updatedConfig
-          }
-        });
-      }
-
-      this.onProviderUpdated.emit(type);
-    } catch (error) {
-      const err = error instanceof Error ? error : new Error(`Failed to ${enabled ? 'enable' : 'disable'} provider ${type}`);
-      this.onError.emit(err);
-      throw err;
+  /**
+   * Initialize providers with default settings if none exist
+   */
+  public async initializeProviders(): Promise<void> {
+    const ai = await this.settingsManager.getValue('ai');
+    if (!ai?.providers) {
+      const defaultSettings = this.registry.getOrderedDefaultSettings();
+      await this.settingsManager.setValue('ai', {
+        providers: defaultSettings.reduce((acc, settings) => ({
+          ...acc,
+          [settings.type]: settings
+        }), {}),
+        summaryConfig: {
+          enabled: false,
+          maxTokens: 4096,
+          temperature: 0.7,
+          topP: 1,
+          frequencyPenalty: 0,
+          presencePenalty: 0
+        },
+        version: 1
+      });
     }
   }
 
@@ -231,15 +114,8 @@ export class LLMSettingsModel extends Model {
    */
   public async shutdown(): Promise<void> {
     try {
-      // Shutdown all providers
-      for (const provider of this.providers.values()) {
-        await provider.shutdown();
-      }
-      this.providers.clear();
-
       // Set final state
       this.state.triggerEvent('shutdown');
-
     } catch (error) {
       const err = error instanceof Error ? error : new Error('Failed to shutdown LLM settings');
       this.onError.emit(err);

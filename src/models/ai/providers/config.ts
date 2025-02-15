@@ -1,4 +1,5 @@
-import type { LLMProviderConfig, LLMCapability } from '@src/recipes/llm-types';
+import type { LLMSettings } from '@src/recipes/llm-types';
+import type { LLMCapability } from '@src/types/llm';
 
 /**
  * Provider configuration interface
@@ -16,109 +17,156 @@ export interface ProviderConfiguration {
 }
 
 /**
- * Provider registry to manage available providers
+ * Provider Registry
+ * Manages LLM provider configurations and capabilities
+ * Single source of truth for provider ordering and default settings
  */
 export class ProviderRegistry {
   private static instance: ProviderRegistry;
-  private providers: Map<string, ProviderConfiguration> = new Map();
+
+  /**
+   * Ordered list of provider types
+   * This defines the display order in the UI
+   */
+  public static readonly PROVIDER_ORDER: readonly LLMSettings['type'][] = [
+    'anthropic',
+    'openai',
+    'huggingface',
+    'cloud',
+    'local'
+  ] as const;
+
+  private static readonly defaultSettings: Record<LLMSettings['type'], LLMSettings> = {
+    anthropic: {
+      $type$: 'LLMSettings',
+      $version$: 1,
+      name: 'anthropic',
+      type: 'anthropic',
+      enabled: false,
+      capabilities: ['chat', 'inference', 'tool_calling', 'code'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 4096,
+      model: 'claude-3-opus-20240229',
+      apiKey: '',
+      email: ''
+    },
+    openai: {
+      $type$: 'LLMSettings',
+      $version$: 1,
+      name: 'openai',
+      type: 'openai',
+      enabled: false,
+      capabilities: ['chat', 'inference', 'tool_calling', 'code'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 2048,
+      model: 'gpt-4',
+      apiKey: '',
+      organization: ''
+    },
+    huggingface: {
+      $type$: 'LLMSettings',
+      $version$: 1,
+      name: 'huggingface',
+      type: 'huggingface',
+      enabled: false,
+      capabilities: ['chat', 'inference'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 2048,
+      model: 'mistral-7b',
+      apiKey: '',
+      endpoint: 'https://api-inference.huggingface.co/models/'
+    },
+    cloud: {
+      $type$: 'LLMSettings',
+      $version$: 1,
+      name: 'cloud',
+      type: 'cloud',
+      enabled: false,
+      capabilities: ['chat', 'inference'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 2048,
+      model: 'cloud-default',
+      apiKey: '',
+      endpoint: ''
+    },
+    local: {
+      $type$: 'LLMSettings',
+      $version$: 1,
+      name: 'local',
+      type: 'local',
+      enabled: false,
+      capabilities: ['chat', 'inference'],
+      lastUpdated: Date.now(),
+      temperature: 0.7,
+      maxTokens: 2048,
+      model: 'local-default',
+      modelPath: '',
+      modelName: '',
+      threads: 4,
+      batchSize: 512
+    }
+  };
 
   private constructor() {}
 
+  /**
+   * Get singleton instance
+   */
   public static getInstance(): ProviderRegistry {
     if (!ProviderRegistry.instance) {
+      console.log('[ProviderRegistry] Creating new instance');
       ProviderRegistry.instance = new ProviderRegistry();
     }
     return ProviderRegistry.instance;
   }
 
   /**
-   * Register a new provider
+   * Get ordered list of provider types
    */
-  public registerProvider(config: ProviderConfiguration): void {
-    this.providers.set(config.id, config);
+  public getProviderOrder(): readonly LLMSettings['type'][] {
+    return ProviderRegistry.PROVIDER_ORDER;
   }
 
   /**
-   * Get provider configuration
+   * Create default settings for a provider type
    */
-  public getProvider(id: string): ProviderConfiguration | undefined {
-    return this.providers.get(id);
+  public createDefaultSettings(type: LLMSettings['type']): LLMSettings {
+    console.log('[ProviderRegistry] Creating default settings for:', type);
+    const settings = { ...ProviderRegistry.defaultSettings[type] };
+    console.log('[ProviderRegistry] Created settings:', settings);
+    return settings;
   }
 
   /**
-   * Get all registered providers
+   * Get all default provider settings in display order
    */
-  public getProviders(): ProviderConfiguration[] {
-    return Array.from(this.providers.values());
+  public getOrderedDefaultSettings(): LLMSettings[] {
+    return ProviderRegistry.PROVIDER_ORDER.map(type => this.createDefaultSettings(type));
   }
 
   /**
-   * Create default provider config
+   * Sort providers according to defined order
    */
-  public createDefaultConfig(id: string): LLMProviderConfig | undefined {
-    const provider = this.getProvider(id);
-    if (!provider) return undefined;
-
-    return {
-      $type$: 'LLMProviderConfig',
-      $version$: 1,
-      name: `${id}-provider`,
-      modelName: provider.name,
-      type: id as LLMProviderConfig['type'],
-      enabled: false,
-      capabilities: provider.capabilities,
-      lastUpdated: Date.now(),
-      temperature: provider.defaultSettings.temperature,
-      maxTokens: provider.defaultSettings.maxTokens,
-      settings: {
-        ...provider.defaultSettings
-      }
-    };
+  public sortProviders<T extends { type: LLMSettings['type'] }>(providers: T[]): T[] {
+    console.log('[ProviderRegistry] Sorting providers:', providers.map(p => p.type));
+    const sorted = [...providers].sort((a, b) => 
+      ProviderRegistry.PROVIDER_ORDER.indexOf(a.type) - 
+      ProviderRegistry.PROVIDER_ORDER.indexOf(b.type)
+    );
+    console.log('[ProviderRegistry] Sorted order:', sorted.map(p => p.type));
+    return sorted;
   }
 
   /**
-   * Initialize default providers
+   * Get capabilities for a provider type
    */
-  public initializeDefaultProviders(): void {
-    // Register OpenAI provider
-    this.registerProvider({
-      id: 'openai',
-      name: 'OpenAI',
-      capabilities: ['chat', 'inference'],
-      defaultSettings: {
-        model: 'gpt-4',
-        temperature: 0.7,
-        maxTokens: 4096,
-        apiKey: ''
-      }
-    });
-
-    // Register Anthropic provider
-    this.registerProvider({
-      id: 'anthropic',
-      name: 'Anthropic',
-      capabilities: ['chat', 'inference'],
-      defaultSettings: {
-        model: 'claude-3-sonnet',
-        temperature: 0.7,
-        maxTokens: 4096,
-        apiKey: '',
-        email: 'anthropic@ai.local'
-      }
-    });
-
-    // Register HuggingFace provider
-    this.registerProvider({
-      id: 'huggingface',
-      name: 'HuggingFace',
-      capabilities: ['chat', 'inference'],
-      defaultSettings: {
-        model: 'default',
-        temperature: 0.7,
-        maxTokens: 4096,
-        apiKey: '',
-        endpoint: ''
-      }
-    });
+  public getProviderCapabilities(type: LLMSettings['type']): LLMCapability[] {
+    return ProviderRegistry.defaultSettings[type].capabilities;
   }
-} 
+}
+
+export default ProviderRegistry; 

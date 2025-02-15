@@ -2,7 +2,7 @@ import React, { createContext, useContext, useCallback, useState, useEffect, use
 import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model';
 import type { LLMSummaryConfig } from '@src/types/llm';
-import type { LLMProviderConfig, AnthropicSettings } from '@src/recipes/llm-types';
+import type { LLMSettings } from '@src/recipes/llm-types';
 import type { Settings } from '@src/settings/types';
 import { useInstance } from './useInstance';
 import i18nInstance from '@src/i18n/config';
@@ -30,7 +30,7 @@ type SettingsContextValue = {
   /** Map of provider IDs to their configurations */
   providerConfigs: Settings['ai']['providers'];
   /** Function to update a provider's configuration */
-  updateProvider: (providerId: string, config: LLMProviderConfig) => Promise<void>;
+  updateProvider: (providerId: string, config: LLMSettings) => Promise<void>;
   
   /** Whether settings are currently being loaded or updated */
   isLoading: boolean;
@@ -297,7 +297,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
      * @param config - New provider configuration
      * @throws Error if settings manager is not available or update fails
      */
-    updateProvider: async (providerId: string, config: LLMProviderConfig) => {
+    updateProvider: async (providerId: string, config: LLMSettings) => {
       if (!instance?.settingsManager) return;
       
       try {
@@ -306,16 +306,56 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         // Get current AI settings
         const ai = await instance.settingsManager.getValue('ai');
         
-        // Create new settings object with updated provider config
-        const newSettings = {
-          $type$: 'AISettings',
+        // Create fresh provider config with only the valid properties
+        const providerConfig: LLMSettings = {
+          $type$: 'LLMSettings',
           $version$: 1,
-          summaryConfig: ai?.summaryConfig || defaultSummaryConfig,
-          providers: {
-            ...(ai?.providers || {}),
-            [providerId]: config
-          },
+          name: config.name,
+          type: config.type,
+          enabled: config.enabled,
+          capabilities: config.capabilities.slice(),
+          temperature: config.temperature,
+          maxTokens: config.maxTokens,
+          model: config.model,
+          lastUpdated: Date.now(),
+          // Provider-specific fields
+          ...(config.type === 'anthropic' && {
+            apiKey: config.apiKey,
+            email: config.email
+          }),
+          ...(config.type === 'openai' && {
+            apiKey: config.apiKey,
+            organization: config.organization
+          }),
+          ...(config.type === 'huggingface' && {
+            apiKey: config.apiKey,
+            endpoint: config.endpoint
+          }),
+          ...(config.type === 'cloud' && {
+            apiKey: config.apiKey,
+            endpoint: config.endpoint
+          }),
+          ...(config.type === 'local' && {
+            modelPath: config.modelPath,
+            modelName: config.modelName,
+            threads: config.threads,
+            batchSize: config.batchSize
+          })
+        };
+        
+        // Update settings
+        const currentSettings = ai || {
+          summaryConfig: defaultSummaryConfig,
+          providers: {},
           version: 1
+        };
+
+        const newSettings = {
+          ...currentSettings,
+          providers: {
+            ...currentSettings.providers,
+            [providerId]: providerConfig
+          }
         };
 
         // Store new version of settings
@@ -324,19 +364,13 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         // Update local state with new providers
         setProviders(newSettings.providers);
 
-        // Store provider config separately as a new version
-        const newProviderConfig = {
-          ...config,
-          $type$: 'LLMProviderConfig' as const,
-          $version$: 1,
-          lastUpdated: Date.now()
-        };
-        await instance.settingsManager.storeProviderConfig(providerId, newProviderConfig);
+        // Store provider config separately
+        await instance.settingsManager.storeProviderConfig(providerId, providerConfig);
 
         // Update LLM manager if available
         const llmManager = instance.getModelManager();
         if (llmManager.isInitialized()) {
-          await llmManager.updateProviderSettings(providerId, config.settings);
+          await llmManager.updateProviderSettings(providerId, providerConfig);
         }
       } catch (error) {
         console.error('[Settings] Failed to update provider:', error);

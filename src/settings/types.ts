@@ -1,4 +1,4 @@
-import type { LLMProviderConfig } from '@src/recipes/llm-types';
+import type { LLMSettings } from '@src/recipes/llm-types';
 import type { AISummaryConfig } from '@src/types/ai';
 import { ProviderRegistry } from '@src/models/ai/providers/config';
 
@@ -32,7 +32,7 @@ export interface PropertyTreeSettingsType {
     version: number;
   };
   ai: {
-    providers: Record<string, LLMProviderConfig>;
+    providers: Record<string, LLMSettings>;
     summaryConfig: AISummaryConfig;
     version: number;
   };
@@ -60,7 +60,6 @@ export interface Settings {
 
 // Initialize provider registry
 const registry = ProviderRegistry.getInstance();
-registry.initializeDefaultProviders();
 
 /**
  * Default values for all settings
@@ -77,9 +76,9 @@ export const DEFAULT_SETTINGS: Settings = {
   },
   ai: {
     providers: Object.fromEntries(
-      registry.getProviders().map(provider => [
-        provider.id,
-        registry.createDefaultConfig(provider.id)!
+      ProviderRegistry.PROVIDER_ORDER.map(type => [
+        type,
+        registry.createDefaultSettings(type)
       ])
     ),
     summaryConfig: {

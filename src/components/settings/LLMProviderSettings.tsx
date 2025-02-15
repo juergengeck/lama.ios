@@ -1,288 +1,123 @@
-import React, { useCallback, useState, useEffect } from 'react';
-import { View, StyleSheet, Switch, Platform } from 'react-native';
-import { TextInput, HelperText, ActivityIndicator, Surface, useTheme, Text, List, Button } from 'react-native-paper';
+import React, { useCallback } from 'react';
+import { View, StyleSheet, Switch } from 'react-native';
+import { TextInput, HelperText, Surface, useTheme, Text, List, Button, Divider } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
-import { useOne } from '@src/providers/app/OneProvider';
-import type { 
-  LLMProviderConfig, 
-  AnthropicProviderConfig,
-  HuggingFaceProviderConfig,
-  OpenAIProviderConfig,
-  CloudProviderConfig,
-  LocalProviderConfig,
-  EnableProviderUpdate,
-  UpdateProviderSettingsCommand,
-  AnthropicSettings,
-  CloudLLMSettings,
-  HuggingFaceSettings,
-  LocalLLMSettings,
-  OpenAISettings
-} from '@src/recipes/llm-types';
-import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
-import type { LLMManager } from '@src/models/ai/LLMManager';
-import { ProviderRegistry } from '@src/models/ai/providers/config';
+import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/recipes/llm-types';
 
-interface AppModel {
-  owner?: {
-    email?: string;
-    personId?: string;
-  };
-  leuteModel?: LeuteModel;
-  topicModel?: TopicModel;
-  getModelManager: () => LLMManager;
-}
-
-interface ProviderState {
+interface LLMProviderSettingsProps {
+  providerId: LLMSettings['type'];
+  settings: LLMSettings;
   error?: string;
-  isInitializing?: boolean;
-  isUpdating?: boolean;
-  providerConfigs?: Record<string, LLMProviderConfig>;
-}
-
-interface LLMProviderSettingsProps<T extends LLMProviderConfig['type']> {
-  providerId: T;
-  config: T extends 'anthropic' ? AnthropicProviderConfig :
-          T extends 'huggingface' ? HuggingFaceProviderConfig :
-          T extends 'openai' ? OpenAIProviderConfig :
-          T extends 'cloud' ? CloudProviderConfig :
-          T extends 'local' ? LocalProviderConfig :
-          never;
-  error?: string;
-  isInitializing?: boolean;
-  onProviderUpdate: (providerId: string, config: LLMProviderConfig) => Promise<void>;
+  onUpdate: (update: EnableProviderUpdate | UpdateProviderSettingsCommand) => void;
+  onTest?: () => void;
+  onReset?: () => void;
 }
 
 /**
- * LLMProviderSettings Component
- * 
- * UI component for managing provider-specific LLM settings:
- * - Provider configuration (API keys, endpoints, models)
- * - Provider state (enabled/disabled)
- * - Model parameters (temperature, tokens)
- * - Provider capabilities
- * 
- * The component handles:
- * 1. Local state management for settings updates
- * 2. Validation of provider-specific settings
- * 3. Secure storage of API keys
- * 4. Real-time UI feedback during updates
- * 
- * Settings are only saved when:
- * - User finishes typing (onBlur)
- * - User explicitly saves (model selection)
- * - Provider is enabled/disabled
+ * LLM Provider Settings Component
+ * Renders settings form for a specific LLM provider
  */
-
-// Type guards for settings
-const isAnthropicSettings = (settings: any): settings is AnthropicSettings => {
-  return settings && 'apiKey' in settings && 'model' in settings;
-};
-
-const isHuggingFaceSettings = (settings: any): settings is HuggingFaceSettings => {
-  return settings && 'apiKey' in settings && 'endpoint' in settings;
-};
-
-const isOpenAISettings = (settings: any): settings is OpenAISettings => {
-  return settings && 'apiKey' in settings && 'model' in settings;
-};
-
-const isCloudSettings = (settings: any): settings is CloudLLMSettings => {
-  return settings && 'apiKey' in settings && 'endpoint' in settings;
-};
-
-const isLocalSettings = (settings: any): settings is LocalLLMSettings => {
-  return settings && 'modelPath' in settings && 'modelName' in settings;
-};
-
-/**
- * Helper function to create a consistent configuration object
- * Ensures all required fields are present and properly typed
- * 
- * @param currentConfig - Current provider configuration
- * @param enabled - Whether the provider is enabled
- * @param settings - Partial updates to apply
- * @returns Complete provider configuration
- */
-const createUpdatedConfig = (
-  currentConfig: LLMProviderConfig,
-  enabled: boolean,
-  settings: LLMProviderConfig['settings']
-): LLMProviderConfig => ({
-  ...currentConfig,
-  enabled,
+export const LLMProviderSettings: React.FC<LLMProviderSettingsProps> = ({
+  providerId,
   settings,
-  $type$: 'LLMProviderConfig',
-  $version$: 1,
-  lastUpdated: Date.now()
-});
-
-/**
- * Provider settings component
- * Renders provider-specific configuration UI based on provider type
- * 
- * @param providerId - ID of the provider to configure
- * @param config - Initial provider configuration
- * @param error - Error message to display
- * @param isInitializing - Whether the provider is initializing
- * @param onProviderUpdate - Callback for configuration updates
- */
-export function LLMProviderSettings<T extends LLMProviderConfig['type']>({ 
-  providerId, 
-  config: initialConfig, 
-  error: propError,
-  isInitializing = false,
-  onProviderUpdate
-}: LLMProviderSettingsProps<T>) {
+  error,
+  onUpdate,
+  onTest,
+  onReset
+}) => {
   const { t } = useTranslation('llm');
   const theme = useTheme();
-  const { instance } = useOne() as { instance?: AppModel };
-  const error = propError;
-  const [isUpdating, setIsUpdating] = useState(false);
-  const [localSettings, setLocalSettings] = useState(initialConfig.settings);
 
-  useEffect(() => {
-    setLocalSettings(initialConfig.settings);
-  }, [initialConfig.settings]);
+  const handleSettingsChange = useCallback((update: Partial<LLMSettings>) => {
+    onUpdate({ settings: update });
+  }, [onUpdate]);
 
-  const handleEnableChange = useCallback(async (enabled: boolean) => {
-    if (!instance?.getModelManager) return;
-    try {
-      setIsUpdating(true);
-      const updatedConfig = createUpdatedConfig(initialConfig, enabled, localSettings);
-      await onProviderUpdate(providerId, updatedConfig);
-    } catch (err) {
-      console.error(`Failed to ${enabled ? 'enable' : 'disable'} ${providerId}:`, err);
-    } finally {
-      setIsUpdating(false);
-    }
-  }, [providerId, instance, initialConfig, localSettings, onProviderUpdate]);
-
-  const handleTextInputChange = useCallback((key: string, value: string | number) => {
-    setLocalSettings(prev => ({
-      ...prev,
-      [key]: value
-    }));
-  }, []);
-
-  const handleInputBlur = useCallback(async () => {
-    try {
-      setIsUpdating(true);
-      const updatedConfig = createUpdatedConfig(initialConfig, initialConfig.enabled, localSettings);
-      await onProviderUpdate(providerId, updatedConfig);
-    } catch (err) {
-      console.error('Failed to save settings:', err);
-    } finally {
-      setIsUpdating(false);
-    }
-  }, [providerId, initialConfig, localSettings, onProviderUpdate]);
-
-  const handleModelChange = useCallback(async (model: string) => {
-    try {
-      setIsUpdating(true);
-      const newSettings = {
-        ...localSettings,
-        model
-      };
-      setLocalSettings(newSettings);
-      const updatedConfig = createUpdatedConfig(initialConfig, initialConfig.enabled, newSettings);
-      await onProviderUpdate(providerId, updatedConfig);
-    } catch (err) {
-      console.error('Failed to update model:', err);
-    } finally {
-      setIsUpdating(false);
-    }
-  }, [providerId, initialConfig, localSettings, onProviderUpdate]);
+  const handleEnableChange = useCallback((enabled: boolean) => {
+    onUpdate({ enabled });
+  }, [onUpdate]);
 
   /**
-   * Renders settings UI for Anthropic provider
+   * Render Anthropic-specific settings
    * Includes API key, email, and model selection
    */
-  const renderAnthropicSettings = (settings: AnthropicProviderConfig['settings']) => {
-    // Assert type for this specific render function
-    const currentSettings = localSettings as AnthropicSettings;
-    
-    const models = [
-      { label: 'Claude 3 Opus', value: 'claude-3-opus' },
-      { label: 'Claude 3 Sonnet', value: 'claude-3-sonnet' },
-      { label: 'Claude 3 Haiku', value: 'claude-3-haiku' }
+  const renderAnthropicSettings = () => {
+    if (settings.type !== 'anthropic') return null;
+
+    const validModels = [
+      'claude-3-opus-20240229',
+      'claude-3-sonnet-20240229',
+      'claude-3-haiku-20240307',
+      'claude-2.1',
+      'claude-2',
+      'claude-instant-1.2'
     ];
-    
-    const selectedModel = models.find(m => m.value === currentSettings.model) || models[1];
 
     return (
       <View style={styles.section}>
         <TextInput
-          mode="outlined"
           label={t('providers.anthropic.apiKey')}
-          value={currentSettings.apiKey || ''}
-          onChangeText={(value) => handleTextInputChange('apiKey', value)}
-          onBlur={handleInputBlur}
+          value={settings.apiKey}
+          onChangeText={apiKey => handleSettingsChange({ apiKey })}
           secureTextEntry
-          placeholder={t('providers.anthropic.apiKeyPlaceholder')}
           style={styles.input}
-          disabled={isUpdating}
+          placeholder={t('providers.anthropic.apiKeyPlaceholder')}
         />
         <TextInput
-          mode="outlined"
           label={t('providers.anthropic.email')}
-          value={currentSettings.email || ''}
-          onChangeText={(value) => handleTextInputChange('email', value)}
-          onBlur={handleInputBlur}
-          placeholder={t('providers.anthropic.emailPlaceholder')}
+          value={settings.email}
+          onChangeText={email => handleSettingsChange({ email })}
           style={styles.input}
-          disabled={isUpdating}
+          placeholder={t('providers.anthropic.emailPlaceholder')}
+          keyboardType="email-address"
+          autoCapitalize="none"
         />
-        <List.Item
-          title={t('providers.anthropic.model')}
-          description={selectedModel.label}
-          onPress={() => {
-            const currentIndex = models.findIndex(m => m.value === currentSettings.model);
-            const nextIndex = (currentIndex + 1) % models.length;
-            handleModelChange(models[nextIndex].value);
-          }}
-          style={styles.listItem}
-          disabled={isUpdating}
-        />
+        <View style={styles.modelSection}>
+          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+            {t('providers.anthropic.modelDescription')}
+          </Text>
+          {validModels.map(modelName => (
+            <List.Item
+              key={modelName}
+              title={modelName}
+              onPress={() => handleSettingsChange({ model: modelName })}
+              left={props => (
+                <List.Icon
+                  {...props}
+                  icon={settings.model === modelName ? 'radiobox-marked' : 'radiobox-blank'}
+                />
+              )}
+            />
+          ))}
+        </View>
       </View>
     );
   };
 
   /**
-   * Renders settings UI for HuggingFace provider
+   * Render HuggingFace-specific settings
    * Includes API key, endpoint, and model selection
    */
-  const renderHuggingFaceSettings = (settings: HuggingFaceProviderConfig['settings']) => {
-    const currentSettings = localSettings as HuggingFaceSettings;
-    
+  const renderHuggingFaceSettings = () => {
+    if (settings.type !== 'huggingface') return null;
     return (
       <View style={styles.section}>
         <TextInput
-          mode="outlined"
           label={t('providers.huggingface.apiKey')}
-          value={currentSettings.apiKey}
-          onChangeText={(value) => handleTextInputChange('apiKey', value)}
+          value={settings.apiKey}
+          onChangeText={apiKey => handleSettingsChange({ apiKey })}
           secureTextEntry
-          error={!!error}
-          disabled={isInitializing || isUpdating}
           style={styles.input}
         />
         <TextInput
-          mode="outlined"
           label={t('providers.huggingface.endpoint')}
-          value={currentSettings.endpoint}
-          onChangeText={(value) => handleTextInputChange('endpoint', value)}
-          error={!!error}
-          disabled={isInitializing || isUpdating}
+          value={settings.endpoint}
+          onChangeText={endpoint => handleSettingsChange({ endpoint })}
           style={styles.input}
         />
         <TextInput
-          mode="outlined"
           label={t('providers.huggingface.model')}
-          value={currentSettings.model ?? ''}
-          onChangeText={(value) => handleModelChange(value)}
-          error={!!error}
-          disabled={isInitializing || isUpdating}
+          value={settings.model}
+          onChangeText={model => handleSettingsChange({ model })}
           style={styles.input}
         />
       </View>
@@ -290,39 +125,30 @@ export function LLMProviderSettings<T extends LLMProviderConfig['type']>({
   };
 
   /**
-   * Renders settings UI for OpenAI provider
+   * Render OpenAI-specific settings
    * Includes API key, model, and organization configuration
    */
-  const renderOpenAISettings = (settings: OpenAIProviderConfig['settings']) => {
-    const openAISettings = localSettings as OpenAISettings;
+  const renderOpenAISettings = () => {
+    if (settings.type !== 'openai') return null;
     return (
       <View style={styles.section}>
         <TextInput
-          mode="outlined"
           label={t('providers.openai.apiKey')}
-          value={openAISettings.apiKey}
-          onChangeText={(value) => handleTextInputChange('apiKey', value)}
+          value={settings.apiKey}
+          onChangeText={apiKey => handleSettingsChange({ apiKey })}
           secureTextEntry
-          error={!!error}
-          disabled={isInitializing || isUpdating}
           style={styles.input}
         />
         <TextInput
-          mode="outlined"
-          label={t('providers.openai.model')}
-          value={openAISettings.model ?? ''}
-          onChangeText={(value) => handleModelChange(value)}
-          error={!!error}
-          disabled={isInitializing || isUpdating}
-          style={styles.input}
-        />
-        <TextInput
-          mode="outlined"
           label={t('providers.openai.organization')}
-          value={openAISettings.organization ?? ''}
-          onChangeText={(value) => handleTextInputChange('organization', value)}
-          error={!!error}
-          disabled={isInitializing || isUpdating}
+          value={settings.organization}
+          onChangeText={organization => handleSettingsChange({ organization })}
+          style={styles.input}
+        />
+        <TextInput
+          label={t('providers.openai.model')}
+          value={settings.model}
+          onChangeText={model => handleSettingsChange({ model })}
           style={styles.input}
         />
       </View>
@@ -330,30 +156,30 @@ export function LLMProviderSettings<T extends LLMProviderConfig['type']>({
   };
 
   /**
-   * Renders settings UI for cloud provider
+   * Render Cloud-specific settings
    * Includes API key and endpoint configuration
    */
-  const renderCloudSettings = (settings: CloudProviderConfig['settings']) => {
-    const cloudSettings = localSettings as CloudLLMSettings;
+  const renderCloudSettings = () => {
+    if (settings.type !== 'cloud') return null;
     return (
       <View style={styles.section}>
         <TextInput
-          mode="outlined"
           label={t('providers.cloud.apiKey')}
-          value={cloudSettings.apiKey}
-          onChangeText={(value) => handleTextInputChange('apiKey', value)}
+          value={settings.apiKey}
+          onChangeText={apiKey => handleSettingsChange({ apiKey })}
           secureTextEntry
-          error={!!error}
-          disabled={isInitializing || isUpdating}
           style={styles.input}
         />
         <TextInput
-          mode="outlined"
           label={t('providers.cloud.endpoint')}
-          value={cloudSettings.endpoint}
-          onChangeText={(value) => handleTextInputChange('endpoint', value)}
-          error={!!error}
-          disabled={isInitializing || isUpdating}
+          value={settings.endpoint}
+          onChangeText={endpoint => handleSettingsChange({ endpoint })}
+          style={styles.input}
+        />
+        <TextInput
+          label={t('providers.cloud.model')}
+          value={settings.model}
+          onChangeText={model => handleSettingsChange({ model })}
           style={styles.input}
         />
       </View>
@@ -361,167 +187,173 @@ export function LLMProviderSettings<T extends LLMProviderConfig['type']>({
   };
 
   /**
-   * Renders settings UI for local provider
+   * Render Local-specific settings
    * Includes model path, name, and performance settings
    */
-  const renderLocalSettings = (settings: LocalProviderConfig['settings']) => {
-    const localModelSettings = localSettings as LocalLLMSettings;
+  const renderLocalSettings = () => {
+    if (settings.type !== 'local') return null;
     return (
       <View style={styles.section}>
         <TextInput
-          mode="outlined"
           label={t('providers.local.modelPath')}
-          value={localModelSettings.modelPath}
-          onChangeText={(value) => handleTextInputChange('modelPath', value)}
-          error={!!error}
-          disabled={isInitializing}
+          value={settings.modelPath}
+          onChangeText={modelPath => handleSettingsChange({ modelPath })}
           style={styles.input}
         />
         <TextInput
-          mode="outlined"
           label={t('providers.local.modelName')}
-          value={localModelSettings.modelName}
-          onChangeText={(value) => handleTextInputChange('modelName', value)}
-          error={!!error}
-          disabled={isInitializing}
+          value={settings.modelName}
+          onChangeText={modelName => handleSettingsChange({ modelName })}
           style={styles.input}
         />
         <TextInput
-          mode="outlined"
           label={t('providers.local.threads')}
-          value={String(localModelSettings.threads ?? 1)}
-          onChangeText={(value) => handleTextInputChange('threads', parseInt(value, 10))}
+          value={settings.threads?.toString()}
+          onChangeText={threads => handleSettingsChange({ threads: parseInt(threads, 10) })}
           keyboardType="numeric"
-          error={!!error}
-          disabled={isInitializing}
           style={styles.input}
         />
         <TextInput
-          mode="outlined"
           label={t('providers.local.batchSize')}
-          value={String(localModelSettings.batchSize ?? 512)}
-          onChangeText={(value) => handleTextInputChange('batchSize', parseInt(value, 10))}
+          value={settings.batchSize?.toString()}
+          onChangeText={batchSize => handleSettingsChange({ batchSize: parseInt(batchSize, 10) })}
           keyboardType="numeric"
-          error={!!error}
-          disabled={isInitializing}
           style={styles.input}
         />
       </View>
     );
   };
 
-  const renderSettings = () => {
-    if (!initialConfig?.settings) return null;
-
-    switch (initialConfig.type) {
-      case 'anthropic':
-        if (isAnthropicSettings(initialConfig.settings)) {
-          return renderAnthropicSettings(initialConfig.settings);
-        }
-        break;
-      case 'huggingface':
-        if (isHuggingFaceSettings(initialConfig.settings)) {
-          return renderHuggingFaceSettings(initialConfig.settings);
-        }
-        break;
-      case 'openai':
-        if (isOpenAISettings(initialConfig.settings)) {
-          return renderOpenAISettings(initialConfig.settings);
-        }
-        break;
-      case 'cloud':
-        if (isCloudSettings(initialConfig.settings)) {
-          return renderCloudSettings(initialConfig.settings);
-        }
-        break;
-      case 'local':
-        if (isLocalSettings(initialConfig.settings)) {
-          return renderLocalSettings(initialConfig.settings);
-        }
-        break;
-    }
-    return null;
-  };
-
-  return (
-    <View style={styles.container}>
-      <View style={[styles.header, { backgroundColor: theme.colors.surface }]}>
-        <Text style={[styles.title, { color: theme.colors.onSurface }]}>
-          {t(`providers.${providerId}.title`)}
-        </Text>
-        {(isInitializing || isUpdating) ? (
-          <ActivityIndicator style={styles.loader} />
-        ) : (
-          <Switch
-            value={initialConfig?.enabled ?? false}
-            onValueChange={handleEnableChange}
-            disabled={isInitializing || isUpdating}
-          />
-        )}
-      </View>
-      
-      {(isInitializing || isUpdating) && (
-        <View style={styles.statusContainer}>
-          <Text style={[styles.statusText, { color: theme.colors.onSurfaceVariant }]}>
-            {isInitializing ? t('providers.status.initializing') : t('providers.status.updating')}
-          </Text>
-        </View>
-      )}
-      
-      {initialConfig?.enabled && (
-        <View style={styles.content}>
-          {renderSettings()}
-          {error && (
-            <HelperText type="error" visible={!!error}>
-              {error}
-            </HelperText>
-          )}
-        </View>
-      )}
+  /**
+   * Render common settings for all providers
+   */
+  const renderCommonSettings = () => (
+    <View style={styles.section}>
+      <TextInput
+        label={t('models.parameters.temperature')}
+        value={settings.temperature.toString()}
+        onChangeText={temperature => handleSettingsChange({ temperature: parseFloat(temperature) })}
+        keyboardType="numeric"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('models.parameters.maxTokens')}
+        value={settings.maxTokens.toString()}
+        onChangeText={maxTokens => handleSettingsChange({ maxTokens: parseInt(maxTokens, 10) })}
+        keyboardType="numeric"
+        style={styles.input}
+      />
     </View>
   );
-}
+
+  return (
+    <Surface style={[styles.container, { backgroundColor: theme.colors.elevation.level1 }]} elevation={1}>
+      <View style={styles.header}>
+        <View style={styles.titleContainer}>
+          <Text variant="titleMedium" style={{ color: theme.colors.onSurface }}>
+            {t(`providers.${providerId}.title`)}
+          </Text>
+          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+            {t(`providers.${providerId}.description`)}
+          </Text>
+        </View>
+        <Switch
+          value={settings.enabled}
+          onValueChange={handleEnableChange}
+        />
+      </View>
+
+      {error && (
+        <HelperText type="error" visible={!!error}>
+          {error}
+        </HelperText>
+      )}
+
+      {settings.enabled && (
+        <>
+          <Divider style={styles.divider} />
+          
+          <View style={styles.content}>
+            {renderCommonSettings()}
+            {settings.type === 'anthropic' && renderAnthropicSettings()}
+            {settings.type === 'huggingface' && renderHuggingFaceSettings()}
+            {settings.type === 'openai' && renderOpenAISettings()}
+            {settings.type === 'cloud' && renderCloudSettings()}
+            {settings.type === 'local' && renderLocalSettings()}
+          </View>
+
+          {(onTest || onReset) && (
+            <>
+              <Divider style={styles.divider} />
+              <View style={styles.actions}>
+                {onTest && (
+                  <Button 
+                    mode="contained" 
+                    onPress={onTest}
+                    style={styles.actionButton}
+                  >
+                    {t('models.test')}
+                  </Button>
+                )}
+                {onReset && (
+                  <Button 
+                    mode="outlined" 
+                    onPress={onReset}
+                    style={styles.actionButton}
+                  >
+                    {t('models.reset')}
+                  </Button>
+                )}
+              </View>
+            </>
+          )}
+        </>
+      )}
+    </Surface>
+  );
+};
 
 const styles = StyleSheet.create({
   container: {
-    marginBottom: StyleSheet.hairlineWidth,
+    borderRadius: 12,
+    overflow: 'hidden',
   },
   header: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    minHeight: 44,
-    borderBottomWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    padding: 16,
   },
-  title: {
-    fontSize: 17,
+  titleContainer: {
+    flex: 1,
+    marginRight: 16,
+  },
+  divider: {
+    marginHorizontal: 16,
   },
   content: {
     padding: 16,
-  },
-  input: {
-    marginBottom: 16,
-  },
-  loader: {
-    marginLeft: 8,
-  },
-  statusContainer: {
-    padding: 16,
-  },
-  statusText: {
-    fontSize: 15,
-  },
-  inputGroup: {
-    marginBottom: 16,
-  },
-  titleDark: {
-    color: '#98989F',
+    gap: 24,
   },
   section: {
-    marginBottom: 16,
+    gap: 8,
   },
-  listItem: {
-    paddingVertical: 8,
+  modelSection: {
+    marginTop: 8,
+    gap: 4,
   },
-}); 
+  input: {
+    backgroundColor: 'transparent',
+  },
+  actions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    padding: 16,
+    gap: 8,
+  },
+  actionButton: {
+    minWidth: 100,
+  },
+});
+
+export default LLMProviderSettings; 

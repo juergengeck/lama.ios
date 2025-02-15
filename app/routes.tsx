@@ -38,44 +38,9 @@ export const routes = {
 export default function Root() {
   const { authenticator, isInitializing } = useOne();
   const { theme } = useTheme();
-  const [isAuthReady, setIsAuthReady] = useState(false);
-  const [isAuthenticated, setIsAuthenticated] = useState(false);
-
-  useEffect(() => {
-    if (!authenticator) return;
-
-    let mounted = true;
-    console.log('[Routes] Setting up auth state handler');
-
-    // Check initial state
-    const currentState = authenticator.authState.currentState;
-    console.log('[Routes] Initial auth state:', currentState);
-    if (mounted) {
-      setIsAuthenticated(currentState === 'logged_in');
-      setIsAuthReady(true);
-    }
-
-    // Listen for auth state changes
-    const unsubscribe = authenticator.authState.onStateChange((fromState: string, toState: string) => {
-      console.log(`[Routes] Auth state changed: ${fromState} -> ${toState}`);
-      if (!mounted) return;
-
-      if (toState === 'logged_in') {
-        setIsAuthenticated(true);
-      } else if (toState === 'logged_out') {
-        setIsAuthenticated(false);
-      }
-      setIsAuthReady(true);
-    });
-
-    return () => {
-      mounted = false;
-      unsubscribe();
-    };
-  }, [authenticator]);
 
   // Show loading while initializing
-  if (isInitializing || !isAuthReady) {
+  if (isInitializing || !authenticator) {
     return (
       <View style={{ 
         flex: 1, 
@@ -88,13 +53,15 @@ export default function Root() {
     );
   }
 
-  // Not authenticated - go to login
-  if (!isAuthenticated) {
-    console.log('[Routes] Not authenticated, redirecting to login');
-    return <Redirect href={routes.auth.login} />;
+  // Let MultiUser handle the auth state
+  const authState = authenticator.authState.currentState;
+  console.log('[Routes] Current auth state:', authState);
+
+  if (authState === 'logged_in') {
+    console.log('[Routes] Authenticated, redirecting to start screen');
+    return <Redirect href={routes.tabs.index} />;
   }
 
-  // Authenticated - go to main app
-  console.log('[Routes] Authenticated, redirecting to start screen');
-  return <Redirect href={routes.tabs.index} />;
+  console.log('[Routes] Not authenticated, redirecting to login');
+  return <Redirect href={routes.auth.login} />;
 } 

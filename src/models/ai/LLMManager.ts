@@ -6,24 +6,12 @@ import { iterateObjects } from '@refinio/one.core/lib/util/iterate-objects';
 import { createError } from '@refinio/one.core/lib/errors';
 import type { LLM } from '../../recipes/llm';
 import { LLMRecipe } from '../../recipes/llm';
-import type { 
-    LLMProviderConfig, 
-    AnthropicSettings, 
-    AnthropicProviderConfig,
-    OpenAISettings,
-    OpenAIProviderConfig,
-    HuggingFaceSettings,
-    HuggingFaceProviderConfig,
-    CloudLLMSettings,
-    CloudProviderConfig,
-    LocalLLMSettings,
-    LocalProviderConfig
-} from '../../recipes/llm-types';
+import type { LLMSettings, LLMCapability } from '@src/recipes/llm-types';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
 import * as FileSystem from 'expo-file-system';
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
-import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob';
 import { Asset } from 'expo-asset';
@@ -44,18 +32,22 @@ import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile';
 import { ClaudeService } from '@src/services/ClaudeService';
-import type { OneObjectTypeNames, OneVersionedObjectInterfaces } from '@refinio/one.core/lib/recipes';
+import type { OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
 import { Model } from '@refinio/one.models/lib/models/Model.js';
-import type { SettingsManager } from '../../settings';
+import type { SettingsManager } from '@src/settings/SettingsManager';
 import { getCurrentVersion } from '@refinio/one.core/lib/storage-versioned-objects';
 import { SettingKeys } from '@src/settings/keys';
 import { LLMSettingsModel } from './LLMSettingsModel';
 import type { LLMProviderModel } from './LLMProviderModel';
 import type { Settings } from '@src/settings/types';
 import type { AISummaryConfig } from '@src/types/ai';
-import type { LLMCapability, BaseLLMSettings } from '@src/recipes/llm-types';
 import { AIAssistantModel } from '@src/models/ai/AIAssistantModel';
 import { ProviderRegistry } from '@src/models/ai/providers/config';
+import { AnthropicProviderModel } from './providers/AnthropicProviderModel';
+import { OpenAIProviderModel } from './providers/OpenAIProviderModel';
+import { HuggingFaceProviderModel } from './providers/HuggingFaceProviderModel';
+import { CloudProviderModel } from './providers/CloudProviderModel';
+import { LocalProviderModel } from './providers/LocalProviderModel';
 
 /**
  * LLM Manager - Core class for managing Language Learning Models (LLMs)
@@ -453,60 +445,9 @@ export class LLMManager extends Model {
         this.setModelState('initializing');
 
         try {
-            // Wait for channel manager to be initialized before initializing providers
-            await new Promise<void>((resolve) => {
-                // Listen for channel updates
-                const unsubscribe = this.channelManager.onUpdated(() => {
-                    this.channelManager.channels({}).then(channels => {
-                        if (channels.length >= 0) {
-                            unsubscribe();
-                            resolve();
-                        }
-                    }).catch(() => {
-                        // Ignore error and continue waiting for event
-                    });
-                });
-
-                // Try immediately in case already ready
-                this.channelManager.channels({}).then(channels => {
-                    if (channels.length >= 0) {
-                        unsubscribe();
-                        resolve();
-                    }
-                }).catch(() => {
-                    // Ignore error and wait for event
-                });
-
-                // Handle shutdown
-                if (this._isShuttingDown) {
-                    unsubscribe();
-                    throw new Error('Shutdown requested');
-                }
-            });
-
-            // Ensure journal channel exists and is owned by the owner
-            try {
-                const channels = await this.channelManager.channels({});
-                const journalChannel = channels.find(c => c.id === 'journal');
-                
-                if (!journalChannel) {
-                    console.log('[LLMManager] Creating journal channel');
-                    await this.channelManager.createChannel('journal', this.ownerPersonId);
-                    console.log('[LLMManager] Journal channel created');
-                } else if (journalChannel.owner !== this.ownerPersonId) {
-                    console.log('[LLMManager] Journal channel exists but has wrong owner');
-                    throw new Error('Journal channel exists but has wrong owner - please contact support');
-                }
-            } catch (error) {
-                console.error('[LLMManager] Failed to setup journal channel:', error);
-                throw error;
-            }
-
-            // Initialize stored providers
-            await this.initializeStoredProviders().catch(error => {
-                // Log but don't fail initialization for provider errors
-                console.warn('[LLMManager] Provider initialization failed:', error);
-            });
+            // Initialize stored providers first
+            console.log('[LLMManager] Initializing providers...');
+            await this.initializeStoredProviders();
 
             // Mark as initialized and ready
             this._isInitialized = true;
@@ -1550,201 +1491,112 @@ export class LLMManager extends Model {
      */
     public async initializeStoredProviders(): Promise<void> {
         if (this._isInitialized) return;
-        
-        this.initializationPromise = (async () => {
-            try {
-                this._modelState = 'initializing';
-                this.onStateChange.emit('initializing');
 
-                // Get stored provider configs
-                const settings = await this.settingsManager.getValue('ai');
-                const storedConfigs = settings?.providers;
+        try {
+            this._modelState = 'initializing';
+            this.onStateChange.emit('initializing');
+
+            // Get stored provider configs
+            const settings = await this.settingsManager.getValue('ai');
+            
+            // If no settings exist, initialize with defaults
+            if (!settings?.providers || Object.keys(settings.providers).length === 0) {
+                console.log('[LLMManager] No provider settings found, initializing defaults');
+                const defaultSettings = await this.initializeDefaultProviders();
                 
-                // Initialize with default settings if no stored configs
-                if (!storedConfigs) {
-                    const defaultConfigs = {
-                        anthropic: {
-                            $type$: 'LLMProviderConfig' as const,
-                            $version$: 1,
-                            name: 'anthropic',
-                            type: 'anthropic' as const,
-                            modelName: 'claude-3-sonnet',
-                            enabled: false,
-                            capabilities: ['chat', 'inference', 'tool_calling', 'code'] as LLMCapability[],
-                            lastUpdated: Date.now(),
-                            temperature: 0.7,
-                            maxTokens: 4096,
-                            settings: {
-                                apiKey: 'default-key',
-                                model: 'claude-3-sonnet',
-                                temperature: 0.7,
-                                maxTokens: 4096,
-                                email: 'anthropic@ai.local'
-                            } as const
-                        } satisfies AnthropicProviderConfig,
-                        openai: {
-                            $type$: 'LLMProviderConfig' as const,
-                            $version$: 1,
-                            name: 'openai',
-                            type: 'openai' as const,
-                            modelName: 'gpt-4',
-                            enabled: false,
-                            capabilities: ['chat', 'inference', 'tool_calling', 'code'] as LLMCapability[],
-                            lastUpdated: Date.now(),
-                            temperature: 0.7,
-                            maxTokens: 4096,
-                            settings: {
-                                apiKey: 'default-key',
-                                model: 'gpt-4',
-                                temperature: 0.7,
-                                maxTokens: 4096
-                            } as const
-                        } satisfies OpenAIProviderConfig,
-                        huggingface: {
-                            $type$: 'LLMProviderConfig' as const,
-                            $version$: 1,
-                            name: 'huggingface',
-                            type: 'huggingface' as const,
-                            modelName: 'mistral-7b',
-                            enabled: false,
-                            capabilities: ['chat', 'inference'] as LLMCapability[],
-                            lastUpdated: Date.now(),
-                            temperature: 0.7,
-                            maxTokens: 4096,
-                            settings: {
-                                apiKey: 'default-key',
-                                endpoint: 'https://api-inference.huggingface.co/models/',
-                                model: 'mistral-7b',
-                                temperature: 0.7,
-                                maxTokens: 4096
-                            } as const
-                        } satisfies HuggingFaceProviderConfig,
-                        cloud: {
-                            $type$: 'LLMProviderConfig' as const,
-                            $version$: 1,
-                            name: 'cloud',
-                            type: 'cloud' as const,
-                            modelName: 'cloud-default',
-                            enabled: false,
-                            capabilities: ['chat', 'inference'] as LLMCapability[],
-                            lastUpdated: Date.now(),
-                            temperature: 0.7,
-                            maxTokens: 4096,
-                            settings: {
-                                apiKey: 'default-key',
-                                endpoint: '',
-                                model: 'cloud-default',
-                                temperature: 0.7,
-                                maxTokens: 4096
-                            } as const
-                        } satisfies CloudProviderConfig,
-                        local: {
-                            $type$: 'LLMProviderConfig' as const,
-                            $version$: 1,
-                            name: 'local',
-                            type: 'local' as const,
-                            modelName: 'local-default',
-                            enabled: false,
-                            capabilities: ['chat', 'inference'] as LLMCapability[],
-                            lastUpdated: Date.now(),
-                            temperature: 0.7,
-                            maxTokens: 4096,
-                            settings: {
-                                modelPath: '',
-                                modelName: 'local-default',
-                                temperature: 0.7,
-                                maxTokens: 4096
-                            } as const
-                        } satisfies LocalProviderConfig
-                    } as const;
-
-                    await this.settingsManager.setValue('ai', {
-                        providers: defaultConfigs,
-                        summaryConfig: settings?.summaryConfig || {
-                            enabled: false,
-                            maxTokens: 4096,
-                            temperature: 0.7,
-                            topP: 1,
-                            frequencyPenalty: 0,
-                            presencePenalty: 0
-                        },
-                        version: 1
-                    });
+                // Initialize each provider
+                for (const setting of defaultSettings) {
+                    if (!this.isValidProviderType(setting.type)) continue;
+                    await this.initializeProviders([setting]);
                 }
-
-                // Initialize providers
-                await this.initializeProviders(storedConfigs || {});
-
-                this._isInitialized = true;
-                this._modelState = 'ready';
-                this.onStateChange.emit('ready');
-            } catch (error) {
-                this._modelState = 'error';
-                this.onStateChange.emit('error');
-                this.onError.emit(error instanceof Error ? error : new Error('Failed to initialize providers'));
-                throw error;
+            } else {
+                // Initialize existing providers
+                for (const [type, setting] of Object.entries(settings.providers)) {
+                    if (!setting || !this.isValidProviderType(type)) continue;
+                    await this.initializeProviders([setting]);
+                }
             }
-        })();
 
-        return this.initializationPromise;
+            this._modelState = 'ready';
+            this.onStateChange.emit('ready');
+        } catch (error) {
+            console.error('[LLMManager] Provider initialization failed:', error);
+            this.handleError(error instanceof Error ? error : new Error('Failed to initialize providers'));
+            throw error;
+        }
     }
 
     /**
-     * Initialize providers with their configurations
-     * @private
+     * Initialize providers with settings
      */
-    private async initializeProviders(configs: Record<string, LLMProviderConfig>): Promise<void> {
-        // Initialize settings model
-        await this.settingsModel.initialize();
-
-        // Initialize each provider
-        for (const [providerId, config] of Object.entries(configs)) {
-            try {
-                const provider = await this.settingsModel.getProvider(providerId);
-                if (provider) {
-                    this.providers.set(providerId, provider);
+    private async initializeProviders(settings: LLMSettings[]): Promise<void> {
+        try {
+            for (const setting of settings) {
+                if (!this.isValidProviderType(setting.type)) {
+                    console.warn(`[LLMManager] Unknown provider type: ${setting.type}`);
+                    continue;
                 }
-            } catch (error) {
-                console.error(`[LLMManager] Failed to initialize provider ${providerId}:`, error);
-                // Continue with other providers even if one fails
+
+                switch (setting.type) {
+                    case 'anthropic':
+                        await this.initializeClaudeService(setting);
+                        break;
+                    case 'openai':
+                        this.providers.set(setting.type, new OpenAIProviderModel(
+                            setting.name,
+                            setting.model,
+                            setting
+                        ));
+                        break;
+                    case 'huggingface':
+                        this.providers.set(setting.type, new HuggingFaceProviderModel(
+                            setting.name,
+                            setting.model,
+                            setting
+                        ));
+                        break;
+                    case 'cloud':
+                        this.providers.set(setting.type, new CloudProviderModel(
+                            setting.name,
+                            setting.model,
+                            setting
+                        ));
+                        break;
+                    case 'local':
+                        this.providers.set(setting.type, new LocalProviderModel(
+                            setting.name,
+                            setting.model,
+                            setting
+                        ));
+                        break;
+                }
             }
+        } catch (error) {
+            this.handleError(error instanceof Error ? error : new Error('Failed to initialize providers'));
         }
+    }
+
+    // Helper method to validate provider types
+    private isValidProviderType(type: string): type is LLMSettings['type'] {
+        return ['anthropic', 'openai', 'huggingface', 'cloud', 'local'].includes(type);
     }
 
     /**
      * Initializes the Claude service with settings
-     * 
-     * This method:
-     * - Sets up the Claude API client
-     * - Configures API credentials
-     * - Establishes connection with Anthropic
-     * 
-     * @param apiKey - API key for Claude service
-     * @param model - Model identifier to use
-     * @throws Error if initialization fails
-     * @private
      */
-    private async initializeClaudeService(
-        apiKey: string,
-        model: string
-    ): Promise<void> {
-        try {
-            if (this.claudeService) {
-                this.claudeService = null;
-            }
-
-            this.claudeService = new ClaudeService(
-                apiKey,
-                model,
-                this.channelManager,
-                this.ownerPersonId
-            );
-
-            console.log('[LLMManager] Claude service initialized');
-        } catch (error) {
-            console.error('[LLMManager] Failed to initialize Claude service:', error);
-            throw error;
+    private async initializeClaudeService(settings: LLMSettings): Promise<void> {
+        if (settings.type !== 'anthropic') {
+            throw new Error('Invalid settings type for Claude service');
         }
+
+        // Cast the owner ID to the expected type
+        const ownerId = this.ownerPersonId as unknown as SHA256IdHash<OneObjectTypeNames>;
+
+        this.claudeService = new ClaudeService(
+            settings,
+            this.channelManager,
+            ownerId
+        );
     }
 
     /**
@@ -1812,69 +1664,37 @@ export class LLMManager extends Model {
      * @param settings - New settings to apply
      * @throws Error if update fails
      */
-    public async updateProviderSettings(providerId: string, settings: Partial<BaseLLMSettings>): Promise<void> {
+    public async updateProviderSettings(providerId: LLMSettings['type'], settings: Partial<LLMSettings>): Promise<void> {
         try {
-            // Get current config or create default
-            let currentConfig: LLMProviderConfig;
-            try {
-                currentConfig = await this.settingsManager.getProviderConfig(providerId);
-            } catch (err) {
-                // If config doesn't exist, create a default one based on provider type
-                const provider = ProviderRegistry.getInstance().getProvider(providerId);
-                if (!provider) {
-                    throw new Error(`Unknown provider type: ${providerId}`);
-                }
-
-                currentConfig = ProviderRegistry.getInstance().createDefaultConfig(providerId) as LLMProviderConfig;
-                if (!currentConfig) {
-                    throw new Error(`Failed to create default config for provider: ${providerId}`);
-                }
+            // Get current settings
+            const ai = await this.settingsManager.getValue('ai');
+            const currentSettings = ai?.providers?.[providerId];
+            if (!currentSettings) {
+                throw new Error(`No settings found for provider ${providerId}`);
             }
 
             // Update settings
-            const updatedConfig: LLMProviderConfig = {
-                ...currentConfig,
-                settings: {
-                    ...currentConfig.settings,
-                    ...settings
-                },
+            const updatedSettings: LLMSettings = {
+                ...currentSettings,
+                ...settings,
                 lastUpdated: Date.now()
             };
 
-            // Store as versioned object
-            await this.settingsManager.storeProviderConfig(providerId, updatedConfig);
+            // Save updated settings
+            await this.settingsManager.setValue('ai', {
+                ...ai,
+                providers: {
+                    ...ai.providers,
+                    [providerId]: updatedSettings
+                },
+                version: ai.version
+            });
 
             // Update provider if it exists
             const provider = this.providers.get(providerId);
             if (provider) {
-                await provider.updateSettings(updatedConfig.settings);
+                await provider.updateSettings(updatedSettings);
             }
-
-            // Update AI settings
-            const currentAi = await this.settingsManager.getValue('ai');
-            const defaultAi = {
-                $type$: 'AISettings',
-                $version$: 1,
-                providers: {},
-                summaryConfig: {
-                    enabled: false,
-                    maxTokens: 4096,
-                    temperature: 0.7,
-                    topP: 1,
-                    frequencyPenalty: 0,
-                    presencePenalty: 0
-                },
-                version: 1
-            };
-
-            await this.settingsManager.setValue('ai', {
-                ...defaultAi,
-                ...currentAi,
-                providers: {
-                    ...(currentAi?.providers || {}),
-                    [providerId]: updatedConfig
-                }
-            });
         } catch (error) {
             console.error(`Failed to update provider settings:`, error);
             throw error;
@@ -1928,11 +1748,7 @@ export class LLMManager extends Model {
 
                 // Initialize provider-specific services
                 if (providerId === 'anthropic') {
-                    const settings = config.settings as AnthropicSettings;
-                    await this.initializeClaudeService(
-                        settings.apiKey,
-                        settings.model
-                    );
+                    await this.initializeClaudeService(config);
                 }
             } else {
                 // Disable the provider
@@ -1976,5 +1792,44 @@ export class LLMManager extends Model {
             });
         }
         this.instance = null;
+    }
+
+    /**
+     * Initializes default providers if none exist
+     * 
+     * @returns Array of default provider settings
+     */
+    public async initializeDefaultProviders(): Promise<LLMSettings[]> {
+        console.log('[LLMManager] Initializing default providers');
+        const registry = ProviderRegistry.getInstance();
+        const defaultSettings = [
+            registry.createDefaultSettings('anthropic'),
+            registry.createDefaultSettings('openai'),
+            registry.createDefaultSettings('huggingface'),
+            registry.createDefaultSettings('cloud'),
+            registry.createDefaultSettings('local')
+        ];
+        console.log('[LLMManager] Created default settings:', defaultSettings.map(s => s.type));
+
+        // Store settings in the settings manager
+        const aiSettings = {
+            providers: defaultSettings.reduce((acc, settings) => ({
+                ...acc,
+                [settings.type]: settings
+            }), {}),
+            summaryConfig: {
+                enabled: false,
+                maxTokens: 4096,
+                temperature: 0.7,
+                topP: 1,
+                frequencyPenalty: 0,
+                presencePenalty: 0
+            },
+            version: 1
+        };
+        console.log('[LLMManager] Storing AI settings:', aiSettings);
+        await this.settingsManager.setValue('ai', aiSettings);
+
+        return defaultSettings;
     }
 } 

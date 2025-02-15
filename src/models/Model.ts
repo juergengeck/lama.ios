@@ -31,6 +31,9 @@ export interface Model extends BaseModel {
     channelManager: ChannelManager;
     aiAssistantModel: AIAssistantModel;
     settingsManager: SettingsManager;
+    owner: {
+        personId: string;
+    };
     getModelManager(): LLMManager;
     init(): Promise<void>;
     shutdown(): Promise<void>;

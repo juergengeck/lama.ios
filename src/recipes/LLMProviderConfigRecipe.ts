@@ -1,36 +1,36 @@
 import type { Recipe, OneObjectTypeNames, ValueType } from '@refinio/one.core/lib/recipes.js';
-import type { LLMProviderConfig } from './llm-types';
+import type { LLMSettings } from './llm-types';
 
 // Register with one.core recipes
 declare module '@refinio/one.core/lib/recipes' {
     interface RecipeTypes {
-        'LLMProviderConfig': LLMProviderConfig;
+        'LLMSettings': LLMSettings;
     }
 
     interface OneVersionedObjectTypeNames {
-        'LLMProviderConfig': true;
+        'LLMSettings': true;
     }
 }
 
 // Register with @OneObjectInterfaces
 declare module '@OneObjectInterfaces' {
     interface OneVersionedObjectInterfaces {
-        'LLMProviderConfig': LLMProviderConfig;
+        'LLMSettings': LLMSettings;
     }
 }
 
 /**
- * Recipe for LLM Provider Configuration
- * Defines the structure and validation rules for provider configs
- * The name field is used for ID calculation by one.core
+ * Recipe for LLM Settings
+ * Defines the structure and validation rules for provider settings
+ * The name field identifies which provider these settings belong to
  */
-export const LLMProviderConfigRecipe: Recipe = {
+export const LLMSettingsRecipe: Recipe = {
     $type$: 'Recipe',
-    name: 'LLMProviderConfig' as OneObjectTypeNames,
+    name: 'LLMSettings' as OneObjectTypeNames,
     rule: [
         {
             itemprop: '$type$',
-            itemtype: { type: 'string', regexp: /^LLMProviderConfig$/ } as ValueType
+            itemtype: { type: 'string', regexp: /^LLMSettings$/ } as ValueType
         },
         {
             itemprop: '$version$',
@@ -39,12 +39,7 @@ export const LLMProviderConfigRecipe: Recipe = {
         {
             itemprop: 'name',
             itemtype: { type: 'string' } as ValueType,
-            isId: true  // This field is used for ID calculation
-        },
-        {
-            itemprop: 'modelName',
-            itemtype: { type: 'string' } as ValueType,
-            optional: true
+            isId: true  // Provider name is the sole identity field
         },
         {
             itemprop: 'type',
@@ -62,6 +57,7 @@ export const LLMProviderConfigRecipe: Recipe = {
             itemprop: 'lastUpdated',
             itemtype: { type: 'number' } as ValueType
         },
+        // Common settings
         {
             itemprop: 'temperature',
             itemtype: { type: 'number', min: 0, max: 1 } as ValueType
@@ -71,80 +67,51 @@ export const LLMProviderConfigRecipe: Recipe = {
             itemtype: { type: 'integer', min: 1 } as ValueType
         },
         {
-            itemprop: 'settings',
-            itemtype: {
-                type: 'object',
-                rules: [
-                    // Common settings
-                    {
-                        itemprop: 'temperature',
-                        itemtype: { type: 'number', min: 0, max: 1 } as ValueType
-                    },
-                    {
-                        itemprop: 'maxTokens',
-                        itemtype: { type: 'integer', min: 1 } as ValueType
-                    },
-                    {
-                        itemprop: 'email',
-                        itemtype: { type: 'string' } as ValueType,
-                        optional: true
-                    },
-                    // Cloud provider settings
-                    {
-                        itemprop: 'apiKey',
-                        itemtype: { type: 'string' } as ValueType,
-                        optional: true
-                    },
-                    {
-                        itemprop: 'endpoint',
-                        itemtype: { type: 'string' } as ValueType,
-                        optional: true
-                    },
-                    {
-                        itemprop: 'model',
-                        itemtype: { type: 'string' } as ValueType,
-                        optional: true
-                    },
-                    {
-                        itemprop: 'organization',
-                        itemtype: { type: 'string' } as ValueType,
-                        optional: true
-                    },
-                    // Local provider settings
-                    {
-                        itemprop: 'modelPath',
-                        itemtype: { type: 'string' } as ValueType,
-                        optional: true
-                    },
-                    {
-                        itemprop: 'modelName',
-                        itemtype: { type: 'string' } as ValueType,
-                        optional: true
-                    },
-                    {
-                        itemprop: 'threads',
-                        itemtype: { type: 'integer', min: 1 } as ValueType,
-                        optional: true
-                    },
-                    {
-                        itemprop: 'batchSize',
-                        itemtype: { type: 'integer', min: 1 } as ValueType,
-                        optional: true
-                    },
-                    {
-                        itemprop: 'backend',
-                        itemtype: { type: 'string', regexp: /^(mlx|coreml|llama)$/ } as ValueType,
-                        optional: true
-                    }
-                ]
-            } as ValueType
+            itemprop: 'model',
+            itemtype: { type: 'string' } as ValueType
+        },
+        // Provider-specific settings
+        {
+            itemprop: 'apiKey',
+            itemtype: { type: 'string' } as ValueType,
+            optional: true
         },
         {
-            itemprop: 'personId',
+            itemprop: 'organization',
             itemtype: { type: 'string' } as ValueType,
+            optional: true
+        },
+        {
+            itemprop: 'endpoint',
+            itemtype: { type: 'string' } as ValueType,
+            optional: true
+        },
+        {
+            itemprop: 'email',
+            itemtype: { type: 'string' } as ValueType,
+            optional: true
+        },
+        {
+            itemprop: 'modelPath',
+            itemtype: { type: 'string' } as ValueType,
+            optional: true
+        },
+        {
+            itemprop: 'modelName',
+            itemtype: { type: 'string' } as ValueType,
+            optional: true
+        },
+        {
+            itemprop: 'threads',
+            itemtype: { type: 'integer', min: 1 } as ValueType,
+            optional: true
+        },
+        {
+            itemprop: 'batchSize',
+            itemtype: { type: 'integer', min: 1 } as ValueType,
             optional: true
         }
     ]
 };
 
-export default LLMProviderConfigRecipe; 
+export default LLMSettingsRecipe; 

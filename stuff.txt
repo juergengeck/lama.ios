@@ -13,9 +13,7 @@ especially the comments.
 
 make no changes until you know what you are doing.
 
-one.core is a fresh and beta quality port of one.core to expo. 
-
-one.core for expo is feature complete and potentially buggy - it has not been tried before aside from some tests
+one.core is a port of one.core to expo. 
 
 one.models mainly relies on one.core and should probably work as it has no ui components. 
 one.core has extensions for set and buffer to support expo. we can use these in our project and for other packages.

@@ -3,108 +3,45 @@
  * Contains all type definitions for LLM-related objects
  */
 
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import type { LLM } from './llm';
 import type { LLMCapability } from '../types/llm';
 
 /**
- * Base settings for all LLM providers
+ * Unified settings for all LLM providers
+ * The name field identifies which provider these settings belong to
  */
-export interface BaseLLMSettings {
-  temperature: number;
-  maxTokens: number;
-}
-
-/**
- * OpenAI provider settings
- */
-export interface OpenAISettings extends BaseLLMSettings {
-  apiKey: string;
-  model: string;
-  organization?: string;
-}
-
-/**
- * Cloud LLM provider settings
- */
-export interface CloudLLMSettings extends BaseLLMSettings {
-  apiKey: string;
-  endpoint: string;
-  model: string;
-}
-
-/**
- * Anthropic provider settings
- */
-export interface AnthropicSettings extends BaseLLMSettings {
-  apiKey: string;
-  model: string;
-  email?: string;  // Optional since it can be derived from owner
-}
-
-/**
- * HuggingFace provider settings
- */
-export interface HuggingFaceSettings extends BaseLLMSettings {
-  apiKey: string;
-  endpoint: string;
-  model: string;
-}
-
-/**
- * Local LLM provider settings
- */
-export interface LocalLLMSettings extends BaseLLMSettings {
-  modelPath: string;
-  modelName: string;
-  threads?: number;
-  batchSize?: number;
-}
-
-/**
- * Base configuration for all LLM providers
- */
-export interface LLMProviderConfig {
-  $type$: 'LLMProviderConfig';
+export interface LLMSettings {
+  $type$: 'LLMSettings';
   $version$: number;
   name: string;  // Used for ID calculation by one.core
-  modelName: string;
   type: 'cloud' | 'anthropic' | 'huggingface' | 'local' | 'openai';
   enabled: boolean;
   capabilities: LLMCapability[];
   lastUpdated: number;
+  
+  // Common settings
   temperature: number;
   maxTokens: number;
-  settings: CloudLLMSettings | AnthropicSettings | HuggingFaceSettings | LocalLLMSettings | OpenAISettings;
+  model: string;
+  
+  // Provider-specific settings
+  apiKey?: string;  // For OpenAI, Anthropic, HuggingFace, Cloud
+  organization?: string;  // For OpenAI
+  endpoint?: string;  // For HuggingFace, Cloud
+  email?: string;  // For Anthropic
+  modelPath?: string;  // For Local
+  modelName?: string;  // For Local
+  threads?: number;  // For Local
+  batchSize?: number;  // For Local
 }
 
 /**
- * Provider-specific configurations
+ * Type guard to check if settings are for a specific provider
  */
-export interface CloudProviderConfig extends LLMProviderConfig {
-  type: 'cloud';
-  settings: CloudLLMSettings;
-}
-
-export interface AnthropicProviderConfig extends LLMProviderConfig {
-  type: 'anthropic';
-  settings: AnthropicSettings;
-}
-
-export interface HuggingFaceProviderConfig extends LLMProviderConfig {
-  type: 'huggingface';
-  settings: HuggingFaceSettings;
-}
-
-export interface LocalProviderConfig extends LLMProviderConfig {
-  type: 'local';
-  settings: LocalLLMSettings;
-}
-
-export interface OpenAIProviderConfig extends LLMProviderConfig {
-  type: 'openai';
-  settings: OpenAISettings;
-}
+export const isProviderSettings = (
+  settings: LLMSettings,
+  type: LLMSettings['type']
+): boolean => settings.type === type;
 
 /**
  * Provider update commands
@@ -113,13 +50,8 @@ export interface EnableProviderUpdate {
   enabled: boolean;
 }
 
-export type UpdateProviderSettingsCommand<T extends LLMProviderConfig['type']> = {
-  settings: T extends 'openai' ? Partial<OpenAISettings> :
-           T extends 'anthropic' ? Partial<AnthropicSettings> :
-           T extends 'huggingface' ? Partial<HuggingFaceSettings> :
-           T extends 'local' ? Partial<LocalLLMSettings> :
-           T extends 'cloud' ? Partial<CloudLLMSettings> :
-           never;
+export type UpdateProviderSettingsCommand = {
+  settings: Partial<LLMSettings>;
 };
 
 /**
@@ -143,17 +75,6 @@ export interface LLMResponse {
   tokens: number;
   processingTime: number;
   content: string;
-}
-
-/**
- * Interface for local LLM configuration
- */
-export interface LocalLLMConfig {
-  $type$: 'LocalLLMConfig';
-  modelBlobHash: string;
-  threads: number;
-  batchSize: number;
-  temperature: number;
 }
 
 // Re-export types

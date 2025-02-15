@@ -2,7 +2,7 @@ import React from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useTheme, IconButton } from 'react-native-paper';
-import { View } from 'react-native';
+import { View, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 console.log('[ScreensLayout] Rendering screens layout');
@@ -50,7 +50,20 @@ export default function ScreensLayout() {
                         ),
                     }}
                 />
-
+                <Stack.Screen
+                    name="llm-settings"
+                    options={{
+                        headerTitle: t('llm.title'),
+                        headerLeft: () => (
+                            <IconButton
+                                icon="chevron-left"
+                                onPress={() => router.back()}
+                                size={24}
+                                style={{ margin: 0 }}
+                            />
+                        ),
+                    }}
+                />
                 <Stack.Screen
                     name="edit-profile"
                     options={{
@@ -117,4 +130,10 @@ export default function ScreensLayout() {
             </Stack>
         </View>
     );
-} 
+}
+
+const styles = StyleSheet.create({
+    container: {
+        flex: 1,
+    },
+}); 

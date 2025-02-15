@@ -1,13 +1,13 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { View, FlatList, StyleSheet, Platform, TouchableOpacity } from 'react-native';
-import { Text, useTheme, IconButton } from 'react-native-paper';
+import { View, FlatList, StyleSheet, Platform } from 'react-native';
+import { Text, useTheme } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
-import { useRouter } from 'expo-router';
-import type { JournalModel, JournalEventData, JournalEntry } from '@src/models/journal/JournalModel';
+import type { JournalEventData } from '@src/models/journal/JournalModel';
+import type { JournalEntry } from '@src/recipes/JournalRecipes';
+import { Order } from '@refinio/one.models/lib/models/ChannelManager';
 import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
-import CalendarScreen from '../(screens)/calendar';
 
 // Debug helper
 const debug = (method: string, message: string, data?: any) => {
@@ -15,23 +15,61 @@ const debug = (method: string, message: string, data?: any) => {
 };
 
 export default function JournalScreen() {
-    debug('render', 'Component rendering');
-    const { instance, isAuthenticated } = useInstance();
+    const { instance } = useInstance();
     const { t } = useTranslation('journal');
     const theme = useTheme();
-    const router = useRouter();
     
-    debug('render', 'Initial state', {
-        hasInstance: !!instance,
-        isAuthenticated,
-        hasJournalModel: !!instance?.journalModel,
-        modelKeys: instance ? Object.keys(instance) : []
-    });
-
     const [entries, setEntries] = useState<JournalEntry[]>([]);
-    const [timeOfEarliestChange, setTimeOfEarliestChange] = useState<Date>(new Date());
     const [error, setError] = useState<Error | null>(null);
-    const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+    const [isLoading, setIsLoading] = useState(true);
+
+    // Load initial entries
+    useEffect(() => {
+        if (!instance?.journalModel || instance.journalModel.state.currentState !== 'Initialised') {
+            debug('useEffect', 'Journal model not ready');
+            return;
+        }
+
+        let mounted = true;
+        setIsLoading(true);
+
+        const loadEntries = async () => {
+            try {
+                debug('loadEntries', 'Loading initial entries');
+                const loadedEntries: JournalEntry[] = [];
+                const iterator = instance.channelManager.objectIterator({ 
+                    channelId: 'journal',
+                    count: 1000,
+                    orderBy: Order.Descending
+                });
+                
+                for await (const entry of iterator) {
+                    if (!mounted) break;
+                    if (entry.data.$type$ === 'JournalEntry') {
+                        loadedEntries.push(entry.data as JournalEntry);
+                    }
+                }
+
+                if (mounted) {
+                    loadedEntries.sort((a, b) => b.timestamp - a.timestamp);
+                    setEntries(loadedEntries);
+                    setIsLoading(false);
+                }
+            } catch (err) {
+                debug('loadEntries', 'Failed to load entries', err);
+                if (mounted) {
+                    setError(err instanceof Error ? err : new Error('Failed to load entries'));
+                    setIsLoading(false);
+                }
+            }
+        };
+
+        loadEntries();
+
+        return () => {
+            mounted = false;
+        };
+    }, [instance?.journalModel]);
 
     const handleJournalEvent = useCallback((data: JournalEventData) => {
         debug('handleJournalEvent', `Received ${data.type} event`, data);
@@ -59,7 +97,6 @@ export default function JournalScreen() {
                     return current;
             }
         });
-        setTimeOfEarliestChange(new Date());
     }, []);
 
     const handleJournalError = useCallback((error: Error) => {
@@ -68,29 +105,9 @@ export default function JournalScreen() {
     }, []);
 
     useEffect(() => {
-        if (!instance?.journalModel) {
-            debug('useEffect', 'No journal model available');
+        if (!instance?.journalModel || instance.journalModel.state.currentState !== 'Initialised') {
+            debug('useEffect', 'Journal model not ready for subscriptions');
             return;
-        }
-
-        const today = new Date();
-        today.setHours(0, 0, 0, 0);
-
-        const existingEntry = entries.find(entry => {
-            const entryDate = new Date(entry.timestamp);
-            entryDate.setHours(0, 0, 0, 0);
-            return entryDate.getTime() === today.getTime();
-        });
-
-        if (!existingEntry) {
-            const newEntry: JournalEntry = {
-                $type$: 'JournalEntry',
-                id: `entry-${today.getTime()}`,
-                timestamp: today.getTime(),
-                type: 'Daily Entry',
-                data: 'No incidents reported.',
-            };
-            setEntries(current => [...current, newEntry].sort((a, b) => b.timestamp - a.timestamp));
         }
 
         debug('useEffect', 'Setting up journal subscriptions');
@@ -102,9 +119,9 @@ export default function JournalScreen() {
             unsubscribeUpdated();
             unsubscribeError();
         };
-    }, [instance?.journalModel, entries, handleJournalEvent, handleJournalError]);
+    }, [instance?.journalModel, handleJournalEvent, handleJournalError]);
 
-    const renderItem = ({ item }: { item: JournalEntry }) => (
+    const renderItem = useCallback(({ item }: { item: JournalEntry }) => (
         <View style={[styles.entryContainer, { 
             backgroundColor: theme.colors.surface,
             shadowColor: theme.dark ? 'transparent' : '#000'
@@ -113,24 +130,20 @@ export default function JournalScreen() {
                 {new Date(item.timestamp).toLocaleDateString()}
             </Text>
             <Text style={[styles.entryData, { color: theme.colors.onSurfaceVariant }]}>
-                {item.data}
+                {typeof item.data === 'string' ? item.data : JSON.stringify(item.data)}
             </Text>
         </View>
-    );
+    ), [theme.colors]);
 
-    const toggleView = () => {
-        if (viewMode === 'list') {
-            router.push('/(screens)/calendar');
-        } else {
-            router.back();
-        }
-    };
+    const renderEmptyComponent = useCallback(() => (
+        <View style={styles.emptyContainer}>
+            <Text style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}>
+                {t('noEntries')}
+            </Text>
+        </View>
+    ), [theme.colors, t]);
 
-    if (!isAuthenticated) {
-        return <LoadingView message={t('notAuthenticated')} />;
-    }
-
-    if (!instance?.journalModel) {
+    if (!instance?.journalModel || instance.journalModel.state.currentState !== 'Initialised') {
         return <LoadingView message={t('loading')} />;
     }
 
@@ -138,13 +151,18 @@ export default function JournalScreen() {
         return <ErrorView error={error} onRetry={() => setError(null)} />;
     }
 
+    if (isLoading) {
+        return <LoadingView message={t('loading')} />;
+    }
+
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
             <FlatList
                 data={entries}
                 renderItem={renderItem}
-                keyExtractor={(item) => item.id}
+                keyExtractor={(item: JournalEntry) => item.id || item.timestamp.toString()}
                 contentContainerStyle={styles.listContent}
+                ListEmptyComponent={renderEmptyComponent}
             />
         </View>
     );

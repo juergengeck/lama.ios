@@ -31,12 +31,13 @@ export class AppModel extends Model {
     // Core infrastructure - created in constructor
     private _propertyTree: PropertyTreeStore | null = null;
     private _settingsManager: SettingsManager | null = null;
-    private readonly _leuteModel: LeuteModelExtended;
-    private readonly _channelManager: ChannelManager;
-    private readonly _questionnaireModel: QuestionnaireModel;
-    private readonly _topicModel: TopicModelExtended;
-    private readonly _notifications: Notifications;
-    private readonly _journalModel: JournalModel;
+    private _leuteModel: LeuteModelExtended | null = null;
+    private _channelManager: ChannelManager | null = null;
+    private _questionnaireModel: QuestionnaireModel | null = null;
+    private _topicModel: TopicModelExtended | null = null;
+    private _notifications: Notifications | null = null;
+    private _journalModel: JournalModel | null = null;
+    private readonly _commServerUrl: string;
     
     // Runtime models - initialized after auth
     private _modelManager?: LLMManager;
@@ -58,26 +59,13 @@ export class AppModel extends Model {
     private _isInitializing = false;
     private _isShuttingDown = false;
 
+    private _initializationPromise: Promise<void> | null = null;
+
     constructor(commServerUrl: string) {
         super();
+        this._commServerUrl = commServerUrl;
         
-        // Initialize core infrastructure in correct order
-        // First create LeuteModel without a ChannelManager
-        this._leuteModel = new LeuteModelExtended(commServerUrl);
-        
-        // Then create ChannelManager with the LeuteModel reference
-        this._channelManager = new ChannelManager(this._leuteModel);
-        
-        // Update LeuteModel with the ChannelManager reference
-        this._leuteModel.setChannelManager(this._channelManager);
-        
-        // Create other models that depend on ChannelManager
-        this._questionnaireModel = new QuestionnaireModel(this._channelManager);
-        this._topicModel = new TopicModelExtended(this._channelManager, this._leuteModel);
-        this._notifications = new Notifications(this._channelManager);
-        this._journalModel = new JournalModel(this._channelManager, this._leuteModel);
-
-        // Initialize PropertyTreeStore early
+        // Initialize PropertyTreeStore early since it doesn't require crypto
         const instanceId = getInstanceIdHash();
         if (!instanceId) {
             throw new Error('Instance ID not available');
@@ -86,28 +74,34 @@ export class AppModel extends Model {
         this._settingsManager = new SettingsManager(this._propertyTree);
     }
 
-    // Public getters for core infrastructure
+    // Public getters with null checks
     public get leuteModel(): LeuteModelExtended {
+        if (!this._leuteModel) throw new Error('LeuteModel not initialized');
         return this._leuteModel;
     }
 
     public get channelManager(): ChannelManager {
+        if (!this._channelManager) throw new Error('ChannelManager not initialized');
         return this._channelManager;
     }
 
     public get questionnaireModel(): QuestionnaireModel {
+        if (!this._questionnaireModel) throw new Error('QuestionnaireModel not initialized');
         return this._questionnaireModel;
     }
 
     public get topicModel(): TopicModelExtended {
+        if (!this._topicModel) throw new Error('TopicModel not initialized');
         return this._topicModel;
     }
 
     public get notifications(): Notifications {
+        if (!this._notifications) throw new Error('Notifications not initialized');
         return this._notifications;
     }
 
     public get journalModel(): JournalModel {
+        if (!this._journalModel) throw new Error('JournalModel not initialized');
         return this._journalModel;
     }
 
@@ -136,85 +130,44 @@ export class AppModel extends Model {
     /**
      * Wait for channel manager to be fully ready and operational
      */
-    private async waitForChannelManager(timeoutMs: number = 10000): Promise<void> {
-        console.log('[AppModel] Waiting for channel manager to be ready...');
+    private async waitForChannelManager(): Promise<void> {
+        // Check if we can query channels
+        try {
+            const channels = await this.channelManager.channels({});
+            if (channels !== undefined) return;
+        } catch {
+            // Not ready yet
+        }
         
-        return new Promise<void>((resolve, reject) => {
-            const timeout = setTimeout(() => {
-                reject(new Error('ChannelManager ready wait timeout'));
-            }, timeoutMs);
-
-            // Listen for channel updates
-            const unsubscribe = this.channelManager.onUpdated(() => {
+        return new Promise((resolve, reject) => {
+            const unsubscribe = this.channelManager.onUpdated.listen(() => {
                 // Check if we can query channels
                 this.channelManager.channels({}).then(channels => {
                     if (channels !== undefined) {
-                        clearTimeout(timeout);
                         unsubscribe();
-                        console.log('[AppModel] Channel manager is ready');
                         resolve();
                     }
-                }).catch(error => {
-                    console.log('[AppModel] Channel manager not ready yet:', error);
-                });
+                }).catch(err => reject(err));
             });
-
-            // Also try immediately in case it's already ready
-            this.channelManager.channels({}).then(channels => {
-                if (channels !== undefined) {
-                    clearTimeout(timeout);
-                    unsubscribe();
-                    console.log('[AppModel] Channel manager is ready');
-                    resolve();
-                }
-            }).catch(() => {
-                // Ignore error, we'll wait for the event
-            });
-
-            // Handle shutdown
-            if (this._isShuttingDown) {
-                clearTimeout(timeout);
-                unsubscribe();
-                reject(new Error('Shutdown requested'));
-            }
         });
     }
 
     /**
      * Wait for LeuteModel to be fully initialized and ready
      */
-    private async waitForLeuteModel(timeoutMs: number = 10000): Promise<void> {
-        console.log('[AppModel] Waiting for LeuteModel to be ready...');
-        
-        return new Promise<void>((resolve, reject) => {
-            const timeout = setTimeout(() => {
-                reject(new Error('LeuteModel ready wait timeout'));
-            }, timeoutMs);
+    private async waitForLeuteModel(): Promise<void> {
+        if (this.leuteModel.state.currentState === 'Initialised') return;
 
-            // Listen for state changes
-            const unsubscribe = this.leuteModel.state.onStateChange.listen((state) => {
+        return new Promise((resolve, reject) => {
+            const unsubscribe = this.leuteModel.state.onStateChange.listen((state: string) => {
                 if (state === 'Initialised') {
-                    clearTimeout(timeout);
                     unsubscribe();
-                    console.log('[AppModel] LeuteModel state machine ready');
                     resolve();
+                } else if (state === 'Error') {
+                    unsubscribe();
+                    reject(new Error('LeuteModel failed to initialize'));
                 }
             });
-
-            // Check current state in case it's already ready
-            if (this.leuteModel.state.currentState === 'Initialised') {
-                clearTimeout(timeout);
-                unsubscribe();
-                console.log('[AppModel] LeuteModel state machine ready');
-                resolve();
-            }
-
-            // Handle shutdown
-            if (this._isShuttingDown) {
-                clearTimeout(timeout);
-                unsubscribe();
-                reject(new Error('Shutdown requested'));
-            }
         });
     }
 
@@ -228,156 +181,109 @@ export class AppModel extends Model {
             return;
         }
 
-        // Assert we're in the correct state
-        this.state.assertCurrentState('Uninitialised');
-
         try {
             console.log('[AppModel] Starting initialization');
-            console.log('[AppModel] Current state:', {
-                leuteModelState: this.leuteModel?.state?.currentState,
-                channelManagerReady: !!this.channelManager,
-                settingsManager: !!this._settingsManager,
-                propertyTree: !!this._propertyTree,
-                profile: !!this._profile
-            });
             
-            // Initialize core infrastructure first
-            console.log('[AppModel] Initializing core infrastructure...');
-            await this.channelManager.init();
-            await this.leuteModel.init();
-            
-            // Wait for core models to be ready
-            console.log('[AppModel] Waiting for core models to be ready...');
-            await Promise.all([
-                this.waitForChannelManager(),
-                this.waitForLeuteModel()
-            ]);
-            
-            // Initialize settings manager early
+            // 1. Initialize settings manager first - both core and runtime
             if (!this._settingsManager && this._propertyTree) {
-                console.log('[AppModel] Initializing settings manager');
+                console.log('[AppModel] Initializing settings manager...');
                 this._settingsManager = new SettingsManager(this._propertyTree);
-                await this._settingsManager.initializeCore().catch(error => {
-                    console.log('[AppModel] Note: Settings initialization failed:', error);
-                });
-            }
-
-            if (!this._settingsManager) {
-                throw new Error('Settings manager initialization failed');
+                await this._settingsManager.initializeCore();
+                console.log('[AppModel] Core settings initialized, initializing runtime settings...');
+                await this._settingsManager.initialize();
             }
             
-            // Get user profile
+            // 2. Initialize core infrastructure
+            console.log('[AppModel] Initializing core infrastructure...');
+            this._leuteModel = new LeuteModelExtended(this._commServerUrl);
+            await this._leuteModel.init();
+            
+            this._channelManager = new ChannelManager(this._leuteModel);
+            await this._channelManager.init();
+            
+            this._leuteModel.setChannelManager(this._channelManager);
+
+            // 3. Get user profile
             console.log('[AppModel] Getting user profile...');
-            const me = await this.leuteModel.me();
-            console.log('[AppModel] Me object state:', {
-                exists: !!me,
-                hasMainIdentity: !!(me && me.mainIdentity),
-                hasMainProfile: !!(me && me.mainProfile),
-                identityCount: me?.identities()?.length ?? 0
-            });
+            const me = await this._leuteModel.me();
+            if (!me) throw new Error('Failed to get user');
 
-            if (!me) {
-                throw new Error('Failed to get user');
-            }
-
-            // Get main identity (this is just the ID)
             const mainIdentity = await me.mainIdentity();
-            console.log('[AppModel] Main identity:', mainIdentity?.slice(0, 8));
-
-            if (!mainIdentity) {
-                throw new Error('Failed to get main identity');
-            }
+            if (!mainIdentity) throw new Error('Failed to get main identity');
             
-            // Get the actual profile
             this._profile = await me.mainProfile();
-            const displayName = await me.getMainProfileDisplayName();
-            console.log('[AppModel] Profile state:', {
-                exists: !!this._profile,
-                id: this._profile?.idHash?.slice(0, 8),
-                personId: this._profile?.personId?.slice(0, 8),
-                name: displayName
-            });
+            if (!this._profile) throw new Error('Failed to get user profile');
 
-            if (!this._profile) {
-                throw new Error('Failed to get user profile');
-            }
+            // 4. Initialize models
+            await this.initializeModels();
 
-            console.log('[AppModel] User profile ready');
-
-            // Initialize models in sequence
-            console.log('[AppModel] Initializing models...');
-            
-            if (this.questionnaireModel) {
-                console.log('[AppModel] Initializing questionnaire model...');
-                await this.questionnaireModel.init();
-            }
-            
-            if (this.topicModel) {
-                console.log('[AppModel] Initializing topic model...');
-                await this.topicModel.init();
-                this.onTopicReady.emit();
-            }
-            
-            if (this._journalModel) {
-                console.log('[AppModel] Initializing journal model...');
-                await this._journalModel.init();
-                this.onJournalReady.emit();
-            }
-
-            // Initialize AI system last, after all identities are ready
+            // 5. Initialize AI system
             try {
-                console.log('[AppModel] Starting AI system initialization...');
                 await this.initializeAISystem();
             } catch (error) {
-                console.log('[AppModel] Note: AI system initialization failed:', error);
-                if (error instanceof Error) {
-                    console.log('[AppModel] AI system error stack:', error.stack);
-                }
+                console.warn('[AppModel] Note: AI system initialization failed:', error);
             }
 
-            // Finally trigger state change
             console.log('[AppModel] Initialization complete');
             this.state.triggerEvent('init');
             
         } catch (error) {
             console.error('[AppModel] Initialization failed:', error);
-            if (error instanceof Error) {
-                console.error('[AppModel] Error stack:', error.stack);
-            }
             throw error;
         }
     }
 
     private async initializeAISystem(): Promise<void> {
-        try {
-            if (!this._profile) {
-                console.log('[AppModel] No profile available - skipping AI initialization');
-                return;
-            }
+        if (!this._settingsManager) {
+            throw new Error('Settings manager not initialized');
+        }
 
-            console.log('[AppModel] Starting AI system initialization...');
-            
-            // Get or create LLM manager
-            this._modelManager = await LLMManager.getInstance(
+        if (!this._channelManager || !this._leuteModel || !this._topicModel || !this._profile) {
+            throw new Error('Required dependencies not initialized');
+        }
+
+        try {
+            // Initialize AI system
+            this._modelManager = new LLMManager(
                 this._profile.personId,
                 this._channelManager,
                 this._leuteModel,
                 this._topicModel,
-                this._settingsManager!
+                this._settingsManager
             );
-
-            // Initialize the manager
             await this._modelManager.init();
-            
-            console.log('[AppModel] AI system initialized');
+
+            this._isModelManagerReady = true;
             this.onModelManagerReady.emit();
 
         } catch (error) {
-            console.log('[AppModel] Note: AI system initialization failed:', error);
-            if (error instanceof Error) {
-                console.log('[AppModel] AI system error stack:', error.stack);
-            }
+            console.error('[AppModel] AI system initialization failed:', error);
+            throw error;
         }
+    }
+
+    private async initializeModels(): Promise<void> {
+        if (!this._channelManager || !this._leuteModel) {
+            throw new Error('Required dependencies not initialized');
+        }
+
+        // Create and initialize models in sequence
+        console.log('[AppModel] Initializing models in sequence...');
+        
+        // Initialize JournalModel first since it's critical
+        this._journalModel = new JournalModel(this._channelManager, this._leuteModel);
+        await this._journalModel.init();
+        this.onJournalReady.emit();
+        
+        // Then initialize other models
+        this._questionnaireModel = new QuestionnaireModel(this._channelManager);
+        await this._questionnaireModel.init();
+        
+        this._topicModel = new TopicModelExtended(this._channelManager, this._leuteModel);
+        await this._topicModel.init();
+        this.onTopicReady.emit();
+        
+        this._notifications = new Notifications(this._channelManager);
     }
 
     public async shutdown(): Promise<void> {
@@ -389,6 +295,15 @@ export class AppModel extends Model {
         this._isShuttingDown = true;
         console.log('[AppModel] Starting shutdown');
         try {
+            // Wait for any ongoing initialization to complete
+            if (this._initializationPromise) {
+                try {
+                    await this._initializationPromise;
+                } catch {
+                    // Ignore initialization errors during shutdown
+                }
+            }
+
             // Shutdown in reverse order
             if (this._journalModel) {
                 await this._journalModel.shutdown();
@@ -401,6 +316,7 @@ export class AppModel extends Model {
             // Clear model manager
             this._modelManager = undefined;
             this._isModelManagerReady = false;
+            this._initializationPromise = null;
             
             // Finally trigger state change
             this.state.triggerEvent('shutdown');
@@ -419,6 +335,7 @@ export class AppModel extends Model {
 
     /**
      * Get the current LLM manager instance
+     * This will return undefined if the manager is not initialized
      */
     public get modelManager(): LLMManager | undefined {
         return this._modelManager;
@@ -438,53 +355,24 @@ export class AppModel extends Model {
      * - Required dependencies are missing
      * - Initialization fails
      */
-    public getModelManager(): LLMManager {
+    public async getModelManager(): Promise<LLMManager> {
         // First verify we have a profile, which is required for the owner ID
         if (!this._profile) {
             console.error('[AppModel] Cannot get LLMManager - profile not available');
             throw new Error('Profile not available - please log in');
         }
 
-        // Get or create the manager instance
-        if (!this._modelManager) {
-            console.log('[AppModel] Initializing LLMManager with:', {
-                hasProfile: !!this._profile,
-                profileId: this._profile.idHash,
-                personId: this._profile.personId,
-                hasChannelManager: !!this._channelManager,
-                hasLeuteModel: !!this._leuteModel,
-                hasTopicModel: !!this._topicModel,
-                hasSettingsManager: !!this._settingsManager
-            });
-
-            // Verify all required dependencies are available
-            if (!this._channelManager || !this._leuteModel || !this._topicModel || !this._settingsManager) {
-                console.error('[AppModel] Cannot initialize LLMManager - missing dependencies');
-                throw new Error('Required services not available');
-            }
-
-            // Initialize the manager with the owner's person ID and all required dependencies
-            LLMManager.getInstance(
-                this._profile.personId,
-                this._channelManager,
-                this._leuteModel,
-                this._topicModel,
-                this._settingsManager
-            ).then(manager => {
-                console.log('[AppModel] LLMManager initialized successfully');
-                this._modelManager = manager;
-                this._isModelManagerReady = true;
-                this.onModelManagerReady.emit();
-            }).catch(error => {
-                console.error('[AppModel] Failed to initialize LLMManager:', error);
-                this._isModelManagerReady = false;
-                this.onError.emit(error instanceof Error ? error : new Error('Failed to initialize LLMManager'));
-            });
+        // Return existing manager if available and initialized
+        if (this._modelManager?.state.currentState === 'Initialised') {
+            return this._modelManager;
         }
 
-        // Return the manager instance
+        // Initialize the AI system if needed
+        await this.initializeAISystem();
+
+        // At this point initialization should be complete
         if (!this._modelManager) {
-            console.error('[AppModel] LLMManager not available');
+            console.error('[AppModel] LLMManager not available after initialization');
             throw new Error('LLMManager not available');
         }
 
@@ -506,5 +394,16 @@ export class AppModel extends Model {
             throw new Error('Authenticator not set');
         }
         return this._auth;
+    }
+
+    /**
+     * Get the current owner information
+     * @throws Error if profile is not available
+     */
+    public get owner(): { personId: string } {
+        if (!this._profile) {
+            throw new Error('Profile not available');
+        }
+        return { personId: this._profile.personId };
     }
 }

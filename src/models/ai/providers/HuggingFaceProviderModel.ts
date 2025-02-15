@@ -1,29 +1,28 @@
 import { LLMProviderModel } from '../LLMProviderModel';
 import type { LLMCapability } from '@src/types/llm';
-import type { HuggingFaceSettings } from '@src/recipes/llm-types';
+import type { LLMSettings } from '@src/recipes/llm-types';
 
 /**
  * HuggingFace provider implementation
- * Handles HuggingFace inference endpoints and models
+ * Handles HuggingFace models and API integration
  */
 export class HuggingFaceProviderModel extends LLMProviderModel {
   protected readonly type = 'huggingface';
-  protected readonly capabilities: LLMCapability[] = ['inference'];
+  protected readonly capabilities: LLMCapability[] = ['chat', 'inference'];
 
   constructor(
     name: string,
     modelName: string,
-    private settings: HuggingFaceSettings,
-    enabled: boolean = false
+    private settings: LLMSettings
   ) {
-    super(name, modelName, enabled);
+    super(name, modelName);
   }
 
-  public getSettings(): HuggingFaceSettings {
+  public getSettings(): LLMSettings {
     return { ...this.settings };
   }
 
-  public async updateSettings(settings: Partial<HuggingFaceSettings>): Promise<void> {
+  public async updateSettings(settings: Partial<LLMSettings>): Promise<void> {
     this.settings = {
       ...this.settings,
       ...settings
@@ -37,12 +36,12 @@ export class HuggingFaceProviderModel extends LLMProviderModel {
       this.onError.emit(new Error('API key is required'));
       return false;
     }
-    if (!this.settings.model) {
-      this.onError.emit(new Error('Model name is required'));
-      return false;
-    }
     if (!this.settings.endpoint) {
       this.onError.emit(new Error('Endpoint URL is required'));
+      return false;
+    }
+    if (!this.settings.model) {
+      this.onError.emit(new Error('Model name is required'));
       return false;
     }
     return true;
@@ -53,23 +52,8 @@ export class HuggingFaceProviderModel extends LLMProviderModel {
     console.log(`[HuggingFaceProvider] Initializing with model ${this.settings.model}`);
     
     // Validate model name
-    const validModels = [
-      'mistralai/Mixtral-8x7B-Instruct-v0.1',
-      'mistralai/Mistral-7B-Instruct-v0.2',
-      'meta-llama/Llama-2-70b-chat-hf',
-      'meta-llama/Llama-2-13b-chat-hf',
-      'meta-llama/Llama-2-7b-chat-hf'
-    ];
-    
-    if (!validModels.includes(this.settings.model)) {
-      throw new Error(`Invalid model name. Must be one of: ${validModels.join(', ')}`);
-    }
-
-    // Validate endpoint URL
-    try {
-      new URL(this.settings.endpoint);
-    } catch {
-      throw new Error('Invalid endpoint URL');
+    if (!this.settings.model.includes('/')) {
+      throw new Error('Invalid model name. Must be in format "owner/model"');
     }
   }
 
