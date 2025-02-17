@@ -48,7 +48,7 @@
       "title": "IA Locale",
       "description": "Configurer les paramètres du modèle IA local",
       "modelPath": "Chemin du modèle",
-      "modelName": "Nom du modèle",
+      "name": "Nom du modèle",
       "threads": "Threads",
       "batchSize": "Taille du lot",
       "maxTokens": "Tokens maximum",

@@ -5,7 +5,7 @@ import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import Notifications from '@refinio/one.models/lib/models/Notifications.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { JournalModel } from './journal/JournalModel';
-import { LLMManager } from './ai/LLMManager';
+import { LLMManager } from './llm/LLMManager';
 import { AIAssistantModel } from './AIAssistantModel';
 import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';

@@ -14,99 +14,52 @@
  * 4. Synchronizing settings between the UI, settings provider, and LLM manager
  */
 
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useCallback } from 'react';
 import { StyleSheet, ScrollView } from 'react-native';
 import { Text, Surface, ActivityIndicator, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
-import { useInstance } from '@src/providers/app/useInstance';
 import { LLMProviderSettings } from './LLMProviderSettings';
-import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/recipes/llm-types';
-import { LLMSettingsModel } from '@src/models/ai/LLMSettingsModel';
+import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/types/llm';
 import { useSettings } from '@src/providers/app/SettingsProvider';
-import { ProviderRegistry } from '@src/models/ai/providers/config';
+import { ProviderRegistry } from '@src/providers/llm/config';
 
 export function LLMSettings() {
   const { t } = useTranslation('llm');
   const theme = useTheme();
-  const { instance } = useInstance();
-  const { providerConfigs, updateProvider, isLoading: isSettingsLoading } = useSettings();
-  
-  // Local state for managing providers and loading/error states
-  const [providers, setProviders] = useState<Map<string, LLMSettings>>(new Map());
-  const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string>();
+  const { providerConfigs, updateProvider, isLoading, error } = useSettings();
+  const registry = ProviderRegistry.getInstance();
 
-  useEffect(() => {
-    let mounted = true;
-
-    if (!instance?.settingsManager) {
-      console.log('[LLMSettings] Waiting for settings manager...');
-      return;
-    }
-
-    const llmManager = instance.getModelManager();
-    
-    const initialize = async () => {
-      try {
-        // Wait for LLM manager initialization
-        if (!llmManager.isInitialized()) {
-          await llmManager.waitForInitialization();
-        }
-
-        // Create settings model and get provider settings
-        const llmSettings = new LLMSettingsModel(instance.settingsManager);
-        const settings = await llmSettings.getProviderSettings();
-
-        if (mounted) {
-          setProviders(new Map(settings.map(s => [s.type, s])));
-          setIsLoading(false);
-        }
-      } catch (err) {
-        console.error('[LLMSettings] Failed to initialize:', err);
-        if (mounted) {
-          setError(err instanceof Error ? err.message : t('errors.initialization'));
-          setIsLoading(false);
-        }
-      }
-    };
-
-    initialize();
-    return () => { mounted = false; };
-  }, [instance, t]);
-
+  // Handle provider updates through the global settings provider
   const handleProviderUpdate = useCallback(async (providerId: LLMSettings['type'], update: EnableProviderUpdate | UpdateProviderSettingsCommand) => {
     try {
-      if (!instance?.settingsManager) return;
-      
-      const llmSettings = new LLMSettingsModel(instance.settingsManager);
+      // Get existing config or create new one from registry defaults
+      const existingConfig = providerConfigs[providerId] || registry.getDefaultConfig(providerId);
       
       // Convert update to the format expected by updateProvider
-      const settings = 'enabled' in update ? 
-        { enabled: update.enabled } : 
-        update.settings;
+      const config = 'enabled' in update ? 
+        { ...existingConfig, enabled: update.enabled } : 
+        { ...existingConfig, ...update.settings };
       
-      await llmSettings.updateProvider(providerId, settings);
-      
-      // Refresh settings
-      const newSettings = await llmSettings.getProviderSettings();
-      setProviders(new Map(newSettings.map(s => [s.type, s])));
-      setError(undefined);
+      await updateProvider(providerId, config);
     } catch (err) {
       console.error('[LLMSettings] Failed to update provider:', err);
-      setError(err instanceof Error ? err.message : t('errors.update'));
     }
-  }, [instance, t]);
+  }, [providerConfigs, updateProvider]);
 
-  const renderProvider = (provider: LLMSettings) => {
+  // Memoize provider rendering
+  const renderProvider = useCallback((type: LLMSettings['type']) => {
+    // Get existing config or default from registry
+    const settings = providerConfigs[type] || registry.getDefaultConfig(type);
+    
     return (
       <LLMProviderSettings
-        key={provider.type}
-        providerId={provider.type}
-        settings={provider}
-        onUpdate={(update) => handleProviderUpdate(provider.type, update)}
+        key={type}
+        providerId={type}
+        settings={settings}
+        onUpdate={(update) => handleProviderUpdate(type, update)}
       />
     );
-  };
+  }, [handleProviderUpdate, providerConfigs]);
 
   if (isLoading) {
     return (
@@ -129,7 +82,7 @@ export function LLMSettings() {
       style={[styles.container, { backgroundColor: theme.colors.background }]}
       contentContainerStyle={styles.content}
     >
-      {Array.from(providers.values()).map(renderProvider)}
+      {registry.getProviderOrder().map(renderProvider)}
     </ScrollView>
   );
 }

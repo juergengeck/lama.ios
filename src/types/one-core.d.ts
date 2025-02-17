@@ -8,10 +8,6 @@ export interface InitOptions {
 }
 
 declare module '@refinio/one.core/lib/recipes' {
-    interface OneObjectTypeNames {
-        // Remove AIErrorState
-    }
-
     interface RecipeTypes {
         // Remove AIErrorState
     }

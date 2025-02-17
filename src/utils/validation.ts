@@ -2,8 +2,7 @@
  * Validation utilities for settings import/export
  */
 
-import type { LLMProviderConfig } from '../recipes/AIRecipes';
-import type { AISummaryConfig } from '../types/llm';
+import type { LLMSettings } from '../types/llm';
 
 interface ValidationResult {
   isValid: boolean;
@@ -11,38 +10,9 @@ interface ValidationResult {
 }
 
 /**
- * Type guard for LLMProviderConfig
+ * Validates local LLM settings
  */
-function isLLMProviderConfig(value: unknown): value is LLMProviderConfig {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    '$type$' in value &&
-    value.$type$ === 'LLMProviderConfig'
-  );
-}
-
-/**
- * Type guard for AISummaryConfig
- */
-function isAISummaryConfig(value: unknown): value is AISummaryConfig {
-  if (!value || typeof value !== 'object') return false;
-  const config = value as Record<string, unknown>;
-  
-  return (
-    typeof config.enabled === 'boolean' &&
-    typeof config.maxTokens === 'number' &&
-    typeof config.temperature === 'number' &&
-    typeof config.topP === 'number' &&
-    typeof config.frequencyPenalty === 'number' &&
-    typeof config.presencePenalty === 'number'
-  );
-}
-
-/**
- * Validates local AI (Fullmoon) settings
- */
-export function validateLocalAISettings(settings: Record<string, unknown>): ValidationResult {
+export function validateLocalLLMSettings(settings: Record<string, unknown>): ValidationResult {
   const { modelPath, threads, batchSize, temperature } = settings;
 
   if (typeof modelPath !== 'undefined' && typeof modelPath !== 'string') {
@@ -86,9 +56,9 @@ export function validateLocalAISettings(settings: Record<string, unknown>): Vali
 }
 
 /**
- * Validates cloud AI (Anthropic) settings
+ * Validates cloud LLM settings
  */
-export function validateCloudAISettings(settings: Record<string, unknown>): ValidationResult {
+export function validateCloudLLMSettings(settings: Record<string, unknown>): ValidationResult {
   const { apiKey, maxTokens, temperature } = settings;
 
   if (typeof apiKey !== 'undefined') {
@@ -113,10 +83,10 @@ export function validateCloudAISettings(settings: Record<string, unknown>): Vali
 
   if (typeof temperature !== 'undefined') {
     const temp = Number(temperature);
-    if (isNaN(temp) || temp < 0 || temp > 1) {
+    if (isNaN(temp) || temp < 0.1 || temp > 2.0) {
       return {
         isValid: false,
-        error: 'Temperature must be between 0 and 1'
+        error: 'Temperature must be between 0.1 and 2.0'
       };
     }
   }
@@ -125,114 +95,29 @@ export function validateCloudAISettings(settings: Record<string, unknown>): Vali
 }
 
 /**
- * Validates summary settings
+ * Exports settings to JSON
  */
-export function validateSummarySettings(settings: Partial<AISummaryConfig>): ValidationResult {
-  const { maxTokens, temperature, topP, frequencyPenalty, presencePenalty } = settings;
-
-  if (typeof maxTokens !== 'undefined') {
-    if (maxTokens < 1 || maxTokens > 4096) {
-      return {
-        isValid: false,
-        error: 'Max tokens must be between 1 and 4096'
-      };
-    }
-  }
-
-  if (typeof temperature !== 'undefined') {
-    if (temperature < 0 || temperature > 1) {
-      return {
-        isValid: false,
-        error: 'Temperature must be between 0 and 1'
-      };
-    }
-  }
-
-  if (typeof topP !== 'undefined') {
-    if (topP < 0 || topP > 1) {
-      return {
-        isValid: false,
-        error: 'Top P must be between 0 and 1'
-      };
-    }
-  }
-
-  if (typeof frequencyPenalty !== 'undefined') {
-    if (frequencyPenalty < -2 || frequencyPenalty > 2) {
-      return {
-        isValid: false,
-        error: 'Frequency penalty must be between -2 and 2'
-      };
-    }
-  }
-
-  if (typeof presencePenalty !== 'undefined') {
-    if (presencePenalty < -2 || presencePenalty > 2) {
-      return {
-        isValid: false,
-        error: 'Presence penalty must be between -2 and 2'
-      };
-    }
-  }
-
-  return { isValid: true };
-}
-
-/**
- * Export settings to a JSON string
- */
-export function exportSettings(providerConfigs: Record<string, LLMProviderConfig>, summaryConfig: AISummaryConfig): string {
+export function exportSettings(providerConfigs: Record<string, LLMSettings>): string {
   return JSON.stringify({
-    providerConfigs,
-    summaryConfig
-  });
+    providerConfigs
+  }, null, 2);
 }
 
 /**
- * Import settings from a JSON string
- * @throws {Error} If the JSON is invalid or missing required fields
+ * Imports settings from JSON
  */
 export function importSettings(json: string): {
-  providerConfigs: Record<string, LLMProviderConfig>;
-  summaryConfig: AISummaryConfig;
+  providerConfigs: Record<string, LLMSettings>;
 } {
-  try {
-    const data = JSON.parse(json);
-
-    if (!data || typeof data !== 'object') {
-      throw new Error('Invalid settings format');
-    }
-
-    if (!data.providerConfigs || typeof data.providerConfigs !== 'object') {
-      throw new Error('Missing or invalid provider configurations');
-    }
-
-    if (!data.summaryConfig || typeof data.summaryConfig !== 'object') {
-      throw new Error('Missing or invalid summary configuration');
-    }
-
-    // Validate provider configs
-    const providerConfigs: Record<string, LLMProviderConfig> = {};
-    for (const [key, config] of Object.entries(data.providerConfigs)) {
-      if (!isLLMProviderConfig(config)) {
-        throw new Error(`Invalid provider config for ${key}`);
-      }
-      providerConfigs[key] = config;
-    }
-
-    // Validate summary config
-    if (!isAISummaryConfig(data.summaryConfig)) {
-      throw new Error('Invalid summary configuration');
-    }
-
-    return {
-      providerConfigs,
-      summaryConfig: data.summaryConfig
-    };
-  } catch (error) {
-    if (error instanceof Error) {
-      throw new Error(`Failed to import settings: ${error.message}`);
-    }
-    throw new Error('Failed to import settings: Unknown error');
+  const data = JSON.parse(json);
+  if (!data || typeof data !== 'object') {
+    throw new Error('Invalid settings format');
   }
+
+  const { providerConfigs } = data;
+  if (!providerConfigs || typeof providerConfigs !== 'object') {
+    throw new Error('Invalid provider configurations');
+  }
+
+  return { providerConfigs };
 } 

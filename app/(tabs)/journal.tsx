@@ -5,7 +5,6 @@ import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
 import type { JournalEventData } from '@src/models/journal/JournalModel';
 import type { JournalEntry } from '@src/recipes/JournalRecipes';
-import { Order } from '@refinio/one.models/lib/models/ChannelManager';
 import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
 
@@ -23,53 +22,37 @@ export default function JournalScreen() {
     const [error, setError] = useState<Error | null>(null);
     const [isLoading, setIsLoading] = useState(true);
 
+    // Check if journal is ready
+    const isJournalReady = instance?.journalModel?.state.currentState === 'Initialised';
+
     // Load initial entries
     useEffect(() => {
-        if (!instance?.journalModel || instance.journalModel.state.currentState !== 'Initialised') {
-            debug('useEffect', 'Journal model not ready');
+        if (!isJournalReady) {
+            debug('useEffect', 'Journal not ready');
             return;
         }
 
         let mounted = true;
         setIsLoading(true);
 
-        const loadEntries = async () => {
-            try {
-                debug('loadEntries', 'Loading initial entries');
-                const loadedEntries: JournalEntry[] = [];
-                const iterator = instance.channelManager.objectIterator({ 
-                    channelId: 'journal',
-                    count: 1000,
-                    orderBy: Order.Descending
-                });
-                
-                for await (const entry of iterator) {
-                    if (!mounted) break;
-                    if (entry.data.$type$ === 'JournalEntry') {
-                        loadedEntries.push(entry.data as JournalEntry);
-                    }
-                }
-
-                if (mounted) {
-                    loadedEntries.sort((a, b) => b.timestamp - a.timestamp);
-                    setEntries(loadedEntries);
-                    setIsLoading(false);
-                }
-            } catch (err) {
-                debug('loadEntries', 'Failed to load entries', err);
-                if (mounted) {
-                    setError(err instanceof Error ? err : new Error('Failed to load entries'));
-                    setIsLoading(false);
-                }
+        // Get entries from journal model
+        instance.journalModel.getEntries().then(loadedEntries => {
+            if (mounted) {
+                setEntries(loadedEntries);
+                setIsLoading(false);
             }
-        };
-
-        loadEntries();
+        }).catch(err => {
+            debug('loadEntries', 'Failed to load entries', err);
+            if (mounted) {
+                setError(err instanceof Error ? err : new Error('Failed to load entries'));
+                setIsLoading(false);
+            }
+        });
 
         return () => {
             mounted = false;
         };
-    }, [instance?.journalModel]);
+    }, [isJournalReady, instance?.journalModel]);
 
     const handleJournalEvent = useCallback((data: JournalEventData) => {
         debug('handleJournalEvent', `Received ${data.type} event`, data);
@@ -77,7 +60,7 @@ export default function JournalScreen() {
             switch (data.type) {
                 case 'add': {
                     const newEntries = [...current];
-                    const index = newEntries.findIndex(e => e.id === data.entry.id);
+                    const index = newEntries.findIndex(e => e.name === data.entry.name);
                     if (index === -1) {
                         newEntries.push(data.entry);
                     } else {
@@ -87,11 +70,11 @@ export default function JournalScreen() {
                 }
                 case 'update': {
                     return current.map(entry => 
-                        entry.id === data.entry.id ? data.entry : entry
+                        entry.name === data.entry.name ? data.entry : entry
                     );
                 }
                 case 'delete': {
-                    return current.filter(entry => entry.id !== data.entry.id);
+                    return current.filter(entry => entry.name !== data.entry.name);
                 }
                 default:
                     return current;
@@ -104,9 +87,10 @@ export default function JournalScreen() {
         setError(error);
     }, []);
 
+    // Set up journal event subscriptions
     useEffect(() => {
-        if (!instance?.journalModel || instance.journalModel.state.currentState !== 'Initialised') {
-            debug('useEffect', 'Journal model not ready for subscriptions');
+        if (!isJournalReady) {
+            debug('useEffect', 'Journal not ready for subscriptions');
             return;
         }
 
@@ -119,7 +103,7 @@ export default function JournalScreen() {
             unsubscribeUpdated();
             unsubscribeError();
         };
-    }, [instance?.journalModel, handleJournalEvent, handleJournalError]);
+    }, [isJournalReady, instance?.journalModel, handleJournalEvent, handleJournalError]);
 
     const renderItem = useCallback(({ item }: { item: JournalEntry }) => (
         <View style={[styles.entryContainer, { 
@@ -143,7 +127,7 @@ export default function JournalScreen() {
         </View>
     ), [theme.colors, t]);
 
-    if (!instance?.journalModel || instance.journalModel.state.currentState !== 'Initialised') {
+    if (!isJournalReady) {
         return <LoadingView message={t('loading')} />;
     }
 
@@ -160,7 +144,7 @@ export default function JournalScreen() {
             <FlatList
                 data={entries}
                 renderItem={renderItem}
-                keyExtractor={(item: JournalEntry) => item.id || item.timestamp.toString()}
+                keyExtractor={(item: JournalEntry) => item.name}
                 contentContainerStyle={styles.listContent}
                 ListEmptyComponent={renderEmptyComponent}
             />

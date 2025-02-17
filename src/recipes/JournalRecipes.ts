@@ -1,4 +1,6 @@
 import type {Recipe, OneObjectTypeNames} from '@refinio/one.core/lib/recipes.js';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 declare module '@refinio/one.core/lib/recipes' {
     interface RecipeTypes {
@@ -17,11 +19,10 @@ declare module '@refinio/one.core/lib/recipes' {
 export interface JournalEntry {
     $type$: 'JournalEntry';
     $version$: 1;
-    id?: string;  // Optional since it's calculated from other fields
-    timestamp: number;
+    name: string;  // The name is the ID field, e.g. "journal"
+    timestamp: number;  // For sorting/display only
     type: string;
     data: object;
-    userId?: string;
 }
 
 export const JournalEntryRecipe: Recipe = {
@@ -37,9 +38,13 @@ export const JournalEntryRecipe: Recipe = {
             itemtype: { type: 'integer' }
         },
         {
-            itemprop: 'timestamp',
-            itemtype: { type: 'number' },
+            itemprop: 'name',
+            itemtype: { type: 'string' },
             isId: true
+        },
+        {
+            itemprop: 'timestamp',
+            itemtype: { type: 'number' }
         },
         {
             itemprop: 'type',
@@ -48,11 +53,6 @@ export const JournalEntryRecipe: Recipe = {
         {
             itemprop: 'data',
             itemtype: { type: 'stringifiable' }
-        },
-        {
-            itemprop: 'userId',
-            itemtype: { type: 'string' },
-            optional: true
         }
     ]
 };

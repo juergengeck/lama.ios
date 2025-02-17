@@ -1,8 +1,8 @@
-import type { LLMSettings } from '@src/recipes/llm-types';
+import type { LLMSettings } from '@src/types/llm';
 import type { JournalEntry } from '@src/recipes/JournalRecipes';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
 import ChannelManager from '@refinio/one.models/lib/models/ChannelManager';
-import type { OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 
 interface ClaudeMessage {
@@ -41,18 +41,18 @@ export class ClaudeAPIError extends Error {
  */
 export class ClaudeService {
   private apiKey: string;
-  private model: string;
+  private llmName: string;
   private email: string;
   private baseUrl = 'https://api.anthropic.com/v1/messages';
   private channelManager: ChannelManager;
-  private personId: SHA256IdHash<OneObjectTypeNames>;
+  private personId: SHA256IdHash<Person>;
 
-  constructor(settings: LLMSettings, channelManager: ChannelManager, personId: SHA256IdHash<OneObjectTypeNames>) {
+  constructor(settings: LLMSettings, channelManager: ChannelManager, personId: SHA256IdHash<Person>) {
     if (settings.type !== 'anthropic') {
       throw new Error('Invalid settings type for Claude service');
     }
     this.apiKey = settings.apiKey || '';
-    this.model = settings.model;
+    this.llmName = settings.llmName;
     this.email = settings.email || '';
     this.channelManager = channelManager;
     this.personId = personId;
@@ -66,7 +66,7 @@ export class ClaudeService {
       throw new Error('Invalid settings type for Claude service');
     }
     this.apiKey = settings.apiKey || '';
-    this.model = settings.model;
+    this.llmName = settings.llmName;
     this.email = settings.email || '';
   }
 
@@ -86,6 +86,7 @@ export class ClaudeService {
     const entry: JournalEntry = {
       $type$: 'JournalEntry',
       $version$: 1,
+      name: 'journal',
       timestamp: Date.now(),
       type: data.role === 'user' ? 'llm-user-message' : 'llm-assistant-message',
       data: {
@@ -115,7 +116,7 @@ export class ClaudeService {
           'anthropic-version': '2023-06-01'
         },
         body: JSON.stringify({
-          model: this.model,
+          model: this.llmName,
           messages: [{ role: 'user', content: message }],
           max_tokens: 4096
         })
@@ -165,7 +166,7 @@ export class ClaudeService {
           'anthropic-version': '2024-02-15'
         },
         body: JSON.stringify({
-          model: this.model,
+          model: this.llmName,
           messages,
           temperature,
           max_tokens: maxTokens
@@ -202,7 +203,7 @@ export class ClaudeService {
           'anthropic-version': '2024-02-15'
         },
         body: JSON.stringify({
-          model: this.model,
+          model: this.llmName,
           messages,
           temperature,
           max_tokens: maxTokens,

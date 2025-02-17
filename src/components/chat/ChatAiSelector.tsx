@@ -9,9 +9,10 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { IconButton, Menu, Text } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
-import type { AiResult } from '@src/types/ai';
+import type { AIMetadata } from '@src/types/one';
+import type { LLMSettings } from '@src/types/llm';
 import { AIAssistantModel } from '@src/models/AIAssistantModel';
-import { LLMManager } from '@src/models/ai/LLMManager';
+import { LLMManager } from '@src/models/llm/LLMManager';
 import { AppModel } from '@src/models/AppModel';
 
 export interface Props {
@@ -33,7 +34,7 @@ export interface Props {
   /**
    * Callback when AI generates a result
    */
-  onAiResult: (result: AiResult) => Promise<void>;
+  onAiResult: (result: AIMetadata) => Promise<void>;
 }
 
 export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAiResult }: Props) {
@@ -51,12 +52,21 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
           return;
         }
 
+        const me = await model.leuteModel.me();
+        const personId = await me.mainIdentity();
+        if (!personId) {
+          console.warn('No main identity available');
+          return;
+        }
+
         const modelManager = await LLMManager.getInstance(
-          aiModel.ownerPersonId,
-          aiModel.ownerSomeoneId,
-          model.channelManager
+          personId,
+          model.channelManager,
+          model.leuteModel,
+          model.topicModel,
+          model.settingsManager
         );
-        const models = await modelManager.listModels();
+        const models = await modelManager.listLLMs();
         setHasModels(models.length > 0);
       } catch (error) {
         console.error('Failed to check models:', error);
@@ -67,14 +77,22 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
   }, [aiModel, model]);
 
   useEffect(() => {
-    // Get currently enabled provider
-    try {
-      const provider = aiModel.getEnabledAIProvider();
-      setEnabledProvider(provider);
-    } catch (error) {
-      console.error('Error getting enabled AI provider:', error);
+    async function checkProvider() {
+      try {
+        if (!model) return;
+        const settings = await model.settingsManager.getValue('llm');
+        if (settings?.providers) {
+          const enabledProviderConfig = Object.values(settings.providers).find(
+            (p: LLMSettings) => p.enabled
+          );
+          setEnabledProvider(enabledProviderConfig?.type);
+        }
+      } catch (error) {
+        console.error('Error getting enabled AI provider:', error);
+      }
     }
-  }, [aiModel]);
+    checkProvider();
+  }, [aiModel, model]);
 
   const openMenu = () => setMenuVisible(true);
   const closeMenu = () => setMenuVisible(false);

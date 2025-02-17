@@ -76,25 +76,14 @@ export default function LoginScreen() {
         await instance.init();
         
         // Wait for journal model to be ready
-        await new Promise<void>((resolve, reject) => {
-          const timeout = setTimeout(() => reject(new Error('Journal initialization timeout')), 10000);
-          
-          // Check every 100ms if the journal model is ready
-          const checkInterval = setInterval(() => {
-            if (instance.journalModel?.state.currentState === 'Initialised') {
-              clearTimeout(timeout);
-              clearInterval(checkInterval);
+        if (instance.journalModel?.state.currentState !== 'Initialised') {
+          await new Promise<void>((resolve) => {
+            const unsubscribe = instance.onJournalReady.listen(() => {
+              unsubscribe();
               resolve();
-            }
-          }, 100);
-
-          // Initial check
-          if (instance.journalModel?.state.currentState === 'Initialised') {
-            clearTimeout(timeout);
-            clearInterval(checkInterval);
-            resolve();
-          }
-        });
+            });
+          });
+        }
         
         console.log('[Login] App initialized');
       }
@@ -184,8 +173,9 @@ const styles = StyleSheet.create({
   },
   logoContainer: {
     flex: 1,
-    justifyContent: 'flex-end',
-    marginBottom: 32,
+    justifyContent: 'flex-start',
+    paddingTop: '35%',
+    marginBottom: 0,
   },
   formContainer: {
     padding: 16,

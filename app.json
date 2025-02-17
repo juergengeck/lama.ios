@@ -8,7 +8,8 @@
     "userInterfaceStyle": "light",
     "assetBundlePatterns": [
       "src/assets/images/*",
-      "assets/models/*"
+      "assets/models/*",
+      "assets/wordnet/*"
     ],
     "ios": {
       "supportsTablet": true,

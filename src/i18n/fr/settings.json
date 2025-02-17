@@ -18,6 +18,13 @@
     "title": "Modèles de langue",
     "description": "Configurer les paramètres des modèles de langue IA"
   },
+  "llmProviders": {
+    "status": {
+      "connected": "Connecté",
+      "connecting": "Connexion...",
+      "disconnected": "Déconnecté"
+    }
+  },
   "account": {
     "title": "Compte",
     "logout": {

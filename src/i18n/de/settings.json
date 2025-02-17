@@ -18,6 +18,13 @@
     "title": "Sprachmodelle",
     "description": "KI-Sprachmodelleinstellungen konfigurieren"
   },
+  "llmProviders": {
+    "status": {
+      "connected": "Verbunden",
+      "connecting": "Verbinde...",
+      "disconnected": "Nicht verbunden"
+    }
+  },
   "account": {
     "title": "Konto",
     "logout": {

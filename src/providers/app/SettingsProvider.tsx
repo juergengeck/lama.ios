@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useCallback, useState, useEffect, useMemo } from 'react';
 import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model';
-import type { LLMSummaryConfig } from '@src/types/llm';
-import type { LLMSettings } from '@src/recipes/llm-types';
+import type { LLMSettings } from '@src/types/llm';
 import type { Settings } from '@src/settings/types';
 import { useInstance } from './useInstance';
 import i18nInstance from '@src/i18n/config';
@@ -23,14 +22,10 @@ type SettingsContextValue = {
   /** Function to update the dark mode setting */
   setDarkMode: (enabled: boolean) => Promise<void>;
   
-  /** Configuration for LLM summary generation */
-  summaryConfig: Settings['ai']['summaryConfig'];
-  /** Function to update the summary configuration */
-  updateSummary: (config: Settings['ai']['summaryConfig']) => Promise<void>;
   /** Map of provider IDs to their configurations */
-  providerConfigs: Settings['ai']['providers'];
+  providerConfigs: Settings['llm']['providers'];
   /** Function to update a provider's configuration */
-  updateProvider: (providerId: string, config: LLMSettings) => Promise<void>;
+  updateProvider: (providerId: 'local' | 'cloud' | 'anthropic' | 'huggingface' | 'openai', config: LLMSettings) => Promise<void>;
   
   /** Whether settings are currently being loaded or updated */
   isLoading: boolean;
@@ -78,18 +73,6 @@ interface SettingsProviderState {
 }
 
 /**
- * Default configuration for LLM summary generation
- */
-const defaultSummaryConfig: Settings['ai']['summaryConfig'] = {
-  enabled: false,
-  maxTokens: 4096,
-  temperature: 0.7,
-  topP: 1,
-  frequencyPenalty: 0,
-  presencePenalty: 0
-};
-
-/**
  * Provider component for application settings
  * Manages all application settings including:
  * - Language preferences
@@ -113,8 +96,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   });
   const [language, setLanguageState] = useState<string>('en');
   const [darkMode, setDarkModeState] = useState<boolean>(false);
-  const [summaryConfig, setSummaryConfig] = useState<Settings['ai']['summaryConfig']>(defaultSummaryConfig);
-  const [providers, setProviders] = useState<Settings['ai']['providers']>({});
+  const [providers, setProviders] = useState<Settings['llm']['providers']>({});
 
   /**
    * Load settings from SecureStore at startup
@@ -147,50 +129,37 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
 
   /**
    * Sync settings with PropertyTree when available
-   * Handles:
-   * - Loading and initializing system settings (language, dark mode)
-   * - Loading and initializing AI settings (summary config, provider configs)
-   * - Subscribing to settings updates
    */
   useEffect(() => {
     const settingsManager = instance?.settingsManager;
     if (!settingsManager) return;
 
-    /**
-     * Synchronizes settings between PropertyTree and local state
-     * Initializes default values if settings don't exist
-     */
     async function syncSettings() {
       try {
         // Load system settings
         const system = await settingsManager!.getValue('system');
         if (!system) {
-          // Initialize with current values
           await settingsManager!.setValue('system', {
             language,
             darkMode,
             version: 1
           });
         } else {
-          // Update state with PropertyTree values
           setLanguageState(system.language);
           setDarkModeState(system.darkMode);
           await i18nInstance.changeLanguage(system.language);
         }
 
         // Load AI settings
-        const ai = await settingsManager!.getValue('ai');
+        const ai = await settingsManager!.getValue('llm');
         if (!ai) {
-          // Initialize with defaults
           const defaultAiSettings = {
-            summaryConfig,
             providers: {},
             version: 1
           };
-          await settingsManager!.setValue('ai', defaultAiSettings);
+          await settingsManager!.setValue('llm', defaultAiSettings);
           setProviders({});
         } else {
-          setSummaryConfig(ai.summaryConfig);
           setProviders(ai.providers || {});
         }
 
@@ -216,10 +185,9 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
           setDarkModeState(system.darkMode);
           await i18nInstance.changeLanguage(system.language);
         }
-      } else if (key === 'ai') {
-        const ai = await settingsManager!.getValue('ai');
+      } else if (key === 'llm') {
+        const ai = await settingsManager!.getValue('llm');
         if (ai) {
-          setSummaryConfig(ai.summaryConfig);
           setProviders(ai.providers || {});
         }
       }
@@ -233,7 +201,6 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
    * Includes:
    * - Language settings and update function
    * - Dark mode settings and update function
-   * - Summary configuration and update function
    * - Provider configurations and update function
    * - Loading state and error information
    */
@@ -277,17 +244,6 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         setState(prev => ({ ...prev, isLoading: false }));
       }
     },
-    summaryConfig,
-    updateSummary: async (config) => {
-      if (!instance?.settingsManager) return;
-      const ai = await instance.settingsManager.getValue('ai');
-      if (!ai) return;
-      await instance.settingsManager.setValue('ai', {
-        ...ai,
-        summaryConfig: config
-      });
-      setSummaryConfig(config);
-    },
     providerConfigs: providers,
     /**
      * Updates the configuration for a specific LLM provider
@@ -297,55 +253,34 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
      * @param config - New provider configuration
      * @throws Error if settings manager is not available or update fails
      */
-    updateProvider: async (providerId: string, config: LLMSettings) => {
+    updateProvider: async (providerId: 'local' | 'cloud' | 'anthropic' | 'huggingface' | 'openai', config: LLMSettings) => {
       if (!instance?.settingsManager) return;
       
       try {
         setState(prev => ({ ...prev, isLoading: true }));
         
         // Get current AI settings
-        const ai = await instance.settingsManager.getValue('ai');
+        const ai = await instance.settingsManager.getValue('llm');
         
-        // Create fresh provider config with only the valid properties
-        const providerConfig: LLMSettings = {
+        // Ensure required fields are present
+        const settings: LLMSettings = {
           $type$: 'LLMSettings',
           $version$: 1,
-          name: config.name,
           type: config.type,
+          name: config.name,
+          llmName: config.llmName,
           enabled: config.enabled,
-          capabilities: config.capabilities.slice(),
           temperature: config.temperature,
           maxTokens: config.maxTokens,
-          model: config.model,
+          capabilities: config.capabilities || [],
           lastUpdated: Date.now(),
-          // Provider-specific fields
-          ...(config.type === 'anthropic' && {
-            apiKey: config.apiKey,
-            email: config.email
-          }),
-          ...(config.type === 'openai' && {
-            apiKey: config.apiKey,
-            organization: config.organization
-          }),
-          ...(config.type === 'huggingface' && {
-            apiKey: config.apiKey,
-            endpoint: config.endpoint
-          }),
-          ...(config.type === 'cloud' && {
-            apiKey: config.apiKey,
-            endpoint: config.endpoint
-          }),
-          ...(config.type === 'local' && {
-            modelPath: config.modelPath,
-            modelName: config.modelName,
-            threads: config.threads,
-            batchSize: config.batchSize
-          })
+          ...(config.threads && { threads: config.threads }),
+          ...(config.batchSize && { batchSize: config.batchSize }),
+          ...(config.backend && { backend: config.backend })
         };
-        
+
         // Update settings
         const currentSettings = ai || {
-          summaryConfig: defaultSummaryConfig,
           providers: {},
           version: 1
         };
@@ -354,23 +289,23 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
           ...currentSettings,
           providers: {
             ...currentSettings.providers,
-            [providerId]: providerConfig
+            [providerId]: settings
           }
         };
 
         // Store new version of settings
-        await instance.settingsManager.setValue('ai', newSettings);
+        await instance.settingsManager.setValue('llm', newSettings);
         
         // Update local state with new providers
         setProviders(newSettings.providers);
 
         // Store provider config separately
-        await instance.settingsManager.storeProviderConfig(providerId, providerConfig);
+        await instance.settingsManager.storeProviderConfig(providerId, settings);
 
         // Update LLM manager if available
         const llmManager = instance.getModelManager();
-        if (llmManager.isInitialized()) {
-          await llmManager.updateProviderSettings(providerId, providerConfig);
+        if (llmManager.isInitialized) {
+          await llmManager.updateProviderSettings(providerId, settings);
         }
       } catch (error) {
         console.error('[Settings] Failed to update provider:', error);
@@ -385,15 +320,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     },
     isLoading: state.isLoading,
     error: state.error
-  }), [
-    language,
-    darkMode,
-    summaryConfig,
-    providers,
-    state.isLoading,
-    state.error,
-    instance?.settingsManager
-  ]);
+  }), [language, darkMode, providers, state.isLoading, state.error]);
 
   return (
     <SettingsContext.Provider value={value}>

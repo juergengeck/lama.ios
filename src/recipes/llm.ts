@@ -1,62 +1,66 @@
 import type { Recipe, RecipeRule, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js'
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks'
 import type { Person } from '@refinio/one.core/lib/recipes.js'
-import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
-import type { ModelBackend } from '../types/llm'
+import type { LLMCapability, LLMBackend } from '../types/llm'
 
 /**
- * LLM type definition matching the recipe
- * This is the single source of truth for the LLM type
- * The name field is used for ID calculation (isId: true)
+ * Core LLM metadata interface - represents a specific LLM instance
  */
 export interface LLM {
     $type$: 'LLM';
     $version$: number;
-    name: string;  // isId: true in recipe - used for ID calculation
-    filename: string;
-    modelType: 'local' | 'cloud' | 'anthropic' | 'huggingface';
-    deleted: boolean;
-    createdAt: string;
-    size: number;
-    capabilities: string[];
-    lastInitialized: number;
-    lastUsed: string;
-    usageCount: number;
-    personId: SHA256IdHash<Person>;
-    someoneId?: SHA256IdHash<Someone>;
+    
+    /** Unique identifier for this LLM instance */
+    id: string;
+    
+    /** Human readable name for display */
+    name: string;
+    
+    /** Specific LLM identifier (e.g. 'claude-3-sonnet-20240229') */
+    llmName: string;
+    
+    /** Technical specifications */
     architecture: string;
     parameters: number;
     contextLength: number;
-    threads: number;
-    quantization?: string;
-    backend?: ModelBackend;
-    localModel?: {
-        path: string;
-        loaded: boolean;
-        backend?: ModelBackend;
-    };
+    quantization: string;
+    size?: number;
+    threads?: number;
+    path?: string;
+    loaded?: boolean;
+    
+    /** LLM configuration */
+    temperature: number;
+    maxTokens: number;
+    capabilities: LLMCapability[];
+    backend?: LLMBackend;
+    
+    /** Provider information */
+    modelType: 'local' | 'cloud' | 'anthropic' | 'huggingface' | 'openai';
+    apiKeyOwner?: string;
+    
+    /** Identity and state */
+    personId: SHA256IdHash<Person>;
+    createdAt: string;
+    lastInitialized: number;
+    lastUsed: string;
+    usageCount: number;
+    deleted: boolean;
 }
 
 // Register with one.core recipes
 declare module '@refinio/one.core/lib/recipes' {
-    interface RecipeTypes {
+    interface OneVersionedObjectInterfaces {
         'LLM': LLM;
     }
 
     interface OneVersionedObjectTypeNames {
         'LLM': true;
     }
-
-    interface OneVersionedObjectInterfaces {
-        'LLM': LLM;
-    }
 }
 
+// Register with OneObjectInterfaces
 declare module '@OneObjectInterfaces' {
-    interface OneVersionedObjectInterfaces {
-        LLM: LLM;
-    }
-
     interface OneIdObjectInterfaces {
         LLM: Pick<LLM, 'name'>;  // Only name is used for ID calculation
     }
@@ -66,6 +70,12 @@ declare module '@OneObjectInterfaces' {
  * Recipe for Large Language Models (LLMs)
  * Handles model metadata and filesystem references
  * This is a versioned object type
+ * 
+ * Note on email handling:
+ * - The AI contact's email (name@provider.local) is NOT stored here
+ *   It is stored in the Person object created by createLLMIdentity
+ * - The apiKeyOwner email is stored here as documentation
+ *   It tracks who registered/owns the API key
  */
 export const LLMRecipe: Recipe = {
     $type$: 'Recipe',
@@ -80,54 +90,16 @@ export const LLMRecipe: Recipe = {
             itemtype: { type: 'integer' }
         },
         {
+            itemprop: 'id',
+            itemtype: { type: 'string' }
+        },
+        {
             itemprop: 'name',
-            itemtype: { type: 'string' },
-            isId: true
-        },
-        {
-            itemprop: 'filename',
             itemtype: { type: 'string' }
         },
         {
-            itemprop: 'modelType',
-            itemtype: { type: 'string', regexp: /^(local|cloud|anthropic|huggingface)$/ }
-        },
-        {
-            itemprop: 'deleted',
-            itemtype: { type: 'boolean' }
-        },
-        {
-            itemprop: 'createdAt',
+            itemprop: 'llmName',
             itemtype: { type: 'string' }
-        },
-        {
-            itemprop: 'size',
-            itemtype: { type: 'number' }
-        },
-        {
-            itemprop: 'capabilities',
-            itemtype: { type: 'array', item: { type: 'string' } }
-        },
-        {
-            itemprop: 'lastInitialized',
-            itemtype: { type: 'number' }
-        },
-        {
-            itemprop: 'lastUsed',
-            itemtype: { type: 'string' }
-        },
-        {
-            itemprop: 'usageCount',
-            itemtype: { type: 'number' }
-        },
-        {
-            itemprop: 'personId',
-            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Person']) }
-        },
-        {
-            itemprop: 'someoneId',
-            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Someone']) },
-            optional: true
         },
         {
             itemprop: 'architecture',
@@ -142,43 +114,80 @@ export const LLMRecipe: Recipe = {
             itemtype: { type: 'number' }
         },
         {
-            itemprop: 'threads',
-            itemtype: { type: 'number' }
+            itemprop: 'quantization',
+            itemtype: { type: 'string' }
         },
         {
-            itemprop: 'quantization',
+            itemprop: 'size',
+            itemtype: { type: 'number' },
+            optional: true
+        },
+        {
+            itemprop: 'threads',
+            itemtype: { type: 'number' },
+            optional: true
+        },
+        {
+            itemprop: 'path',
             itemtype: { type: 'string' },
             optional: true
         },
         {
-            itemprop: 'backend',
-            itemtype: { type: 'string', regexp: /^(mlx|coreml|llama)$/ },
+            itemprop: 'loaded',
+            itemtype: { type: 'boolean' },
             optional: true
         },
         {
-            itemprop: 'localModel',
-            itemtype: { 
-                type: 'object',
-                rules: [
-                    {
-                        itemprop: 'path',
-                        itemtype: { type: 'string' }
-                    },
-                    {
-                        itemprop: 'loaded',
-                        itemtype: { type: 'boolean' }
-                    },
-                    {
-                        itemprop: 'backend',
-                        itemtype: { type: 'string', regexp: /^(mlx|coreml|llama)$/ },
-                        optional: true
-                    }
-                ]
-            },
+            itemprop: 'temperature',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'maxTokens',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'capabilities',
+            itemtype: { type: 'array', item: { type: 'string' } }
+        },
+        {
+            itemprop: 'backend',
+            itemtype: { type: 'string' },
             optional: true
+        },
+        {
+            itemprop: 'modelType',
+            itemtype: { type: 'string', regexp: /^(local|cloud|anthropic|huggingface|openai)$/ }
+        },
+        {
+            itemprop: 'apiKeyOwner',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'personId',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'createdAt',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'lastInitialized',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'lastUsed',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'usageCount',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'deleted',
+            itemtype: { type: 'boolean' }
         }
     ]
 };
 
-// Export recipes as array to match one.models pattern
-export default [LLMRecipe]; 
+export default LLMRecipe;

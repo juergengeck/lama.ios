@@ -13,10 +13,9 @@
 import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus';
-import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { AppModel } from '@src/models/AppModel';
-import { LLMManager } from '@src/models/ai/LLMManager';
+import { LLMManager } from '@src/models/llm/LLMManager';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { Recipe, OneObjectTypeNames, OneVersionedObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
@@ -40,8 +39,9 @@ import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
 import RecipesExperimental from '@refinio/one.models/lib/recipes/recipes-experimental';
 import RoleCertificate from '../recipes/RoleCertificate';
 
-// Create message bus for crypto helpers
-const cryptoMessageBus = createMessageBus('crypto-helpers');
+// Global state
+let model: AppModel | undefined;
+let authenticator: MultiUser | undefined;
 
 // Recipe maps for reverse lookups
 export const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
@@ -49,10 +49,6 @@ export const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
   ['Profile' as OneObjectTypeNames, new Set(['personId', 'owner'])],
   ['LLM' as OneObjectTypeNames, new Set(['name', 'personId', 'someoneId', 'backend', 'localModel'])]
 ]);
-
-// Global state
-let model: AppModel | undefined;
-let authenticator: MultiUser | undefined;
 
 /**
  * Initialize the platform environment
@@ -69,7 +65,6 @@ export async function initializePlatform(): Promise<void> {
   }
 
   await ensurePlatformLoaded();
-  await initCryptoHelpers();
 }
 
 /**

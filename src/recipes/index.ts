@@ -9,7 +9,7 @@ import type { Recipe } from '@refinio/one.core/lib/recipes.js';
 import { MessageRecipe, TypingStatusRecipe } from './MessageRecipes';
 import { RoleCertificateRecipe } from './RoleCertificate';
 import { LLMRecipe } from './llm';
-import LLMProviderConfigRecipe from './LLMProviderConfigRecipe';
+import { LLMSettingsRecipe } from '../types/llm';
 import JournalRecipes from './JournalRecipes';
 import { hasRecipe } from '@refinio/one.core/lib/object-recipes';
 
@@ -29,7 +29,7 @@ const ALL_RECIPES: Recipe[] = [
   
   // LLM recipes must be registered first
   ...(!hasRecipe('LLM') ? wrapRecipe(LLMRecipe) : []),
-  ...(!hasRecipe('LLMProviderConfig') ? wrapRecipe(LLMProviderConfigRecipe) : []),
+  ...(!hasRecipe('LLMSettings') ? wrapRecipe(LLMSettingsRecipe) : []),
   
   // Journal and communication recipes
   ...(!hasRecipe('JournalEntry') ? wrapRecipe(JournalRecipes) : []),

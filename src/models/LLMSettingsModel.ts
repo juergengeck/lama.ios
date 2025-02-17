@@ -1,8 +1,9 @@
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import type { LLMSettings } from '@src/recipes/llm-types';
+import type { LLMSettings } from '@src/types/llm';
 import type { SettingsManager } from '@src/settings/SettingsManager';
-import { ProviderRegistry } from './providers/config';
+import { ProviderRegistry } from './llm/providers/config';
+import { storeVersionedObject, getObjectByIdObj } from '@refinio/one.core/lib/storage-versioned-objects';
 
 /**
  * Model for managing LLM provider settings
@@ -23,15 +24,22 @@ export class LLMSettingsModel extends Model {
    * Get all provider settings in display order
    */
   public async getProviderSettings(): Promise<LLMSettings[]> {
-    const ai = await this.settingsManager.getValue('ai');
-    if (!ai?.providers) {
-      // Return default settings if none stored
-      return this.registry.getOrderedDefaultSettings();
+    try {
+      // Get all provider settings
+      const providers = await Promise.all(
+        ProviderRegistry.PROVIDER_ORDER.map(async (type) => {
+          const config = await this.settingsManager.getProviderConfig(type);
+          return config || this.registry.getDefaultConfig(type);
+        })
+      );
+      
+      // Sort providers according to registry order
+      return this.registry.sortProviders(providers);
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error('Failed to get provider settings');
+      this.onError.emit(err);
+      throw err;
     }
-    
-    // Get stored settings and sort them
-    const providers = Object.values(ai.providers);
-    return this.registry.sortProviders(providers);
   }
 
   /**
@@ -39,29 +47,19 @@ export class LLMSettingsModel extends Model {
    */
   public async updateProvider(type: LLMSettings['type'], update: Partial<LLMSettings>): Promise<void> {
     try {
-      const ai = await this.settingsManager.getValue('ai');
-      const currentSettings = ai?.providers?.[type];
-      
-      // If no current settings, start with defaults
-      const baseSettings = currentSettings || this.registry.createDefaultSettings(type);
+      // Get current settings or defaults
+      const currentSettings = await this.settingsManager.getProviderConfig(type) || 
+                            this.registry.getDefaultConfig(type);
       
       // Create updated settings
       const updatedSettings: LLMSettings = {
-        ...baseSettings,
+        ...currentSettings,
         ...update,
         lastUpdated: Date.now()
       };
 
       // Store updated settings
-      await this.settingsManager.setValue('ai', {
-        ...ai,
-        providers: {
-          ...ai?.providers,
-          [type]: updatedSettings
-        },
-        version: ai?.version || 1
-      });
-
+      await this.settingsManager.storeProviderConfig(type, updatedSettings);
     } catch (error) {
       const err = error instanceof Error ? error : new Error('Failed to update provider settings');
       this.onError.emit(err);
@@ -80,32 +78,29 @@ export class LLMSettingsModel extends Model {
    * Reset a provider to default settings
    */
   public async resetProvider(type: LLMSettings['type']): Promise<void> {
-    const defaultSettings = this.registry.createDefaultSettings(type);
-    await this.updateProvider(type, defaultSettings);
+    const defaultSettings = this.registry.getDefaultConfig(type);
+    await this.settingsManager.storeProviderConfig(type, defaultSettings);
   }
 
   /**
    * Initialize providers with default settings if none exist
    */
   public async initializeProviders(): Promise<void> {
-    const ai = await this.settingsManager.getValue('ai');
-    if (!ai?.providers) {
-      const defaultSettings = this.registry.getOrderedDefaultSettings();
-      await this.settingsManager.setValue('ai', {
-        providers: defaultSettings.reduce((acc, settings) => ({
-          ...acc,
-          [settings.type]: settings
-        }), {}),
-        summaryConfig: {
-          enabled: false,
-          maxTokens: 4096,
-          temperature: 0.7,
-          topP: 1,
-          frequencyPenalty: 0,
-          presencePenalty: 0
-        },
-        version: 1
+    try {
+      // Initialize each provider with default settings if not present
+      const initPromises = ProviderRegistry.PROVIDER_ORDER.map(async (type) => {
+        const config = await this.settingsManager.getProviderConfig(type);
+        if (!config) {
+          const defaultSettings = this.registry.getDefaultConfig(type);
+          await this.settingsManager.storeProviderConfig(type, defaultSettings);
+        }
       });
+
+      await Promise.all(initPromises);
+    } catch (error) {
+      const err = error instanceof Error ? error : new Error('Failed to initialize providers');
+      this.onError.emit(err);
+      throw err;
     }
   }
 

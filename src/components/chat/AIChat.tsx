@@ -9,35 +9,11 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import type { ChatModel } from '@src/models/chat/ChatModel';
 import type { AIAssistantModel } from '@src/models/AIAssistantModel';
-import type { LLMProviderConfig, BaseLLMSettings } from '@src/recipes/llm-types';
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
-import type { OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
+import type { ModelState, LLMUIModel } from '@src/types/llm';
+import type { ChatMessage } from '@src/models/chat/types';
 import { Chat } from './Chat';
 import { ChatHeader } from './ChatHeader';
-import { ModelSelector } from './ModelSelector';
 import { useTranslation } from 'react-i18next';
-import type { ModelState, ModelStateEvent, GenerationProgressEvent } from '@src/models/ai/types';
-import { LLMManager } from '../../models/ai/LLMManager';
-import type { LamaOneModel } from '@src/models/ai/LamaOneModel';
-import type { ClaudeService } from '@src/services/ClaudeService';
-import type { LLM } from '@src/recipes/llm';
-import type { LLMUIModel } from '@src/types/llm';
-
-/**
- * Convert LLM to LLMUIModel for UI display
- */
-function toLLMUIModel(llm: LLM): LLMUIModel {
-  return {
-    $type$: 'Recipe',
-    type: 'LLM',
-    id: llm.name, // Use name as ID since it's unique
-    name: llm.name as OneObjectTypeNames,
-    description: `${llm.name} (${llm.architecture})`,
-    isLocal: llm.modelType === 'local',
-    capabilities: llm.capabilities,
-    rule: [] // No rules needed for UI display
-  };
-}
 
 interface AIChatProps {
   /**
@@ -48,17 +24,12 @@ interface AIChatProps {
   /**
    * AI model instance
    */
-  aiModel?: LamaOneModel;
-
-  /**
-   * Claude service instance
-   */
-  claudeService?: ClaudeService;
+  aiModel: AIAssistantModel;
 
   /**
    * Selected model
    */
-  selectedModel?: LLM;
+  selectedModel: LLMUIModel | null;
 
   /**
    * Loading state
@@ -71,63 +42,60 @@ interface AIChatProps {
   topicId?: string;
 
   onError?: (error: Error) => void;
-  onProgress?: (event: GenerationProgressEvent) => void;
+  onProgress?: (progress: { generatedTokens: number; partialText: string }) => void;
+  onModelSelect?: (model: LLMUIModel) => void;
 }
 
 /**
- * AI Chat component that integrates LamaOneModel and Claude with the chat UI
- * Handles streaming responses while maintaining compatibility with the chat architecture
+ * AI Chat component that integrates with the chat UI
+ * Uses AIAssistantModel for model management and message handling
  */
 export function AIChat({
   chatModel,
   aiModel,
-  claudeService,
   selectedModel,
   loading = false,
   topicId,
   onError,
-  onProgress
+  onProgress,
+  onModelSelect
 }: AIChatProps) {
   const { t } = useTranslation();
   const [isProcessing, setIsProcessing] = useState(false);
   const [isGenerating, setIsGenerating] = useState(false);
   const [streamingText, setStreamingText] = useState('');
-  const [availableModels, setAvailableModels] = useState<LLM[]>([]);
   const [modelState, setModelState] = useState<ModelState>('loading');
 
-  // Update state when model state changes
+  // Initialize topic room if topicId provided
+  useEffect(() => {
+    if (!topicId) return;
+
+    aiModel.enterTopicRoom(topicId).catch(err => {
+      onError?.(err instanceof Error ? err : new Error('Failed to enter topic room'));
+    });
+  }, [topicId, aiModel, onError]);
+
+  // Handle model state changes
   useEffect(() => {
     if (!aiModel) return;
 
-    const handleStateChange = (event: ModelStateEvent) => {
-      setModelState(event.state);
-      if (event.error) {
-        onError?.(new Error(event.error));
+    const handleModelStatus = async () => {
+      try {
+        const status = await aiModel.getModelStatus();
+        setModelState(status.state);
+        if (status.state === 'error') {
+          onError?.(new Error('Model initialization failed'));
+        }
+      } catch (err) {
+        onError?.(err instanceof Error ? err : new Error('Failed to get model status'));
       }
     };
 
-    const unsubscribe = aiModel.onStateChange.listen(handleStateChange);
-    return () => {
-      unsubscribe();
-    };
+    handleModelStatus();
+    // Poll for status updates
+    const interval = setInterval(handleModelStatus, 1000);
+    return () => clearInterval(interval);
   }, [aiModel, onError]);
-
-  // Handle streaming progress
-  useEffect(() => {
-    if (!aiModel) return;
-
-    const handleProgress = (event: GenerationProgressEvent) => {
-      if (event.text) {
-        setStreamingText(prev => prev + event.text);
-        onProgress?.(event);
-      }
-    };
-
-    const unsubscribe = aiModel.onProgress.listen(handleProgress);
-    return () => {
-      unsubscribe();
-    };
-  }, [aiModel, onProgress]);
 
   const handleSendMessage = async (content: string) => {
     if (isProcessing) return;
@@ -138,52 +106,12 @@ export function AIChat({
       setIsGenerating(true);
       setStreamingText('');
 
-      // First send user message
+      // Send message through chat model
       await chatModel.sendMessage(content);
 
-      // Generate response based on selected model
-      if (selectedModel?.modelType === 'anthropic' && claudeService) {
-        // Get conversation history
-        const history = chatModel.getMessages();
-        
-        // Convert messages to Claude format
-        const messages = history.map(msg => ({
-          role: msg.isUser ? 'user' as const : 'assistant' as const,
-          content: msg.text
-        }));
-
-        // Add current message
-        messages.push({ role: 'user' as const, content });
-
-        // Use Claude service with history
-        const response = await claudeService.streamChat(
-          messages,
-          (token) => {
-            setStreamingText(prev => prev + token);
-            onProgress?.({
-              text: token,
-              done: false
-            });
-          },
-          0.7, // Default temperature
-          4096 // Default max tokens
-        );
-
-        // Send complete AI message
-        await chatModel.sendMessage(response.content);
-      } else if (selectedModel?.modelType === 'local' && aiModel) {
-        // Use local model
-        const result = await aiModel.generate({
-          prompt: content,
-          maxTokens: 2048, // Default max tokens
-          temperature: 0.7, // Default temperature
-          topP: 0.9,
-          stopTokens: ['</s>', '\nuser:', '\nassistant:']
-        });
-
-        // Send complete AI message
-        await chatModel.sendMessage(result.text);
-      }
+      // The ChatModel will handle the message sending and persistence
+      // AIAssistantModel will pick up the message through channel updates
+      // and process it automatically
 
     } catch (err) {
       onError?.(err instanceof Error ? err : new Error('Failed to send message'));
@@ -198,29 +126,13 @@ export function AIChat({
     if (!selectedModel) {
       return t('chat.status.selectModel');
     }
-    if (modelState === 'loading' && selectedModel.modelType !== 'anthropic') {
+    if (modelState === 'loading') {
       return t('chat.status.initializing');
     }
     if (isGenerating) {
       return t('chat.status.generating');
     }
-    if (selectedModel.modelType === 'anthropic') {
-      return t('chat.status.ready.claude');
-    }
     return t('chat.status.ready');
-  };
-
-  // Convert LLM models to UI models
-  const uiSelectedModel = selectedModel ? toLLMUIModel(selectedModel) : null;
-  const uiAvailableModels = availableModels.map(toLLMUIModel);
-
-  // Handle model selection
-  const handleUIModelSelect = (model: LLMUIModel) => {
-    // Find the corresponding LLM model
-    const llmModel = availableModels.find(m => m.name === model.id);
-    if (llmModel && onModelSelect) {
-      onModelSelect(llmModel);
-    }
   };
 
   return (
@@ -228,10 +140,9 @@ export function AIChat({
       <ChatHeader
         topicName={selectedModel?.name || t('chat.defaultTitle')}
         topicDescription={getStatusMessage()}
-        status={modelState === 'ready' || selectedModel?.modelType === 'anthropic' ? 'connected' : 'connecting'}
-        selectedModel={uiSelectedModel}
-        onModelSelect={handleUIModelSelect}
-        availableModels={uiAvailableModels}
+        status={modelState === 'ready' ? 'connected' : 'connecting'}
+        selectedModel={selectedModel}
+        onModelSelect={onModelSelect}
       />
       <Chat
         chatModel={chatModel}

@@ -2,7 +2,7 @@ import type { Recipe, Person, Group } from '@refinio/one.core/lib/recipes.js';
 import type { SHA256IdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
-import type { AIContext } from './ai';
+import type { AIContext } from './llm';
 
 /**
  * Extended Topic that includes temporal and relationship metadata
@@ -145,10 +145,12 @@ declare module '@refinio/one.core/lib/recipes.js' {
     'TopicLink': TopicLink;
     'Timeline': Timeline;
   }
+}
 
-  interface OneObjectTypeNames {
-    'ExtendedTopic': 'ExtendedTopic';
-    'TopicLink': 'TopicLink';
-    'Timeline': 'Timeline';
+declare module '@OneObjectInterfaces' {
+  interface OneVersionedObjectInterfaces {
+    'ExtendedTopic': ExtendedTopic;
+    'TopicLink': TopicLink;
+    'Timeline': Timeline;
   }
 } 

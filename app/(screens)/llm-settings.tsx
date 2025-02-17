@@ -8,13 +8,14 @@ import React, { useState, useCallback, useEffect } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useInstance } from '@src/providers/app';
-import { useTheme } from 'react-native-paper';
+import { useTheme, Text } from 'react-native-paper';
 import LLMProviderSettings from '@src/components/settings/LLMProviderSettings';
 import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
-import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/recipes/llm-types';
-import type { LLMManager } from '@src/models/ai/LLMManager';
-import { ProviderRegistry } from '@src/models/ai/providers/config';
+import ScreenLayout from '@src/components/layout/ScreenLayout';
+import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/types/llm';
+import type { LLMManager } from '@src/models/llm/LLMManager';
+import { ProviderRegistry } from '@src/models/llm/providers/config';
 
 export default function LLMSettingsScreen() {
   const { t } = useTranslation('llm');
@@ -44,17 +45,46 @@ export default function LLMSettingsScreen() {
         if (!mounted) return;
 
         setLLMManager(manager);
-        const ai = await instance.settingsManager.getValue('ai');
-        console.log('[LLMSettings] Initial AI settings:', ai);
+        const llm = await instance.settingsManager.getValue('llm');
+        console.log('[LLMSettings] Initial LLM settings:', llm);
         
         // Initialize settings if they don't exist
+        const registry = ProviderRegistry.getInstance();
         let providers: LLMSettings[];
-        if (!ai?.providers || Object.keys(ai.providers).length === 0) {
+        
+        if (!llm?.providers || Object.keys(llm.providers).length === 0) {
           console.log('[LLMSettings] No providers found, initializing defaults');
-          providers = await manager.initializeDefaultProviders();
+          providers = registry.getOrderedDefaultSettings();
+          
+          // Store the default settings
+          const defaultLLMSettings = {
+            providers: providers.reduce((acc, settings) => ({
+              ...acc,
+              [settings.type]: settings
+            }), {}),
+            summaryConfig: {
+              enabled: false,
+              maxLength: 500
+            },
+            version: 1
+          };
+          
+          await instance.settingsManager.setValue('llm', defaultLLMSettings);
         } else {
-          console.log('[LLMSettings] Using existing providers:', Object.keys(ai.providers));
-          providers = ProviderRegistry.getInstance().sortProviders(Object.values(ai.providers));
+          console.log('[LLMSettings] Using existing providers:', Object.keys(llm.providers));
+          // Ensure all providers exist
+          const existingProviders = new Set(Object.keys(llm.providers));
+          const allProviders = { ...llm.providers };
+          
+          // Add any missing providers with default settings
+          for (const type of registry.getProviderOrder()) {
+            if (!existingProviders.has(type)) {
+              console.log('[LLMSettings] Adding missing provider:', type);
+              allProviders[type] = registry.getDefaultConfig(type);
+            }
+          }
+          
+          providers = registry.sortProviders(Object.values(allProviders));
         }
         
         console.log('[LLMSettings] Final providers:', providers.map(p => p.type));
@@ -84,15 +114,18 @@ export default function LLMSettingsScreen() {
     try {
       if ('enabled' in update) {
         await llmManager.enableProvider(providerId, update.enabled);
+        // Only refresh all settings when enabling/disabling
+        const llm = await instance.settingsManager.getValue('llm');
+        if (llm?.providers) {
+          const sortedSettings = ProviderRegistry.getInstance().sortProviders(Object.values(llm.providers));
+          setSettings(sortedSettings);
+        }
       } else if ('settings' in update) {
         await llmManager.updateProviderSettings(providerId, update.settings);
-      }
-
-      // Refresh settings after update
-      const ai = await instance.settingsManager.getValue('ai');
-      if (ai?.providers) {
-        const sortedSettings = ProviderRegistry.getInstance().sortProviders(Object.values(ai.providers));
-        setSettings(sortedSettings);
+        // For settings updates, only update the specific provider
+        setSettings(prev => prev.map(s => 
+          s.type === providerId ? { ...s, ...update.settings } : s
+        ));
       }
       setError(null);
     } catch (err) {
@@ -109,13 +142,12 @@ export default function LLMSettingsScreen() {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <ScrollView 
-        style={styles.scrollView}
-        contentContainerStyle={styles.content}
-      >
+    <ScreenLayout>
+      <View style={styles.providerList}>
         {ProviderRegistry.PROVIDER_ORDER.map((type) => {
+          console.log('[LLMSettings] Rendering provider:', type);
           const config = settings.find(s => s.type === type);
+          console.log('[LLMSettings] Provider config:', type, config ? 'found' : 'missing');
           if (!config) return null;
           return (
             <LLMProviderSettings
@@ -126,20 +158,13 @@ export default function LLMSettingsScreen() {
             />
           );
         })}
-      </ScrollView>
-    </View>
+      </View>
+    </ScreenLayout>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  content: {
-    padding: 16,
+  providerList: {
     gap: 16,
   },
 });

@@ -18,6 +18,13 @@
     "title": "Language Models",
     "description": "Configure AI language model settings"
   },
+  "llmProviders": {
+    "status": {
+      "connected": "Connected",
+      "connecting": "Connecting...",
+      "disconnected": "Disconnected"
+    }
+  },
   "account": {
     "title": "Account",
     "logout": {

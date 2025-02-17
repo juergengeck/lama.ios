@@ -3,86 +3,60 @@ import { useOne } from '@/providers/app/OneProvider';
 import { AIAssistantModel } from '../../models/AIAssistantModel';
 import { useLLM } from './useLLM';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes';
-import type { GenerationProgressEvent } from '../../models/ai/types';
-import type { LocalAISettings } from '@/types/llm';
+import type { LLMSummaryConfig } from '../../types/llm';
+import type { LLM } from '../../recipes/llm';
 
 interface UseAISummaryOptions {
   onError?: (error: Error) => void;
-  onProgress?: (event: GenerationProgressEvent) => void;
+  onProgress?: (event: { generatedTokens: number; partialText: string; }) => void;
 }
 
-function isLocalAISettings(settings: any): settings is LocalAISettings {
-  return 'threads' in settings;
+function isLocalLLM(model: LLM | null): model is LLM {
+  return model !== null && model.modelType === 'local' && 'threads' in model;
 }
 
 export function useAISummary({ onError, onProgress }: UseAISummaryOptions = {}) {
   const { model } = useOne();
   const aiModel = model?.topicModel as unknown as AIAssistantModel;
-  const llm = useLLM({ onError, onProgress });
-  const [generating, setGenerating] = useState(false);
+  const [isGenerating, setIsGenerating] = useState(false);
 
-  // Check if we need to generate a new summary
   useEffect(() => {
     if (!aiModel) return;
 
-    const config = aiModel.getProviderConfig('local');
-    if (!config?.enabled || generating) return;
+    // Get current model
+    const currentModel = aiModel.getCurrentModel();
+    if (!currentModel || !isLocalLLM(currentModel)) return;
 
-    // For now, we'll just generate summaries periodically
-    // TODO: Implement proper summary interval tracking
-    generateSummary([]).catch(console.error);
-  }, [aiModel, llm, generating]);
-
-  const generateSummary = useCallback(async (messages: ChatMessage[]) => {
-    if (!llm.isInitialized || !aiModel) return;
-
-    try {
-      setGenerating(true);
-
-      // Format messages for LLM
-      const formattedMessages = messages.map(msg => ({
-        role: msg.sender === 'user' ? 'user' : 'assistant',
-        content: msg.text
-      }));
-
-      // Generate summary
-      const response = await llm.summarize(formattedMessages);
-
-      // Update provider config with summary
-      const config = aiModel.getProviderConfig('local');
-      if (config && isLocalAISettings(config.settings)) {
-        await aiModel.updateProviderConfig('local', {
-          ...config,
-          settings: {
-            ...config.settings,
-            lastSummary: {
-              text: response.text,
-              timestamp: Date.now()
-            }
-          }
+    // Update summary if needed
+    const updateSummary = async () => {
+      try {
+        await aiModel.updateModel({
+          ...currentModel,
+          lastUsed: new Date().toISOString(),
+          usageCount: currentModel.usageCount + 1
         });
+      } catch (error) {
+        onError?.(error as Error);
       }
+    };
 
-      return response;
-    } catch (err) {
-      const error = err instanceof Error ? err : new Error('Failed to generate summary');
-      onError?.(error);
-      throw error;
-    } finally {
-      setGenerating(false);
-    }
-  }, [llm, aiModel, onError]);
+    updateSummary();
+  }, [aiModel, onError]);
 
-  const getCurrentSummary = useCallback(() => {
+  const getSummary = useCallback(() => {
     if (!aiModel) return undefined;
-    const config = aiModel.getProviderConfig('local');
-    if (!config || !isLocalAISettings(config.settings)) return undefined;
-    return config.settings.lastSummary;
+    const currentModel = aiModel.getCurrentModel();
+    if (!currentModel || !isLocalLLM(currentModel)) return undefined;
+    return {
+      text: '',
+      messageRange: ['', ''],
+      timestamp: currentModel.lastInitialized,
+      provider: 'local'
+    };
   }, [aiModel]);
 
   return {
-    generating,
-    generateSummary,
-    getCurrentSummary
+    isGenerating,
+    getSummary
   };
 } 

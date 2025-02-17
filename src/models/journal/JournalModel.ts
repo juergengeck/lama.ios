@@ -7,6 +7,7 @@ import type { RawChannelEntry } from '@refinio/one.models/src/models/ChannelMana
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import { getInstanceOwnerEmail } from '@refinio/one.core/lib/instance.js';
 
 /**
  * Event data structure for journal updates.
@@ -16,7 +17,6 @@ import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 export interface JournalEventData {
     type: 'add' | 'update' | 'delete';
     entry: JournalEntry;
-    source?: string;
 }
 
 /**
@@ -48,16 +48,21 @@ export class JournalModel extends Model {
      */
     private readonly disconnectFns: Array<() => void> = [];
 
+    /**
+     * Cached entries for faster access, sorted by timestamp descending
+     */
+    private _entries: JournalEntry[] = [];
+
     constructor(
         private readonly channelManager: ChannelManager,
         private readonly leuteModel: LeuteModel
     ) {
         super();
-        console.log('[JournalModel] Created');
     }
 
     /**
-     * Initialize the journal model
+     * Initialize the journal model.
+     * Uses the instance owner's email as the journal name since there's only one journal per user.
      */
     public async init(): Promise<void> {
         this.state.assertCurrentState('Uninitialised');
@@ -65,6 +70,12 @@ export class JournalModel extends Model {
         try {
             console.log('[JournalModel] Starting initialization');
             
+            // Get owner email from instance - this is our journal name
+            const ownerEmail = getInstanceOwnerEmail();
+            if (!ownerEmail) {
+                throw new Error('Cannot initialize journal: No instance owner');
+            }
+
             // Create journal channel
             await this.channelManager.createChannel(JournalModel.channelId);
             console.log('[JournalModel] Journal channel registered');
@@ -73,10 +84,7 @@ export class JournalModel extends Model {
             this.setupChannelListener();
             this.setupObjectEventListener();
 
-            // Load and emit initial entries
-            await this.loadAndEmitInitialEntries();
-
-            // Mark as initialized
+            // Mark as initialized - we start with no entries
             this.state.triggerEvent('init');
             console.log('[JournalModel] Initialization complete');
 
@@ -101,25 +109,32 @@ export class JournalModel extends Model {
                         data.map(async (d: RawChannelEntry & {isNew: boolean}) => {
                             const obj = await getObject(d.dataHash);
                             if (obj.$type$ === 'JournalEntry') {
+                                const entry = obj as JournalEntry;
+                                // Update cache
+                                const index = this._entries.findIndex(e => e.name === entry.name);
+                                if (index === -1) {
+                                    this._entries.push(entry);
+                                } else {
+                                    this._entries[index] = entry;
+                                }
+                                // Sort by timestamp descending
+                                this._entries.sort((a, b) => b.timestamp - a.timestamp);
                                 return {
                                     type: d.isNew ? 'add' : 'update',
-                                    entry: obj as JournalEntry,
-                                    source: 'channel'
+                                    entry
                                 } as JournalEventData;
                             }
                             return null;
                         })
                     );
 
-                    // Emit valid entries
-                    entries
-                        .filter((e): e is JournalEventData => e !== null)
-                        .forEach(entry => {
-                            this.onUpdated.emit(entry);
-                        });
-                } catch (err) {
-                    console.error('[JournalModel] Error handling channel update:', err);
-                    this.onError.emit(err instanceof Error ? err : new Error('Failed to handle channel update'));
+                    // Emit events for valid entries
+                    entries.filter(Boolean).forEach(event => {
+                        if (event) this.onUpdated.emit(event);
+                    });
+                } catch (error) {
+                    console.error('[JournalModel] Error processing channel update:', error);
+                    this.onError.emit(error instanceof Error ? error : new Error('Error processing channel update'));
                 }
             })
         );
@@ -133,87 +148,35 @@ export class JournalModel extends Model {
             objectEvents.onNewVersion(
                 result => {
                     if (result.obj.$type$ === 'JournalEntry') {
+                        const entry = result.obj as JournalEntry;
+                        // Update cache
+                        this._entries = this._entries.filter(e => e.name !== entry.name);
+                        // Emit event
                         this.onUpdated.emit({
-                            type: 'add',
-                            entry: result.obj as JournalEntry,
-                            source: 'object'
+                            type: 'delete',
+                            entry
                         });
                     }
                 },
-                'JournalModel: New journal entry',
-                '*'  // Listen for all types since we filter in the callback
+                'JournalModel: Object event listener',
+                '*'
             )
         );
     }
 
     /**
-     * Load and emit initial entries
+     * Get all journal entries, sorted by timestamp in descending order
      */
-    private async loadAndEmitInitialEntries(): Promise<void> {
-        try {
-            const entries = await this.loadExistingEntries();
-            console.log('[JournalModel] Loaded initial entries:', entries.length);
-
-            // Emit all entries at once since they're already sorted
-            entries.forEach(entry => {
-                this.onUpdated.emit({
-                    type: 'add',
-                    entry,
-                    source: 'initial'
-                });
-            });
-        } catch (error) {
-            console.error('[JournalModel] Failed to load initial entries:', error);
-            throw error;
-        }
-    }
-
-    /**
-     * Load all existing entries from the journal channel.
-     * This uses the channel's object iterator to efficiently
-     * stream entries without loading them all into memory at once.
-     */
-    private async loadExistingEntries(): Promise<JournalEntry[]> {
-        try {
-            const entries: JournalEntry[] = [];
-            const iterator = this.channelManager.objectIterator({ 
-                channelId: 'journal',
-                count: 1000,
-                orderBy: Order.Descending
-            });
-            
-            for await (const entry of iterator) {
-                if (entry.data.$type$ === 'JournalEntry') {
-                    entries.push(entry.data as JournalEntry);
-                }
-            }
-            
-            return entries;
-        } catch (error) {
-            console.error('[JournalModel] Failed to load existing entries:', error);
-            throw error;
-        }
-    }
-
-    /**
-     * Shutdown the journal model
-     */
-    public async shutdown(): Promise<void> {
+    public async getEntries(): Promise<JournalEntry[]> {
         this.state.assertCurrentState('Initialised');
+        return [...this._entries];
+    }
 
-        try {
-            console.log('[JournalModel] Starting shutdown');
-
-            // Clean up all event listeners
-            this.disconnectFns.forEach(fn => fn());
-            this.disconnectFns.length = 0;
-
-            // Trigger shutdown state
-            this.state.triggerEvent('shutdown');
-            console.log('[JournalModel] Shutdown complete');
-        } catch (error) {
-            console.error('[JournalModel] Shutdown failed:', error);
-            throw error;
-        }
+    /**
+     * Clean up event listeners and shutdown the model
+     */
+    public override async shutdown(): Promise<void> {
+        this.disconnectFns.forEach(fn => fn());
+        this.disconnectFns.length = 0;
     }
 }

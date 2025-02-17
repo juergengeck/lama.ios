@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GenerateParams, GenerateResult, ModelState, GenerationProgressEvent } from '../../models/ai/types';
-import type { LLM } from '../../recipes/llm';
-import { LLMManager } from '../../models/ai/LLMManager';
-import { MLXModel } from '../../models/ai/MLXModel';
+import type { GenerateParams, GenerateResult, ModelState, LLMInfo } from '@src/types/llm';
+import type { LLM } from '@src/recipes/llm';
+import { LLMManager } from '@src/models/llm/LLMManager';
+import { MLXModel } from '@src/models/MLXModel';
 import { useOne } from '@src/providers/app/OneProvider';
 
 /**
@@ -46,21 +46,21 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
         }
 
         // Get current model from manager if none specified
-        const models = await modelManager.listModels();
+        const models = await modelManager.listLLMs();
         const currentModel = model || models[0]; // Use first available model if none specified
         if (!currentModel) {
           throw new Error('No model available');
         }
 
         // Get model path and create implementation
-        const modelPath = await modelManager.getModelPath(currentModel.name);
+        const modelPath = await modelManager.getLLMPath(currentModel.id);
         const mlxModel = new MLXModel(modelPath, {
           contextSize: currentModel.contextLength,
           batchSize: 512
         });
 
         // Subscribe to progress events
-        const unsubscribe = mlxModel.onProgress((event: GenerationProgressEvent) => {
+        const unsubscribe = mlxModel.onProgress((event: { text: string }) => {
           onProgress?.({
             generatedTokens: event.text.length,
             partialText: event.text
@@ -100,15 +100,17 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
     }
 
     try {
-      setState('generating');
+      setState('loading');
+
+      // Convert messages to prompt
+      const prompt = messages.map(m => `${m.role}: ${m.content}`).join('\n');
 
       // Configure generation parameters for chat
       const params: GenerateParams = {
-        messages: messages.map(m => ({ role: m.role as 'system' | 'user' | 'assistant', content: m.content })),
+        prompt,
         maxTokens: 2048,        // Maximum length of generated response
         temperature: 0.7,       // Controls randomness (higher = more random)
-        topP: 0.9,             // Nucleus sampling threshold
-        stopTokens: ['</s>', '\nuser:', '\nassistant:']  // Stop generation at these tokens
+        stopSequences: ['</s>', '\nuser:', '\nassistant:']  // Stop generation at these tokens
       };
 
       const result = await modelRef.current.generate(params);
@@ -137,15 +139,17 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
     }
 
     try {
-      setState('generating');
+      setState('loading');
+
+      // Convert messages to prompt
+      const prompt = messages.map(m => `${m.role}: ${m.content}`).join('\n');
 
       // Configure generation parameters for summarization
       const params: GenerateParams = {
-        messages: messages.map(m => ({ role: m.role as 'system' | 'user' | 'assistant', content: m.content })),
+        prompt,
         maxTokens: 512,         // Shorter output for summaries
         temperature: 0.3,       // Lower temperature for more focused output
-        topP: 0.9,             // Nucleus sampling threshold
-        stopTokens: ['</s>']    // Stop at end of sequence token
+        stopSequences: ['</s>']    // Stop at end of sequence token
       };
 
       const result = await modelRef.current.generate(params);
@@ -163,7 +167,7 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
   return {
     state,                     // Current model state
     isInitialized: state === 'ready',  // Whether model is ready for use
-    isGenerating: state === 'generating', // Whether model is currently generating
+    isGenerating: state === 'loading', // Whether model is currently generating
     chat,      // Function for chat generation
     summarize  // Function for summary generation
   };

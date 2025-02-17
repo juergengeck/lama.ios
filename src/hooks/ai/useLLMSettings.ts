@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useInstance } from '@src/providers/app/useInstance';
-import { LLMManager } from '@src/models/ai/LLMManager';
+import { LLMManager } from '@src/models/llm/LLMManager';
 
 export function useLLMSettings() {
   const { instance } = useInstance();
@@ -30,7 +30,8 @@ export function useLLMSettings() {
           profile.personId,
           instance.channelManager,
           instance.leuteModel,
-          instance.topicModel
+          instance.topicModel,
+          instance.settingsManager
         );
 
         if (!llmManager) {

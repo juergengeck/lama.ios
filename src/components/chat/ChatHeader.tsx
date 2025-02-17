@@ -85,11 +85,11 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   const getStatusText = (status: ConnectionStatus) => {
     switch (status) {
       case 'connected':
-        return t('settings.aiProviders.status.connected');
+        return t('settings.llmProviders.status.connected');
       case 'connecting':
-        return t('settings.aiProviders.status.connecting');
+        return t('settings.llmProviders.status.connecting');
       case 'disconnected':
-        return t('settings.aiProviders.status.disconnected');
+        return t('settings.llmProviders.status.disconnected');
     }
   };
 

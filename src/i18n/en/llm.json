@@ -3,6 +3,7 @@
   "description": "Configure AI language model settings",
   "providers": {
     "title": "AI Providers",
+    "enable": "Enable Provider",
     "status": {
       "initializing": "Initializing...",
       "ready": "Ready",
@@ -48,7 +49,7 @@
       "title": "Local AI",
       "description": "Configure local AI model settings",
       "modelPath": "Model Path",
-      "modelName": "Model Name",
+      "name": "Model Name",
       "threads": "Threads",
       "batchSize": "Batch Size",
       "maxTokens": "Max Tokens",

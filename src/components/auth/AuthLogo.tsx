@@ -22,15 +22,15 @@ interface AuthLogoProps {
  */
 export function AuthLogo({ size, fillHeight = false }: AuthLogoProps) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
-  const defaultSize = Math.min(screenWidth * 0.7, 280); // 70% of screen width, max 280
+  const defaultSize = Math.min(screenWidth * 0.77, 308); // 77% of screen width (10% larger), max 308 (280 * 1.1)
   const aspectRatio = 1242 / 610;
 
   let logoWidth = size || defaultSize;
   let logoHeight = logoWidth * aspectRatio;
 
   if (fillHeight) {
-    // Calculate size based on available height (assuming ~40% of screen height)
-    const availableHeight = screenHeight * 0.4;
+    // Calculate size based on available height (assuming ~44% of screen height - 10% more than before)
+    const availableHeight = screenHeight * 0.44;
     logoHeight = availableHeight;
     logoWidth = logoHeight / aspectRatio;
   }

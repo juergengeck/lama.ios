@@ -3,16 +3,16 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 import * as SecureStore from 'expo-secure-store';
 import { SECURE_STORE } from './constants';
-import { storeVersionedObject, getObjectByIdObj } from '@refinio/one.core/lib/storage-versioned-objects';
+import { storeVersionedObject, getObjectByIdObj, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
-import type { LLMSettings } from '@src/recipes/llm-types';
+import type { LLMSettings } from '../types/llm';
+import { ProviderRegistry } from '../providers/llm/config';
 
 /**
  * Core settings manager that handles all application settings
  * Uses:
- * - SecureStore for boot-time critical settings
- * - PropertyTree for simple runtime settings
- * - Versioned Objects for complex objects (LLM providers etc)
+ * - SecureStore for sensitive data (API keys)
+ * - Versioned Objects for all other settings
  */
 export class SettingsManager {
   // Events
@@ -71,20 +71,20 @@ export class SettingsManager {
    */
   public async initialize(): Promise<void> {
     try {
-      // Initialize PropertyTree settings with defaults if not present
-      const initPromises = ['profile', 'audio'].map(async (key) => {
+      // Initialize settings with defaults if not present
+      const initPromises = Object.keys(DEFAULT_SETTINGS).map(async (key) => {
+        if (key === 'system' || key === 'security' || key === 'llm') return;
+        
         const value = await this.getValue(key as keyof Settings);
         if (!value) {
-          await this.setValue(key as keyof Settings, DEFAULT_SETTINGS[key as keyof Settings]);
+          const defaultValue = {
+            ...DEFAULT_SETTINGS[key as keyof Settings],
+            $type$: `Settings.${key}`,
+            $version$: 1
+          };
+          await storeVersionedObject(defaultValue);
         }
       });
-
-      // Special handling for AI settings to ensure providers are initialized
-      const ai = await this.getValue('ai');
-      if (!ai || !ai.providers || Object.keys(ai.providers).length === 0) {
-        console.log('[SettingsManager] Initializing default AI providers');
-        await this.setValue('ai', DEFAULT_SETTINGS.ai);
-      }
 
       await Promise.all(initPromises);
     } catch (error) {
@@ -99,35 +99,33 @@ export class SettingsManager {
    */
   public async storeProviderConfig(providerId: string, config: LLMSettings): Promise<void> {
     try {
-      // Calculate ID hash based on provider ID
-      const idHash = calculateIdHashOfObj({
-        $type$: 'LLMProviderConfig',
-        name: providerId
-      });
+      // Store API key in SecureStore
+      if (config.apiKey) {
+        const securitySettings = await this.getValue('security') || { apiKeys: {}, version: 1 };
+        await this.setValue('security', {
+          ...securitySettings,
+          apiKeys: {
+            ...securitySettings.apiKeys,
+            [providerId]: {
+              apiKey: config.apiKey,
+              lastUpdated: Date.now()
+            }
+          }
+        });
+      }
 
-      // Ensure config has correct ID
+      // Store config in versioned object storage, removing only the API key
       const configToStore: LLMSettings = {
         ...config,
         $type$: 'LLMSettings',
-        name: providerId
+        name: providerId,
+        apiKey: undefined
       };
 
       // Store as versioned object
       await storeVersionedObject(configToStore);
       
-      // Update settings
-      const currentAi = await this.getValue('ai');
-      if (currentAi) {
-        await this.setValue('ai', {
-          ...currentAi,
-          providers: {
-            ...currentAi.providers,
-            [providerId]: configToStore
-          }
-        });
-      }
-
-      this.onSettingsUpdated.emit('ai');
+      this.onSettingsUpdated.emit('security');
     } catch (error) {
       const err = error instanceof Error ? error : new Error(`Failed to store provider config: ${providerId}`);
       this.onError.emit(err);
@@ -136,27 +134,29 @@ export class SettingsManager {
   }
 
   /**
-   * Get a provider configuration from versioned object storage
+   * Get a provider configuration with API key merged from secure storage
    */
-  public async getProviderConfig(providerId: string): Promise<LLMSettings> {
+  public async getProviderConfig(providerId: string): Promise<LLMSettings | null> {
     try {
-      // Calculate ID hash based on provider ID
-      const idHash = calculateIdHashOfObj({
-        $type$: 'LLMProviderConfig',
+      // Get base config from versioned storage
+      const stored = await getObjectByIdObj({
+        $type$: 'LLMSettings',
         name: providerId
       });
 
-      // Get object by ID hash
-      const stored = await getObjectByIdObj({
-        $type$: 'LLMProviderConfig',
-        id: idHash
-      });
-
       if (!stored?.obj) {
-        throw new Error(`Provider config not found: ${providerId}`);
+        return null;
       }
 
-      return stored.obj as LLMSettings;
+      // Get API key from secure storage
+      const security = await this.getValue('security');
+      const sensitiveData = security?.apiKeys?.[providerId];
+
+      // Merge configurations
+      return {
+        ...stored.obj as LLMSettings,
+        ...(sensitiveData?.apiKey && { apiKey: sensitiveData.apiKey })
+      };
     } catch (error) {
       const err = error instanceof Error ? error : new Error(`Failed to get provider config: ${providerId}`);
       this.onError.emit(err);
@@ -167,7 +167,7 @@ export class SettingsManager {
   /**
    * Get a setting value with type safety
    */
-  async getValue<K extends keyof Settings>(key: K): Promise<Settings[K] | null> {
+  async getValue<K extends keyof Settings>(key: K): Promise<Settings[K]> {
     try {
       if (key === 'system') {
         const [language, darkMode] = await Promise.all([
@@ -190,8 +190,44 @@ export class SettingsManager {
         } as Settings[K];
       }
 
-      const value = await this.propertyTree.getValue(key);
-      return value ? JSON.parse(value) : null;
+      if (key === 'llm') {
+        try {
+          // Get all provider configs
+          const registry = ProviderRegistry.getInstance();
+          const providerConfigs = await Promise.all(
+            registry.getProviderOrder().map(async (providerId) => {
+              try {
+                const config = await this.getProviderConfig(providerId);
+                return [providerId, config] as const;
+              } catch {
+                return [providerId, null] as const;
+              }
+            })
+          );
+
+          return {
+            providers: Object.fromEntries(
+              providerConfigs.filter(([_, config]) => config !== null)
+            ),
+            version: 1
+          } as Settings[K];
+        } catch {
+          return DEFAULT_SETTINGS.llm as Settings[K];
+        }
+      }
+
+      // Get other settings by ID hash
+      try {
+        const idHash = await calculateIdHashOfObj({
+          $type$: `Settings.${key}`,
+          name: key
+        });
+
+        const stored = await getObjectByIdHash(idHash);
+        return stored?.obj as Settings[K] || DEFAULT_SETTINGS[key];
+      } catch {
+        return DEFAULT_SETTINGS[key];
+      }
     } catch (error) {
       const err = error instanceof Error ? error : new Error(`Failed to get setting: ${String(key)}`);
       this.onError.emit(err);
@@ -213,8 +249,24 @@ export class SettingsManager {
       } else if (key === 'security') {
         const security = value as Settings['security'];
         await SecureStore.setItemAsync(SECURE_STORE.KEYS.API_KEYS, JSON.stringify(security.apiKeys));
+      } else if (key === 'llm') {
+        // For LLM settings, store each provider configuration separately
+        const llmSettings = value as Settings['llm'];
+        
+        // Store each provider config
+        const storePromises = Object.entries(llmSettings.providers).map(([providerId, config]) => 
+          this.storeProviderConfig(providerId, config)
+        );
+        
+        await Promise.all(storePromises);
       } else {
-        await this.propertyTree.setValue(key, JSON.stringify(value));
+        // Store other settings as versioned objects
+        const versionedValue = {
+          ...value,
+          $type$: `Settings.${key}`,
+          $version$: 1
+        };
+        await storeVersionedObject(versionedValue);
       }
 
       this.onSettingsUpdated.emit(key);
@@ -234,7 +286,12 @@ export class SettingsManager {
       if (key === 'system' || key === 'security') {
         await this.setValue(key, DEFAULT_SETTINGS[key]);
       } else {
-        await this.propertyTree.setValue(key, '');
+        // Store default value as new version
+        const defaultValue = {
+          $type$: `Settings.${key}`,
+          $version$: 1
+        };
+        await storeVersionedObject(defaultValue);
       }
       this.onSettingsUpdated.emit(key);
     } catch (error) {

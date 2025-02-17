@@ -1,6 +1,5 @@
-import type { LLMSettings } from '@src/recipes/llm-types';
-import type { AISummaryConfig } from '@src/types/ai';
-import { ProviderRegistry } from '@src/models/ai/providers/config';
+import type { LLMSettings } from '@src/types/llm';
+import { ProviderRegistry } from '@src/providers/llm/config';
 
 /**
  * Settings types for the application
@@ -18,24 +17,47 @@ export interface SecureSettingsType {
 }
 
 /**
+ * System settings interface
+ */
+export interface SystemSettings {
+  language: string;
+  darkMode: boolean;
+  version: number;
+}
+
+/**
+ * Security settings interface
+ */
+export interface SecuritySettings {
+  apiKeys: {
+    [providerId: string]: {
+      apiKey?: string;
+      lastUpdated: number;
+    };
+  };
+  version: number;
+}
+
+/**
+ * LLM settings group interface
+ */
+export interface LLMSettingsGroup {
+  providers: Record<string, LLMSettings>;
+  summaryConfig?: {
+    enabled: boolean;
+    maxLength: number;
+    version: number;
+  };
+  version: number;
+}
+
+/**
  * Runtime settings that require PropertyTree
  * These are loaded after login
  */
 export interface PropertyTreeSettingsType {
-  system: {
-    language: string;
-    darkMode: boolean;
-    version: number;
-  };
-  security: {
-    apiKeys: Record<string, string>;
-    version: number;
-  };
-  ai: {
-    providers: Record<string, LLMSettings>;
-    summaryConfig: AISummaryConfig;
-    version: number;
-  };
+  system: SystemSettings;
+  security: SecuritySettings;
   profile: {
     name: string;
     email: string;
@@ -47,15 +69,16 @@ export interface PropertyTreeSettingsType {
     volume: number;
     version: number;
   };
+  llm: LLMSettingsGroup;
 }
 
 /**
  * Combined settings type
  */
 export interface Settings {
-  system: PropertyTreeSettingsType['system'];
-  security: PropertyTreeSettingsType['security'];
-  ai: PropertyTreeSettingsType['ai'];
+  system: SystemSettings;
+  security: SecuritySettings;
+  llm: LLMSettingsGroup;
 }
 
 // Initialize provider registry
@@ -74,20 +97,12 @@ export const DEFAULT_SETTINGS: Settings = {
     apiKeys: {},
     version: 1
   },
-  ai: {
-    providers: Object.fromEntries(
-      ProviderRegistry.PROVIDER_ORDER.map(type => [
-        type,
-        registry.createDefaultSettings(type)
-      ])
-    ),
+  llm: {
+    providers: {},  // Providers will be added only when configured by the user
     summaryConfig: {
       enabled: false,
-      maxTokens: 4096,
-      temperature: 0.7,
-      topP: 1,
-      frequencyPenalty: 0,
-      presencePenalty: 0
+      maxLength: 500,
+      version: 1
     },
     version: 1
   }

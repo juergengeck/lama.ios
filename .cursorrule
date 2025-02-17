@@ -1,0 +1,79 @@
+/**
+ * Cursor Rules for Code Quality
+ * 
+ * These rules help maintain consistent, high-quality code by enforcing
+ * best practices and architectural guidelines.
+ */
+
+{
+  "rules": {
+    "prefer-abstract-helpers": {
+      "level": "warning",
+      "description": "Always use the most abstract helper function available",
+      "examples": {
+        "good": [
+          "// Use createPerson helper instead of calculateIdHashOfObj",
+          "const personId = await createPerson(email);",
+          
+          "// Use ProfileModel.constructWithNewProfile instead of manual creation",
+          "const profile = await ProfileModel.constructWithNewProfile(personId, ownerId, 'default');",
+          
+          "// Use SomeoneModel.constructWithNewSomeone instead of manual creation",
+          "const someone = await SomeoneModel.constructWithNewSomeone(name, profileId);"
+        ],
+        "bad": [
+          "// Don't calculate person hash manually",
+          "const personId = await calculateIdHashOfObj({ $type$: 'Person', email });",
+          
+          "// Don't create profile objects directly",
+          "const profile = { $type$: 'Profile', $version$: 1, ... };",
+          
+          "// Don't use low-level storage functions when helpers exist",
+          "await storeVersionedObject(someObject);"
+        ]
+      },
+      "rationale": [
+        "Higher-level helpers encapsulate business logic and validation",
+        "Abstract helpers maintain consistency across the codebase",
+        "Helpers reduce duplication and centralize changes",
+        "Abstract helpers handle edge cases and error conditions"
+      ]
+    },
+    "helper-hierarchy": {
+      "level": "info",
+      "description": "Helper function hierarchy from most to least abstract",
+      "hierarchy": [
+        "1. Model-specific constructors (e.g., ProfileModel.constructWithNewProfile)",
+        "2. Domain-specific helpers (e.g., createPerson, convertIdentityToProfile)",
+        "3. Storage helpers (e.g., storeVersionedObject, getObjectByIdHash)",
+        "4. Utility functions (e.g., calculateIdHashOfObj, iterateObjects)"
+      ]
+    },
+    "one-core-imports": {
+      "level": "warning",
+      "description": "Prefer importing from one.core and one.models over implementing platform functionality",
+      "examples": {
+        "good": [
+          "import { createPerson } from '@refinio/one.models/lib/misc/person';",
+          "import { ProfileModel } from '@refinio/one.models/lib/models/Leute/ProfileModel';"
+        ],
+        "bad": [
+          "// Don't reimplement core functionality",
+          "const hash = crypto.createHash('sha256');"
+        ]
+      }
+    }
+  },
+  "documentation": {
+    "helperLocations": {
+      "@refinio/one.models": "High-level model constructors and domain logic",
+      "@refinio/one.core": "Core utilities and storage functionality"
+    },
+    "bestPractices": [
+      "Always check one.models first for existing implementations",
+      "Look for constructor methods in model classes",
+      "Check one.leute for reference implementations",
+      "Document why if using lower-level functions is necessary"
+    ]
+  }
+} 
