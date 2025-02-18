@@ -19,37 +19,49 @@ import { StyleSheet, ScrollView } from 'react-native';
 import { Text, Surface, ActivityIndicator, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { LLMProviderSettings } from './LLMProviderSettings';
-import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/types/llm';
+import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/recipes/llm';
 import { useSettings } from '@src/providers/app/SettingsProvider';
-import { ProviderRegistry } from '@src/providers/llm/config';
+import { ProviderRegistry } from '@src/models/llm/providers/config';
+import { useInstance } from '@src/providers/app';
 
 export function LLMSettings() {
   const { t } = useTranslation('llm');
   const theme = useTheme();
-  const { providerConfigs, updateProvider, isLoading, error } = useSettings();
+  const { instance } = useInstance();
+  const { providerConfigs, isLoading, error } = useSettings();
   const registry = ProviderRegistry.getInstance();
 
-  // Handle provider updates through the global settings provider
-  const handleProviderUpdate = useCallback(async (providerId: LLMSettings['type'], update: EnableProviderUpdate | UpdateProviderSettingsCommand) => {
+  // Handle provider updates through the LLM manager
+  const handleProviderUpdate = useCallback(async (
+    providerId: LLMSettings['type'], 
+    update: EnableProviderUpdate | UpdateProviderSettingsCommand
+  ) => {
+    if (!instance) return;
+    
     try {
-      // Get existing config or create new one from registry defaults
-      const existingConfig = providerConfigs[providerId] || registry.getDefaultConfig(providerId);
+      const llmManager = await instance.getModelManager();
       
-      // Convert update to the format expected by updateProvider
-      const config = 'enabled' in update ? 
-        { ...existingConfig, enabled: update.enabled } : 
-        { ...existingConfig, ...update.settings };
+      // Convert both types of updates to settings updates
+      const settings = 'enabled' in update ? 
+        { enabled: update.enabled } : 
+        update.settings;
       
-      await updateProvider(providerId, config);
+      await llmManager.updateProviderSettings(providerId, settings);
     } catch (err) {
       console.error('[LLMSettings] Failed to update provider:', err);
     }
-  }, [providerConfigs, updateProvider]);
+  }, [instance]);
 
   // Memoize provider rendering
   const renderProvider = useCallback((type: LLMSettings['type']) => {
-    // Get existing config or default from registry
-    const settings = providerConfigs[type] || registry.getDefaultConfig(type);
+    const defaultConfig = registry.getDefaultConfig(type);
+    const currentConfig = providerConfigs[type];
+    
+    // Use default config as base, override with current settings if they exist
+    const settings = currentConfig ? {
+      ...defaultConfig,
+      ...currentConfig
+    } : defaultConfig;
     
     return (
       <LLMProviderSettings

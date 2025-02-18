@@ -87,16 +87,16 @@ export function useChatMessages(
     });
     
     setMessages(messageList.map(msg => ({
-      $type$: 'ChatMessage' as const,
+      $type$: 'ChatMessage',
       text: msg.data.text,
       sender: msg.data.sender,
-      status: 'sent' as const,
+      status: 'sent',
       attachments: msg.data.attachments,
       _metadata: {
         creationTime: msg.creationTime,
         channelEntryHash: msg.channelEntryHash
       }
-    })));
+    } as MessageWithMetadata)));
     setHasNewMessages(false);
   };
   
@@ -121,16 +121,16 @@ export function useChatMessages(
     setMessages([
       ...messages,
       ...olderMessages.map(msg => ({
-        $type$: 'ChatMessage' as const,
+        $type$: 'ChatMessage',
         text: msg.data.text,
         sender: msg.data.sender,
-        status: 'sent' as const,
+        status: 'sent',
         attachments: msg.data.attachments,
         _metadata: {
           creationTime: msg.creationTime,
           channelEntryHash: msg.channelEntryHash
         }
-      }))
+      } as MessageWithMetadata))
     ]);
   };
   

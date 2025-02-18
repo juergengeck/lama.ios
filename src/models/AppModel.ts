@@ -188,9 +188,8 @@ export class AppModel extends Model {
             if (!this._settingsManager && this._propertyTree) {
                 console.log('[AppModel] Initializing settings manager...');
                 this._settingsManager = new SettingsManager(this._propertyTree);
-                await this._settingsManager.initializeCore();
-                console.log('[AppModel] Core settings initialized, initializing runtime settings...');
                 await this._settingsManager.initialize();
+                console.log('[AppModel] Settings initialized');
             }
             
             // 2. Initialize core infrastructure

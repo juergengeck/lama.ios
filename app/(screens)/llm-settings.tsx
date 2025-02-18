@@ -9,11 +9,11 @@ import { ScrollView, StyleSheet, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
 import { useInstance } from '@src/providers/app';
 import { useTheme, Text } from 'react-native-paper';
-import LLMProviderSettings from '@src/components/settings/LLMProviderSettings';
+import { LLMProviderSettings } from '@src/components/settings/LLMProviderSettings';
 import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
 import ScreenLayout from '@src/components/layout/ScreenLayout';
-import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/types/llm';
+import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/recipes/llm';
 import type { LLMManager } from '@src/models/llm/LLMManager';
 import { ProviderRegistry } from '@src/models/llm/providers/config';
 
@@ -58,13 +58,19 @@ export default function LLMSettingsScreen() {
           
           // Store the default settings
           const defaultLLMSettings = {
+            $type$: 'Settings.llm' as const,
             providers: providers.reduce((acc, settings) => ({
               ...acc,
-              [settings.type]: settings
+              [settings.type]: {
+                ...settings,
+                capabilities: settings.capabilities || ['chat', 'inference'],
+                lastUpdated: Date.now()
+              }
             }), {}),
             summaryConfig: {
               enabled: false,
-              maxLength: 500
+              maxLength: 500,
+              version: 1
             },
             version: 1
           };
@@ -80,7 +86,12 @@ export default function LLMSettingsScreen() {
           for (const type of registry.getProviderOrder()) {
             if (!existingProviders.has(type)) {
               console.log('[LLMSettings] Adding missing provider:', type);
-              allProviders[type] = registry.getDefaultConfig(type);
+              const defaultConfig = registry.getDefaultConfig(type);
+              allProviders[type] = {
+                ...defaultConfig,
+                capabilities: defaultConfig.capabilities || ['chat', 'inference'],
+                lastUpdated: Date.now()
+              };
             }
           }
           
@@ -113,7 +124,7 @@ export default function LLMSettingsScreen() {
     
     try {
       if ('enabled' in update) {
-        await llmManager.enableProvider(providerId, update.enabled);
+        await llmManager.updateProviderSettings(providerId, { enabled: update.enabled });
         // Only refresh all settings when enabling/disabling
         const llm = await instance.settingsManager.getValue('llm');
         if (llm?.providers) {

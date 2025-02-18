@@ -1,4 +1,4 @@
-import type { LLMSettings } from '@src/types/llm';
+import type { LLMSettings } from '@src/recipes/llm';
 import type { JournalEntry } from '@src/recipes/JournalRecipes';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
 import ChannelManager from '@refinio/one.models/lib/models/ChannelManager';
@@ -85,7 +85,6 @@ export class ClaudeService {
   }): Promise<void> {
     const entry: JournalEntry = {
       $type$: 'JournalEntry',
-      $version$: 1,
       name: 'journal',
       timestamp: Date.now(),
       type: data.role === 'user' ? 'llm-user-message' : 'llm-assistant-message',

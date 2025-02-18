@@ -1,6 +1,6 @@
 import { LLMProviderModel } from './LLMProviderModel';
-import type { LLMCapability } from '@src/types/llm';
-import type { LLMSettings } from '@src/types/llm';
+import type { LLMCapability } from '@src/recipes/llm';
+import type { LLMSettings } from '@src/recipes/llm';
 import type { SettingsManager } from '@src/settings/SettingsManager';
 
 /**
@@ -40,7 +40,7 @@ export class OpenAIProviderModel extends LLMProviderModel {
           this.onError.emit(new Error('API key is required'));
           return false;
         }
-        if (!settingsToValidate.model) {
+        if (!settingsToValidate.llmName) {
           this.onError.emit(new Error('Model name is required'));
           return false;
         }
@@ -69,7 +69,7 @@ export class OpenAIProviderModel extends LLMProviderModel {
   protected async doInitialize(): Promise<void> {
     try {
       console.log(`[OpenAIProvider] Starting initialization`, {
-        model: this.config.model,
+        model: this.config.llmName,
         enabled: this.config.enabled,
         hasApiKey: !!this.config.apiKey
       });

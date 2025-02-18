@@ -10,7 +10,7 @@ import { View, StyleSheet } from 'react-native';
 import { IconButton, Menu, Text } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
 import type { AIMetadata } from '@src/types/one';
-import type { LLMSettings } from '@src/types/llm';
+import type { LLMSettings } from '@src/recipes/llm';
 import { AIAssistantModel } from '@src/models/AIAssistantModel';
 import { LLMManager } from '@src/models/llm/LLMManager';
 import { AppModel } from '@src/models/AppModel';
@@ -82,8 +82,9 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
         if (!model) return;
         const settings = await model.settingsManager.getValue('llm');
         if (settings?.providers) {
-          const enabledProviderConfig = Object.values(settings.providers).find(
-            (p: LLMSettings) => p.enabled
+          const providers = settings.providers as Record<string, LLMSettings>;
+          const enabledProviderConfig = Object.values(providers).find(
+            (p): p is LLMSettings => !!p && 'type' in p && p.enabled
           );
           setEnabledProvider(enabledProviderConfig?.type);
         }

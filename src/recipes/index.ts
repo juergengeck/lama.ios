@@ -8,8 +8,7 @@
 import type { Recipe } from '@refinio/one.core/lib/recipes.js';
 import { MessageRecipe, TypingStatusRecipe } from './MessageRecipes';
 import { RoleCertificateRecipe } from './RoleCertificate';
-import { LLMRecipe } from './llm';
-import { LLMSettingsRecipe } from '../types/llm';
+import LLMRecipes from './llm';
 import JournalRecipes from './JournalRecipes';
 import { hasRecipe } from '@refinio/one.core/lib/object-recipes';
 
@@ -28,8 +27,7 @@ const ALL_RECIPES: Recipe[] = [
   ...(!hasRecipe('RoleCertificate') ? wrapRecipe(RoleCertificateRecipe) : []),
   
   // LLM recipes must be registered first
-  ...(!hasRecipe('LLM') ? wrapRecipe(LLMRecipe) : []),
-  ...(!hasRecipe('LLMSettings') ? wrapRecipe(LLMSettingsRecipe) : []),
+  ...(!hasRecipe('LLM') || !hasRecipe('LLMSettings') ? wrapRecipe(LLMRecipes) : []),
   
   // Journal and communication recipes
   ...(!hasRecipe('JournalEntry') ? wrapRecipe(JournalRecipes) : []),

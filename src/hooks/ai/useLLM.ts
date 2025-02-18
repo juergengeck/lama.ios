@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import type { GenerateParams, GenerateResult, ModelState, LLMInfo } from '@src/types/llm';
+import type { GenerateParams, GenerateResult, ModelState, LLMInfo } from '@src/recipes/llm';
 import type { LLM } from '@src/recipes/llm';
 import { LLMManager } from '@src/models/llm/LLMManager';
 import { MLXModel } from '@src/models/MLXModel';

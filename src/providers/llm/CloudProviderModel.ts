@@ -1,6 +1,6 @@
 import { LLMProviderModel } from './LLMProviderModel';
-import type { LLMCapability } from '@src/types/llm';
-import type { LLMSettings } from '@src/types/llm';
+import type { LLMCapability } from '@src/recipes/llm';
+import type { LLMSettings } from '@src/recipes/llm';
 import type { SettingsManager } from '@src/settings/SettingsManager';
 
 /**
@@ -44,7 +44,7 @@ export class CloudProviderModel extends LLMProviderModel {
           this.onError.emit(new Error('Endpoint URL is required'));
           return false;
         }
-        if (!settingsToValidate.modelName) {
+        if (!settingsToValidate.llmName) {
           this.onError.emit(new Error('Model name is required'));
           return false;
         }
@@ -81,7 +81,7 @@ export class CloudProviderModel extends LLMProviderModel {
   protected async doInitialize(): Promise<void> {
     try {
       console.log(`[CloudProvider] Starting initialization`, {
-        model: this.config.modelName,
+        model: this.config.llmName,
         enabled: this.config.enabled,
         hasApiKey: !!this.config.apiKey
       });

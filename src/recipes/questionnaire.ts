@@ -16,6 +16,13 @@ export interface QuestionOption {
     label: string;
 }
 
+export interface QuestionOptionData {
+    $type$: 'QuestionOption';
+    value: string;
+    label: string;
+    timestamp: number;
+}
+
 export interface QuestionFormData {
     id: string;
     text: string;
@@ -86,8 +93,8 @@ export const QuestionnaireUI = {
 
     // Creation helpers
     createQuestionOption: async (value: string, label?: string): Promise<QuestionOption> => {
-        const optionData = {
-            $type$: 'QuestionOption' as const,
+        const optionData: QuestionOptionData = {
+            $type$: 'QuestionOption',
             value,
             label: label || value,
             timestamp: Date.now()
@@ -132,8 +139,8 @@ export function mapQuestionnaireToForm(questionnaire: any): QuestionnaireFormDat
             type: q.type as QuestionType,
             required: q.required || false,
             options: q.options?.map(async (o: any) => {
-                const optionData = {
-                    $type$: 'QuestionOption' as const,
+                const optionData: QuestionOptionData = {
+                    $type$: 'QuestionOption',
                     value: o.value,
                     label: o.label || o.value,
                     timestamp: Date.now()

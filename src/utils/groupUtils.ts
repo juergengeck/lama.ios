@@ -46,7 +46,10 @@ export async function createGroupIfNotExist(
         return;
     }
 
-    await storeVersionedObject({$type$: 'Group', name: groupName, person: initialPersons});
+    await storeVersionedObject({
+        name: groupName, 
+        person: initialPersons
+    } as Group);
 }
 
 /**

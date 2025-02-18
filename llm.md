@@ -8,13 +8,12 @@ Provider-specific configuration for accessing and running models:
 interface ProviderConfig {
     $type$: 'ProviderConfig';
     $version$: number;
-    name: string;
     type: 'cloud' | 'anthropic' | 'huggingface' | 'local' | 'openai';
     enabled: boolean;
     lastUpdated: number;
     
     // Model settings
-    modelName: string;
+    llmName: string;
     temperature: number;
     maxTokens: number;
     
@@ -37,7 +36,7 @@ interface LLM {
     $type$: 'LLM';
     $version$: number;
     id: string;
-    name: string;           // Used for ID calculation
+    llmName: string;        // Used for ID calculation
     architecture: string;
     capabilities: string[];
     

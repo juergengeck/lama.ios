@@ -6,6 +6,14 @@
 
 import type { RoleCertificate } from '../models/roles/recipes';
 
+export interface UITracker {
+    elementId: string;
+    action: string;
+    timestamp: number;
+    screenContext?: string;
+    metadata?: Record<string, unknown>;
+}
+
 declare module '@OneObjectInterfaces' {
     interface OneCertificateInterfaces {
         RoleCertificate: RoleCertificate;
@@ -16,14 +24,7 @@ declare module '@OneObjectInterfaces' {
     }
 
     interface OneUnversionedObjectInterfaces {
-        UITracker: {
-            $type$: 'UITracker';
-            elementId: string;
-            action: string;
-            timestamp: number;
-            screenContext?: string;
-            metadata?: Record<string, unknown>;
-        };
+        UITracker: UITracker;
     }
 } 
 

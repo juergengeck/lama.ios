@@ -1,12 +1,13 @@
 import React, { createContext, useContext, useCallback, useState, useEffect, useMemo } from 'react';
 import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model';
-import type { LLMSettings } from '@src/types/llm';
-import type { Settings } from '@src/settings/types';
+import type { LLMSettings } from '@src/recipes/llm';
+import type { Settings, SystemSettings, LLMSettingsGroup } from '@src/settings/types';
 import { useInstance } from './useInstance';
 import i18nInstance from '@src/i18n/config';
 import * as SecureStore from 'expo-secure-store';
 import { SECURE_STORE } from '@src/settings/constants';
+import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 
 /**
  * Context value type for the settings provider
@@ -25,7 +26,7 @@ type SettingsContextValue = {
   /** Map of provider IDs to their configurations */
   providerConfigs: Settings['llm']['providers'];
   /** Function to update a provider's configuration */
-  updateProvider: (providerId: 'local' | 'cloud' | 'anthropic' | 'huggingface' | 'openai', config: LLMSettings) => Promise<void>;
+  updateProvider: (providerId: LLMSettings['type'], config: LLMSettings) => Promise<void>;
   
   /** Whether settings are currently being loaded or updated */
   isLoading: boolean;
@@ -112,12 +113,15 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
           SecureStore.getItemAsync(SECURE_STORE.KEYS.DARK_MODE)
         ]);
 
-        if (storedLanguage) {
-          setLanguageState(storedLanguage);
-          await i18nInstance.changeLanguage(storedLanguage);
-        }
-        if (storedDarkMode !== null) {
-          setDarkModeState(storedDarkMode === 'true');
+        // Only set from SecureStore if PropertyTree isn't available yet
+        if (!instance?.settingsManager) {
+          if (storedLanguage) {
+            setLanguageState(storedLanguage);
+            await i18nInstance.changeLanguage(storedLanguage);
+          }
+          if (storedDarkMode !== null) {
+            setDarkModeState(storedDarkMode === 'true');
+          }
         }
       } catch (error) {
         console.error('[Settings] Failed to load secure settings:', error);
@@ -125,7 +129,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     }
 
     loadSecureSettings();
-  }, []);
+  }, [instance?.settingsManager]);
 
   /**
    * Sync settings with PropertyTree when available
@@ -136,26 +140,39 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
 
     async function syncSettings() {
       try {
+        console.log('[Settings] Syncing with PropertyTree...');
         // Load system settings
         const system = await settingsManager!.getValue('system');
         if (!system) {
-          await settingsManager!.setValue('system', {
+          // Initialize with current state and store in both places
+          const initialSettings: SystemSettings = {
+            $type$: 'Settings.system' as const,
             language,
-            darkMode,
-            version: 1
-          });
+            darkMode
+          };
+          await settingsManager!.setValue('system', initialSettings);
+          await SecureStore.setItemAsync(SECURE_STORE.KEYS.LANGUAGE, language);
+          await SecureStore.setItemAsync(SECURE_STORE.KEYS.DARK_MODE, String(darkMode));
         } else {
+          // PropertyTree takes precedence
           setLanguageState(system.language);
           setDarkModeState(system.darkMode);
           await i18nInstance.changeLanguage(system.language);
+          // Update SecureStore to match
+          await SecureStore.setItemAsync(SECURE_STORE.KEYS.LANGUAGE, system.language);
+          await SecureStore.setItemAsync(SECURE_STORE.KEYS.DARK_MODE, String(system.darkMode));
         }
 
         // Load AI settings
         const ai = await settingsManager!.getValue('llm');
         if (!ai) {
-          const defaultAiSettings = {
+          const defaultAiSettings: LLMSettingsGroup = {
+            $type$: 'Settings.llm',
             providers: {},
-            version: 1
+            summaryConfig: {
+              enabled: false,
+              maxLength: 500
+            }
           };
           await settingsManager!.setValue('llm', defaultAiSettings);
           setProviders({});
@@ -213,8 +230,13 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         setLanguageState(lang);
         await i18nInstance.changeLanguage(lang);
         if (instance?.settingsManager) {
-          const system = await instance.settingsManager.getValue('system') || { darkMode, version: 1 };
-          await instance.settingsManager.setValue('system', { ...system, language: lang });
+          const currentSettings = await instance.settingsManager.getValue('system');
+          const updatedSettings: SystemSettings = {
+            $type$: 'Settings.system' as const,
+            language: lang,
+            darkMode: currentSettings?.darkMode ?? darkMode
+          };
+          await instance.settingsManager.setValue('system', updatedSettings);
         }
       } catch (error) {
         setState(prev => ({
@@ -229,17 +251,34 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     setDarkMode: async (enabled: boolean) => {
       try {
         setState(prev => ({ ...prev, isLoading: true }));
+        
+        // Update SecureStore first
         await SecureStore.setItemAsync(SECURE_STORE.KEYS.DARK_MODE, String(enabled));
-        setDarkModeState(enabled);
+        
+        // Then update PropertyTree if available
         if (instance?.settingsManager) {
-          const system = await instance.settingsManager.getValue('system') || { language, version: 1 };
-          await instance.settingsManager.setValue('system', { ...system, darkMode: enabled });
+          const system = await instance.settingsManager.getValue('system') || { 
+            $type$: 'Settings.system' as const,
+            language, 
+            darkMode: enabled
+          };
+          
+          await instance.settingsManager.setValue('system', {
+            ...system,
+            $type$: 'Settings.system' as const,
+            darkMode: enabled
+          });
         }
+        
+        // Only update state after successful storage
+        setDarkModeState(enabled);
       } catch (error) {
         setState(prev => ({
           ...prev,
           error: error instanceof Error ? error.message : 'Failed to update dark mode'
         }));
+        // Revert state on error
+        setDarkModeState(!enabled);
       } finally {
         setState(prev => ({ ...prev, isLoading: false }));
       }
@@ -247,65 +286,32 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     providerConfigs: providers,
     /**
      * Updates the configuration for a specific LLM provider
-     * Creates a new version of the settings object to maintain versioning integrity
+     * Only stores full settings when the provider is being enabled
+     * When disabling, only updates the enabled state
      * 
      * @param providerId - ID of the provider to update
-     * @param config - New provider configuration
+     * @param config - Complete provider configuration
      * @throws Error if settings manager is not available or update fails
      */
-    updateProvider: async (providerId: 'local' | 'cloud' | 'anthropic' | 'huggingface' | 'openai', config: LLMSettings) => {
+    updateProvider: async (providerId: LLMSettings['type'], config: LLMSettings) => {
       if (!instance?.settingsManager) return;
       
       try {
         setState(prev => ({ ...prev, isLoading: true }));
         
-        // Get current AI settings
+        // Get LLM manager and check initialization
+        const llmManager = await instance.getModelManager();
+        if (!llmManager) {
+          throw new Error('LLM manager not available');
+        }
+        
+        // Update provider settings
+        await llmManager.updateProviderSettings(providerId, config);
+        
+        // Get updated settings to refresh UI
         const ai = await instance.settingsManager.getValue('llm');
-        
-        // Ensure required fields are present
-        const settings: LLMSettings = {
-          $type$: 'LLMSettings',
-          $version$: 1,
-          type: config.type,
-          name: config.name,
-          llmName: config.llmName,
-          enabled: config.enabled,
-          temperature: config.temperature,
-          maxTokens: config.maxTokens,
-          capabilities: config.capabilities || [],
-          lastUpdated: Date.now(),
-          ...(config.threads && { threads: config.threads }),
-          ...(config.batchSize && { batchSize: config.batchSize }),
-          ...(config.backend && { backend: config.backend })
-        };
-
-        // Update settings
-        const currentSettings = ai || {
-          providers: {},
-          version: 1
-        };
-
-        const newSettings = {
-          ...currentSettings,
-          providers: {
-            ...currentSettings.providers,
-            [providerId]: settings
-          }
-        };
-
-        // Store new version of settings
-        await instance.settingsManager.setValue('llm', newSettings);
-        
-        // Update local state with new providers
-        setProviders(newSettings.providers);
-
-        // Store provider config separately
-        await instance.settingsManager.storeProviderConfig(providerId, settings);
-
-        // Update LLM manager if available
-        const llmManager = instance.getModelManager();
-        if (llmManager.isInitialized) {
-          await llmManager.updateProviderSettings(providerId, settings);
+        if (ai) {
+          setProviders(ai.providers || {});
         }
       } catch (error) {
         console.error('[Settings] Failed to update provider:', error);

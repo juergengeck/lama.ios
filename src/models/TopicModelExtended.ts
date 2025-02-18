@@ -25,14 +25,21 @@ export class TopicModelExtended extends TopicModel {
     to: SHA256IdHash<Person>,
     channelOwner?: SHA256IdHash<Person>
   ): Promise<Topic> {
+    console.log('[TopicModelExtended] Creating one-to-one topic:', {
+      from,
+      to,
+      channelOwner
+    });
+
     // Create the topic using the parent method
     const topic = await super.createOneToOneTopic(from, to, channelOwner);
+    console.log('[TopicModelExtended] Topic created:', topic.id);
 
     // Create journal entry
     const journalEntry: JournalEntry = {
       $type$: 'JournalEntry',
-      $version$: 1,
       timestamp: Date.now(),
+      name: `topic-created-${topic.id}`,
       type: 'topic-created',
       data: {
         topicId: topic.id,
@@ -44,7 +51,9 @@ export class TopicModelExtended extends TopicModel {
     };
 
     // Post to journal channel
+    console.log('[TopicModelExtended] Creating journal entry for topic:', topic.id);
     await this._channelManager.postToChannel('journal', journalEntry);
+    console.log('[TopicModelExtended] Journal entry created for topic:', topic.id);
 
     return topic;
   }
@@ -57,14 +66,21 @@ export class TopicModelExtended extends TopicModel {
     topicId?: string,
     channelOwner?: SHA256IdHash<Person>
   ): Promise<Topic> {
+    console.log('[TopicModelExtended] Creating group topic:', {
+      topicName,
+      topicId,
+      channelOwner
+    });
+
     // Create the topic using the parent method
     const topic = await super.createGroupTopic(topicName, topicId, channelOwner);
+    console.log('[TopicModelExtended] Group topic created:', topic.id);
 
     // Create journal entry
     const journalEntry: JournalEntry = {
       $type$: 'JournalEntry',
-      $version$: 1,
       timestamp: Date.now(),
+      name: `topic-created-${topic.id}`,
       type: 'topic-created',
       data: {
         topicId: topic.id,
@@ -75,7 +91,9 @@ export class TopicModelExtended extends TopicModel {
     };
 
     // Post to journal channel
+    console.log('[TopicModelExtended] Creating journal entry for group topic:', topic.id);
     await this._channelManager.postToChannel('journal', journalEntry);
+    console.log('[TopicModelExtended] Journal entry created for group topic:', topic.id);
 
     return topic;
   }

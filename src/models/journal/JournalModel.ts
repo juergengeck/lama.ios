@@ -5,9 +5,11 @@ import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher
 import type { JournalEntry } from '../../recipes/JournalRecipes';
 import type { RawChannelEntry } from '@refinio/one.models/src/models/ChannelManager.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import { getInstanceOwnerEmail } from '@refinio/one.core/lib/instance.js';
+import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
 
 /**
  * Event data structure for journal updates.
@@ -62,7 +64,6 @@ export class JournalModel extends Model {
 
     /**
      * Initialize the journal model.
-     * Uses the instance owner's email as the journal name since there's only one journal per user.
      */
     public async init(): Promise<void> {
         this.state.assertCurrentState('Uninitialised');
@@ -76,21 +77,93 @@ export class JournalModel extends Model {
                 throw new Error('Cannot initialize journal: No instance owner');
             }
 
-            // Create journal channel
-            await this.channelManager.createChannel(JournalModel.channelId);
-            console.log('[JournalModel] Journal channel registered');
+            // Create journal channel if it doesn't exist
+            const channelExists = await this.channelManager.hasChannel(JournalModel.channelId);
+            if (!channelExists) {
+                console.log('[JournalModel] Creating journal channel');
+                await this.channelManager.createChannel(JournalModel.channelId);
+            }
+            console.log('[JournalModel] Journal channel ready');
+
+            // Load existing entries
+            console.log('[JournalModel] Loading existing entries');
+            const channelData = await this.channelManager.getObjectsWithType('JournalEntry', { 
+                channelId: JournalModel.channelId,
+                orderBy: Order.Descending 
+            });
+            
+            // Process entries
+            const entries = await Promise.all(
+                channelData.map(async (d) => {
+                    const obj = await getObject(d.dataHash);
+                    if (obj.$type$ === 'JournalEntry') {
+                        console.log('[JournalModel] Loaded entry:', {
+                            name: obj.name,
+                            type: obj.type
+                        });
+                        return obj as JournalEntry;
+                    }
+                    return null;
+                })
+            );
+
+            // Store valid entries in cache
+            this._entries = entries.filter(Boolean) as JournalEntry[];
+            this._entries.sort((a, b) => b.timestamp - a.timestamp);
+            console.log(`[JournalModel] Loaded ${this._entries.length} entries`);
 
             // Set up event listeners
             this.setupChannelListener();
             this.setupObjectEventListener();
 
-            // Mark as initialized - we start with no entries
+            // Mark as initialized
             this.state.triggerEvent('init');
             console.log('[JournalModel] Initialization complete');
 
         } catch (error) {
             console.error('[JournalModel] Initialization failed:', error);
-            this.onError.emit(error instanceof Error ? error : new Error('Failed to initialize journal'));
+            this.onError.emit(error instanceof Error ? error : new Error('Initialization failed'));
+            throw error;
+        }
+    }
+
+    /**
+     * Add a new journal entry
+     */
+    public async addEntry(entry: JournalEntry): Promise<void> {
+        this.state.assertCurrentState('Initialised');
+
+        try {
+            console.log('[JournalModel] Adding new entry:', {
+                name: entry.name,
+                type: entry.type
+            });
+
+            // Store in versioned storage first
+            await storeVersionedObject(entry);
+
+            // Then post to channel
+            await this.channelManager.postToChannel(JournalModel.channelId, entry);
+
+            // Update cache
+            const index = this._entries.findIndex(e => e.name === entry.name);
+            if (index === -1) {
+                this._entries.push(entry);
+            } else {
+                this._entries[index] = entry;
+            }
+            this._entries.sort((a, b) => b.timestamp - a.timestamp);
+
+            // Emit event
+            this.onUpdated.emit({
+                type: 'add',
+                entry
+            });
+
+            console.log('[JournalModel] Entry added successfully');
+        } catch (error) {
+            console.error('[JournalModel] Failed to add entry:', error);
+            this.onError.emit(error instanceof Error ? error : new Error('Failed to add entry'));
             throw error;
         }
     }
@@ -104,18 +177,34 @@ export class JournalModel extends Model {
                 if (channelId !== 'journal') return;
                 
                 try {
+                    console.log('[JournalModel] Processing channel update:', {
+                        channelId,
+                        entryCount: data.length
+                    });
+
                     // Load objects for each entry
                     const entries = await Promise.all(
                         data.map(async (d: RawChannelEntry & {isNew: boolean}) => {
                             const obj = await getObject(d.dataHash);
                             if (obj.$type$ === 'JournalEntry') {
                                 const entry = obj as JournalEntry;
+                                console.log('[JournalModel] Processing journal entry:', {
+                                    name: entry.name,
+                                    type: entry.type,
+                                    isNew: d.isNew
+                                });
+
+                                // Store in versioned storage to ensure persistence
+                                await storeVersionedObject(entry);
+
                                 // Update cache
                                 const index = this._entries.findIndex(e => e.name === entry.name);
                                 if (index === -1) {
                                     this._entries.push(entry);
+                                    console.log('[JournalModel] Added new entry:', entry.name);
                                 } else {
                                     this._entries[index] = entry;
+                                    console.log('[JournalModel] Updated existing entry:', entry.name);
                                 }
                                 // Sort by timestamp descending
                                 this._entries.sort((a, b) => b.timestamp - a.timestamp);
@@ -124,13 +213,24 @@ export class JournalModel extends Model {
                                     entry
                                 } as JournalEventData;
                             }
+                            console.log('[JournalModel] Skipping non-journal entry:', obj.$type$);
                             return null;
                         })
                     );
 
                     // Emit events for valid entries
-                    entries.filter(Boolean).forEach(event => {
-                        if (event) this.onUpdated.emit(event);
+                    const validEntries = entries.filter(Boolean);
+                    console.log('[JournalModel] Emitting events for entries:', validEntries.length);
+                    
+                    validEntries.forEach(event => {
+                        if (event) {
+                            console.log('[JournalModel] Emitting event:', {
+                                type: event.type,
+                                name: event.entry.name,
+                                entryType: event.entry.type
+                            });
+                            this.onUpdated.emit(event);
+                        }
                     });
                 } catch (error) {
                     console.error('[JournalModel] Error processing channel update:', error);
@@ -149,9 +249,23 @@ export class JournalModel extends Model {
                 result => {
                     if (result.obj.$type$ === 'JournalEntry') {
                         const entry = result.obj as JournalEntry;
+                        console.log('[JournalModel] Processing object event for entry:', {
+                            name: entry.name,
+                            type: entry.type
+                        });
+
                         // Update cache
+                        const removedCount = this._entries.length;
                         this._entries = this._entries.filter(e => e.name !== entry.name);
+                        const newCount = this._entries.length;
+                        
+                        console.log('[JournalModel] Cache updated:', {
+                            removedEntries: removedCount - newCount,
+                            remainingEntries: newCount
+                        });
+
                         // Emit event
+                        console.log('[JournalModel] Emitting delete event for:', entry.name);
                         this.onUpdated.emit({
                             type: 'delete',
                             entry
@@ -169,6 +283,10 @@ export class JournalModel extends Model {
      */
     public async getEntries(): Promise<JournalEntry[]> {
         this.state.assertCurrentState('Initialised');
+        console.log('[JournalModel] Returning entries:', {
+            count: this._entries.length,
+            types: this._entries.map(e => e.type)
+        });
         return [...this._entries];
     }
 

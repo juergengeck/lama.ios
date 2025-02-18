@@ -3,7 +3,7 @@ import { useOne } from '@/providers/app/OneProvider';
 import { AIAssistantModel } from '../../models/AIAssistantModel';
 import { useLLM } from './useLLM';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes';
-import type { LLMSummaryConfig } from '../../types/llm';
+import type { LLMSummaryConfig } from '../../recipes/llm';
 import type { LLM } from '../../recipes/llm';
 
 interface UseAISummaryOptions {

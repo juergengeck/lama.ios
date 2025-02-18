@@ -1,5 +1,6 @@
 import { useInstance } from '@src/providers/app';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects';
+import type { UITracker } from '@src/types/one-interfaces';
 
 export function useUITracker() {
     const { instance } = useInstance();
@@ -16,8 +17,7 @@ export function useUITracker() {
         }
 
         try {
-            const tracker = {
-                $type$: 'UITracker',
+            const tracker: UITracker = {
                 elementId,
                 action,
                 timestamp: Date.now(),

@@ -1,7 +1,7 @@
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import type { LLMCapability } from '@src/types/llm';
-import type { LLMSettings } from '@src/types/llm';
+import type { LLMCapability } from '@src/recipes/llm';
+import type { LLMSettings } from '@src/recipes/llm';
 import type { SettingsManager } from '@src/settings/SettingsManager';
 import { SettingsStore } from '@refinio/one.core/lib/system/settings-store.js';
 
@@ -92,11 +92,11 @@ export abstract class LLMProviderModel extends Model {
 
     // Getters
     public getName(): string {
-        return this.config.name;
+        return this.config.llmName;
     }
 
     public getModelName(): string {
-        return this.config.modelName;
+        return this.config.llmName;
     }
 
     public getType(): LLMSettings['type'] {
@@ -145,7 +145,7 @@ export abstract class LLMProviderModel extends Model {
         console.log(`[${this.type}Provider] validateBaseConfig:`, {
             config: this.redactConfig(config),
             enabled: config.enabled,
-            name: config.name,
+            llmName: config.llmName,
             type: config.type
         });
 
@@ -156,10 +156,10 @@ export abstract class LLMProviderModel extends Model {
         }
 
         // Validate required base fields
-        if (!config.type || !config.name) {
+        if (!config.type || !config.llmName) {
             console.error(`[${this.type}Provider] Missing required fields:`, {
                 hasType: !!config.type,
-                hasName: !!config.name
+                hasLLMName: !!config.llmName
             });
             return false;
         }

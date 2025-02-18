@@ -62,6 +62,14 @@ export default function ScreensLayout() {
                                 style={{ margin: 0 }}
                             />
                         ),
+                        headerRight: () => (
+                            <IconButton
+                                icon="home"
+                                onPress={() => router.push('/(tabs)/')}
+                                size={24}
+                                style={{ margin: 0, marginRight: -8 }}
+                            />
+                        ),
                     }}
                 />
                 <Stack.Screen

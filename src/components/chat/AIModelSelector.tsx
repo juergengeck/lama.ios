@@ -7,7 +7,7 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Button, Menu } from 'react-native-paper';
-import type { LLMUIModel } from '@src/types/llm';
+import type { LLMUIModel } from '@src/recipes/llm';
 
 interface LLMSelectorProps {
   /**

@@ -1,21 +1,18 @@
-import type { LLMSettings } from '../../../types/llm';
-import type { LLMCapability } from '../../../types/llm';
+import type { LLMSettings } from '../../../recipes/llm';
+import type { LLMCapability } from '../../../recipes/llm';
 import { Recipe } from '@refinio/one.core/lib/recipes.js';
-import { LLMSettingsRecipe } from '../../../types/llm';
+import { LLMSettingsRecipe } from '../../../recipes/llm';
 
 /**
  * Provider configuration interface
  */
-export interface ProviderConfiguration {
-  id: string;
-  name: string;
+export interface ProviderConfig {
+  type: 'local' | 'cloud' | 'anthropic' | 'openai';
+  llmName: string;
+  temperature: number;
+  maxTokens: number;
   capabilities: LLMCapability[];
-  defaultSettings: {
-    model: string;
-    temperature: number;
-    maxTokens: number;
-    [key: string]: any;
-  };
+  enabled: boolean;
 }
 
 /**
@@ -33,7 +30,6 @@ export class ProviderRegistry {
   public static readonly PROVIDER_ORDER: readonly LLMSettings['type'][] = [
     'anthropic',
     'openai',
-    'huggingface',
     'cloud',
     'local'
   ] as const;
@@ -41,65 +37,54 @@ export class ProviderRegistry {
   private readonly defaultSettings: Record<LLMSettings['type'], LLMSettings> = {
     anthropic: {
       $type$: 'LLMSettings',
-      $version$: 1,
-      name: 'claude-3-sonnet-20240229',
       type: 'anthropic',
       enabled: false,
       temperature: 0.7,
       maxTokens: 4096,
-      model: 'claude-3-sonnet-20240229',
-      capabilities: ['chat', 'completion', 'summary'],
-      lastUpdated: Date.now()
+      llmName: 'opus-20240229',
+      capabilities: ['chat', 'completion', 'tool_calling', 'code'],
+      lastUpdated: Date.now(),
+      email: '',
+      apiKeyOwner: ''
     },
     openai: {
       $type$: 'LLMSettings',
-      $version$: 1,
-      name: 'gpt-4-turbo-preview',
       type: 'openai',
       enabled: false,
       temperature: 0.7,
       maxTokens: 4096,
-      model: 'gpt-4-turbo-preview',
-      capabilities: ['chat', 'completion', 'summary'],
-      lastUpdated: Date.now()
-    },
-    huggingface: {
-      $type$: 'LLMSettings',
-      $version$: 1,
-      name: 'mistral-7b-instruct',
-      type: 'huggingface',
-      enabled: false,
-      temperature: 0.7,
-      maxTokens: 2048,
-      model: 'mistral-7b-instruct',
-      capabilities: ['chat', 'completion'],
-      lastUpdated: Date.now()
+      llmName: 'gpt-4-turbo',
+      capabilities: ['chat', 'completion', 'tool_calling'],
+      lastUpdated: Date.now(),
+      organization: '',
+      apiKeyOwner: ''
     },
     cloud: {
       $type$: 'LLMSettings',
-      $version$: 1,
-      name: 'cloud-default',
       type: 'cloud',
       enabled: false,
       temperature: 0.7,
       maxTokens: 4096,
-      model: 'cloud-default',
+      llmName: 'mixtral-8x7b',
       capabilities: ['chat', 'completion'],
-      lastUpdated: Date.now()
+      lastUpdated: Date.now(),
+      endpoint: '',
+      apiKeyOwner: ''
     },
     local: {
       $type$: 'LLMSettings',
-      $version$: 1,
-      name: 'local-default',
       type: 'local',
       enabled: false,
       temperature: 0.7,
-      maxTokens: 2048,
-      model: 'local-default',
+      maxTokens: 4096,
+      llmName: 'llama-2-7b-chat',
       capabilities: ['chat', 'completion'],
       lastUpdated: Date.now(),
       threads: 4,
-      batchSize: 512
+      batchSize: 512,
+      backend: 'llama',
+      modelPath: '',
+      apiKeyOwner: ''
     }
   };
 
@@ -132,80 +117,64 @@ export class ProviderRegistry {
     switch (type) {
       case 'anthropic':
       case 'openai':
-        return ['chat', 'inference', 'tool_calling', 'code'];
-      case 'huggingface':
+        return ['chat', 'completion', 'tool_calling', 'code'];
       case 'cloud':
       case 'local':
-        return ['chat', 'inference'];
+        return ['chat', 'completion'];
       default:
         return ['chat'];
     }
   }
 
   /**
-   * Creates default configuration for a provider type
+   * Get default configuration for a provider type
    */
   public getDefaultConfig(type: LLMSettings['type']): LLMSettings {
-    const baseConfig = {
-      $type$: 'LLMSettings' as const,
-      $version$: 1,
-      name: type,
-      type,
-      enabled: false,  // All providers start disabled by default
-      lastUpdated: Date.now(),
-      temperature: 0.7,
-      maxTokens: 2048,
-      capabilities: this.getProviderCapabilities(type)
-    };
-
-    // Since providers start disabled, we provide minimal default settings
-    // that won't trigger validation errors. Full settings are only required
-    // when the provider is enabled.
     switch (type) {
       case 'anthropic':
         return {
-          ...baseConfig,
-          modelName: 'claude-3-sonnet-20240229',
-          model: 'claude-3-sonnet-20240229',
-          apiKey: '',  // Empty string won't trigger validation when disabled
-          email: ''
+          $type$: 'LLMSettings',
+          type: 'anthropic',
+          enabled: false,
+          llmName: 'opus-20240229',
+          temperature: 0.7,
+          maxTokens: 4096,
+          capabilities: ['chat', 'completion', 'tool_calling', 'code'],
+          lastUpdated: Date.now()
         };
       case 'openai':
         return {
-          ...baseConfig,
-          modelName: 'gpt-4-turbo-preview',
-          model: 'gpt-4-turbo-preview',
-          apiKey: '',
-          organization: ''
-        };
-      case 'huggingface':
-        return {
-          ...baseConfig,
-          modelName: 'mistral-7b-instruct',
-          model: 'mistral-7b-instruct',
-          apiKey: '',
-          endpoint: ''
+          $type$: 'LLMSettings',
+          type: 'openai',
+          enabled: false,
+          temperature: 0.7,
+          maxTokens: 4096,
+          llmName: 'gpt-4-turbo',
+          capabilities: ['chat', 'completion', 'tool_calling'],
+          lastUpdated: Date.now()
         };
       case 'cloud':
         return {
-          ...baseConfig,
-          modelName: 'cloud-default',
-          model: 'cloud-default',
-          apiKey: '',
-          endpoint: ''
+          $type$: 'LLMSettings',
+          type: 'cloud',
+          enabled: false,
+          temperature: 0.7,
+          maxTokens: 4096,
+          llmName: 'mixtral-8x7b',
+          capabilities: ['chat', 'completion'],
+          lastUpdated: Date.now()
         };
       case 'local':
         return {
-          ...baseConfig,
-          modelName: 'local-default',
-          model: 'local-default',
-          backend: 'llama',
-          modelPath: '',
-          threads: 4,
-          batchSize: 512
+          $type$: 'LLMSettings',
+          type: 'local',
+          enabled: false,
+          llmName: 'llama-2-7b-chat',
+          temperature: 0.7,
+          maxTokens: 4096,
+          capabilities: ['chat', 'completion'],
+          lastUpdated: Date.now()
         };
-      default:
-        throw new Error(`Unknown provider type: ${type}`);
     }
   }
 

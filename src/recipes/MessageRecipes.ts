@@ -9,8 +9,32 @@
  * @module MessageRecipes
  */
 
-import type { Recipe } from '@refinio/one.core/lib/recipes';
-import type { Message } from '@src/types/models';
+import type { Recipe } from '@refinio/one.core/lib/recipes.js';
+
+declare module '@OneObjectInterfaces' {
+    interface OneUnversionedObjectInterfaces {
+        Message: Message;
+        TypingStatus: TypingStatus;
+    }
+}
+
+export interface Message {
+    type: string;
+    content: string;
+    read: boolean;
+    status: string;
+    timestamp: number;
+}
+
+/**
+ * Interface representing a typing status update.
+ */
+export interface TypingStatus {
+    type: string;
+    userId: string;
+    isTyping: boolean;
+    timestamp: number;
+}
 
 /**
  * Recipe for Message objects.
@@ -81,24 +105,6 @@ export const TypingStatusRecipe: Recipe = {
         }
     ]
 };
-
-declare module '@OneObjectInterfaces' {
-    interface OneUnversionedObjectInterfaces {
-        Message: Message;
-        TypingStatus: TypingStatus;
-    }
-}
-
-/**
- * Interface representing a typing status update.
- */
-export interface TypingStatus {
-    $type$: 'TypingStatus';
-    type: string;
-    userId: string;
-    isTyping: boolean;
-    timestamp: number;
-}
 
 export default {
     MessageRecipe,

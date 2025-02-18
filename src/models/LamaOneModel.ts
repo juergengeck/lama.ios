@@ -14,7 +14,7 @@ export class LamaOneModel implements LLMProvider {
   private initialized: boolean = false;
   private context: any = null;
 
-  public readonly name: string = 'llama.rn';
+  public readonly llmName: string = 'llama.rn';
   public readonly capabilities: LLMCapability[] = ['chat', 'inference', 'tool_calling'];
 
   /**
@@ -159,7 +159,7 @@ export class LamaOneModel implements LLMProvider {
     const model = this.context.model;
 
     return {
-      name: model.name,
+      llmName: model.name,
       path: this.modelPath,
       size: model.size || 0,
       backend: 'llama',

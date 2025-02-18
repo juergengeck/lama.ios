@@ -8,12 +8,9 @@ export abstract class BaseProvider {
         }
 
         // Check for required fields
-        const requiredFields = ['name', 'model'];
-        for (const field of requiredFields) {
-            if (!configToValidate[field]) {
-                console.error(`[BaseProvider] Missing required field: ${field}`);
-                return false;
-            }
+        if (!configToValidate.llmName) {
+            console.error('[BaseProvider] Missing required field: llmName');
+            return false;
         }
 
         console.log('[BaseProvider] Base config validation successful');

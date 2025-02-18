@@ -12,7 +12,7 @@ import { useInstance } from '@src/providers/app';
 import { ChatModel } from '@src/models/chat/ChatModel';
 import { useChatModel } from '@src/hooks/chat/useChatModel';
 import type { AppModel } from '@src/models/AppModel';
-import type { LLMAssistantTopic } from '@src/types/llm';
+import type { LLMAssistantTopic } from '@src/recipes/llm';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes';
 
 /**

@@ -9,7 +9,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
 import type { ChatModel } from '@src/models/chat/ChatModel';
 import type { AIAssistantModel } from '@src/models/AIAssistantModel';
-import type { ModelState, LLMUIModel } from '@src/types/llm';
+import type { ModelState, LLMUIModel } from '@src/recipes/llm';
 import type { ChatMessage } from '@src/models/chat/types';
 import { Chat } from './Chat';
 import { ChatHeader } from './ChatHeader';

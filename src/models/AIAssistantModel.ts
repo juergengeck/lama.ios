@@ -1,12 +1,12 @@
 import type { ChatMessage, Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js'
 import type { Person, Recipe, OneObjectTypeNames, BLOB } from '@refinio/one.core/lib/recipes.js'
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'
-import type { LLMAssistantTopic, LLMSummaryConfig, LLMBackend, LLMInfo, ModelState, LLMCapability } from '../types/llm'
+import type { LLMAssistantTopic, LLMSummaryConfig, LLMBackend, LLMInfo, ModelState, LLMCapability } from '@src/recipes/llm'
 import type { LLM } from '../recipes/llm'
-import type { LLMSettings, LLMProcessingStatus, LLMResponse } from '../types/llm'
+import type { LLMSettings, LLMProcessingStatus, LLMResponse } from '@src/recipes/llm'
 import { LLMManager } from './llm/LLMManager'
 import { LamaOneModel } from './LamaOneModel'
-import type { GenerateParams, GenerateResult } from '../types/llm'
+import type { GenerateParams, GenerateResult } from '@src/recipes/llm'
 import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js'
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile'
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
@@ -26,7 +26,12 @@ import type { PersonDescriptionTypes } from '@refinio/one.models/lib/recipes/Leu
 import * as BufferUtils from '@refinio/one.core/lib/system/expo/buffer'
 import type { SettingsManager } from '../settings/SettingsManager'
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js'
-import type { LLMProvider } from '../types/llm'
+import type { LLMProvider } from '@src/recipes/llm'
+import { Model } from '@refinio/one.models/lib/models/Model.js'
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js'
+import { createSomeoneWithDescription } from '@src/utils/identity'
+import type { PersonName, PersonStatus } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions'
+import { calculatePersonIdHash } from '@src/utils/identity'
 
 interface MessageData {
   sender: string
@@ -61,8 +66,7 @@ function convertToAITopic(topic: Topic, metadata: LLM): LLMAssistantTopic {
     summary: {
       config: {
         enabled: false,
-        maxLength: 500,
-        version: 1
+        maxLength: 500
       }
     },
     metadata
@@ -102,23 +106,6 @@ export class AIAssistantModel {
     this.ownerPersonId = ownerPersonId
     this.ownerProfileId = ownerProfileId
     this.settingsManager = settingsManager
-
-    // Initialize LLMManager
-    LLMManager.getInstance(
-      this.ownerPersonId,
-      this.channelManager,
-      this.leuteModel,
-      this.topicModel,
-      this.settingsManager
-    ).then(manager => {
-      this.llmManager = manager;
-      // Initialize best model
-      manager.initializeBestModel().catch(err => {
-        console.log('[AIAssistantModel] Note: Could not auto-load model:', err);
-      });
-    }).catch(err => {
-      console.error('[AIAssistantModel] Failed to get LLMManager instance:', err);
-    });
   }
 
   /**
@@ -144,22 +131,45 @@ export class AIAssistantModel {
     metalEnabled: boolean;
     metalReason?: string;
   }> {
-    const model = await this.getCurrentModel();
-    if (!model) {
+    const settings = await this.settingsManager.getValue('llm');
+    
+    // Type guard for provider settings
+    const isProviderSettings = (value: unknown): value is { enabled: boolean; backend?: string } => {
+      return typeof value === 'object' && value !== null && 'enabled' in value;
+    };
+    
+    const provider = settings?.providers ? 
+      Object.entries(settings.providers).find(([_, p]) => isProviderSettings(p) && p.enabled) : undefined;
+    
+    if (!provider) {
         return {
             state: 'offline',
             isInitialized: false,
             metalEnabled: false,
-            metalReason: 'No model loaded'
+            metalReason: 'No provider enabled'
         };
     }
 
-    const modelInfo = await this.getModelInfo();
+    const [providerId] = provider;
+    const isLocal = providerId === 'local';
+    const llmConfig = await this.settingsManager.getValue('llm');
+    const providerConfig = llmConfig?.providers?.[providerId];
+
+    if (!isProviderSettings(providerConfig)) {
+        return {
+            state: 'error',
+            isInitialized: false,
+            metalEnabled: false,
+            metalReason: 'Invalid provider configuration'
+        };
+    }
+
     return {
-        state: model.loaded ? 'ready' : 'loading',
-        isInitialized: !!modelInfo,
-        metalEnabled: modelInfo?.backend === 'mlx',
-        metalReason: modelInfo?.backend !== 'mlx' ? 'Metal acceleration not available' : undefined
+        state: 'ready',
+        isInitialized: true,
+        metalEnabled: isLocal && providerConfig.backend === 'mlx',
+        metalReason: isLocal && providerConfig.backend !== 'mlx' ? 
+            'Metal acceleration not available' : undefined
     };
   }
 
@@ -238,8 +248,11 @@ export class AIAssistantModel {
    * Update AI metadata
    */
   private async updateAIMetadata(profile: Profile | ProfileModel, someone: Someone | SomeoneModel, metadata: LLM): Promise<void> {
-    // one.core will handle versioning and id object storage
-    await storeVersionedObject(metadata)
+    // Store metadata using one.core helper
+    await storeVersionedObject({
+        ...metadata,
+        $type$: 'LLM'
+    });
   }
 
   /**
@@ -250,7 +263,6 @@ export class AIAssistantModel {
 
     // Create and store processing status
     const processingStatus: LLMProcessingStatus = {
-      $type$: 'LLMProcessingStatus',
       messageId: message.channelEntryHash,
       provider: metadata.modelType || 'local',
       startTime: Date.now()
@@ -285,10 +297,9 @@ export class AIAssistantModel {
 
       // Create and store AI response
       const response: LLMResponse = {
-        $type$: 'LLMResponse',
         messageId: message.channelEntryHash,
         provider: metadata.modelType || 'local',
-        model: metadata.name,
+        model: metadata.llmName,
         tokens: result.tokens,
         processingTime: Date.now() - startTime,
         content: result.text
@@ -351,171 +362,118 @@ export class AIAssistantModel {
    */
   async createAIContact(
     displayName: string, 
-    llmType: 'local' | 'cloud' | 'anthropic' | 'huggingface', 
+    llmType: 'local' | 'cloud' | 'anthropic' | 'openai', 
     llmConfig: LLM
   ): Promise<SHA256IdHash<Person>> {
     console.log('[AIAssistantModel] Creating AI contact:', {
-      displayName,
-      llmType,
-      llmConfig: {
-        ...llmConfig,
-        // Redact sensitive data from logs
-        path: llmConfig.path ? '[PATH]' : undefined
-      }
+        displayName,
+        llmType,
+        llmConfig: {
+            ...llmConfig,
+            path: llmConfig.path ? '[PATH]' : undefined
+        }
     });
 
-    if (!llmConfig.personId) {
-      console.error('[AIAssistantModel] Model configuration missing personId');
-      throw new Error('Model configuration must include personId');
-    }
-
     try {
-      // Get provider settings to get the API key owner email
-      const settings = await this.settingsManager.getValue('llm');
-      const providerSettings = settings?.providers?.[llmType];
-      
-      if (!providerSettings) {
-        throw new Error(`Provider settings not found for ${llmType}`);
-      }
-
-      // Create metadata
-      console.log('[AIAssistantModel] Creating LLM metadata');
-      const metadata: LLM = {
-        $type$: 'LLM',
-        $version$: 1,
-        id: llmConfig.id,
-        name: displayName || `ai-${llmType}-${Date.now()}`,
-        llmName: llmConfig.llmName || displayName,
-        architecture: llmConfig.architecture || 'unknown',
-        capabilities: (llmConfig.capabilities || ['chat']) as LLMCapability[],
-        temperature: llmConfig.temperature,
-        maxTokens: llmConfig.maxTokens,
-        parameters: llmConfig.parameters || 0,
-        contextLength: llmConfig.contextLength || 2048,
-        quantization: llmConfig.quantization || 'int8',
-        createdAt: new Date().toISOString(),
-        lastInitialized: Date.now(),
-        lastUsed: new Date().toISOString(),
-        usageCount: 0,
-        personId: llmConfig.personId,
-        deleted: false,
-        modelType: llmType,
-        size: llmConfig.size,
-        threads: llmConfig.threads,
-        backend: llmConfig.backend,
-        path: llmConfig.path,
-        loaded: llmConfig.loaded,
-        apiKeyOwner: providerSettings.email || ''
-      };
-
-      console.log('[AIAssistantModel] Storing LLM metadata:', {
-        id: metadata.id,
-        name: metadata.name,
-        personId: metadata.personId,
-        modelType: metadata.modelType,
-        apiKeyOwner: metadata.apiKeyOwner // Log that we're including it
-      });
-
-      // Store metadata
-      const storedMetadata = await storeVersionedObject(metadata);
-      console.log('[AIAssistantModel] Stored LLM metadata with hash:', storedMetadata.hash);
-
-      // Create identity in leute model
-      console.log('[AIAssistantModel] Creating identity in LeuteModel');
-      const mainIdentity = await this.leuteModel.myMainIdentity();
-      console.log('[AIAssistantModel] Got main identity:', mainIdentity);
-
-      // Create new identity for the AI
-      console.log('[AIAssistantModel] Creating complete identity for AI');
-      const email = `${metadata.name.toLowerCase()}@${llmType.toLowerCase()}.local`;
-      
-      /**
-       * Create a complete identity for the AI assistant.
-       * 
-       * createSomeoneWithShallowIdentity does several things:
-       * 1. Creates a new Someone container to hold identities
-       * 2. Creates a new Person identity with the given email
-       * 3. Creates a default Profile for this Person
-       * 4. Links everything together (Someone -> Person -> Profile)
-       * 5. Returns the Someone ID
-       * 
-       * This gives us a complete new contact with:
-       * - Someone: Container for all identities of this AI
-       * - Person: The actual identity with email
-       * - Profile: The profile data describing this identity
-       */
-      console.log('[AIAssistantModel] Creating complete identity for AI');
-      const someone = await this.leuteModel.createSomeoneWithShallowIdentity(email);
-      
-      // Get the Someone model and its main profile
-      const someoneModel = await SomeoneModel.constructFromLatestVersion(someone);
-      const mainProfile = await someoneModel.mainProfile();
-      if (!mainProfile) {
-        throw new Error('Failed to get AI profile');
-      }
-
-      console.log('[AIAssistantModel] Created identity:', {
-        someone,
-        profileId: mainProfile.idHash,
-        personId: mainProfile.personId,
-        owner: mainProfile.owner
-      });
-
-      /**
-       * Update the profile with AI-specific information
-       * - PersonName: Display name for the AI
-       * - PersonStatus: Current status (ready) and location
-       */
-      console.log('[AIAssistantModel] Updating profile with AI info');
-      mainProfile.personDescriptions = [
-        {
-          $type$: 'PersonName',
-          name: displayName
-        },
-        {
-          $type$: 'PersonStatus',
-          value: 'ready',
-          timestamp: Date.now(),
-          location: 'lama.ai-assistant'
+        // Get provider settings
+        const settings = await this.settingsManager.getValue('llm');
+        const providerSettings = settings?.providers?.[llmType];
+        
+        if (!providerSettings) {
+            throw new Error(`Provider settings not found for ${llmType}`);
         }
-      ];
-      await mainProfile.saveAndLoad();
-      console.log('[AIAssistantModel] Profile updated');
 
-      // Create journal entry for contact creation
-      console.log('[AIAssistantModel] Creating journal entry');
-      const journalEntry = {
-        $type$: 'JournalEntry',
-        $version$: 1,
-        timestamp: Date.now(),
-        type: 'llm-contact-created',
-        data: {
-          personId: mainProfile.personId,
-          profileId: mainProfile.idHash,
-          name: displayName,
-          modelType: llmType,
-          capabilities: metadata.capabilities,
-          architecture: metadata.architecture
+        // Create LLM metadata
+        const metadata = await storeVersionedObject<LLM>({
+            $type$: 'LLM',
+            llmName: displayName,
+            architecture: llmConfig.architecture || 'unknown',
+            capabilities: llmConfig.capabilities || ['chat'],
+            temperature: llmConfig.temperature,
+            maxTokens: llmConfig.maxTokens,
+            parameters: llmConfig.parameters || 0,
+            contextLength: llmConfig.contextLength || 2048,
+            quantization: llmConfig.quantization || 'int8',
+            createdAt: new Date().toISOString(),
+            lastInitialized: Date.now(),
+            lastUsed: new Date().toISOString(),
+            usageCount: 0,
+            personId: await this.leuteModel.myMainIdentity(),
+            deleted: false,
+            modelType: llmType,
+            size: llmConfig.size || 0,
+            threads: llmConfig.threads || 1,
+            backend: llmConfig.backend || 'llama',
+            path: llmConfig.path || '',
+            loaded: llmConfig.loaded || false,
+            apiKeyOwner: providerSettings.email || ''
+        });
+
+        // Create identity in leute model
+        const email = `${metadata.obj.llmName.toLowerCase()}@${llmType.toLowerCase()}.local`;
+        const someone = await this.leuteModel.createSomeoneWithShallowIdentity(email);
+        
+        // Get the Someone model and its main profile
+        const someoneModel = await SomeoneModel.constructFromLatestVersion(someone);
+        const mainProfile = await someoneModel.mainProfile();
+        if (!mainProfile) {
+            throw new Error('Failed to get AI profile');
         }
-      } as const;
 
-      console.log('[AIAssistantModel] Posting journal entry');
-      await this.channelManager.postToChannel('journal', journalEntry);
-      console.log('[AIAssistantModel] Journal entry posted');
+        // Update profile with AI-specific information
+        await storeVersionedObject({
+            ...mainProfile,
+            personDescriptions: [
+                {
+                    $type$: 'PersonName',
+                    name: displayName
+                },
+                {
+                    $type$: 'PersonStatus',
+                    value: 'ready',
+                    timestamp: Date.now(),
+                    location: 'lama.ai-assistant'
+                }
+            ]
+        });
 
-      // Return the person ID
-      console.log('[AIAssistantModel] Contact creation complete:', {
-        personId: mainProfile.personId,
-        profileId: mainProfile.idHash,
-        name: displayName
-      });
+        // Create journal entry
+        await storeVersionedObject({
+            $type$: 'JournalEntry',
+            name: displayName,
+            timestamp: Date.now(),
+            type: 'llm-contact-created',
+            data: {
+                personId: mainProfile.personId,
+                profileId: mainProfile.idHash,
+                name: displayName,
+                modelType: llmType,
+                capabilities: metadata.obj.capabilities,
+                architecture: metadata.obj.architecture
+            }
+        });
 
-      return mainProfile.personId;
+        await this.channelManager.postToChannel('journal', {
+            $type$: 'JournalEntry',
+            name: displayName,
+            timestamp: Date.now(),
+            type: 'llm-contact-created',
+            data: {
+                personId: mainProfile.personId,
+                profileId: mainProfile.idHash,
+                name: displayName,
+                modelType: llmType,
+                capabilities: metadata.obj.capabilities,
+                architecture: metadata.obj.architecture
+            }
+        });
+
+        return mainProfile.personId;
     } catch (error) {
-      console.error('[AIAssistantModel] Failed to create AI contact:', error);
-      throw error instanceof Error 
-        ? error 
-        : new Error(`Failed to create AI contact: ${error}`);
+        console.error('[AIAssistantModel] Failed to create AI contact:', error);
+        throw error instanceof Error 
+            ? error 
+            : new Error(`Failed to create AI contact: ${error}`);
     }
   }
 
@@ -524,215 +482,95 @@ export class AIAssistantModel {
    * @param providerId The provider ID (e.g., 'anthropic', 'cloud')
    * @param enabled Whether to enable or disable the provider
    */
-  async setProviderEnabled(providerId: string, enabled: boolean): Promise<void> {
+  async setProviderEnabled(providerId: 'local' | 'cloud' | 'anthropic' | 'openai', enabled: boolean): Promise<void> {
     console.log(`[AIAssistantModel] ${enabled ? 'Enabling' : 'Disabling'} provider:`, {
-      providerId,
-      enabled
+        providerId,
+        enabled
     });
 
-    if (enabled) {
-      try {
-        // Get current settings
-        console.log('[AIAssistantModel] Getting LLM settings');
-        const settings = await this.settingsManager.getValue('llm');
-        console.log('[AIAssistantModel] Current settings:', {
-          hasSettings: !!settings,
-          hasProviders: !!settings?.providers,
-          providerIds: settings?.providers ? Object.keys(settings.providers) : []
-        });
-
-        if (!settings?.providers) {
-          const error = new Error('No provider settings found');
-          console.error('[AIAssistantModel] Provider settings missing:', error);
-          throw error;
-        }
-
-        // Get provider settings
-        const providerSettings = settings.providers[providerId];
-        console.log('[AIAssistantModel] Provider settings:', {
-          providerId,
-          hasSettings: !!providerSettings,
-          type: providerSettings?.type,
-          enabled: providerSettings?.enabled,
-          hasApiKey: !!providerSettings?.apiKey,
-          hasEmail: !!providerSettings?.email
-        });
-
-        if (!providerSettings) {
-          const error = new Error(`Provider settings not found: ${providerId}`);
-          console.error('[AIAssistantModel] Provider settings missing:', error);
-          throw error;
-        }
-
-        // Get LLM manager instance
-        console.log('[AIAssistantModel] Getting LLM manager');
-        const manager = await LLMManager.getInstance(
-          this.ownerPersonId,
-          this.channelManager,
-          this.leuteModel,
-          this.topicModel,
-          this.settingsManager
-        );
-        console.log('[AIAssistantModel] Got LLM manager instance');
-
-        // Get provider metadata
-        console.log('[AIAssistantModel] Getting provider metadata');
-        const metadata = await manager.getProviderMetadata(providerId);
-        console.log('[AIAssistantModel] Provider metadata:', {
-          displayName: metadata.displayName,
-          capabilities: metadata.capabilities,
-          hasMetadata: !!metadata
-        });
-
-        // Create AI contact for the provider if it doesn't exist
-        const displayName = metadata.displayName || (
-          providerId === 'anthropic' ? 'Claude' : 
-          providerId === 'cloud' ? 'Cloud AI' :
-          providerId === 'huggingface' ? 'HuggingFace AI' : 
-          'AI Assistant'
-        );
-
-        // Create basic metadata for the AI assistant
-        console.log('[AIAssistantModel] Creating AI metadata');
-        const idHash = await calculateIdHashOfObj({ name: displayName });
-        console.log('[AIAssistantModel] Generated ID hash:', idHash);
-
-        const llmMetadata: LLM = {
-          $type$: 'LLM',
-          $version$: 1,
-          id: idHash.toString(),
-          name: displayName,
-          llmName: displayName,
-          architecture: 'cloud',
-          capabilities: (metadata.capabilities || ['chat']) as LLMCapability[],
-          temperature: providerSettings.temperature || 0.7,
-          maxTokens: providerSettings.maxTokens || 8192,
-          parameters: 0,
-          contextLength: 8192,
-          quantization: 'int8',
-          createdAt: new Date().toISOString(),
-          lastInitialized: Date.now(),
-          lastUsed: new Date().toISOString(),
-          usageCount: 0,
-          personId: await this.leuteModel.myMainIdentity(),
-          deleted: false,
-          modelType: providerId as 'cloud' | 'anthropic' | 'huggingface' | 'local',
-          size: 0,
-          threads: 1,
-          backend: 'llama',
-          path: '',
-          loaded: false
-        };
-
-        // Create the AI contact
-        console.log('[AIAssistantModel] Creating AI contact with metadata:', {
-          id: llmMetadata.id,
-          name: llmMetadata.name,
-          modelType: llmMetadata.modelType,
-          capabilities: llmMetadata.capabilities
-        });
-
-        const personId = await this.createAIContact(displayName, providerId as 'cloud' | 'local', llmMetadata);
-        console.log('[AIAssistantModel] Created AI contact:', personId);
-
-        // Initialize AI topics
-        console.log('[AIAssistantModel] Initializing AI topics');
-        const registry = this.topicModel.topics;
-        const allTopics = await registry.all();
-        const aiTopics = allTopics
-          .filter((t: Topic) => 'type' in t && t.type === 'ai-assistant')
-          .map((t: Topic) => convertToAITopic(t, llmMetadata));
-        
-        let finalTopics;
-        if (aiTopics.length === 0) {
-          console.log('[AIAssistantModel] No existing topics, creating new ones');
-          const newTopic = await this.topicModel.createGroupTopic('AI Chat');
-          finalTopics = [convertToAITopic(newTopic, llmMetadata)];
-          console.log('[AIAssistantModel] Created new topics:', finalTopics.map((t: LLMAssistantTopic) => t.id));
-        } else {
-          console.log('[AIAssistantModel] Using existing topics:', aiTopics.map((t: LLMAssistantTopic) => t.id));
-          finalTopics = aiTopics;
-        }
-
-        // Create journal entry for provider enablement
-        console.log('[AIAssistantModel] Creating journal entry');
-        const journalEntry = {
-          $type$: 'JournalEntry',
-          $version$: 1,
-          timestamp: Date.now(),
-          type: 'llm-provider-enabled',
-          data: {
-            providerId,
-            name: displayName,
-            capabilities: llmMetadata.capabilities,
-            personId,
-            topics: finalTopics.map((t: LLMAssistantTopic) => t.id)
-          }
-        } as const;
-
-        await this.channelManager.postToChannel('journal', journalEntry);
-        console.log('[AIAssistantModel] Posted journal entry');
-
-        // Update provider settings
-        console.log('[AIAssistantModel] Updating provider settings');
-        const updatedSettings = {
-          ...providerSettings,
-          enabled,
-          lastUpdated: Date.now()
-        };
-        await this.settingsManager.setValue('llm', {
-          ...settings,
-          providers: {
-            ...settings.providers,
-            [providerId]: updatedSettings
-          }
-        });
-        console.log('[AIAssistantModel] Provider settings updated');
-      } catch (error) {
-        console.error('[AIAssistantModel] Failed to enable provider:', error);
-        throw error;
-      }
-    } else {
-      try {
-        // Get current settings
-        const settings = await this.settingsManager.getValue('llm');
-        if (!settings?.providers) {
-          throw new Error('No provider settings found');
-        }
-
-        // Update provider settings
-        const updatedSettings = {
-          ...settings.providers[providerId],
-          enabled: false,
-          lastUpdated: Date.now()
-        };
-        await this.settingsManager.setValue('llm', {
-          ...settings,
-          providers: {
-            ...settings.providers,
-            [providerId]: updatedSettings
-          }
-        });
-
-        // Create journal entry for provider disablement
-        const journalEntry = {
-          $type$: 'JournalEntry',
-          $version$: 1,
-          timestamp: Date.now(),
-          type: 'llm-provider-disabled',
-          data: {
-            providerId
-          }
-        } as const;
-
-        await this.channelManager.postToChannel('journal', journalEntry);
-      } catch (error) {
-        console.error('[AIAssistantModel] Failed to disable provider:', error);
-        throw error;
-      }
+    // Get current settings
+    const settings = await this.settingsManager.getValue('llm');
+    const providerSettings = settings?.providers?.[providerId];
+    
+    if (!providerSettings) {
+        throw new Error(`Provider settings not found for ${providerId}`);
     }
 
-    console.log(`[AIAssistantModel] Provider ${providerId} ${enabled ? 'enabled' : 'disabled'} successfully`);
+    // Update provider settings first
+    await this.settingsManager.setValue('llm', {
+        ...settings,
+        providers: {
+            ...settings.providers,
+            [providerId]: {
+                ...providerSettings,
+                enabled,
+                lastUpdated: Date.now()
+            }
+        }
+    });
+
+    // Only verify contact if enabling
+    if (enabled) {
+        // Get existing contacts
+        const contacts = await this.getAIContacts();
+        const existingContact = contacts.find(async (contact) => {
+            const profile = await contact.mainProfile();
+            if (!profile) return false;
+            const descriptions = profile.personDescriptions;
+            return descriptions.some(desc => 
+                desc.$type$ === 'PersonStatus' && 
+                desc.location === 'lama.ai-assistant' &&
+                desc.value === providerId
+            );
+        });
+
+        // If contact doesn't exist, create it
+        if (!existingContact) {
+            console.log(`[AIAssistantModel] Creating new contact for provider ${providerId}`);
+            const displayName = providerId === 'anthropic' ? 'Claude' : 
+                            providerId === 'cloud' ? 'Cloud AI' :
+                            providerId === 'openai' ? 'OpenAI Assistant' :
+                            'Local AI Assistant';
+
+            // Create LLM metadata
+            const llmMetadata = await storeVersionedObject<LLM>({
+                $type$: 'LLM',
+                llmName: displayName,
+                architecture: 'cloud',
+                capabilities: providerSettings.capabilities || ['chat'],
+                temperature: providerSettings.temperature || 0.7,
+                maxTokens: providerSettings.maxTokens || 8192,
+                parameters: 0,
+                contextLength: 8192,
+                quantization: 'int8',
+                createdAt: new Date().toISOString(),
+                lastInitialized: Date.now(),
+                lastUsed: new Date().toISOString(),
+                usageCount: 0,
+                personId: await this.leuteModel.myMainIdentity(),
+                deleted: false,
+                modelType: providerId,
+                size: 0,
+                threads: 1,
+                backend: 'llama',
+                path: '',
+                loaded: false
+            });
+
+            // Calculate email and check if person exists
+            const email = `${llmMetadata.obj.llmName.toLowerCase()}@${providerId.toLowerCase()}.local`;
+            const personId = await calculatePersonIdHash(email);
+            const existingProfile = await this.leuteModel.getMainProfile(personId).catch(() => null);
+
+            if (!existingProfile) {
+                await this.createAIContact(displayName, providerId, llmMetadata.obj);
+            } else {
+                console.log(`[AIAssistantModel] Using existing contact for provider ${providerId}`);
+            }
+        } else {
+            console.log(`[AIAssistantModel] Using existing contact for provider ${providerId}`);
+        }
+    }
   }
 
   /**
@@ -839,7 +677,6 @@ export class AIAssistantModel {
     });
     
     if (!model) {
-      // No model yet - this is an expected state
       console.log('[AIAssistantModel] No model configured yet - skipping topic initialization');
       return;
     }
@@ -869,19 +706,15 @@ export class AIAssistantModel {
       const topic = await this.topicModel.createOneToOneTopic(
         this.ownerPersonId,
         mainIdentity,
-        this.ownerPersonId  // Owner is the channel owner
+        this.ownerPersonId
       );
 
-      // Add AI assistant metadata
-      const idHash = await calculateIdHashOfObj({ name: modelInfo.name || 'AI Assistant' });
-      const aiTopicData = convertToAITopic(topic, {
+      // Store LLM metadata first
+      const llmMetadata = await storeVersionedObject({
         $type$: 'LLM',
-        $version$: 1,
-        id: idHash.toString(),
-        name: modelInfo.name || 'AI Assistant',
-        llmName: modelInfo.name || 'AI Assistant',
+        llmName: modelInfo.llmName || 'AI Assistant',
         architecture: modelInfo.backend || 'unknown',
-        capabilities: ['chat'] as LLMCapability[],
+        capabilities: ['chat'],
         temperature: 0.7,
         maxTokens: 2048,
         parameters: 1100000000,
@@ -899,31 +732,41 @@ export class AIAssistantModel {
         backend: modelInfo.backend || 'llama',
         path: modelInfo.path,
         loaded: false
-      } as const);
+      });
 
-      // Store the AI topic metadata
-      const result = await storeVersionedObject(aiTopicData.metadata as unknown as LLM);
-      aiTopicData.metadata = result.obj;
+      // Store AI topic with reference to LLM metadata
+      const aiTopicData = await storeVersionedObject({
+        ...topic,
+        type: 'ai-assistant' as const,
+        capabilities: ['chat'],
+        summary: {
+          config: {
+            enabled: true,
+            maxTokens: 4096,
+            temperature: 0.7
+          }
+        },
+        metadata: llmMetadata.obj
+      });
 
-      // Create journal entry for new topic
-      const journalEntry = {
+      // Post to channel
+      await this.channelManager.postToChannel(topic.id, aiTopicData.obj);
+
+      // Create journal entry
+      await storeVersionedObject({
         $type$: 'JournalEntry',
-        $version$: 1,
         timestamp: Date.now(),
         type: 'llm-topic-created',
         data: {
           topicId: topic.id,
-          modelId: aiTopicData.metadata.path || '',
-          name: aiTopicData.metadata.name,
-          capabilities: aiTopicData.metadata.capabilities,
-          architecture: aiTopicData.metadata.architecture,
-          parameters: aiTopicData.metadata.parameters,
-          size: aiTopicData.metadata.size
+          modelId: llmMetadata.obj.path || '',
+          llmName: llmMetadata.obj.llmName,
+          capabilities: llmMetadata.obj.capabilities,
+          architecture: llmMetadata.obj.architecture,
+          parameters: llmMetadata.obj.parameters,
+          size: llmMetadata.obj.size
         }
-      } as const;
-
-      // Store the journal entry
-      await storeVersionedObject(journalEntry as unknown as JournalEntry);
+      });
     }
   }
 
@@ -972,12 +815,50 @@ export class AIAssistantModel {
         return null;
     }
     return {
-        name: currentModel.name,
+        llmName: currentModel.llmName,
         path: currentModel.path || '',
         size: currentModel.size || 0,
         backend: currentModel.backend || 'llama',
         device: 'cpu',
         capabilities: currentModel.capabilities
     };
+  }
+
+  /**
+   * Creates a contact and topic for the AI assistant
+   */
+  async createAssistantContactAndTopic(
+    name: string = 'AI Assistant',
+    email: string = 'ai@lama.local'
+  ): Promise<{ personId: SHA256IdHash<Person>, topic: Topic }> {
+    // Create the contact
+    const personId = await createSomeoneWithDescription(this.leuteModel, name, email);
+
+    // Create the topic
+    const topic = await this.topicModel.createOneToOneTopic(
+      await this.leuteModel.myMainIdentity(), // Owner
+      personId,                               // AI assistant
+      await this.leuteModel.myMainIdentity()  // Channel owner
+    );
+
+    // Configure as AI topic
+    const aiTopic = {
+      ...topic,
+      type: 'ai-assistant' as const,
+      capabilities: ['chat'],
+      summary: {
+        config: {
+          enabled: true,
+          maxTokens: 4096,
+          temperature: 0.7
+        }
+      }
+    };
+
+    // Store the configured topic
+    const storedTopic = await storeVersionedObject(aiTopic);
+    await this.channelManager.postToChannel(topic.id, storedTopic.obj);
+
+    return { personId, topic: aiTopic };
   }
 } 
