@@ -33,6 +33,7 @@ import { ALL_RECIPES } from '../recipes/index';
 import { getInstanceIdHash } from '@refinio/one.core/lib/instance';
 import * as SecureStore from 'expo-secure-store';
 import { SECURE_STORE } from '@src/settings/constants';
+import { LLMSettingsRecipe } from '../recipes/llm';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
@@ -47,7 +48,8 @@ let authenticator: MultiUser | undefined;
 export const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
   ['Someone' as OneObjectTypeNames, new Set(['personId', 'mainProfile', 'identities'])],
   ['Profile' as OneObjectTypeNames, new Set(['personId', 'owner'])],
-  ['LLM' as OneObjectTypeNames, new Set(['name', 'personId', 'someoneId', 'backend', 'localModel'])]
+  ['LLM' as OneObjectTypeNames, new Set(['name', 'personId', 'someoneId', 'backend', 'localModel'])],
+  ['LLMSettings' as OneObjectTypeNames, new Set(['llmName'])]
 ]);
 
 /**
@@ -154,7 +156,8 @@ export async function createInstance(): Promise<MultiUser> {
     const recipes: Recipe[] = [
       ...RecipesStable,
       ...RecipesExperimental,
-      ...ALL_RECIPES
+      ...ALL_RECIPES,
+      LLMSettingsRecipe
     ];
 
     authenticator = new MultiUser({
@@ -162,7 +165,8 @@ export async function createInstance(): Promise<MultiUser> {
       recipes,
       reverseMaps: RECIPE_MAPS,
       reverseMapsForIdObjects: new Map<OneVersionedObjectTypeNames, Set<string>>([
-        ['LLM' as OneVersionedObjectTypeNames, new Set(['filename'])]
+        ['LLM' as OneVersionedObjectTypeNames, new Set(['filename'])],
+        ['LLMSettings' as OneVersionedObjectTypeNames, new Set(['llmName'])]
       ])
     });
     

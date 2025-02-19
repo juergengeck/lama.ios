@@ -45,7 +45,10 @@ export class ProviderRegistry {
       capabilities: ['chat', 'completion', 'tool_calling', 'code'],
       lastUpdated: Date.now(),
       email: '',
-      apiKeyOwner: ''
+      apiKeyOwner: '',
+      organization: '',
+      endpoint: '',
+      modelPath: ''
     },
     openai: {
       $type$: 'LLMSettings',
@@ -57,7 +60,10 @@ export class ProviderRegistry {
       capabilities: ['chat', 'completion', 'tool_calling'],
       lastUpdated: Date.now(),
       organization: '',
-      apiKeyOwner: ''
+      apiKeyOwner: '',
+      email: '',
+      endpoint: '',
+      modelPath: ''
     },
     cloud: {
       $type$: 'LLMSettings',
@@ -69,7 +75,10 @@ export class ProviderRegistry {
       capabilities: ['chat', 'completion'],
       lastUpdated: Date.now(),
       endpoint: '',
-      apiKeyOwner: ''
+      apiKeyOwner: '',
+      email: '',
+      organization: '',
+      modelPath: ''
     },
     local: {
       $type$: 'LLMSettings',
@@ -84,7 +93,10 @@ export class ProviderRegistry {
       batchSize: 512,
       backend: 'llama',
       modelPath: '',
-      apiKeyOwner: ''
+      apiKeyOwner: '',
+      email: '',
+      organization: '',
+      endpoint: ''
     }
   };
 
@@ -130,6 +142,7 @@ export class ProviderRegistry {
    * Get default configuration for a provider type
    */
   public getDefaultConfig(type: LLMSettings['type']): LLMSettings {
+    const now = Date.now();
     switch (type) {
       case 'anthropic':
         return {
@@ -140,7 +153,12 @@ export class ProviderRegistry {
           temperature: 0.7,
           maxTokens: 4096,
           capabilities: ['chat', 'completion', 'tool_calling', 'code'],
-          lastUpdated: Date.now()
+          lastUpdated: now,
+          apiKeyOwner: '',
+          email: '',
+          organization: '',
+          endpoint: '',
+          modelPath: ''
         };
       case 'openai':
         return {
@@ -151,7 +169,12 @@ export class ProviderRegistry {
           maxTokens: 4096,
           llmName: 'gpt-4-turbo',
           capabilities: ['chat', 'completion', 'tool_calling'],
-          lastUpdated: Date.now()
+          lastUpdated: now,
+          apiKeyOwner: '',
+          email: '',
+          organization: '',
+          endpoint: '',
+          modelPath: ''
         };
       case 'cloud':
         return {
@@ -162,7 +185,12 @@ export class ProviderRegistry {
           maxTokens: 4096,
           llmName: 'mixtral-8x7b',
           capabilities: ['chat', 'completion'],
-          lastUpdated: Date.now()
+          lastUpdated: now,
+          apiKeyOwner: '',
+          email: '',
+          organization: '',
+          endpoint: '',
+          modelPath: ''
         };
       case 'local':
         return {
@@ -173,7 +201,15 @@ export class ProviderRegistry {
           temperature: 0.7,
           maxTokens: 4096,
           capabilities: ['chat', 'completion'],
-          lastUpdated: Date.now()
+          lastUpdated: now,
+          apiKeyOwner: '',
+          email: '',
+          organization: '',
+          endpoint: '',
+          modelPath: '',
+          threads: 4,
+          batchSize: 512,
+          backend: 'llama'
         };
     }
   }

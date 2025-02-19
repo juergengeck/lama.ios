@@ -12,22 +12,20 @@ export default function EditProfileScreen() {
   const theme = useTheme();
   const { instance } = useInstance();
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   // Load current profile data
   useEffect(() => {
     const loadProfile = async () => {
-      if (!instance?.propertyTree) return;
+      if (!instance?.leuteModel) return;
       
       try {
         const me = await instance.leuteModel.me();
-        const currentName = await me.getMainProfileDisplayName();
-        const currentEmail = await instance.propertyTree.getValue('profile.email');
+        const profile = await me.mainProfile();
+        const status = await profile.getStatus();
         
-        setName(currentName || '');
-        setEmail(currentEmail || '');
+        setName(status?.value || '');
       } catch (err) {
         console.error('[EditProfile] Failed to load profile:', err);
         setError(t('errors.loadFailed'));
@@ -38,32 +36,25 @@ export default function EditProfileScreen() {
   }, [instance, t]);
 
   const handleSave = async () => {
-    if (!instance?.propertyTree) return;
+    if (!instance?.leuteModel) return;
     
     setIsLoading(true);
     setError(null);
     
     try {
-      // Validate email format - allow empty email or basic format check
-      if (email && !email.match(/^[^@\s]+@[^@\s]+$/)) {
-        throw new Error(t('errors.invalidEmail'));
-      }
+        const me = await instance.leuteModel.me();
+        const profile = await me.mainProfile();
+        
+        // Update profile status with new name
+        await profile.setStatus(name, 'app');
+        await profile.saveAndLoad();
 
-      // Update profile
-      const me = await instance.leuteModel.me();
-      if (name) {
-        await me.setMainProfileDisplayName(name);
-      }
-      if (email) {
-        await instance.propertyTree.setValue('profile.email', email);
-      }
-
-      router.back();
+        router.back();
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('errors.saveFailed'));
-      console.error('[EditProfile] Failed to save profile:', err);
+        setError(err instanceof Error ? err.message : t('errors.saveFailed'));
+        console.error('[EditProfile] Failed to save profile:', err);
     } finally {
-      setIsLoading(false);
+        setIsLoading(false);
     }
   };
 
@@ -81,17 +72,6 @@ export default function EditProfileScreen() {
         value={name}
         onChangeText={setName}
         mode="outlined"
-        style={styles.input}
-      />
-
-      <TextInput
-        label={t('edit.email.label')}
-        placeholder={t('edit.email.placeholder')}
-        value={email}
-        onChangeText={setEmail}
-        mode="outlined"
-        keyboardType="email-address"
-        autoCapitalize="none"
         style={styles.input}
       />
 

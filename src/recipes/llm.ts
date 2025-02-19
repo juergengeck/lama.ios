@@ -3,22 +3,26 @@
  * Contains all type definitions for Large Language Models in the system
  */
 
-import type { Recipe } from '@refinio/one.core/lib/recipes.js'
+import type { Recipe, VersionNode } from '@refinio/one.core/lib/recipes.js'
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'
 import type { Person } from '@refinio/one.core/lib/recipes.js'
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js'
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js'
 import type { AIAssistantModel } from '../models/AIAssistantModel'
+import type { ChannelInfo } from '@refinio/one.models/lib/recipes/ChannelRecipes.js'
+import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects'
 
 // Type definitions
 export type ModelState = 'ready' | 'loading' | 'error' | 'offline';
 export type LLMCapability = 'chat' | 'inference' | 'tool_calling' | 'summarize' | 'code' | 'completion';
-export type LLMBackend = 'mlx' | 'coreml' | 'llama';
+export type LLMBackend = 'llama' | 'gguf' | 'onnx' | 'mlx';
 
 declare module '@OneObjectInterfaces' {
     interface OneVersionedObjectInterfaces {
         LLMSettings: LLMSettings;
         LLM: LLM;
+        Topic: Topic;
+        LLMAssistantTopic: LLMAssistantTopic;
     }
 
     interface OneUnversionedObjectInterfaces {
@@ -30,6 +34,8 @@ declare module '@OneObjectInterfaces' {
     interface OneIdObjectInterfaces {
         LLM: { llmName: string };
         LLMSettings: { llmName: string };
+        Topic: { id: string };
+        LLMAssistantTopic: { name: string };
     }
 }
 
@@ -108,45 +114,40 @@ export const LLMSettingsRecipe: Recipe = {
     name: 'LLMSettings',
     rule: [
         {
-            itemprop: '$type$',
-            itemtype: { type: 'string' },
-            optional: false
-        },
-        {
             itemprop: 'type',
-            itemtype: { type: 'string' },
-            optional: false
-        },
-        {
-            itemprop: 'enabled',
-            itemtype: { type: 'boolean' },
-            optional: false
-        },
-        {
-            itemprop: 'temperature',
-            itemtype: { type: 'number' },
-            optional: false
-        },
-        {
-            itemprop: 'maxTokens',
-            itemtype: { type: 'number' },
-            optional: false
+            itemtype: { type: 'string' }
         },
         {
             itemprop: 'llmName',
             itemtype: { type: 'string' },
-            optional: false
+            isId: true
+        },
+        {
+            itemprop: 'enabled',
+            itemtype: { type: 'boolean' }
         },
         {
             itemprop: 'capabilities',
-            itemtype: { 
-                type: 'array',
-                item: { type: 'string' }
-            },
-            optional: false
+            itemtype: { type: 'array', item: { type: 'string' } }
         },
         {
-            itemprop: 'apiKey',
+            itemprop: 'maxTokens',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'temperature',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'lastUpdated',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'apiKeyOwner',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'email',
             itemtype: { type: 'string' },
             optional: true
         },
@@ -157,11 +158,6 @@ export const LLMSettingsRecipe: Recipe = {
         },
         {
             itemprop: 'endpoint',
-            itemtype: { type: 'string' },
-            optional: true
-        },
-        {
-            itemprop: 'email',
             itemtype: { type: 'string' },
             optional: true
         },
@@ -184,11 +180,6 @@ export const LLMSettingsRecipe: Recipe = {
             itemprop: 'backend',
             itemtype: { type: 'string' },
             optional: true
-        },
-        {
-            itemprop: 'apiKeyOwner',
-            itemtype: { type: 'string' },
-            optional: false
         }
     ]
 };
@@ -397,20 +388,83 @@ export interface LLMSummaryConfig {
     maxLength: number;
 }
 
-export interface LLMAssistantTopic extends Topic {
+// Base interface for AI assistant topics
+export interface LLMAssistantTopic {
+    $type$: 'LLMAssistantTopic';
     type: 'ai-assistant';
+    id: string;  // Required by base Topic interface
+    name: string;  // Immutable database key for this LLMAssistantTopic
+    channel: string;
     capabilities: string[];
-    summary: {
-        config: LLMSummaryConfig;
-        lastSummary?: {
-            text: string;
-            messageRange: [string, string];
-            timestamp: number;
-            provider: string;
-        };
-    };
-    metadata: LLM;
+    summaryConfigEnabled: boolean;
+    summaryConfigMaxLength: number;
+    summaryLastSummaryText: string | undefined;
+    summaryLastSummaryMessageRange: string[] | undefined;
+    summaryLastSummaryTimestamp: number | undefined;
+    summaryLastSummaryProvider: string | undefined;
+    metadata: SHA256IdHash<LLM>;  // Reference to the stored LLM object
 }
+
+// Recipe for LLMAssistantTopic
+export const LLMAssistantTopicRecipe: Recipe = {
+    $type$: 'Recipe',
+    name: 'LLMAssistantTopic',
+    rule: [
+        {
+            itemprop: 'type',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'id',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'name',
+            itemtype: { type: 'string' },
+            isId: true  // This field is the immutable database key
+        },
+        {
+            itemprop: 'channel',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'capabilities',
+            itemtype: { type: 'array', item: { type: 'string' } }
+        },
+        {
+            itemprop: 'summaryConfigEnabled',
+            itemtype: { type: 'boolean' }
+        },
+        {
+            itemprop: 'summaryConfigMaxLength',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'summaryLastSummaryText',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'summaryLastSummaryMessageRange',
+            itemtype: { type: 'array', item: { type: 'string' } },
+            optional: true
+        },
+        {
+            itemprop: 'summaryLastSummaryTimestamp',
+            itemtype: { type: 'number' },
+            optional: true
+        },
+        {
+            itemprop: 'summaryLastSummaryProvider',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'metadata',
+            itemtype: { type: 'referenceToId', allowedTypes: new Set(['LLM']) }
+        }
+    ]
+};
 
 export interface BaseLLMConfig extends LLMConfig {
     llmName: string;
@@ -491,7 +545,24 @@ export const isProviderSettings = (
 declare module '@refinio/one.core/lib/recipes' {
     interface RecipeTypes {
         'LLMSettings': LLMSettings;
-        'LLM': LLM;
+        'Topic': Topic;
+        'LLMAssistantTopic': LLMAssistantTopic;
+    }
+}
+
+// Register with OneObjectInterfaces
+declare module '@OneObjectInterfaces' {
+    interface OneVersionedObjectInterfaces {
+        LLMSettings: LLMSettings;
+        LLM: LLM;
+        Topic: Topic;
+        LLMAssistantTopic: LLMAssistantTopic;
+    }
+    
+    interface OneIdObjectInterfaces {
+        LLMSettings: { llmName: string };
+        Topic: { id: string };
+        LLMAssistantTopic: { name: string };
     }
 }
 
@@ -501,10 +572,37 @@ const LLMRecipes: Recipe[] = [
     LLMRecipe,
     LLMProcessingStatusRecipe,
     LLMResponseRecipe,
-    LLMUIModelRecipe
+    LLMUIModelRecipe,
+    LLMAssistantTopicRecipe
 ];
 
 // Remove manual registration - recipes are registered through export
 // LLMRecipes.forEach(recipe => addRecipeToRuntime(recipe));
 
 export default LLMRecipes;
+
+/**
+ * Convert a Topic to an LLMAssistantTopic
+ * This ensures all required fields are present and correctly typed
+ */
+export async function convertToLLMAssistantTopic(topic: Topic, metadata: LLM): Promise<LLMAssistantTopic> {
+    // First store the LLM object to get its hash
+    const storedLLM = await storeVersionedObject(metadata);
+    const llmHash = storedLLM.idHash;
+
+    return {
+        $type$: 'LLMAssistantTopic',
+        type: 'ai-assistant',
+        id: topic.id,  // Keep the base Topic id
+        name: topic.name || metadata.llmName,  // Use name as our ID field
+        channel: topic.channel,
+        capabilities: metadata.capabilities,
+        summaryConfigEnabled: false,
+        summaryConfigMaxLength: 500,
+        summaryLastSummaryText: undefined,
+        summaryLastSummaryMessageRange: undefined,
+        summaryLastSummaryTimestamp: undefined,
+        summaryLastSummaryProvider: undefined,
+        metadata: llmHash
+    };
+}

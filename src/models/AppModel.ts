@@ -71,7 +71,6 @@ export class AppModel extends Model {
             throw new Error('Instance ID not available');
         }
         this._propertyTree = new PropertyTreeStore(instanceId);
-        this._settingsManager = new SettingsManager(this._propertyTree);
     }
 
     // Public getters with null checks
@@ -175,88 +174,212 @@ export class AppModel extends Model {
      * Initialize the application model and its components
      */
     public async init(): Promise<void> {
+        const startTime = Date.now();
+        console.log('[AppModel] INITIALIZATION START:', {
+            currentState: this.state.currentState,
+            isInitializing: this._isInitializing,
+            isShuttingDown: this._isShuttingDown,
+            timestamp: startTime,
+            state: 'starting'
+        });
+
         // Only initialize once
         if (this.state.currentState === 'Initialised') {
-            console.log('[AppModel] Already initialized');
+            console.log('[AppModel] INITIALIZATION SKIPPED:', {
+                reason: 'already initialized',
+                timestamp: Date.now() - startTime,
+                state: 'skipped'
+            });
             return;
         }
 
+        if (this._isInitializing) {
+            console.log('[AppModel] INITIALIZATION SKIPPED:', {
+                reason: 'already in progress',
+                timestamp: Date.now() - startTime,
+                state: 'skipped'
+            });
+            return;
+        }
+
+        this._isInitializing = true;
+
         try {
-            console.log('[AppModel] Starting initialization');
-            
-            // 1. Initialize settings manager first - both core and runtime
-            if (!this._settingsManager && this._propertyTree) {
-                console.log('[AppModel] Initializing settings manager...');
-                this._settingsManager = new SettingsManager(this._propertyTree);
-                await this._settingsManager.initialize();
-                console.log('[AppModel] Settings initialized');
-            }
-            
-            // 2. Initialize core infrastructure
-            console.log('[AppModel] Initializing core infrastructure...');
+            // 1. Initialize core infrastructure
+            console.log('[AppModel] CORE INIT START:', {
+                timestamp: Date.now() - startTime,
+                state: 'core_starting'
+            });
+
             this._leuteModel = new LeuteModelExtended(this._commServerUrl);
+            console.log('[AppModel] LEUTE MODEL CREATED:', {
+                commServerUrl: this._commServerUrl,
+                timestamp: Date.now() - startTime,
+                state: 'leute_created'
+            });
+
             await this._leuteModel.init();
+            console.log('[AppModel] LEUTE MODEL READY:', {
+                timestamp: Date.now() - startTime,
+                state: 'leute_ready'
+            });
             
             this._channelManager = new ChannelManager(this._leuteModel);
+            console.log('[AppModel] CHANNEL MANAGER CREATED:', {
+                timestamp: Date.now() - startTime,
+                state: 'channel_created'
+            });
+
             await this._channelManager.init();
+            console.log('[AppModel] CHANNEL MANAGER READY:', {
+                timestamp: Date.now() - startTime,
+                state: 'channel_ready'
+            });
             
             this._leuteModel.setChannelManager(this._channelManager);
+            console.log('[AppModel] CORE INFRASTRUCTURE READY:', {
+                timestamp: Date.now() - startTime,
+                state: 'core_ready'
+            });
 
-            // 3. Get user profile
-            console.log('[AppModel] Getting user profile...');
+            // 2. Get user profile
+            console.log('[AppModel] PROFILE INIT START:', {
+                timestamp: Date.now() - startTime,
+                state: 'profile_starting'
+            });
+
             const me = await this._leuteModel.me();
-            if (!me) throw new Error('Failed to get user');
+            if (!me) {
+                const error = 'Failed to get user';
+                console.error('[AppModel] PROFILE INIT FAILED:', {
+                    error,
+                    timestamp: Date.now() - startTime,
+                    state: 'error'
+                });
+                throw new Error(error);
+            }
+            console.log('[AppModel] USER RETRIEVED:', {
+                timestamp: Date.now() - startTime,
+                state: 'user_ready'
+            });
 
             const mainIdentity = await me.mainIdentity();
-            if (!mainIdentity) throw new Error('Failed to get main identity');
+            if (!mainIdentity) {
+                const error = 'Failed to get main identity';
+                console.error('[AppModel] PROFILE INIT FAILED:', {
+                    error,
+                    timestamp: Date.now() - startTime,
+                    state: 'error'
+                });
+                throw new Error(error);
+            }
+            console.log('[AppModel] IDENTITY RETRIEVED:', {
+                timestamp: Date.now() - startTime,
+                state: 'identity_ready'
+            });
             
             this._profile = await me.mainProfile();
-            if (!this._profile) throw new Error('Failed to get user profile');
+            if (!this._profile) {
+                const error = 'Failed to get user profile';
+                console.error('[AppModel] PROFILE INIT FAILED:', {
+                    error,
+                    timestamp: Date.now() - startTime,
+                    state: 'error'
+                });
+                throw new Error(error);
+            }
+            console.log('[AppModel] PROFILE READY:', {
+                timestamp: Date.now() - startTime,
+                state: 'profile_ready'
+            });
 
-            // 4. Initialize models
+            // 3. Initialize models
+            console.log('[AppModel] MODELS INIT START:', {
+                timestamp: Date.now() - startTime,
+                state: 'models_starting'
+            });
             await this.initializeModels();
+            console.log('[AppModel] MODELS READY:', {
+                timestamp: Date.now() - startTime,
+                state: 'models_ready'
+            });
 
-            // 5. Initialize AI system
-            try {
-                await this.initializeAISystem();
-            } catch (error) {
-                console.warn('[AppModel] Note: AI system initialization failed:', error);
+            // 4. Initialize settings manager
+            if (!this._settingsManager && this._propertyTree) {
+                console.log('[AppModel] SETTINGS INIT START:', {
+                    timestamp: Date.now() - startTime,
+                    state: 'settings_starting'
+                });
+                this._settingsManager = new SettingsManager(this._propertyTree);
+                await this._settingsManager.initialize();
+                console.log('[AppModel] SETTINGS READY:', {
+                    timestamp: Date.now() - startTime,
+                    state: 'settings_ready'
+                });
+            } else {
+                console.log('[AppModel] SETTINGS INIT SKIPPED:', {
+                    hasManager: !!this._settingsManager,
+                    hasPropertyTree: !!this._propertyTree,
+                    timestamp: Date.now() - startTime,
+                    state: 'settings_skipped'
+                });
             }
 
-            console.log('[AppModel] Initialization complete');
+            // 5. Initialize AI system
+            if (this._profile && this._channelManager && this._leuteModel && this._topicModel && this._settingsManager) {
+                console.log('[AppModel] AI SYSTEM INIT START:', {
+                    timestamp: Date.now() - startTime,
+                    state: 'ai_starting'
+                });
+                try {
+                    this._modelManager = await LLMManager.getInstance(
+                        this._profile.personId,
+                        this._channelManager,
+                        this._leuteModel,
+                        this._topicModel,
+                        this._settingsManager
+                    );
+                    this._isModelManagerReady = true;
+                    this.onModelManagerReady.emit();
+                    console.log('[AppModel] AI SYSTEM READY:', {
+                        timestamp: Date.now() - startTime,
+                        state: 'ai_ready'
+                    });
+                } catch (error) {
+                    console.error('[AppModel] AI SYSTEM INIT FAILED:', {
+                        error: error instanceof Error ? error.message : 'Unknown error',
+                        stack: error instanceof Error ? error.stack : undefined,
+                        timestamp: Date.now() - startTime,
+                        state: 'error'
+                    });
+                }
+            } else {
+                console.log('[AppModel] AI SYSTEM INIT SKIPPED:', {
+                    hasProfile: !!this._profile,
+                    hasChannelManager: !!this._channelManager,
+                    hasLeuteModel: !!this._leuteModel,
+                    hasTopicModel: !!this._topicModel,
+                    hasSettingsManager: !!this._settingsManager,
+                    timestamp: Date.now() - startTime,
+                    state: 'ai_skipped'
+                });
+            }
+
             this.state.triggerEvent('init');
+            this._isInitializing = false;
+            console.log('[AppModel] INITIALIZATION COMPLETE:', {
+                duration: Date.now() - startTime,
+                state: 'complete'
+            });
             
         } catch (error) {
-            console.error('[AppModel] Initialization failed:', error);
-            throw error;
-        }
-    }
-
-    private async initializeAISystem(): Promise<void> {
-        if (!this._settingsManager) {
-            throw new Error('Settings manager not initialized');
-        }
-
-        if (!this._channelManager || !this._leuteModel || !this._topicModel || !this._profile) {
-            throw new Error('Required dependencies not initialized');
-        }
-
-        try {
-            // Initialize AI system
-            this._modelManager = new LLMManager(
-                this._profile.personId,
-                this._channelManager,
-                this._leuteModel,
-                this._topicModel,
-                this._settingsManager
-            );
-            await this._modelManager.init();
-
-            this._isModelManagerReady = true;
-            this.onModelManagerReady.emit();
-
-        } catch (error) {
-            console.error('[AppModel] AI system initialization failed:', error);
+            this._isInitializing = false;
+            console.error('[AppModel] INITIALIZATION FAILED:', {
+                error: error instanceof Error ? error.message : 'Unknown error',
+                stack: error instanceof Error ? error.stack : undefined,
+                timestamp: Date.now() - startTime,
+                state: 'error'
+            });
             throw error;
         }
     }
@@ -367,7 +490,19 @@ export class AppModel extends Model {
         }
 
         // Initialize the AI system if needed
-        await this.initializeAISystem();
+        if (!this._modelManager && this._profile && this._channelManager && this._leuteModel && this._topicModel && this._settingsManager) {
+            console.log('[AppModel] Initializing AI system...');
+            this._modelManager = await LLMManager.getInstance(
+                this._profile.personId,
+                this._channelManager,
+                this._leuteModel,
+                this._topicModel,
+                this._settingsManager
+            );
+            this._isModelManagerReady = true;
+            this.onModelManagerReady.emit();
+            console.log('[AppModel] AI system initialized');
+        }
 
         // At this point initialization should be complete
         if (!this._modelManager) {

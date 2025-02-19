@@ -12,8 +12,6 @@ interface Profile {
   model: ProfileModel;
   personId: SHA256IdHash<Person>;
   name: string;
-  email?: string;
-  avatar?: string;
   isOnline: boolean;
   lastSeen?: Date;
 }
@@ -43,27 +41,21 @@ export function useProfiles() {
       // Get my profile
       const me = await instance.leuteModel.me();
       const myProfile = await me.mainProfile();
-      const myName = await me.getMainProfileDisplayName() || 'Unnamed';
-      const myEmail = await getMyEmail(instance);
-      
-      // Set my status to online
-      await myProfile.setStatus('online', 'app');
-      await myProfile.saveAndLoad();
+      const myStatus = await myProfile.getStatus();
 
       // Get others' profiles
       const others = await instance.leuteModel.others();
       const otherProfiles = await Promise.all(
         others.map(async (someone) => {
           const profile = await someone.mainProfile();
-          const name = await someone.getMainProfileDisplayName() || 'Unnamed';
-          const status = profile.getStatus();
+          const status = await profile.getStatus();
           const isOnline = status?.value === 'online';
           const lastSeen = status ? new Date(status.timestamp) : undefined;
           
           return {
             model: profile,
             personId: profile.personId,
-            name,
+            name: status?.value || 'Unnamed',
             isOnline,
             lastSeen
           };
@@ -75,8 +67,7 @@ export function useProfiles() {
         {
           model: myProfile,
           personId: myProfile.personId,
-          name: myName,
-          email: myEmail,
+          name: myStatus?.value || 'Unnamed',
           isOnline: true,
           lastSeen: new Date()
         },
@@ -111,11 +102,10 @@ export function useProfiles() {
     return () => {
       unsubscribeLeute();
       if (instance?.leuteModel) {
-        instance.leuteModel.me().then(async me => {
-          const myProfile = await me.mainProfile();
-          await myProfile.setStatus('offline', 'app');
-          await myProfile.saveAndLoad();
-        }).catch(console.error);
+        instance.leuteModel.me()
+          .then(me => me.mainProfile())
+          .then(profile => profile.setStatus('offline', 'app'))
+          .catch(console.error);
       }
     };
   }, [instance, loadProfiles]);

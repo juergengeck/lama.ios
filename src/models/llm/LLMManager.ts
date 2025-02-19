@@ -1,15 +1,13 @@
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { SettingsManager } from '@src/settings/SettingsManager';
-import type { LLMSettings, LLMAssistantTopic } from '@src/recipes/llm';
+import { LLM, LLMSettings, LLMAssistantTopic, convertToLLMAssistantTopic, LLMCapability, LLMBackend, ModelState } from '../../recipes/llm';
 import { ProviderRegistry } from './providers/config';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
-import ChannelManager, { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
-import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
-import type { LLM } from '@src/recipes/llm';
 import type { JournalEntry } from '@src/recipes/JournalRecipes';
 import { LLMSettingsModel } from '@src/models/LLMSettingsModel';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
@@ -18,15 +16,14 @@ import { ClaudeService } from '@src/services/ClaudeService';
 import * as FileSystem from 'expo-file-system';
 import { getStorageDir } from '@refinio/one.core/lib/system/storage-base.js';
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
-import { createPerson } from '@refinio/one.models/lib/misc/person.js';
-import { generateNewIdentity } from '@refinio/one.models/lib/misc/IdentityExchange.js';
-import { AIAssistantModel } from '@src/models/AIAssistantModel';
+import { doesPersonExistByEmail } from '@refinio/one.models/lib/misc/person.js';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile.js';
-import { calculatePersonIdHash } from '@src/utils/identity';
-import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
-import { createSomeoneWithDescription } from '@src/utils/identity';
-import type { PersonName, PersonStatus } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions';
-import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
+import type { PersonStatus } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions.js';
+import { ILLMProvider } from './ILLMProvider';
+import { AIAssistantModel } from '@src/models/AIAssistantModel';
+import { createIdentityWithProfile, createSomeoneWithDescription, calculatePersonIdHash } from '../../utils/identity';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import { TopicModelExtended } from '../../models/TopicModelExtended';
 
 /**
  * Manager for LLM model lifecycle and resources
@@ -36,7 +33,7 @@ import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.j
  * - Runtime state management
  * - Integration with settings model for configuration
  */
-export class LLMManager extends Model {
+export class LLMManager extends Model implements ILLMProvider {
     private static instance: LLMManager | null = null;
     private readonly settingsManager: SettingsManager;
     private readonly channelManager: ChannelManager;
@@ -45,7 +42,7 @@ export class LLMManager extends Model {
     private readonly ownerPersonId: SHA256IdHash<Person>;
     private readonly settingsModel: LLMSettingsModel;
     private claudeService: ClaudeService | null = null;
-    private _modelState: 'initializing' | 'ready' | 'error' | 'shutdown' = 'initializing';
+    private _modelState: ModelState = 'loading';
     private _isInitialized = false;
     private _isInitializing = false;
     private _isShuttingDown = false;
@@ -68,7 +65,7 @@ export class LLMManager extends Model {
         this.leuteModel = leuteModel;
         this.topicModel = topicModel;
         this.settingsManager = settingsManager;
-        this.settingsModel = new LLMSettingsModel(settingsManager, channelManager);
+        this.settingsModel = new LLMSettingsModel(settingsManager, channelManager, this.ownerPersonId);
     }
 
     /**
@@ -76,18 +73,33 @@ export class LLMManager extends Model {
      */
     private async createJournalEntry(entry: JournalEntry): Promise<void> {
         try {
+            console.log('[LLMManager] Storing journal entry in versioned storage:', {
+                type: entry.type,
+                name: entry.name,
+                timestamp: entry.timestamp,
+                data: entry.data
+            });
+            
             // Store in versioned storage first
-            await storeVersionedObject(entry);
+            const stored = await storeVersionedObject(entry);
+            console.log('[LLMManager] Journal entry stored:', stored.obj);
             
             // Then post to channel
+            console.log('[LLMManager] Posting journal entry to channel:', entry.type);
             await this.channelManager.postToChannel('journal', entry);
             
-            console.log('[LLMManager] Created journal entry:', {
+            console.log('[LLMManager] Journal entry created successfully:', {
                 name: entry.name,
                 type: entry.type
             });
         } catch (error) {
             console.error('[LLMManager] Failed to create journal entry:', error);
+            if (error instanceof Error) {
+                console.error('[LLMManager] Error details:', {
+                    message: error.message,
+                    stack: error.stack
+                });
+            }
             throw error;
         }
     }
@@ -96,48 +108,125 @@ export class LLMManager extends Model {
      * Initialize provider with current settings
      */
     private async activateProvider(type: LLMSettings['type']): Promise<void> {
-        console.log('[LLMManager] Activating provider:', type);
+        const startTime = Date.now();
+        console.log('[LLMManager] ACTIVATION START:', {
+            type,
+            timestamp: startTime,
+            state: 'starting'
+        });
         
+        // 1. Get and validate settings
         const settings = await this.settingsModel.getSettings(type);
+        console.log('[LLMManager] SETTINGS RETRIEVED:', {
+            type,
+            llmName: settings?.llmName,
+            enabled: settings?.enabled,
+            capabilities: settings?.capabilities,
+            apiKeyOwner: settings?.apiKeyOwner || 'none',
+            timestamp: Date.now() - startTime,
+            state: 'settings_loaded'
+        });
+
         if (!settings) {
-            console.error('[LLMManager] No settings found for provider:', type);
-            throw new Error(`No settings found for provider ${type}`);
+            const error = `No settings found for provider ${type}`;
+            console.error('[LLMManager] ACTIVATION FAILED:', {
+                type,
+                error,
+                timestamp: Date.now() - startTime,
+                state: 'error'
+            });
+            throw new Error(error);
         }
 
-        // Create contact and topic if needed
-        const { personId, topicId } = await this.createLLMContact(settings);
-
-        // Initialize provider based on type
-        if (type === 'anthropic') {
-            console.log('[LLMManager] Initializing Claude service');
-            await this.initializeClaudeService(settings);
-            console.log('[LLMManager] Claude service initialized');
-        }
-
-        // Create journal entry for provider activation with detailed metadata
-        const activationEntry: JournalEntry = {
-            $type$: 'JournalEntry',
-            name: `llm-provider-${type}-activated`,
-            timestamp: Date.now(),
-            type: 'llm-provider-activated',
-            data: {
-                providerId: type,
+        try {
+            // 2. Create/verify contact
+            console.log('[LLMManager] CONTACT CREATION START:', {
+                type,
                 llmName: settings.llmName,
+                timestamp: Date.now() - startTime,
+                state: 'creating_contact'
+            });
+
+            const { personId, topicId } = await this.createLLMContact(settings);
+            
+            console.log('[LLMManager] CONTACT CREATED:', {
+                type,
                 personId,
                 topicId,
-                capabilities: settings.capabilities,
-                email: settings.email,
-                endpoint: settings.endpoint,
-                organization: settings.organization,
-                temperature: settings.temperature,
-                maxTokens: settings.maxTokens,
-                threads: settings.threads,
-                batchSize: settings.batchSize,
-                backend: settings.backend,
-                lastUpdated: settings.lastUpdated
+                timestamp: Date.now() - startTime,
+                state: 'contact_ready'
+            });
+
+            // 3. Initialize specific provider
+            if (type === 'anthropic') {
+                console.log('[LLMManager] CLAUDE SERVICE INIT START:', {
+                    llmName: settings.llmName,
+                    capabilities: settings.capabilities,
+                    maxTokens: settings.maxTokens,
+                    temperature: settings.temperature,
+                    timestamp: Date.now() - startTime,
+                    state: 'initializing_claude'
+                });
+
+                await this.initializeClaudeService(settings);
+                
+                console.log('[LLMManager] CLAUDE SERVICE READY:', {
+                    type,
+                    timestamp: Date.now() - startTime,
+                    state: 'claude_ready'
+                });
             }
-        };
-        await this.createJournalEntry(activationEntry);
+
+            // 4. Create activation record
+            const activationEntry: JournalEntry = {
+                $type$: 'JournalEntry',
+                name: `llm-provider-${type}-activated`,
+                timestamp: Date.now(),
+                type: 'llm-provider-activated',
+                data: {
+                    providerId: type,
+                    llmName: settings.llmName,
+                    personId,
+                    topicId,
+                    capabilities: settings.capabilities,
+                    email: settings.email,
+                    endpoint: settings.endpoint,
+                    organization: settings.organization,
+                    temperature: settings.temperature,
+                    maxTokens: settings.maxTokens,
+                    threads: settings.threads,
+                    batchSize: settings.batchSize,
+                    backend: settings.backend,
+                    lastUpdated: settings.lastUpdated,
+                    activationTime: Date.now() - startTime
+                }
+            };
+
+            console.log('[LLMManager] STORING ACTIVATION RECORD:', {
+                type,
+                name: activationEntry.name,
+                timestamp: Date.now() - startTime,
+                state: 'storing_record'
+            });
+
+            await this.createJournalEntry(activationEntry);
+
+            console.log('[LLMManager] ACTIVATION COMPLETE:', {
+                type,
+                duration: Date.now() - startTime,
+                state: 'complete'
+            });
+
+        } catch (error) {
+            console.error('[LLMManager] ACTIVATION FAILED:', {
+                type,
+                error: error instanceof Error ? error.message : 'Unknown error',
+                stack: error instanceof Error ? error.stack : undefined,
+                timestamp: Date.now() - startTime,
+                state: 'error'
+            });
+            throw error;
+        }
     }
 
     /**
@@ -219,170 +308,208 @@ export class LLMManager extends Model {
     /**
      * Creates a complete LLM contact with identity and topic
      */
-    private async createLLMContact(config: LLMSettings): Promise<{
+    public async createLLMContact(config: LLMSettings): Promise<{
         personId: SHA256IdHash<Person>;
         topicId: string;
     }> {
-        console.log('[LLMManager] Creating LLM contact for config:', {
-            type: config.type,
+        const startTime = Date.now();
+        const email = `${config.llmName}@${config.type}.local`;
+        
+        console.log('[LLMManager] CONTACT CREATION START:', {
             llmName: config.llmName,
-            enabled: config.enabled,
-            email: config.email,
-            apiKey: config.apiKey ? '[HIDDEN]' : undefined
+            type: config.type,
+            email,
+            capabilities: config.capabilities,
+            backend: config.backend,
+            timestamp: startTime,
+            state: 'starting'
         });
 
-        // Calculate email for identity - use standardized format for LLM contacts
-        const llmEmail = `${config.llmName?.toLowerCase().replace(/[^a-z0-9]/g, '-')}@${config.type}.local`;
-        console.log('[LLMManager] Using standardized email for LLM identity:', llmEmail);
-
-        // Create or get existing identity
-        const personId = await this.createLLMIdentity(config.llmName || 'Unknown Model', llmEmail);
-        console.log('[LLMManager] Created/Retrieved LLM identity:', personId);
-
-        // Store API key owner's email in settings if provided
-        if (config.email && config.email !== llmEmail) {
-            await this.settingsModel.updateSettings(config.type, {
-                apiKeyOwner: config.email
-            });
-        }
-
-        // Ensure journal channel exists
-        const hasJournalChannel = await this.channelManager.hasChannel('journal', this.ownerPersonId);
-        console.log('[LLMManager] Journal channel exists:', hasJournalChannel);
-        
-        if (!hasJournalChannel) {
-            console.log('[LLMManager] Creating journal channel');
-            await this.channelManager.createChannel('journal', this.ownerPersonId);
-            console.log('[LLMManager] Journal channel created');
-        }
-
-        // Check if topic already exists
-        const existingTopics = await this.topicModel.topics.queryById(personId.toString());
-        console.log('[LLMManager] Existing topic for channel:', existingTopics ? 'found' : 'not found');
-
-        if (existingTopics) {
-            console.log('[LLMManager] Using existing topic:', existingTopics.id);
-            return {
-                personId,
-                topicId: existingTopics.id
-            };
-        }
-
-        // Create AI topic
-        console.log('[LLMManager] Creating one-to-one topic with:', {
-            owner: this.ownerPersonId,
-            person: personId
+        // 1. Create/get person with identity
+        console.log('[LLMManager] CREATING IDENTITY:', {
+            email,
+            name: config.llmName,
+            timestamp: Date.now() - startTime,
+            state: 'creating_identity'
         });
         
-        const topic = await this.topicModel.createOneToOneTopic(
-            this.ownerPersonId,
+        const personId = await this.createLLMIdentity(config.llmName, email);
+        
+        console.log('[LLMManager] IDENTITY READY:', {
+            email,
             personId,
-            personId  // Channel owner should be the AI, not the user
-        );
-        console.log('[LLMManager] Created topic:', topic.id);
+            timestamp: Date.now() - startTime,
+            state: 'identity_ready'
+        });
 
-        // Configure as AI topic
-        const aiTopic: LLMAssistantTopic = {
-            ...topic,
-            $type$: 'Topic' as const,
-            type: 'ai-assistant',
-            name: config.llmName || 'Unknown Model',
-            capabilities: config.capabilities || ['chat'],
-            summary: {
-                config: {
-                    enabled: false,
-                    maxLength: 500
-                }
-            },
-            metadata: {
-                $type$: 'LLM' as const,
-                llmName: config.llmName || 'Unknown Model',
-                architecture: '',
-                parameters: 0,
-                contextLength: 4096,
-                quantization: '',
-                temperature: config.temperature || 0.7,
-                maxTokens: config.maxTokens || 2048,
-                capabilities: config.capabilities || ['chat'],
-                modelType: config.type,
+        // 2. Create/verify topic using one.models functionality
+        console.log('[LLMManager] CHECKING EXISTING TOPIC:', {
+            personId,
+            timestamp: Date.now() - startTime,
+            state: 'checking_topic'
+        });
+
+        // Use TopicModel's built-in query functionality
+        const existingTopic = await this.topicModel.topics.queryById(personId.toString());
+        let topic;
+
+        if (!existingTopic) {
+            console.log('[LLMManager] CREATING NEW TOPIC:', {
+                owner: this.ownerPersonId,
+                person: personId,
+                timestamp: Date.now() - startTime,
+                state: 'creating_topic'
+            });
+            
+            // Create LLM topic with channel data
+            topic = await (this.topicModel as TopicModelExtended).createLLMTopic(
+                this.ownerPersonId,
                 personId,
-                createdAt: new Date().toISOString(),
-                lastInitialized: Date.now(),
-                lastUsed: new Date().toISOString(),
-                usageCount: 0,
-                deleted: false
-            }
-        };
-
-        try {
-            // Store configured topic and ensure persistence
-            console.log('[LLMManager] Storing AI topic');
-            const storedTopic = await storeVersionedObject(aiTopic);
-            console.log('[LLMManager] Topic stored, posting to channel:', topic.id);
-            await this.channelManager.postToChannel(personId.toString(), storedTopic.obj);
-            console.log('[LLMManager] Topic posted to channel');
-
-            // Create journal entry for contact creation
-            const contactCreationEntry: JournalEntry = {
-                $type$: 'JournalEntry',
-                name: `llm-contact-${config.llmName}`,
-                timestamp: Date.now(),
-                type: 'llm-contact-created',
-                data: {
-                    providerId: config.type,
+                {
                     llmName: config.llmName,
-                    personId,
-                    topicId: topic.id,
+                    modelType: config.type,
                     capabilities: config.capabilities,
-                    email: llmEmail,
-                    architecture: aiTopic.metadata.architecture,
-                    contextLength: aiTopic.metadata.contextLength,
-                    temperature: aiTopic.metadata.temperature,
-                    maxTokens: aiTopic.metadata.maxTokens
-                }
-            };
-            console.log('[LLMManager] Creating journal entry for contact creation');
-            await this.createJournalEntry(contactCreationEntry);
-            console.log('[LLMManager] Contact creation complete');
-
-            return {
-                personId,
-                topicId: topic.id
-            };
-        } catch (error) {
-            console.error('[LLMManager] Failed to create topic:', error);
-            throw error;
+                    personId: personId,
+                    temperature: config.temperature,
+                    maxTokens: config.maxTokens,
+                    lastInitialized: Date.now()
+                },
+                this.ownerPersonId  // Owner is the channel owner
+            );
+            
+            console.log('[LLMManager] TOPIC CREATED:', {
+                channel: topic.channel,
+                id: topic.id,
+                timestamp: Date.now() - startTime,
+                state: 'topic_created'
+            });
+        } else {
+            console.log('[LLMManager] USING EXISTING TOPIC:', {
+                id: existingTopic.id,
+                channel: existingTopic.channel,
+                timestamp: Date.now() - startTime,
+                state: 'topic_exists'
+            });
+            topic = existingTopic;
         }
+        
+        console.log('[LLMManager] CONTACT CREATION COMPLETE:', {
+            personId,
+            topicId: topic.id,
+            duration: Date.now() - startTime,
+            state: 'complete'
+        });
+
+        return {
+            personId,
+            topicId: topic.id
+        };
     }
 
     /**
-     * Creates a new LLM identity using one.core helpers
+     * Creates a new LLM identity with profile or updates existing one
      */
     private async createLLMIdentity(name: string, email: string): Promise<SHA256IdHash<Person>> {
-        console.log('[LLMManager] Creating/retrieving identity for:', { name, email });
-        
-        // Create or get existing identity with profile
-        const someone = await createSomeoneWithDescription(
-            this.leuteModel,
+        console.log('[LLMManager] Creating/retrieving identity:', {
             name,
-            email
-        );
-        console.log('[LLMManager] Created/retrieved someone:', someone);
+            email,
+            leuteModel: !!this.leuteModel,
+            state: 'starting'
+        });
 
-        // Update the profile with AI-specific status
-        const profile = await this.leuteModel.getMainProfile(someone);
-        console.log('[LLMManager] Retrieved profile:', profile ? 'exists' : 'missing');
-        
-        if (profile) {
-            console.log('[LLMManager] Setting AI status for profile');
-            await profile.setStatus(name, 'lama.ai-assistant');
-            await profile.saveAndLoad();
-            console.log('[LLMManager] Profile updated and saved');
-        } else {
-            console.warn('[LLMManager] No profile found for identity');
+        try {
+            // First check if identity exists
+            const personId = await calculatePersonIdHash(email);
+            console.log('[LLMManager] Calculated person ID:', {
+                personId,
+                state: 'id_calculated'
+            });
+            
+            // Try to get existing Someone
+            const someone = await this.leuteModel.getSomeone(personId);
+            
+            if (!someone) {
+                console.log('[LLMManager] No Someone found, creating new identity:', {
+                    personId,
+                    state: 'creating_new'
+                });
+                
+                // Create Someone with shallow identity
+                const someoneId = await this.leuteModel.createSomeoneWithShallowIdentity(email);
+                console.log('[LLMManager] Created Someone:', {
+                    someoneId,
+                    state: 'someone_created'
+                });
+                
+                // Create profile
+                const profile = await this.leuteModel.createProfileForPerson(personId, personId);
+                console.log('[LLMManager] Created profile:', {
+                    profileId: profile.idHash,
+                    state: 'profile_created'
+                });
+                
+                // Set name and status
+                profile.personDescriptions = [{
+                    $type$: 'PersonName',
+                    name: name
+                }];
+                
+                await profile.setStatus(name, 'lama.ai-assistant');
+                await profile.saveAndLoad();
+                
+                // Add to contacts
+                await this.leuteModel.addSomeoneElse(someoneId);
+                
+                console.log('[LLMManager] Identity setup complete:', {
+                    personId,
+                    state: 'complete'
+                });
+            } else {
+                console.log('[LLMManager] Existing Someone found, updating:', {
+                    someoneId: someone.idHash,
+                    state: 'updating'
+                });
+                
+                // Get or create profile
+                const profile = await this.leuteModel.getMainProfile(personId);
+                if (profile) {
+                    console.log('[LLMManager] Updating existing profile:', {
+                        profileId: profile.idHash,
+                        state: 'updating_profile'
+                    });
+                    
+                    await profile.setStatus(name, 'lama.ai-assistant');
+                    await profile.saveAndLoad();
+                } else {
+                    console.log('[LLMManager] Creating new profile for existing Someone:', {
+                        personId,
+                        state: 'creating_profile'
+                    });
+                    
+                    const newProfile = await this.leuteModel.createProfileForPerson(personId, personId);
+                    newProfile.personDescriptions = [{
+                        $type$: 'PersonName',
+                        name: name
+                    }];
+                    
+                    await newProfile.setStatus(name, 'lama.ai-assistant');
+                    await newProfile.saveAndLoad();
+                }
+                
+                // Ensure in contacts
+                await this.leuteModel.addSomeoneElse(someone.idHash);
+            }
+            
+            return personId;
+        } catch (error) {
+            console.error('[LLMManager] Error creating/updating identity:', {
+                error,
+                name,
+                email,
+                state: 'error'
+            });
+            throw error;
         }
-
-        return someone;
     }
 
     /**
@@ -395,11 +522,29 @@ export class LLMManager extends Model {
         topicModel: TopicModel,
         settingsManager: SettingsManager
     ): Promise<LLMManager> {
+        const startTime = Date.now();
+        console.log('[LLMManager] INSTANCE REQUEST:', {
+            ownerPersonId,
+            hasInstance: !!LLMManager.instance,
+            timestamp: startTime,
+            state: 'starting'
+        });
+
         if (!ownerPersonId) {
+            console.error('[LLMManager] INSTANCE FAILED:', {
+                error: 'Owner ID not available',
+                timestamp: Date.now() - startTime,
+                state: 'error'
+            });
             throw new Error('Owner ID not available');
         }
 
         if (!LLMManager.instance) {
+            console.log('[LLMManager] CREATING NEW INSTANCE:', {
+                timestamp: Date.now() - startTime,
+                state: 'creating'
+            });
+
             LLMManager.instance = new LLMManager(
                 ownerPersonId,
                 channelManager,
@@ -407,7 +552,23 @@ export class LLMManager extends Model {
                 topicModel,
                 settingsManager
             );
+
+            console.log('[LLMManager] INITIALIZING NEW INSTANCE:', {
+                timestamp: Date.now() - startTime,
+                state: 'initializing'
+            });
+
             await LLMManager.instance.init();
+
+            console.log('[LLMManager] INSTANCE READY:', {
+                duration: Date.now() - startTime,
+                state: 'complete'
+            });
+        } else {
+            console.log('[LLMManager] USING EXISTING INSTANCE:', {
+                timestamp: Date.now() - startTime,
+                state: 'existing'
+            });
         }
 
         return LLMManager.instance;
@@ -417,38 +578,68 @@ export class LLMManager extends Model {
      * Initialize the manager
      */
     private async init(): Promise<void> {
-        if (this._isInitialized || this._isInitializing) return;
+        const startTime = Date.now();
+        console.log('[LLMManager] INITIALIZATION START:', {
+            isInitialized: this._isInitialized,
+            isInitializing: this._isInitializing,
+            timestamp: startTime,
+            state: 'starting'
+        });
+
+        if (this._isInitialized || this._isInitializing) {
+            console.log('[LLMManager] INITIALIZATION SKIPPED:', {
+                reason: this._isInitialized ? 'already initialized' : 'in progress',
+                timestamp: Date.now() - startTime,
+                state: 'skipped'
+            });
+            return;
+        }
 
         this._isInitializing = true;
-        this.setModelState('initializing');
+        this.setModelState('loading');
 
         try {
-            // Ensure settings manager is initialized
+            // 1. Initialize settings manager
+            console.log('[LLMManager] CHECKING SETTINGS MANAGER:', {
+                isInitialized: this.settingsManager.isInitialized(),
+                timestamp: Date.now() - startTime,
+                state: 'checking_settings'
+            });
+
             if (!this.settingsManager.isInitialized()) {
+                console.log('[LLMManager] INITIALIZING SETTINGS MANAGER:', {
+                    timestamp: Date.now() - startTime,
+                    state: 'settings_init'
+                });
                 await this.settingsManager.initialize();
             }
 
-            // Initialize settings model
+            // 2. Initialize settings model
+            console.log('[LLMManager] INITIALIZING SETTINGS MODEL:', {
+                timestamp: Date.now() - startTime,
+                state: 'settings_model_init'
+            });
             await this.settingsModel.initialize();
-
-            // Ensure profile settings exist
-            const profile = await this.settingsManager.getValue('profile');
-            if (!profile) {
-                console.log('[LLMManager] Initializing profile settings...');
-                await this.settingsManager.setValue('profile', {
-                    $type$: 'Settings.profile',
-                    name: '',
-                    email: '',
-                    avatar: ''
-                });
-            }
 
             this._isInitialized = true;
             this._isInitializing = false;
             this.setModelState('ready');
+
+            console.log('[LLMManager] INITIALIZATION COMPLETE:', {
+                duration: Date.now() - startTime,
+                state: 'complete'
+            });
         } catch (error) {
             this._isInitializing = false;
             this.setModelState('error');
+            
+            console.error('[LLMManager] INITIALIZATION FAILED:', {
+                error: error instanceof Error ? error.message : 'Unknown error',
+                stack: error instanceof Error ? error.stack : undefined,
+                timestamp: Date.now() - startTime,
+                state: 'error'
+            });
+            
             throw error;
         }
     }
@@ -458,6 +649,12 @@ export class LLMManager extends Model {
      */
     private setModelState(newState: typeof this._modelState): void {
         if (this._modelState !== newState) {
+            console.log('[LLMManager] STATE CHANGE:', {
+                from: this._modelState,
+                to: newState,
+                timestamp: Date.now(),
+                state: 'state_change'
+            });
             this._modelState = newState;
             this.onStateChange.emit(newState);
         }
@@ -478,7 +675,7 @@ export class LLMManager extends Model {
 
             this._isInitialized = false;
             this._isInitializing = false;
-            this.setModelState('shutdown');
+            this.setModelState('offline');
         } finally {
             this._isShuttingDown = false;
         }
@@ -508,13 +705,50 @@ export class LLMManager extends Model {
      * Initialize the best available model based on settings
      */
     public async initializeBestModel(): Promise<void> {
+        const startTime = Date.now();
+        console.log('[LLMManager] BEST MODEL INIT START:', {
+            timestamp: startTime,
+            state: 'starting'
+        });
+
         try {
+            console.log('[LLMManager] CHECKING ANTHROPIC SETTINGS:', {
+                timestamp: Date.now() - startTime,
+                state: 'checking_settings'
+            });
+
             const settings = await this.settingsModel.getSettings('anthropic');
+            console.log('[LLMManager] ANTHROPIC SETTINGS:', {
+                enabled: settings?.enabled,
+                hasApiKey: !!settings?.apiKey,
+                timestamp: Date.now() - startTime,
+                state: 'settings_checked'
+            });
+
             if (settings?.enabled) {
+                console.log('[LLMManager] ACTIVATING ANTHROPIC:', {
+                    timestamp: Date.now() - startTime,
+                    state: 'activating'
+                });
                 await this.activateProvider('anthropic');
+            } else {
+                console.log('[LLMManager] ANTHROPIC NOT ENABLED:', {
+                    timestamp: Date.now() - startTime,
+                    state: 'skipped'
+                });
             }
+
+            console.log('[LLMManager] BEST MODEL INIT COMPLETE:', {
+                duration: Date.now() - startTime,
+                state: 'complete'
+            });
         } catch (error) {
-            console.warn('[LLMManager] Auto-load failed:', error);
+            console.error('[LLMManager] BEST MODEL INIT FAILED:', {
+                error: error instanceof Error ? error.message : 'Unknown error',
+                stack: error instanceof Error ? error.stack : undefined,
+                timestamp: Date.now() - startTime,
+                state: 'error'
+            });
             throw error;
         }
     }
@@ -524,6 +758,52 @@ export class LLMManager extends Model {
      */
     public getCurrentModel(): LLM | null {
         return this._currentModel;
+    }
+
+    /**
+     * Creates standardized LLM metadata
+     */
+    private createLLMMetadata(params: {
+        llmName: string;
+        modelType: 'local' | 'cloud' | 'anthropic' | 'openai';
+        capabilities?: LLMCapability[];
+        temperature?: number;
+        maxTokens?: number;
+        architecture?: string;
+        parameters?: number;
+        contextLength?: number;
+        quantization?: string;
+        size?: number;
+        threads?: number;
+        path?: string;
+        personId: SHA256IdHash<Person>;
+        apiKeyOwner?: string;
+        backend?: LLMBackend;
+    }): LLM {
+        return {
+            $type$: 'LLM',
+            llmName: params.llmName,
+            architecture: params.architecture || (params.modelType === 'anthropic' ? 'cloud' : 'unknown'),
+            capabilities: params.capabilities || ['chat'],
+            temperature: params.temperature || 0.7,
+            maxTokens: params.maxTokens || 2048,
+            parameters: params.parameters || 0,
+            contextLength: params.contextLength || 8192,
+            quantization: params.quantization || 'none',
+            size: params.size || 0,
+            threads: params.threads || 1,
+            path: params.path || '',
+            loaded: false,
+            modelType: params.modelType,
+            apiKeyOwner: params.apiKeyOwner,
+            personId: params.personId,
+            createdAt: new Date().toISOString(),
+            lastInitialized: Date.now(),
+            lastUsed: new Date().toISOString(),
+            usageCount: 0,
+            deleted: false,
+            backend: params.modelType === 'anthropic' ? undefined : (params.backend || 'mlx')
+        };
     }
 
     /**
@@ -545,10 +825,12 @@ export class LLMManager extends Model {
             }
 
             // Store metadata in versioned object
-            await storeVersionedObject({
+            await storeVersionedObject(this.createLLMMetadata({
                 ...metadata,
-                llmName: metadata.llmName || 'Unknown Model'
-            } as LLM);
+                llmName: metadata.llmName || 'Unknown Model',
+                modelType: metadata.modelType || 'local',
+                personId: metadata.personId
+            }));
 
             // Update provider settings if needed
             const updatedProviderSettings = {
@@ -579,7 +861,7 @@ export class LLMManager extends Model {
      */
     public async cleanup(): Promise<void> {
         this._currentModel = null;
-        this.setModelState('shutdown');
+        this.setModelState('offline');
     }
 
     /**
@@ -639,33 +921,24 @@ export class LLMManager extends Model {
                 to: targetPath
             });
 
-            // Create model metadata
-            const modelMetadata: LLM = {
-              $type$: 'LLM',
-              llmName: metadata.llmName || 'Unknown Model',
-              architecture: metadata.architecture || 'unknown',
-              capabilities: metadata.capabilities || ['chat', 'inference'],
-              temperature: metadata.temperature || 0.7,
-              maxTokens: metadata.maxTokens || 2048,
-              parameters: metadata.parameters || 0,
-              contextLength: metadata.contextLength || 2048,
-              quantization: metadata.quantization || 'unknown',
-              size: fileInfo.size,
-              threads: metadata.threads || 4,
-              path: targetPath,
-              loaded: false,
-              modelType: metadata.modelType || 'local',
-              apiKeyOwner: metadata.apiKeyOwner,
-              personId: metadata.personId!,
-              createdAt: new Date().toISOString(),
-              lastInitialized: Date.now(),
-              lastUsed: new Date().toISOString(),
-              usageCount: 0,
-              deleted: false,
-              backend: metadata.modelType === 'anthropic' ? undefined : 'mlx'
-            };
-
-            await this.updateModel(modelMetadata);
+            // Create and store model metadata
+            await this.updateModel(this.createLLMMetadata({
+                llmName: metadata.llmName || 'Unknown Model',
+                modelType: metadata.modelType || 'local',
+                architecture: metadata.architecture,
+                capabilities: metadata.capabilities,
+                temperature: metadata.temperature,
+                maxTokens: metadata.maxTokens,
+                parameters: metadata.parameters,
+                contextLength: metadata.contextLength,
+                quantization: metadata.quantization,
+                size: fileInfo.size,
+                threads: metadata.threads,
+                path: targetPath,
+                personId: metadata.personId!,
+                apiKeyOwner: metadata.apiKeyOwner,
+                backend: metadata.backend
+            }));
 
         } catch (error) {
             console.error('[LLMManager] Import failed:', error);
@@ -685,26 +958,110 @@ export class LLMManager extends Model {
             if (update.enabled !== undefined) {
                 const settings = await this.settingsModel.getSettings(type);
                 if (settings?.enabled) {
-                    try {
-                        await this.activateProvider(type);
-                    } catch (error) {
-                        // If person already exists, that's fine - just log and continue
-                        if (error instanceof Error && error.message.includes('Person already exists')) {
-                            console.log(`[LLMManager] Using existing contact for provider ${type}`);
-                        } else {
-                            throw error;
-                        }
-                    }
+                    await this.activateProvider(type);
                 } else {
                     await this.deactivateProvider(type);
                 }
             }
         } catch (error) {
-            // Only propagate errors that aren't "Person already exists"
-            if (!(error instanceof Error && error.message.includes('Person already exists'))) {
-                console.error('[LLMManager] Failed to update provider settings:', error);
-                throw error;
+            console.error('[LLMManager] Failed to update provider settings:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Updates model status and metadata in a centralized way
+     */
+    private async updateModelStatus(metadata: LLM, status: ModelState): Promise<void> {
+        try {
+            // Update model metadata
+            const updatedMetadata = {
+                ...metadata,
+                lastInitialized: Date.now(),
+                lastUsed: new Date().toISOString(),
+                usageCount: (metadata.usageCount || 0) + 1,
+                loaded: status === 'ready'
+            };
+
+            // Store updated metadata
+            await this.updateModel(updatedMetadata);
+
+            // Update profile status if available
+            if (metadata.personId) {
+                const profile = await this.leuteModel.getMainProfile(metadata.personId);
+                if (profile) {
+                    await profile.setStatus(status, 'lama.ai-assistant');
+                    await profile.saveAndLoad();
+                }
             }
+
+            // Create status journal entry
+            const statusEntry: JournalEntry = {
+                $type$: 'JournalEntry',
+                name: `llm-status-${status}`,
+                timestamp: Date.now(),
+                type: 'llm-status-changed',
+                data: {
+                    modelId: metadata.path || '',
+                    llmName: metadata.llmName,
+                    status,
+                    timestamp: Date.now()
+                }
+            };
+            await this.createJournalEntry(statusEntry);
+
+        } catch (error) {
+            console.error('[LLMManager] Failed to update model status:', error);
+            throw error;
+        }
+    }
+
+    /**
+     * Centralized model initialization
+     */
+    private async initializeModel(metadata: LLM): Promise<void> {
+        const startTime = Date.now();
+        console.log('[LLMManager] MODEL INIT START:', {
+            llmName: metadata.llmName,
+            modelType: metadata.modelType,
+            timestamp: startTime,
+            state: 'starting'
+        });
+
+        try {
+            // Update status to loading
+            await this.updateModelStatus(metadata, 'loading');
+
+            // Create/verify identity
+            const email = `${metadata.llmName}@${metadata.modelType}.local`;
+            const personId = await this.createLLMIdentity(metadata.llmName, email);
+            metadata.personId = personId;
+
+            // Store updated metadata
+            await this.updateModel(metadata);
+
+            // Update status to ready
+            await this.updateModelStatus(metadata, 'ready');
+
+            console.log('[LLMManager] MODEL INIT COMPLETE:', {
+                llmName: metadata.llmName,
+                personId,
+                duration: Date.now() - startTime,
+                state: 'complete'
+            });
+
+        } catch (error) {
+            console.error('[LLMManager] MODEL INIT FAILED:', {
+                llmName: metadata.llmName,
+                error: error instanceof Error ? error.message : 'Unknown error',
+                stack: error instanceof Error ? error.stack : undefined,
+                timestamp: Date.now() - startTime,
+                state: 'error'
+            });
+
+            // Update status to error
+            await this.updateModelStatus(metadata, 'error');
+            throw error;
         }
     }
 } 

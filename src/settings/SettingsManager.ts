@@ -1,10 +1,11 @@
-import type { Settings, LLMSettingsGroup } from './types';
+import type { Settings, LLMSettingsGroup, ProfileSettings, ProfileStatus, ProfileStatusType } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 import { storeVersionedObject, getObjectByIdObj } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { LLMSettings, LLMCapability } from '@src/recipes/llm';
 import { LLMSettingsRecipe } from '../recipes/llm';
+import { ProviderRegistry } from '@src/models/llm/providers/config';
 
 /**
  * Settings manager interface
@@ -18,7 +19,25 @@ export interface ISettingsManager {
 
 /**
  * Core settings manager that handles all application settings
- * Uses PropertyTreeStore which handles secure storage internally
+ * 
+ * Storage Architecture:
+ * 1. API Keys (Secure)
+ *    - Stored in Secure Store via PropertyTree
+ *    - Never stored in versioned storage/merkle tree
+ *    - Accessed through security settings
+ *    - Keeps credentials secure and out of audit trail
+ * 
+ * 2. API Key Owner Information (Auditable)
+ *    - Stored in versioned storage/merkle tree
+ *    - Part of the audit trail
+ *    - Documents ownership of API keys
+ *    - Non-functional but important for accountability
+ * 
+ * This separation ensures:
+ * - Credentials remain secure
+ * - Ownership is tracked and auditable
+ * - No sensitive data in merkle tree
+ * - Clear accountability for API key usage
  */
 export class SettingsManager implements ISettingsManager {
   // Events
@@ -41,115 +60,26 @@ export class SettingsManager implements ISettingsManager {
   }
 
   /**
-   * Initialize all settings once instance is ready
+   * Initialize the settings manager with default values
    */
   public async initialize(): Promise<void> {
-    try {
-      // Initialize settings with defaults if not present
-      const initPromises = Object.keys(DEFAULT_SETTINGS).map(async (key) => {
-        const value = await this.getValue(key as keyof Settings);
-        if (!value) {
-          console.log(`[SettingsManager] Initializing ${key} with defaults`);
-          
-          if (key === 'llm') {
-            // Special handling for LLM settings to preserve existing provider configs
-            const rawValue = await this.propertyTree.getValue('llm');
-            let existingSettings: Settings['llm'] | undefined;
-            
-            try {
-              const parsed = rawValue ? JSON.parse(rawValue) : undefined;
-              if (parsed && parsed.$type$ === 'Settings.llm' && 'providers' in parsed) {
-                existingSettings = parsed as Settings['llm'];
-              }
-            } catch (error) {
-              console.warn('[SettingsManager] Failed to parse existing LLM settings:', error);
-            }
-            
-            // Get default LLM settings
-            const defaultSettings = DEFAULT_SETTINGS['llm'] as Settings['llm'];
-            
-            // Create new settings object with validated providers
-            const providers = existingSettings?.providers || defaultSettings.providers;
-            const validatedProviders: Settings['llm']['providers'] = {};
-            
-            for (const [key, provider] of Object.entries(providers)) {
-              // Ensure capabilities is always defined with proper type
-              const capabilities: LLMCapability[] = (provider.capabilities || ['chat', 'inference']).map(cap => {
-                if (this.isValidCapability(cap)) {
-                  return cap;
-                }
-                return 'chat' as const;
-              });
-              
-              // Create a properly typed provider object
-              validatedProviders[key] = {
-                $type$: 'LLMSettings',
-                type: provider.type,
-                llmName: provider.llmName,
-                enabled: provider.enabled ?? false,
-                capabilities,
-                maxTokens: provider.maxTokens,
-                temperature: provider.temperature,
-                lastUpdated: provider.lastUpdated,
-                apiKey: provider.apiKey,
-                email: provider.email,
-                organization: provider.organization,
-                endpoint: provider.endpoint,
-                modelPath: provider.modelPath,
-                threads: provider.threads,
-                backend: provider.backend as 'llama' | 'gguf' | 'onnx' | undefined,
-                batchSize: provider.batchSize
-              };
-            }
-            
-            const newSettings: Settings['llm'] = {
-              $type$: 'Settings.llm',
-              providers: validatedProviders,
-              summaryConfig: defaultSettings.summaryConfig
-            };
-            
-            await this.setValue('llm', newSettings);
-          } else if (key === 'system') {
-            // Special handling for system settings to ensure proper initialization
-            const rawValue = await this.propertyTree.getValue('system');
-            let existingSettings: Settings['system'] | undefined;
-            
-            try {
-              const parsed = rawValue ? JSON.parse(rawValue) : undefined;
-              if (parsed && parsed.$type$ === 'Settings.system') {
-                existingSettings = parsed as Settings['system'];
-              }
-            } catch (error) {
-              console.warn('[SettingsManager] Failed to parse existing system settings:', error);
-            }
-            
-            // Get default system settings
-            const defaultSettings = DEFAULT_SETTINGS['system'];
-            
-            // Create new settings object preserving existing values if any
-            const newSettings: Settings['system'] = {
-              $type$: 'Settings.system',
-              language: existingSettings?.language || defaultSettings.language,
-              darkMode: existingSettings?.darkMode !== undefined ? Boolean(existingSettings.darkMode) : defaultSettings.darkMode
-            };
-            
-            await this.setValue('system', newSettings);
-          } else {
-            // Store in property tree
-            const defaultValue = DEFAULT_SETTINGS[key as keyof Settings];
-            await this.setValue(key as keyof Settings, defaultValue);
-          }
-        }
-      });
-
-      await Promise.all(initPromises);
-      this.initialized = true;
-      console.log('[SettingsManager] Initialization complete');
-    } catch (error) {
-      console.error('[SettingsManager] Initialization failed:', error);
-      this.onError.emit(error instanceof Error ? error : new Error('Initialization failed'));
-      throw error;
+    if (this.isInitialized()) {
+        return;
     }
+
+    // Initialize system settings
+    await this.initializeSystemWithDefaults();
+    
+    // Initialize security settings
+    await this.initializeSecurityWithDefaults();
+    
+    // Initialize profile settings
+    await this.initializeProfileWithDefaults();
+    
+    // Initialize LLM settings
+    await this.initializeLLMWithDefaults();
+    
+    this.initialized = true;
   }
 
   /**
@@ -220,6 +150,17 @@ export class SettingsManager implements ISettingsManager {
 
   /**
    * Store provider configuration
+   * 
+   * Storage Strategy:
+   * 1. API Key (if provided)
+   *    - Stored securely in PropertyTree -> Settings Store -> Secure Store
+   *    - Never included in versioned storage
+   *    - Kept separate from audit trail
+   * 
+   * 2. Provider Settings
+   *    - Basic settings stored in PropertyTree for quick access
+   *    - Full settings (including owner info) stored in versioned storage
+   *    - Owner email included in audit trail but API key is not
    */
   public async storeProviderConfig(type: LLMSettings['type'], config: LLMSettings): Promise<void> {
     try {
@@ -238,23 +179,26 @@ export class SettingsManager implements ISettingsManager {
       // Ensure capabilities is properly typed and never undefined
       const capabilities: LLMCapability[] = config.capabilities || ['chat', 'inference'];
       
-      const updatedProvider: Settings['llm']['providers'][string] = {
+      // Create provider object for PropertyTree
+      // Note: API key is handled separately in security settings
+      const updatedProvider: LLMSettings = {
         $type$: 'LLMSettings',
         type,
         llmName: config.llmName || type,
         enabled: config.enabled ?? false,
         capabilities,
-        maxTokens: config.maxTokens,
-        temperature: config.temperature,
+        maxTokens: config.maxTokens || 4096,
+        temperature: config.temperature || 0.7,
         lastUpdated: Date.now(),
-        apiKey: config.apiKey,
-        email: config.email,
-        organization: config.organization,
-        endpoint: config.endpoint,
-        modelPath: config.modelPath,
+        email: config.email || '',
+        organization: config.organization || '',
+        endpoint: config.endpoint || '',
+        modelPath: config.modelPath || '',
         threads: config.threads,
         backend: config.backend,
-        batchSize: config.batchSize
+        batchSize: config.batchSize,
+        // Store owner info for audit purposes
+        apiKeyOwner: config.apiKeyOwner || config.email || ''
       };
       
       settings.providers = {
@@ -262,8 +206,31 @@ export class SettingsManager implements ISettingsManager {
         [type]: updatedProvider
       };
       
+      // Store in PropertyTree for quick access
       await this.setValue('llm', settings);
       console.log('[SettingsManager] Successfully stored config');
+      
+      // Create version for audit trail
+      // Note: This version includes owner info but NOT the API key
+      const versionedSettings: LLMSettings = {
+        $type$: 'LLMSettings',
+        type,
+        llmName: config.llmName || type,
+        enabled: config.enabled ?? false,
+        capabilities,
+        maxTokens: config.maxTokens || 4096,
+        temperature: config.temperature || 0.7,
+        lastUpdated: Date.now(),
+        // Include owner email in audit trail for accountability
+        apiKeyOwner: config.apiKeyOwner || config.email || '',
+        email: config.email || '',
+        organization: config.organization || '',
+        endpoint: config.endpoint || '',
+        modelPath: config.modelPath || ''
+      };
+      
+      // Store in versioned storage for audit trail
+      await storeVersionedObject(versionedSettings);
       
     } catch (error) {
       console.error('[SettingsManager] Error storing provider config:', error);
@@ -280,23 +247,46 @@ export class SettingsManager implements ISettingsManager {
     try {
       // Check cache first
       if (this.cache.has(key)) {
-        return this.cache.get(key) as Settings[K];
+        const cachedValue = this.cache.get(key);
+        console.log(`[SettingsManager] Retrieved ${key} from cache:`, 
+          key === 'security' || (key === 'llm' && this.isLLMSettings(cachedValue)) 
+            ? { type: 'sensitive-data' }
+            : cachedValue
+        );
+        return cachedValue as Settings[K];
       }
 
       // Get from PropertyTree
       const value = await this.propertyTree.getValue(key);
       if (!value) {
+        console.log(`[SettingsManager] No value found in PropertyTree for key: ${key}`);
         return undefined;
       }
 
       // Parse stored JSON
       const parsed = JSON.parse(value);
       
-      // Don't log sensitive data
-      if (key === 'security' || (key === 'llm' && this.isLLMSettings(parsed))) {
-        console.log('[SettingsManager] Got security/provider settings (contents hidden)');
+      // Log based on data sensitivity
+      if (key === 'security') {
+        console.log('[SettingsManager] Retrieved security settings:', {
+          hasApiKeys: !!parsed.apiKeys,
+          providers: parsed.apiKeys ? Object.keys(parsed.apiKeys) : [],
+          lastUpdated: Object.values(parsed.apiKeys || {}).map((k: any) => k.lastUpdated)
+        });
+      } else if (key === 'llm' && this.isLLMSettings(parsed)) {
+        console.log('[SettingsManager] Retrieved LLM settings:', {
+          providers: Object.keys(parsed.providers || {}),
+          providerDetails: Object.entries(parsed.providers || {}).map(([id, p]: [string, any]) => ({
+            id,
+            llmName: p.llmName,
+            enabled: p.enabled,
+            hasEmail: !!p.email,
+            hasApiKey: !!p.apiKey,
+            lastUpdated: p.lastUpdated
+          }))
+        });
       } else {
-        console.log('[SettingsManager] Got value for key:', key, parsed);
+        console.log(`[SettingsManager] Retrieved ${key} from PropertyTree:`, parsed);
       }
 
       // Cache the parsed value
@@ -328,11 +318,27 @@ export class SettingsManager implements ISettingsManager {
    */
   public async setValue<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> {
     try {
-      // Don't log sensitive data
-      if (key === 'security' || (key === 'llm' && this.isLLMSettings(value))) {
-        console.log('[SettingsManager] Setting security/provider settings (contents hidden)');
+      // Log based on data sensitivity
+      if (key === 'security') {
+        console.log('[SettingsManager] Setting security settings:', {
+          hasApiKeys: !!(value as any).apiKeys,
+          providers: Object.keys((value as any).apiKeys || {}),
+          lastUpdated: Object.values((value as any).apiKeys || {}).map((k: any) => k.lastUpdated)
+        });
+      } else if (key === 'llm' && this.isLLMSettings(value)) {
+        console.log('[SettingsManager] Setting LLM settings:', {
+          providers: Object.keys(value.providers || {}),
+          providerDetails: Object.entries(value.providers || {}).map(([id, p]: [string, any]) => ({
+            id,
+            llmName: p.llmName,
+            enabled: p.enabled,
+            hasEmail: !!p.email,
+            hasApiKey: !!p.apiKey,
+            lastUpdated: p.lastUpdated
+          }))
+        });
       } else {
-        console.log('[SettingsManager] Setting value for key:', key, value);
+        console.log(`[SettingsManager] Setting value for key:`, key, value);
       }
 
       // Validate system settings
@@ -353,7 +359,10 @@ export class SettingsManager implements ISettingsManager {
       this.cache.delete(key);
 
       // Store as JSON string
-      await this.propertyTree.setValue(key, JSON.stringify(value));
+      const jsonValue = JSON.stringify(value);
+      console.log(`[SettingsManager] Storing ${key} in PropertyTree, byte length:`, jsonValue.length);
+      
+      await this.propertyTree.setValue(key, jsonValue);
       
       // Update cache with the new value
       this.cache.set(key, value);
@@ -361,7 +370,7 @@ export class SettingsManager implements ISettingsManager {
       // Notify listeners immediately
       this.onSettingsUpdated.emit(key);
       
-      console.log(`[SettingsManager] Successfully set value for key: ${key}`);
+      console.log(`[SettingsManager] Successfully stored ${key} in PropertyTree`);
     } catch (error) {
       console.error(`[SettingsManager] Failed to set value for key ${key}:`, error);
       this.onError.emit(error instanceof Error ? error : new Error(`Failed to set value for key ${key}`));
@@ -377,6 +386,124 @@ export class SettingsManager implements ISettingsManager {
       this.cache.delete(key);
     } else {
       this.cache.clear();
+    }
+  }
+
+  /**
+   * Initialize system settings with defaults
+   */
+  private async initializeSystemWithDefaults(): Promise<void> {
+    await this.setValue('system', {
+        $type$: 'Settings.system',
+        darkMode: false,
+        language: 'en'
+    });
+  }
+
+  /**
+   * Initialize security settings with defaults
+   */
+  private async initializeSecurityWithDefaults(): Promise<void> {
+    await this.setValue('security', {
+        $type$: 'Settings.security',
+        apiKeys: {}
+    });
+  }
+
+  /**
+   * Initialize LLM settings with defaults
+   * 
+   * Storage Handling:
+   * 1. API Keys
+   *    - Retrieved from security settings (PropertyTree -> Secure Store)
+   *    - Preserved during initialization
+   *    - Never stored in versioned storage
+   * 
+   * 2. Owner Information
+   *    - Retrieved from existing LLM settings
+   *    - Preserved for audit trail
+   *    - Stored in both PropertyTree and versioned storage
+   */
+  private async initializeLLMWithDefaults(): Promise<void> {
+    const registry = ProviderRegistry.getInstance();
+    const defaultConfigs = registry.getOrderedDefaultSettings();
+    const providers: Record<string, LLMSettings> = {};
+    
+    // Get existing settings to preserve both API keys and owner info
+    // - Security settings contain API keys (in Secure Store)
+    // - LLM settings contain owner info (in versioned storage)
+    const security = await this.getValue('security');
+    const existingLLMSettings = await this.getValue('llm');
+    
+    for (const config of defaultConfigs) {
+        // Get API key from secure storage
+        const apiKey = security?.apiKeys?.[config.type]?.apiKey;
+        // Get existing provider settings including owner info
+        const existingProvider = existingLLMSettings?.providers?.[config.type];
+        
+        providers[config.type] = {
+            $type$: 'LLMSettings',
+            type: config.type,
+            llmName: existingProvider?.llmName || config.llmName,
+            enabled: existingProvider?.enabled || false,
+            capabilities: existingProvider?.capabilities || config.capabilities || ['chat', 'inference'],
+            maxTokens: existingProvider?.maxTokens || config.maxTokens,
+            temperature: existingProvider?.temperature || config.temperature,
+            lastUpdated: Date.now(),
+            // Preserve owner info for audit trail
+            apiKeyOwner: existingProvider?.apiKeyOwner || config.apiKeyOwner || config.email || '',
+            email: existingProvider?.email || config.email || '',
+            organization: existingProvider?.organization || config.organization || '',
+            endpoint: existingProvider?.endpoint || config.endpoint || '',
+            modelPath: existingProvider?.modelPath || config.modelPath || '',
+            threads: existingProvider?.threads || config.threads,
+            backend: existingProvider?.backend || config.backend,
+            batchSize: existingProvider?.batchSize || config.batchSize,
+            // Include API key from secure storage if available
+            apiKey
+        };
+    }
+    
+    // Store complete settings
+    // - API keys will be handled by PropertyTree -> Secure Store
+    // - Owner info will be included in versioned storage
+    await this.setValue('llm', {
+        $type$: 'Settings.llm',
+        providers,
+        summaryConfig: existingLLMSettings?.summaryConfig || {
+            enabled: false,
+            maxLength: 500
+        }
+    });
+  }
+
+  private async initializeProfileWithDefaults(): Promise<void> {
+    const defaultProfile: ProfileSettings = {
+        $type$: 'Settings.profile',
+        name: 'Demo User',
+        email: 'demo@lama.local',
+        avatar: '',
+        status: {
+            value: 'Demo User',
+            type: 'app',
+            timestamp: Date.now()
+        }
+    };
+
+    // Check if profile already exists
+    const existingProfile = await this.getValue('profile');
+    if (!existingProfile) {
+        console.log('[SettingsManager] Initializing profile with defaults');
+        await this.setValue('profile', defaultProfile);
+    } else if (!existingProfile.name || !existingProfile.email) {
+        // Update profile if missing critical fields
+        console.log('[SettingsManager] Updating profile with missing defaults');
+        await this.setValue('profile', {
+            ...existingProfile,
+            name: existingProfile.name || defaultProfile.name,
+            email: existingProfile.email || defaultProfile.email,
+            status: existingProfile.status || defaultProfile.status
+        });
     }
   }
 }

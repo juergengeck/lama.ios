@@ -32,7 +32,8 @@ export interface SecuritySettings {
   $type$: 'Settings.security';
   apiKeys: {
     [providerId: string]: {
-      apiKey?: string;
+      apiKey: string;
+      owner: string;
       lastUpdated: number;
     };
   };
@@ -43,25 +44,7 @@ export interface SecuritySettings {
  */
 export interface LLMSettingsGroup {
   $type$: 'Settings.llm';
-  providers: Record<string, {
-    $type$: 'LLMSettings';
-    type: 'anthropic' | 'openai' | 'cloud' | 'local';
-    llmName: string;
-    enabled: boolean;
-    capabilities: LLMCapability[];
-    maxTokens: number;
-    temperature: number;
-    apiKey?: string;
-    email?: string;
-    organization?: string;
-    endpoint?: string;
-    modelPath?: string;
-    threads?: number;
-    backend?: 'llama' | 'gguf' | 'onnx';
-    batchSize?: number;
-    lastUpdated: number;
-    apiKeyOwner: string;
-  }>;
+  providers: Record<string, LLMSettings>;
   summaryConfig?: {
     enabled: boolean;
     maxLength: number;
@@ -69,23 +52,28 @@ export interface LLMSettingsGroup {
 }
 
 /**
- * Runtime settings that require PropertyTree
- * These are loaded after login
+ * Profile status types for consistent status management
  */
-export interface PropertyTreeSettingsType {
-  system: SystemSettings;
-  security: SecuritySettings;
-  profile: {
+export type ProfileStatusType = 'app' | 'ai-assistant' | 'identity';
+
+/**
+ * Profile status interface for type safety
+ */
+export interface ProfileStatus {
+    value: string;
+    type: ProfileStatusType;
+    timestamp: number;
+}
+
+/**
+ * Profile settings interface
+ */
+export interface ProfileSettings {
     $type$: 'Settings.profile';
     name: string;
     email: string;
     avatar: string;
-  };
-  audio: {
-    enabled: boolean;
-    volume: number;
-  };
-  llm: LLMSettingsGroup;
+    status: ProfileStatus;
 }
 
 /**
@@ -94,12 +82,7 @@ export interface PropertyTreeSettingsType {
 export interface Settings {
   system: SystemSettings;
   security: SecuritySettings;
-  profile: {
-    $type$: 'Settings.profile';
-    name: string;
-    email: string;
-    avatar: string;
-  };
+  profile: ProfileSettings;
   llm: LLMSettingsGroup;
 }
 
@@ -123,7 +106,12 @@ export const DEFAULT_SETTINGS: Settings = {
     $type$: 'Settings.profile',
     name: '',
     email: '',
-    avatar: ''
+    avatar: '',
+    status: {
+      value: '',
+      type: 'app',
+      timestamp: Date.now()
+    }
   },
   llm: {
     $type$: 'Settings.llm',

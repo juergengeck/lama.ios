@@ -12,8 +12,10 @@ import { useInstance } from '@src/providers/app';
 import { ChatModel } from '@src/models/chat/ChatModel';
 import { useChatModel } from '@src/hooks/chat/useChatModel';
 import type { AppModel } from '@src/models/AppModel';
-import type { LLMAssistantTopic } from '@src/recipes/llm';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes';
+import type { LLMChannelData } from '@src/models/TopicModelExtended';
+import { TopicModelExtended } from '@src/models/TopicModelExtended';
+import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
 
 /**
  * AI Chat Screen
@@ -44,10 +46,11 @@ export default function AIChatScreen() {
       try {
         setInfo('Initializing AI chat...');
 
-        // Wait for models to be ready
-        if (!(instance as AppModel).isModelManagerReady()) {
+        // Wait for model manager to be ready
+        const appModel = instance as unknown as AppModel;
+        if (!appModel.modelManager) {
           await new Promise<void>((resolve) => {
-            (instance as AppModel).onModelManagerReady.onListen(() => resolve());
+            appModel.onModelManagerReady.onListen(() => resolve());
           });
         }
 
@@ -59,15 +62,23 @@ export default function AIChatScreen() {
         );
 
         // Initialize AI topics if needed
-        await (instance as AppModel).aiAssistantModel.initializeAITopics();
+        const modelManager = await appModel.getModelManager();
+        await modelManager.initializeDefaultProviders();
 
-        // Get AI topics
+        // Get AI topics by checking channel data
         const topics = await instance.topicModel.topics;
-        const aiTopic = Object.values(topics).find(t => {
-          if (!t || typeof t === 'function') return false;
-          const topic = t as Topic;
-          return (topic as LLMAssistantTopic).type === 'ai-assistant';
-        }) as LLMAssistantTopic | undefined;
+        let aiTopic: Topic | undefined;
+
+        for (const topic of Object.values(topics)) {
+          if (!topic || typeof topic === 'function') continue;
+          
+          // Check if this topic has LLM channel data
+          const llmData = await (instance.topicModel as TopicModelExtended).getLLMData(topic as Topic);
+          if (llmData) {
+            aiTopic = topic as Topic;
+            break;
+          }
+        }
 
         if (!aiTopic) {
           setError('No AI topic available');
