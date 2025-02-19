@@ -2,17 +2,18 @@
  * Identity Utilities
  * 
  * Provides functions for managing identities and profiles in the system.
- * Uses one.core utilities for object manipulation and type checking.
+ * Uses one.models LeuteModel for core functionality.
  */
 
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import type { Person, BLOB } from '@refinio/one.core/lib/recipes.js';
-import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
 import type { PersonName, ProfileImage } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
-import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel';
 import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
+import { doesPersonExistByEmail } from '@refinio/one.models/lib/misc/person.js';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
+import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel';
 
 // ######## Core identity operations ########
 
@@ -49,7 +50,10 @@ export async function findSomeoneByEmail(
     const normalizedEmail = email.toLowerCase();
     
     // First, calculate what the ID should be based on content addressing
-    const expectedId = await calculatePersonIdHash(normalizedEmail);
+    const expectedId = await calculateIdHashOfObj({
+        $type$: 'Person',
+        email: normalizedEmail
+    }) as SHA256IdHash<Person>;
     console.log('[identity] Expected ID based on email:', expectedId);
     
     // Check if this identity exists in the system
@@ -121,6 +125,9 @@ export async function createIdentityWithProfile(
         console.log('[identity] Created Someone:', someoneId);
         
         const someone = await SomeoneModel.constructFromLatestVersion(someoneId);
+        if (!someone) {
+            throw new Error('Failed to construct Someone model');
+        }
         console.log('[identity] Constructed Someone model:', someone.idHash);
         
         const personId = await someone.mainIdentity();
@@ -167,73 +174,109 @@ export async function createIdentityWithProfile(
 }
 
 /**
- * Creates or retrieves someone with a profile name and optional email/image
+ * Creates or retrieves someone with a profile name and email
  * 
- * This is a high-level helper that:
- * 1. Checks if someone with the given email already exists
- * 2. If exists, returns that identity
- * 3. If not, creates a new Someone with shallow identity
- * 4. Sets up the profile with name and optional image
- * 5. Adds to contacts
- * 
- * Content addressing ensures that identical identities return the same hash.
+ * Uses one.models LeuteModel's built-in functionality to:
+ * 1. Create or get someone with identity
+ * 2. Update their profile with the given name
  * 
  * @param leuteModel The LeuteModel instance to use
  * @param name Display name for the identity
- * @param email Optional email for the identity
- * @param imageHash Optional profile image hash
+ * @param email Email for the identity
  * @returns The Person ID hash of the created/retrieved identity
  */
 export async function createSomeoneWithDescription(
     leuteModel: LeuteModel,
     name: string,
-    email?: string,
-    imageHash?: SHA256Hash<BLOB>
+    email: string
 ): Promise<SHA256IdHash<Person>> {
-    console.log('[identity] Starting createSomeoneWithDescription:', { name, email });
-    
-    if (!email) {
-        console.error('[identity] Email is required for identity creation');
-        throw new Error('Email is required for identity creation');
-    }
-
     const normalizedEmail = email.toLowerCase();
-    console.log('[identity] Normalized email:', normalizedEmail);
-    
-    const expectedId = await calculatePersonIdHash(normalizedEmail);
-    console.log('[identity] Expected ID:', expectedId);
+    console.log('[identity] Starting createSomeoneWithDescription:', { name, email });
+
+    // First check if person exists by email
+    const personId = await calculateIdHashOfObj({
+        $type$: 'Person',
+        email: normalizedEmail
+    }) as SHA256IdHash<Person>;
 
     try {
-        // First try to find existing identity
-        console.log('[identity] Searching for existing identity');
-        const existingId = await findSomeoneByEmail(leuteModel, email);
-        if (existingId) {
-            console.log('[identity] Found existing identity:', existingId);
-            // Get the Someone for this identity
-            const someone = await leuteModel.getSomeone(existingId);
-            if (someone) {
-                console.log('[identity] Found Someone for existing identity:', someone.idHash);
-                // Add to contacts if not already there
-                try {
-                    console.log('[identity] Adding to contacts');
-                    await leuteModel.addSomeoneElse(someone.idHash);
-                    console.log('[identity] Added to contacts successfully');
-                } catch (e) {
-                    console.log('[identity] Already in contacts or error:', e);
+        // Try to get existing Someone by creating a shallow identity first
+        const someoneId = await leuteModel.createSomeoneWithShallowIdentity(normalizedEmail);
+        await leuteModel.addSomeoneElse(someoneId);
+        const existingSomeone = await SomeoneModel.constructFromLatestVersion(someoneId);
+        
+        if (existingSomeone) {
+            console.log('[identity] Found existing Someone for email:', email);
+            try {
+                // Update profile name if needed
+                const profile = await existingSomeone.mainProfile();
+                if (!profile) {
+                    throw new Error('Failed to get profile for existing Someone');
                 }
-            } else {
-                console.log('[identity] No Someone found for existing identity');
+                await profile.setStatus(name, 'identity');
+                await profile.saveAndLoad();
+                
+                // Get the person ID
+                const existingPersonId = await existingSomeone.mainIdentity();
+                return existingPersonId;
+            } catch (profileError) {
+                console.error('[identity] Error updating profile, will recreate:', profileError);
+                // Continue to creation flow if profile update fails
             }
-            return existingId;
+        }
+    } catch (someoneError) {
+        console.log('[identity] No existing Someone found:', someoneError);
+        // Continue to creation flow
+    }
+
+    // Create new Someone with identity
+    console.log('[identity] Creating new Someone for email:', email);
+    try {
+        // Create Someone with shallow identity and add to contacts
+        const someoneId = await leuteModel.createSomeoneWithShallowIdentity(normalizedEmail);
+        await leuteModel.addSomeoneElse(someoneId);
+        
+        // Get the Someone model using constructFromLatestVersion
+        const someone = await SomeoneModel.constructFromLatestVersion(someoneId);
+        if (!someone) {
+            throw new Error('Failed to get Someone model after creation');
         }
 
-        // No existing Someone found, create new identity
-        console.log('[identity] No existing identity found, creating new one');
-        const personId = await createIdentityWithProfile(leuteModel, name, email, imageHash);
-        console.log('[identity] Created new identity:', personId);
-        return personId;
+        // Get the person ID
+        const newPersonId = await someone.mainIdentity();
+
+        // Get profile and update it
+        const profile = await someone.mainProfile();
+        if (!profile) {
+            throw new Error('Failed to get profile after Someone creation');
+        }
+        await profile.setStatus(name, 'identity');
+        await profile.saveAndLoad();
+
+        console.log('[identity] Created new Someone with personId:', newPersonId);
+        return newPersonId;
     } catch (error) {
-        console.error('[identity] Error in createSomeoneWithDescription:', error);
+        // If person exists but Someone creation failed, try one more time to get existing
+        if (error instanceof Error && error.message.includes('Person already exists')) {
+            console.log('[identity] Person exists, retrying to get Someone');
+            const someoneId = await leuteModel.createSomeoneWithShallowIdentity(normalizedEmail);
+            await leuteModel.addSomeoneElse(someoneId);
+            const existingSomeone = await SomeoneModel.constructFromLatestVersion(someoneId);
+            if (!existingSomeone) {
+                throw new Error('Failed to get Someone model after person exists error');
+            }
+            const profile = await existingSomeone.mainProfile();
+            if (!profile) {
+                throw new Error('Failed to get profile after Someone retrieval');
+            }
+            await profile.setStatus(name, 'identity');
+            await profile.saveAndLoad();
+            
+            // Get the person ID
+            const existingPersonId = await existingSomeone.mainIdentity();
+            return existingPersonId;
+        }
+        console.error('[identity] Error creating Someone:', error);
         throw error;
     }
 }

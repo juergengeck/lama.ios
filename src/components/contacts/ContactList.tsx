@@ -199,6 +199,7 @@ const styles = StyleSheet.create({
   },
   listItem: {
     paddingVertical: 8,
+    paddingHorizontal: 16,
   },
   centerContainer: {
     flex: 1,

@@ -5,13 +5,15 @@ import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
 import type { Model } from '../models/Model';
-import type { Settings } from '../settings/types';
+import type { Settings, ProfileStatus } from '../settings/types';
 import type { JournalModel } from '../models/journal/JournalModel';
 
 interface Profile {
   model: ProfileModel;
   personId: SHA256IdHash<Person>;
   name: string;
+  email?: string;
+  avatar?: string;
   isOnline: boolean;
   lastSeen?: Date;
 }
@@ -49,13 +51,28 @@ export function useProfiles() {
         others.map(async (someone) => {
           const profile = await someone.mainProfile();
           const status = await profile.getStatus();
-          const isOnline = status?.value === 'online';
+          // Check if status is online or if it's an AI assistant
+          const isOnline = status?.value === 'online' || 
+                          (status && 'type' in status && status.type === 'lama.ai-assistant');
           const lastSeen = status ? new Date(status.timestamp) : undefined;
+          
+          // Get name from personDescriptions if available, fallback to status
+          const personName = profile.personDescriptions?.find(d => d.$type$ === 'PersonName')?.name;
+          
+          // Get email from communication endpoints
+          const emailEndpoint = profile.communicationEndpoints?.find(e => e.$type$ === 'Email');
+          const email = emailEndpoint?.email;
+
+          // Get avatar from personDescriptions
+          const avatarDesc = profile.personDescriptions?.find(d => d.$type$ === 'ProfileImage');
+          const avatar = avatarDesc?.image;
           
           return {
             model: profile,
             personId: profile.personId,
-            name: status?.value || 'Unnamed',
+            name: personName || status?.value || 'Unnamed',
+            email,
+            avatar,
             isOnline,
             lastSeen
           };
@@ -67,7 +84,9 @@ export function useProfiles() {
         {
           model: myProfile,
           personId: myProfile.personId,
-          name: myStatus?.value || 'Unnamed',
+          name: myProfile.personDescriptions?.find(d => d.$type$ === 'PersonName')?.name || myStatus?.value || 'Unnamed',
+          email: myProfile.communicationEndpoints?.find(e => e.$type$ === 'Email')?.email,
+          avatar: myProfile.personDescriptions?.find(d => d.$type$ === 'ProfileImage')?.image,
           isOnline: true,
           lastSeen: new Date()
         },

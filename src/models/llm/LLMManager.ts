@@ -139,22 +139,22 @@ export class LLMManager extends Model implements ILLMProvider {
         }
 
         try {
-            // 2. Create/verify contact
-            console.log('[LLMManager] CONTACT CREATION START:', {
+            // 2. Calculate IDs without creating objects
+            console.log('[LLMManager] CALCULATING IDS:', {
                 type,
                 llmName: settings.llmName,
                 timestamp: Date.now() - startTime,
-                state: 'creating_contact'
+                state: 'calculating_ids'
             });
 
             const { personId, topicId } = await this.createLLMContact(settings);
             
-            console.log('[LLMManager] CONTACT CREATED:', {
+            console.log('[LLMManager] IDS CALCULATED:', {
                 type,
                 personId,
                 topicId,
                 timestamp: Date.now() - startTime,
-                state: 'contact_ready'
+                state: 'ids_ready'
             });
 
             // 3. Initialize specific provider
@@ -325,7 +325,7 @@ export class LLMManager extends Model implements ILLMProvider {
             state: 'starting'
         });
 
-        // 1. Create/get person with identity
+        // 1. Get person ID
         console.log('[LLMManager] CREATING IDENTITY:', {
             email,
             name: config.llmName,
@@ -342,67 +342,19 @@ export class LLMManager extends Model implements ILLMProvider {
             state: 'identity_ready'
         });
 
-        // 2. Create/verify topic using one.models functionality
-        console.log('[LLMManager] CHECKING EXISTING TOPIC:', {
-            personId,
-            timestamp: Date.now() - startTime,
-            state: 'checking_topic'
-        });
-
-        // Use TopicModel's built-in query functionality
-        const existingTopic = await this.topicModel.topics.queryById(personId.toString());
-        let topic;
-
-        if (!existingTopic) {
-            console.log('[LLMManager] CREATING NEW TOPIC:', {
-                owner: this.ownerPersonId,
-                person: personId,
-                timestamp: Date.now() - startTime,
-                state: 'creating_topic'
-            });
-            
-            // Create LLM topic with channel data
-            topic = await (this.topicModel as TopicModelExtended).createLLMTopic(
-                this.ownerPersonId,
-                personId,
-                {
-                    llmName: config.llmName,
-                    modelType: config.type,
-                    capabilities: config.capabilities,
-                    personId: personId,
-                    temperature: config.temperature,
-                    maxTokens: config.maxTokens,
-                    lastInitialized: Date.now()
-                },
-                this.ownerPersonId  // Owner is the channel owner
-            );
-            
-            console.log('[LLMManager] TOPIC CREATED:', {
-                channel: topic.channel,
-                id: topic.id,
-                timestamp: Date.now() - startTime,
-                state: 'topic_created'
-            });
-        } else {
-            console.log('[LLMManager] USING EXISTING TOPIC:', {
-                id: existingTopic.id,
-                channel: existingTopic.channel,
-                timestamp: Date.now() - startTime,
-                state: 'topic_exists'
-            });
-            topic = existingTopic;
-        }
+        // 2. Calculate topic ID - this will be the same as personId for LLM topics
+        const topicId = personId.toString();
         
         console.log('[LLMManager] CONTACT CREATION COMPLETE:', {
             personId,
-            topicId: topic.id,
+            topicId,
             duration: Date.now() - startTime,
             state: 'complete'
         });
 
         return {
             personId,
-            topicId: topic.id
+            topicId
         };
     }
 
@@ -418,91 +370,20 @@ export class LLMManager extends Model implements ILLMProvider {
         });
 
         try {
-            // First check if identity exists
-            const personId = await calculatePersonIdHash(email);
-            console.log('[LLMManager] Calculated person ID:', {
+            // Just calculate the Person ID from email - no object creation
+            const personId = await calculateIdHashOfObj({
+                $type$: 'Person',
+                email: email.toLowerCase()
+            }) as SHA256IdHash<Person>;
+            
+            console.log('[LLMManager] Identity operation complete:', {
                 personId,
-                state: 'id_calculated'
+                state: 'complete'
             });
-            
-            // Try to get existing Someone
-            const someone = await this.leuteModel.getSomeone(personId);
-            
-            if (!someone) {
-                console.log('[LLMManager] No Someone found, creating new identity:', {
-                    personId,
-                    state: 'creating_new'
-                });
-                
-                // Create Someone with shallow identity
-                const someoneId = await this.leuteModel.createSomeoneWithShallowIdentity(email);
-                console.log('[LLMManager] Created Someone:', {
-                    someoneId,
-                    state: 'someone_created'
-                });
-                
-                // Create profile
-                const profile = await this.leuteModel.createProfileForPerson(personId, personId);
-                console.log('[LLMManager] Created profile:', {
-                    profileId: profile.idHash,
-                    state: 'profile_created'
-                });
-                
-                // Set name and status
-                profile.personDescriptions = [{
-                    $type$: 'PersonName',
-                    name: name
-                }];
-                
-                await profile.setStatus(name, 'lama.ai-assistant');
-                await profile.saveAndLoad();
-                
-                // Add to contacts
-                await this.leuteModel.addSomeoneElse(someoneId);
-                
-                console.log('[LLMManager] Identity setup complete:', {
-                    personId,
-                    state: 'complete'
-                });
-            } else {
-                console.log('[LLMManager] Existing Someone found, updating:', {
-                    someoneId: someone.idHash,
-                    state: 'updating'
-                });
-                
-                // Get or create profile
-                const profile = await this.leuteModel.getMainProfile(personId);
-                if (profile) {
-                    console.log('[LLMManager] Updating existing profile:', {
-                        profileId: profile.idHash,
-                        state: 'updating_profile'
-                    });
-                    
-                    await profile.setStatus(name, 'lama.ai-assistant');
-                    await profile.saveAndLoad();
-                } else {
-                    console.log('[LLMManager] Creating new profile for existing Someone:', {
-                        personId,
-                        state: 'creating_profile'
-                    });
-                    
-                    const newProfile = await this.leuteModel.createProfileForPerson(personId, personId);
-                    newProfile.personDescriptions = [{
-                        $type$: 'PersonName',
-                        name: name
-                    }];
-                    
-                    await newProfile.setStatus(name, 'lama.ai-assistant');
-                    await newProfile.saveAndLoad();
-                }
-                
-                // Ensure in contacts
-                await this.leuteModel.addSomeoneElse(someone.idHash);
-            }
             
             return personId;
         } catch (error) {
-            console.error('[LLMManager] Error creating/updating identity:', {
+            console.error('[LLMManager] Error calculating identity:', {
                 error,
                 name,
                 email,

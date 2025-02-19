@@ -1,13 +1,13 @@
 import React, { useCallback, useState } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import { TextInput, HelperText, Surface, Text, List, Button, Divider, IconButton, useTheme } from 'react-native-paper';
+import { TextInput, HelperText, Surface, Text, List, Button, Divider, IconButton, Switch, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
-import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/recipes/llm';
+import type { LLMSettings } from '@src/recipes/llm';
 
 interface LLMProviderSettingsProps {
   providerId: LLMSettings['type'];
   settings: LLMSettings;
-  onUpdate: (update: EnableProviderUpdate | UpdateProviderSettingsCommand) => void;
+  onUpdate: (update: { enabled?: boolean; settings?: Partial<LLMSettings> }) => void;
   onTest?: () => void;
   onReset?: () => void;
   error?: string;
@@ -23,36 +23,66 @@ const ANTHROPIC_MODELS = [
 ] as const;
 
 export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, onReset, error }: LLMProviderSettingsProps) {
-  const { t } = useTranslation('llm');
   const theme = useTheme();
+  const { t } = useTranslation('llm');
   const [expanded, setExpanded] = useState(false);
-
-  const handleEnableChange = useCallback((enabled: boolean) => {
-    onUpdate({ enabled });
-  }, [onUpdate]);
 
   const handleSettingsUpdate = useCallback((update: Partial<LLMSettings>) => {
     onUpdate({ settings: update });
   }, [onUpdate]);
 
+  const handleEnableProvider = useCallback((enabled: boolean) => {
+    // Only allow enabling if we have required credentials
+    if (enabled && !settings.apiKey) {
+      return;
+    }
+    onUpdate({ enabled });
+  }, [onUpdate, settings.apiKey]);
+
   const renderAnthropicSettings = () => (
     <View style={styles.section}>
       <TextInput
         label={t('providers.anthropic.apiKey')}
-        value={settings.apiKey}
-        onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+        value={settings.apiKey ? '••••••••' : ''}
+        onChangeText={(apiKey) => handleSettingsUpdate({ apiKey })}
+        mode="outlined"
+        style={styles.input}
+        placeholder={t('providers.anthropic.apiKey')}
         secureTextEntry
+      />
+      <HelperText type="info" visible={!!settings.apiKey}>
+        {t('providers.anthropic.apiKeyConfigured')}
+      </HelperText>
+      <TextInput
+        label={t('providers.anthropic.email')}
+        value={settings.email || ''}
+        onChangeText={(email) => handleSettingsUpdate({ email })}
+        mode="outlined"
+        style={styles.input}
+        placeholder={t('providers.anthropic.email')}
+        keyboardType="email-address"
+        autoCapitalize="none"
+      />
+      {settings.email && (
+        <HelperText type="info" visible={!!settings.email}>
+          {settings.email}
+        </HelperText>
+      )}
+      <TextInput
+        label={t('models.parameters.temperature')}
+        value={settings.temperature?.toString()}
+        onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) || 0.7 })}
+        keyboardType="numeric"
         mode="outlined"
         style={styles.input}
       />
       <TextInput
-        label={t('providers.anthropic.email')}
-        value={settings.email}
-        onChangeText={(value) => handleSettingsUpdate({ email: value })}
+        label={t('models.parameters.maxTokens')}
+        value={settings.maxTokens?.toString()}
+        onChangeText={(value) => handleSettingsUpdate({ maxTokens: parseInt(value) || 2048 })}
+        keyboardType="numeric"
         mode="outlined"
         style={styles.input}
-        keyboardType="email-address"
-        autoCapitalize="none"
       />
       <View style={styles.modelSection}>
         <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
@@ -63,10 +93,13 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
             key={modelName}
             title={modelName}
             onPress={() => handleSettingsUpdate({ llmName: modelName })}
-            left={props => (
-              <List.Icon
+            right={props => (
+              <Switch
                 {...props}
-                icon={settings.llmName === modelName ? 'radiobox-marked' : 'radiobox-blank'}
+                value={settings.llmName === modelName}
+                onValueChange={() => handleSettingsUpdate({ llmName: modelName })}
+                color={theme.colors.primary}
+                disabled={!settings.enabled}
               />
             )}
           />
@@ -77,14 +110,39 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
 
   const renderOpenAISettings = () => (
     <View style={styles.section}>
-      <TextInput
-        label={t('providers.openai.apiKey')}
-        value={settings.apiKey}
-        onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
-        secureTextEntry
-        mode="outlined"
-        style={styles.input}
-      />
+      <View>
+        <TextInput
+          label={t('providers.openai.apiKey')}
+          value={settings.apiKey ? '••••••••' : ''}
+          onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+          secureTextEntry
+          mode="outlined"
+          style={styles.input}
+          placeholder={t('providers.openai.apiKey')}
+        />
+        {settings.apiKey && (
+          <HelperText type="info" visible={true}>
+            {t('providers.openai.apiKeyConfigured')}
+          </HelperText>
+        )}
+      </View>
+      <View>
+        <TextInput
+          label={t('providers.openai.email')}
+          value={settings.email || ''}
+          onChangeText={(value) => handleSettingsUpdate({ email: value })}
+          mode="outlined"
+          style={styles.input}
+          keyboardType="email-address"
+          autoCapitalize="none"
+          placeholder={t('providers.openai.email')}
+        />
+        {settings.email && (
+          <HelperText type="info" visible={true}>
+            {settings.email}
+          </HelperText>
+        )}
+      </View>
       <TextInput
         label={t('providers.openai.organization')}
         value={settings.organization}
@@ -92,26 +150,65 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
         mode="outlined"
         style={styles.input}
       />
-      <TextInput
-        label={t('providers.openai.model')}
-        value={settings.llmName}
-        onChangeText={(value) => handleSettingsUpdate({ llmName: value })}
-        mode="outlined"
-        style={styles.input}
-      />
+      <View style={styles.modelSection}>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          {t('providers.openai.modelDescription')}
+        </Text>
+        {['gpt-4-turbo', 'gpt-4', 'gpt-3.5-turbo'].map(modelName => (
+          <List.Item
+            key={modelName}
+            title={modelName}
+            onPress={() => handleSettingsUpdate({ llmName: modelName })}
+            right={props => (
+              <Switch
+                {...props}
+                value={settings.llmName === modelName}
+                onValueChange={() => handleSettingsUpdate({ llmName: modelName })}
+                color={theme.colors.primary}
+                disabled={!settings.enabled}
+              />
+            )}
+          />
+        ))}
+      </View>
     </View>
   );
 
   const renderCloudSettings = () => (
     <View style={styles.section}>
-      <TextInput
-        label={t('providers.cloud.apiKey')}
-        value={settings.apiKey}
-        onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
-        secureTextEntry
-        mode="outlined"
-        style={styles.input}
-      />
+      <View>
+        <TextInput
+          label={t('providers.cloud.apiKey')}
+          value={settings.apiKey ? '••••••••' : ''}
+          onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
+          secureTextEntry
+          mode="outlined"
+          style={styles.input}
+          placeholder={t('providers.cloud.apiKey')}
+        />
+        {settings.apiKey && (
+          <HelperText type="info" visible={true}>
+            {t('providers.cloud.apiKeyConfigured')}
+          </HelperText>
+        )}
+      </View>
+      <View>
+        <TextInput
+          label={t('providers.cloud.email')}
+          value={settings.email || ''}
+          onChangeText={(value) => handleSettingsUpdate({ email: value })}
+          mode="outlined"
+          style={styles.input}
+          keyboardType="email-address"
+          autoCapitalize="none"
+          placeholder={t('providers.cloud.email')}
+        />
+        {settings.email && (
+          <HelperText type="info" visible={true}>
+            {settings.email}
+          </HelperText>
+        )}
+      </View>
       <TextInput
         label={t('providers.cloud.endpoint')}
         value={settings.endpoint}
@@ -119,13 +216,27 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
         mode="outlined"
         style={styles.input}
       />
-      <TextInput
-        label={t('providers.cloud.model')}
-        value={settings.llmName}
-        onChangeText={(value) => handleSettingsUpdate({ llmName: value })}
-        mode="outlined"
-        style={styles.input}
-      />
+      <View style={styles.modelSection}>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          {t('providers.cloud.modelDescription')}
+        </Text>
+        {['mixtral-8x7b', 'llama-2-70b', 'mistral-7b'].map(modelName => (
+          <List.Item
+            key={modelName}
+            title={modelName}
+            onPress={() => handleSettingsUpdate({ llmName: modelName })}
+            right={props => (
+              <Switch
+                {...props}
+                value={settings.llmName === modelName}
+                onValueChange={() => handleSettingsUpdate({ llmName: modelName })}
+                color={theme.colors.primary}
+                disabled={!settings.enabled}
+              />
+            )}
+          />
+        ))}
+      </View>
     </View>
   );
 
@@ -138,13 +249,27 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
         mode="outlined"
         style={styles.input}
       />
-      <TextInput
-        label={t('providers.local.model')}
-        value={settings.llmName}
-        onChangeText={(value) => handleSettingsUpdate({ llmName: value })}
-        mode="outlined"
-        style={styles.input}
-      />
+      <View style={styles.modelSection}>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          {t('providers.local.modelDescription')}
+        </Text>
+        {['llama-2-7b-chat', 'mistral-7b-instruct', 'phi-2'].map(modelName => (
+          <List.Item
+            key={modelName}
+            title={modelName}
+            onPress={() => handleSettingsUpdate({ llmName: modelName })}
+            right={props => (
+              <Switch
+                {...props}
+                value={settings.llmName === modelName}
+                onValueChange={() => handleSettingsUpdate({ llmName: modelName })}
+                color={theme.colors.primary}
+                disabled={!settings.enabled}
+              />
+            )}
+          />
+        ))}
+      </View>
       <TextInput
         label={t('providers.local.threads')}
         value={settings.threads?.toString()}
@@ -199,9 +324,11 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
               </Text>
             </View>
             <View style={styles.headerActions}>
-              <IconButton
-                icon={settings.enabled ? 'check-circle' : 'circle-outline'}
-                onPress={() => handleEnableChange(!settings.enabled)}
+              <Switch
+                value={settings.enabled}
+                onValueChange={handleEnableProvider}
+                color={theme.colors.primary}
+                disabled={false}
               />
               <IconButton
                 icon={expanded ? 'chevron-up' : 'chevron-down'}
@@ -221,11 +348,25 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
           <>
             <Divider style={styles.divider} />
             <View style={styles.content}>
-              {renderCommonSettings()}
               {providerId === 'anthropic' && renderAnthropicSettings()}
-              {providerId === 'openai' && renderOpenAISettings()}
-              {providerId === 'cloud' && renderCloudSettings()}
-              {providerId === 'local' && renderLocalSettings()}
+              {providerId === 'openai' && (
+                <>
+                  {renderCommonSettings()}
+                  {renderOpenAISettings()}
+                </>
+              )}
+              {providerId === 'cloud' && (
+                <>
+                  {renderCommonSettings()}
+                  {renderCloudSettings()}
+                </>
+              )}
+              {providerId === 'local' && (
+                <>
+                  {renderCommonSettings()}
+                  {renderLocalSettings()}
+                </>
+              )}
             </View>
 
             {(onTest || onReset) && (
@@ -313,4 +454,4 @@ const styles = StyleSheet.create({
   actionButton: {
     minWidth: 100,
   },
-}); 
+});

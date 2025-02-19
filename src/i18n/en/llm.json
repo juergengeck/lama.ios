@@ -14,32 +14,39 @@
       "title": "Cloud AI",
       "description": "Use cloud-based AI models",
       "apiKey": "API Key",
+      "apiKeyConfigured": "API key configured",
       "endpoint": "Endpoint URL",
       "maxTokens": "Max Tokens",
-      "temperature": "Temperature"
+      "temperature": "Temperature",
+      "modelDescription": "Select a cloud model to use"
     },
     "openai": {
       "title": "OpenAI",
       "description": "Configure OpenAI API settings",
       "apiKey": "API Key",
+      "apiKeyConfigured": "API key configured",
       "model": "Model",
       "organization": "Organization ID",
       "maxTokens": "Max Tokens",
-      "temperature": "Temperature"
+      "temperature": "Temperature",
+      "modelDescription": "Select an OpenAI model to use"
     },
     "anthropic": {
       "title": "Anthropic",
       "description": "Configure Anthropic API settings",
       "apiKey": "API Key",
+      "apiKeyConfigured": "API key configured",
       "email": "Email",
       "model": "Model",
       "maxTokens": "Max Tokens",
-      "temperature": "Temperature"
+      "temperature": "Temperature",
+      "modelDescription": "Select a Claude model to use"
     },
     "huggingface": {
       "title": "HuggingFace",
       "description": "Configure HuggingFace API settings",
       "apiKey": "API Key",
+      "apiKeyConfigured": "API key configured",
       "endpoint": "Endpoint URL",
       "model": "Model",
       "maxTokens": "Max Tokens",
@@ -53,11 +60,14 @@
       "threads": "Threads",
       "batchSize": "Batch Size",
       "maxTokens": "Max Tokens",
-      "temperature": "Temperature"
+      "temperature": "Temperature",
+      "modelDescription": "Select a local model to use"
     }
   },
   "models": {
     "title": "Model Management",
+    "test": "Test",
+    "reset": "Reset",
     "parameters": {
       "title": "Parameters",
       "description": "Configure model parameters",

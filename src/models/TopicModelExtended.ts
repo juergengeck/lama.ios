@@ -7,6 +7,9 @@ import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js'
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { LLMCapability } from '../recipes/llm';
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
+import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import { convertToLLMAssistantTopic } from '../recipes/llm';
+import type { LLM } from '../recipes/llm';
 
 // Register LLMChannelData as a valid type
 declare module '@OneObjectInterfaces' {
@@ -155,7 +158,7 @@ export class TopicModelExtended extends TopicModel {
         await new Promise<void>((resolve) => {
             const checkChannel = async () => {
                 try {
-                    const exists = await this._channelManager.hasChannel(topic.channel);
+                    const exists = await this._channelManager.hasChannel(topic.channel, from);
                     if (exists) {
                         resolve();
                     } else {
@@ -176,6 +179,33 @@ export class TopicModelExtended extends TopicModel {
 
         await this._channelManager.postToChannel(topic.channel, llmChannelData);
         console.log('[TopicModelExtended] LLM data stored in channel:', topic.channel);
+
+        // Create and store LLM metadata
+        const llmMetadata: LLM = {
+            $type$: 'LLM',
+            llmName: llmData.llmName,
+            modelType: llmData.modelType,
+            capabilities: llmData.capabilities,
+            temperature: llmData.temperature,
+            maxTokens: llmData.maxTokens,
+            personId: llmData.personId,
+            parameters: 0,
+            contextLength: llmData.maxTokens,
+            createdAt: new Date().toISOString(),
+            lastInitialized: llmData.lastInitialized,
+            lastUsed: new Date().toISOString(),
+            usageCount: 0,
+            deleted: false,
+            size: 0,
+            loaded: true,
+            architecture: llmData.modelType === 'local' ? 'llama' : 'cloud',
+            quantization: llmData.modelType === 'local' ? 'int8' : 'none'
+        };
+
+        // Convert to LLM assistant topic
+        const aiTopicData = await convertToLLMAssistantTopic(topic, llmMetadata);
+        await storeVersionedObject(aiTopicData);
+        await this._channelManager.postToChannel(topic.channel, aiTopicData);
 
         return topic;
     }

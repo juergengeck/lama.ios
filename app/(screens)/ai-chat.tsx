@@ -81,8 +81,29 @@ export default function AIChatScreen() {
         }
 
         if (!aiTopic) {
-          setError('No AI topic available');
-          return;
+          // Create new AI topic
+          const modelManager = await appModel.getModelManager();
+          const model = await modelManager.getCurrentModel();
+          if (!model) {
+            setError('No AI model available');
+            return;
+          }
+
+          // Create LLM topic with channel data
+          aiTopic = await (instance.topicModel as TopicModelExtended).createLLMTopic(
+            instance.profile.personId,
+            model.personId,
+            {
+              llmName: model.llmName,
+              modelType: model.modelType,
+              capabilities: model.capabilities,
+              personId: model.personId,
+              temperature: model.temperature,
+              maxTokens: model.maxTokens,
+              lastInitialized: Date.now()
+            },
+            instance.profile.personId
+          );
         }
 
         // Enter topic room
