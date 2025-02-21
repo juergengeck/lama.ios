@@ -1,5 +1,5 @@
 import {expect} from 'chai';
-import WebSocketWS from 'isomorphic-gecko';
+import {Server as WebSocketServer} from 'isomorphic-gecko';
 import {createWebSocket} from '@refinio/one.core/lib/system/websocket.js';
 import Connection from '../../lib/misc/Connection/Connection.js';
 import EncryptionPlugin from '../../lib/misc/Connection/plugins/EncryptionPlugin.js';
@@ -18,7 +18,7 @@ describe('Connection test', () => {
 
     beforeEach('Setup connections', async function () {
         // Create the server
-        webSocketServer = new WebSocketServerPromiseBased(new WebSocketWS.Server({port: 8080}));
+        webSocketServer = new WebSocketServerPromiseBased(new WebSocketServer({port: 8080}));
 
         // Setup connections
         connClient = new Connection(createWebSocket('ws://localhost:8080'));
@@ -105,7 +105,7 @@ describe('Connection test - with promises', () => {
 
     beforeEach('Setup connections', async function () {
         // Create the server
-        webSocketServer = new WebSocketServerPromiseBased(new WebSocketWS.Server({port: 8080}));
+        webSocketServer = new WebSocketServerPromiseBased(new WebSocketServer({port: 8080}));
 
         // Setup connections
         connClient = new Connection(createWebSocket('ws://localhost:8080'));
@@ -203,7 +203,7 @@ describe('Connection test - with promises', () => {
 
     beforeEach('Setup connections', async function () {
         // Create the server
-        webSocketServer = new WebSocketServerPromiseBased(new WebSocketWS.Server({port: 8080}));
+        webSocketServer = new WebSocketServerPromiseBased(new WebSocketServer({port: 8080}));
 
         // Setup connections
         connClient = new Connection(createWebSocket('ws://localhost:8080'));

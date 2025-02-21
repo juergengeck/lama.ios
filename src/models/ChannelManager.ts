@@ -509,8 +509,6 @@ export default class ChannelManager {
         author?: SHA256IdHash<Person>
     ): Promise<void> {
         // Determine the owner to use for posting.
-        // The owner can be the passed one, or the default one if none was passed.
-        // It is no owner if null is passed.
         let owner: SHA256IdHash<Person> | undefined;
         const myMainId = await this.calculateDefaultOwner();
 
@@ -544,7 +542,38 @@ export default class ChannelManager {
         try {
             await serializeWithType(ChannelManager.postLockName, async () => {
                 logWithId(channelId, owner, 'postToChannel - START');
-                await this.internalChannelPost(channelId, owner, data, author, timestamp);
+                
+                // Post data and get the new version
+                const newVersion = await this.internalChannelPost(channelId, owner, data, author, timestamp);
+                
+                // Synchronously update the cache with the new version
+                // This ensures cache consistency before any iterators can access it
+                await serializeWithType(
+                    `${ChannelManager.cacheLockName}${channelInfoIdHash}`,
+                    async () => {
+                        const newChannelInfo = await getCurrentVersion(channelInfoIdHash);
+                        this.channelInfoCache.set(channelInfoIdHash, newChannelInfo.obj);
+                        
+                        // Get the latest entry from the channel
+                        const latestEntry = await ChannelManager.entryIterator(newChannelInfo.obj).next();
+                        if (!latestEntry.done && latestEntry.value) {
+                            // Trigger update event synchronously
+                            const changedElements: Array<RawChannelEntry & {isNew: boolean}> = [{
+                                ...latestEntry.value,
+                                isNew: true
+                            }];
+                            
+                            this.onUpdated.emit(
+                                channelInfoIdHash,
+                                newChannelInfo.obj.id,
+                                newChannelInfo.obj.owner || null,
+                                new Date(latestEntry.value.creationTime),
+                                changedElements
+                            );
+                        }
+                    }
+                );
+                
                 logWithId(channelId, owner, 'postToChannel - END');
             });
         } catch (e) {

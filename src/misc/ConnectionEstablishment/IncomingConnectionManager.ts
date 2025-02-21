@@ -1,15 +1,16 @@
-import type {CryptoApi} from '@refinio/one.core/lib/crypto/CryptoApi.js';
-import type {PublicKey} from '@refinio/one.core/lib/crypto/encryption.js';
 import {createMessageBus} from '@refinio/one.core/lib/message-bus.js';
+import type {PublicKey} from '@refinio/one.core/lib/crypto/encryption.js';
+import type {HexString} from '@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js';
+import type {CryptoApi} from '@refinio/one.core/lib/crypto/CryptoApi.js';
+import {OEvent} from '../../misc/OEvent.js';
+import {uint8arrayToHexString} from '@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js';
+import {getOrCreate} from '../../utils/MapUtils.js';
+import type {MapValueType} from '../../utils/MapUtils.js';
 import CommunicationServerListener, {
     CommunicationServerListenerState
 } from './communicationServer/CommunicationServerListener.js';
-import type Connection from '../Connection/Connection.js';
-import {OEvent} from '../OEvent.js';
-import type {HexString} from '@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js';
-import {uint8arrayToHexString} from '@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js';
-import type {MapValueType} from '../../utils/MapUtils.js';
-import {getOrCreate} from '../../utils/MapUtils.js';
+import Connection from '../../misc/Connection/Connection.js';
+import { ExpoConnection } from '../../misc/Connection/expo/ExpoConnection.js';
 import {acceptWithEncryption} from './protocols/EncryptedConnectionHandshake.js';
 import WebSocketListener from './webSockets/WebSocketListener.js';
 
@@ -388,8 +389,14 @@ export default class IncomingConnectionManager {
 
         // Create and start listener
         const listener = new WebSocketListener();
-        listener.onConnection((connection: Connection) => {
-            this.acceptConnection(
+        listener.onConnection(async (connection: Connection | ExpoConnection) => {
+            // We only support standard Connection type for server-side operations
+            if (!(connection instanceof Connection)) {
+                connection.close('ExpoConnection is not supported for server-side operations');
+                return;
+            }
+            
+            await this.acceptConnection(
                 connection,
                 [...registeredPublicKeys.values()].map(v => v.cryptoApi),
                 listenerId

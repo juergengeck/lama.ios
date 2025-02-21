@@ -1,4 +1,4 @@
-import WebSocketWS from 'isomorphic-gecko';
+import {createWebSocket} from '@refinio/one.core/lib/system/websocket.js';
 import tweetnacl from 'tweetnacl';
 import CommunicationServerConnection_Server from './CommunicationServerConnection_Server.js';
 import {isClientMessage} from './CommunicationServerProtocol.js';
@@ -8,7 +8,8 @@ import {
     hexToUint8Array,
     uint8arrayToHexString
 } from '@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js';
-import type Connection from '../../Connection/Connection.js';
+import Connection from '../../Connection/Connection.js';
+import { ExpoConnection } from '../../Connection/expo/ExpoConnection.js';
 import PromisePlugin from '../../Connection/plugins/PromisePlugin.js';
 import type {KeyPair} from '@refinio/one.core/lib/crypto/encryption.js';
 import {
@@ -87,7 +88,7 @@ class CommunicationServer {
 
         // Close forwarded connections
         for (const ws of this.openedConnections) {
-            if (ws.readyState === WebSocketWS.OPEN) {
+            if (ws.readyState === WebSocket.OPEN) {
                 ws.close();
             }
         }
@@ -105,9 +106,14 @@ class CommunicationServer {
      * 1) a client wants to register
      * 2) somebody wants a relay to a registered client
      *
-     * @param connection
+     * @param connection - The incoming connection (either Connection or ExpoConnection)
      */
-    private async acceptConnection(connection: Connection): Promise<void> {
+    private async acceptConnection(connection: Connection | ExpoConnection): Promise<void> {
+        // We only support standard Connection type for server-side operations
+        if (!(connection instanceof Connection)) {
+            throw new Error('ExpoConnection is not supported for server-side operations');
+        }
+
         MessageBus.send('log', `${connection.id}: Accepted WebSocket - Waiting for message`);
         connection.addPlugin(new PromisePlugin());
 

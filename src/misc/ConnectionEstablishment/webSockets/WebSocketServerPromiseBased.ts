@@ -1,4 +1,5 @@
-import type WebSocketWS from 'isomorphic-gecko';
+import type {Server as WebSocketServer} from 'isomorphic-gecko';
+import {createWebSocket} from '@refinio/one.core/lib/system/websocket.js';
 
 /**
  * This is a wrapper for the web socket server to use it with async / await instead of having to
@@ -9,7 +10,7 @@ import type WebSocketWS from 'isomorphic-gecko';
  * of those.
  */
 export default class WebSocketServerPromiseBased {
-    public webSocketServer: WebSocketWS.Server | null; // The web socket server instance
+    public webSocketServer: WebSocketServer | null; // The web socket server instance
     private acceptConnectionFn: (() => void) | null; // The function that is used to resolve the promise in waitForConnection call.
     private lastConnection: WebSocket | null; // The last accepted connection that is pending collection (by a waitForConnection call).
     private readonly deregisterHandlers: () => void; // function that deregisters all event handler registered on the websocket server.
@@ -18,7 +19,7 @@ export default class WebSocketServerPromiseBased {
      * Constructs the convenience wrapper around the passed websoket server instance.
      * @param webSocketServer - The instance to wrap.
      */
-    public constructor(webSocketServer: WebSocketWS.Server) {
+    public constructor(webSocketServer: WebSocketServer) {
         this.acceptConnectionFn = null;
         this.lastConnection = null;
         this.webSocketServer = webSocketServer;
@@ -38,7 +39,7 @@ export default class WebSocketServerPromiseBased {
      *
      * @returns
      */
-    public releaseWebSocketServer(): WebSocketWS.Server {
+    public releaseWebSocketServer(): WebSocketServer {
         if (!this.webSocketServer) {
             throw Error('No websocket is bound to this instance.');
         }

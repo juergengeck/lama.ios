@@ -1,4 +1,3 @@
-import nacl from 'tweetnacl';
 import {toByteArray} from 'base64-js';
 
 import {
@@ -56,23 +55,18 @@ export default class MultiUser extends Authenticator {
                     typeof secretEncryptionKey === 'string'
                         ? toByteArray(secretEncryptionKey)
                         : secretEncryptionKey;
-                const publicEncryptionKeyUint8Array = nacl.box.keyPair.fromSecretKey(
-                    secretEncryptionKeyUint8Array
-                ).publicKey;
                 personEncryptionKeyPair = {
-                    publicKey: ensurePublicKey(publicEncryptionKeyUint8Array),
-                    secretKey: ensureSecretKey(secretEncryptionKeyUint8Array)
+                    secretKey: ensureSecretKey(secretEncryptionKeyUint8Array),
+                    publicKey: ensurePublicKey(secretEncryptionKeyUint8Array)
                 };
             }
 
             if (secretSignKey) {
                 const secretSignKeyUint8Array =
                     typeof secretSignKey === 'string' ? toByteArray(secretSignKey) : secretSignKey;
-                const publicSignKeyUint8Array =
-                    nacl.sign.keyPair.fromSecretKey(secretSignKeyUint8Array).publicKey;
                 personSignKeyPair = {
-                    publicKey: ensurePublicSignKey(publicSignKeyUint8Array),
-                    secretKey: ensureSecretSignKey(secretSignKeyUint8Array)
+                    secretKey: ensureSecretSignKey(secretSignKeyUint8Array),
+                    publicKey: ensurePublicSignKey(secretSignKeyUint8Array)
                 };
             }
 

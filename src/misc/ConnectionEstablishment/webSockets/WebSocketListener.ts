@@ -1,33 +1,32 @@
-import WebSocketWS from 'isomorphic-gecko';
-import {createMessageBus} from '@refinio/one.core/lib/message-bus.js';
-import PromisePlugin from '../../Connection/plugins/PromisePlugin.js';
-import {OEvent} from '../../OEvent.js';
+import { ExpoConnection } from '../../Connection/expo/ExpoConnection.js';
 import Connection from '../../Connection/Connection.js';
+import {createMessageBus} from '@refinio/one.core/lib/message-bus.js';
+import {OEvent} from '../../OEvent.js';
+import PromisePlugin from '../../Connection/plugins/PromisePlugin.js';
+import {createWebSocket} from '@refinio/one.core/lib/system/websocket.js';
+import {isExpo} from '@refinio/one.core/lib/system/platform.js';
 
 const MessageBus = createMessageBus('WebSocketListener');
 
 export enum WebSocketListenerState {
-    NotListening,
-    Starting,
-    Listening,
-    ShuttingDown
+    NotConnected,
+    Connecting,
+    Connected,
+    Disconnecting
 }
 
 /**
- * This is a listener for web socket connections.
- *
- * It wraps the Websocket.Server in a more convenient interface.
+ * This is a client-side WebSocket connection manager that works in both browser and React Native/Expo environments.
+ * It provides a convenient interface for establishing WebSocket connections to a server.
  */
 class WebSocketListener {
     /**
-     * Event is emitted on incoming connections.
+     * Event is emitted when a connection is established.
      */
-    public onConnection = new OEvent<(connection: Connection) => void>();
+    public onConnection = new OEvent<(connection: Connection | ExpoConnection) => void>();
 
     /**
-     * Event is emitted when the state of the connector changes. The listener callback
-     * will be called in order to have access from outside to the errors that occur on
-     * the web socket level.
+     * Event is emitted when the state of the connection changes.
      */
     public onStateChange = new OEvent<
         (
@@ -37,112 +36,74 @@ class WebSocketListener {
         ) => void
     >();
 
-    public state: WebSocketListenerState; // Current connection state.
-    private webSocketServer: WebSocketWS.Server | null = null; // The web socket server for listening for connections
+    public state: WebSocketListenerState;
+    private connection: Connection | ExpoConnection | null = null;
 
     /**
      * Creates the listener.
      */
     constructor() {
-        this.state = WebSocketListenerState.NotListening;
+        this.state = WebSocketListenerState.NotConnected;
     }
 
     /**
-     * Start the web socket listener.
+     * Connect to a WebSocket server.
      *
-     * @param host - The host to listen on
-     * @param port - The port to listen on
+     * @param host - The host to connect to
+     * @param port - The port to connect to
      */
     public async start(host: string, port: number): Promise<void> {
-        if (this.webSocketServer) {
-            throw Error('Communication server is already running.');
+        if (this.connection) {
+            throw Error('Already connected to a server.');
         }
-        MessageBus.send('log', `Starting WebSocket server at ${host}:${port}`);
-        this.changeCurrentState(WebSocketListenerState.Starting);
+        MessageBus.send('log', `Connecting to WebSocket server at ${host}:${port}`);
+        this.changeCurrentState(WebSocketListenerState.Connecting);
 
         try {
-            this.webSocketServer = new WebSocketWS.Server({host, port});
-
-            // Wait until the websocket server is either ready or stopped with an error (e.g. address in use)
-            await new Promise<void>((resolve, reject) => {
-                if (!this.webSocketServer) {
-                    reject(
-                        new Error(
-                            'Web server instance not existing! This cannot happen, but TS demands this check'
-                        )
-                    );
-                    return;
-                }
-                this.webSocketServer.on('listening', () => {
-                    if (this.webSocketServer) {
-                        this.webSocketServer.removeAllListeners();
-                    }
-                    resolve();
-                });
-                this.webSocketServer.on('error', (err: Error) => {
-                    if (this.webSocketServer) {
-                        this.webSocketServer.removeAllListeners();
-                        this.webSocketServer = null;
-                    }
-                    reject(err);
-                });
-            });
-
-            // After successful connection listen for new connections and errors
-            this.webSocketServer.on('connection', this.acceptConnection.bind(this));
-            this.webSocketServer.on('error', this.stop.bind(this));
-            this.changeCurrentState(WebSocketListenerState.Listening);
-            MessageBus.send('log', 'Successful started WebSocket server');
+            const url = `ws://${host}:${port}`;
+            
+            if (isExpo) {
+                // Create Expo connection
+                this.connection = new ExpoConnection(url);
+                await this.connection.waitForOpen();
+            } else {
+                // Create browser/node connection
+                const webSocket = createWebSocket(url);
+                this.connection = new Connection(webSocket);
+                this.connection.addPlugin(new PromisePlugin());
+                await this.connection.waitForOpen();
+            }
+            
+            MessageBus.send('log', `${this.connection.id}: Connected to WebSocket server`);
+            
+            this.changeCurrentState(WebSocketListenerState.Connected);
+            this.onConnection.emit(this.connection);
+            
+            MessageBus.send('log', 'Successfully connected to WebSocket server');
         } catch (e) {
-            this.changeCurrentState(WebSocketListenerState.NotListening, e.toString());
+            this.changeCurrentState(WebSocketListenerState.NotConnected, e.toString());
             throw e;
         }
     }
 
     /**
-     * Stops the listener
+     * Disconnects from the server
      */
     public async stop(): Promise<void> {
-        MessageBus.send('log', 'Stopping WebSocket server');
-        this.changeCurrentState(WebSocketListenerState.ShuttingDown);
+        MessageBus.send('log', 'Disconnecting from WebSocket server');
+        this.changeCurrentState(WebSocketListenerState.Disconnecting);
 
-        // Shutdown Websocket server
-        await new Promise<void>(resolve => {
-            if (!this.webSocketServer) {
-                return;
-            }
-
-            this.webSocketServer.close(() => {
-                this.webSocketServer = null;
-                resolve(); // ignore errors. Stop should not throw.
-            });
-        });
-
-        this.changeCurrentState(WebSocketListenerState.NotListening);
-        MessageBus.send('log', 'Stopped WebSocket server');
-    }
-
-    /**
-     * Notifies the user of a new connection.
-     *
-     * @param ws
-     */
-    private async acceptConnection(ws: WebSocket): Promise<void> {
-        const connection = new Connection(ws);
-        connection.addPlugin(new PromisePlugin());
-        MessageBus.send('log', `${connection.id}: Accepted WebSocket`);
-        try {
-            this.onConnection.emit(connection);
-        } catch (e) {
-            MessageBus.send('log', `${connection.id}: ${e}`);
-            ws.close();
+        if (this.connection) {
+            this.connection.close();
+            this.connection = null;
         }
+
+        this.changeCurrentState(WebSocketListenerState.NotConnected);
+        MessageBus.send('log', 'Disconnected from WebSocket server');
     }
 
     /**
-     * When the state of the listener changes, call the onStateChange callback,
-     * in order for the connector caller to be aware of the changes that happen
-     * in the registration process.
+     * When the state changes, call the onStateChange callback.
      *
      * @param newState - The new state to set.
      * @param reason - The reason for the state change (Usually an error)
