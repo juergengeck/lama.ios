@@ -123,16 +123,20 @@ export default function LLMSettingsScreen() {
     if (!llmManager || !instance?.settingsManager) return;
     
     try {
+      console.log(`[LLMSettings] Updating provider ${providerId}:`, update);
+      
       if ('enabled' in update) {
         await llmManager.updateProviderSettings(providerId, { enabled: update.enabled });
         // Only refresh all settings when enabling/disabling
         const llm = await instance.settingsManager.getValue('llm');
+        console.log(`[LLMSettings] After enable/disable update for ${providerId}:`, llm?.providers?.[providerId]);
         if (llm?.providers) {
           const sortedSettings = ProviderRegistry.getInstance().sortProviders(Object.values(llm.providers));
           setSettings(sortedSettings);
         }
       } else if ('settings' in update) {
         await llmManager.updateProviderSettings(providerId, update.settings);
+        console.log(`[LLMSettings] After settings update for ${providerId}:`, update.settings);
         // For settings updates, only update the specific provider
         setSettings(prev => prev.map(s => 
           s.type === providerId ? { ...s, ...update.settings } : s
@@ -140,6 +144,7 @@ export default function LLMSettingsScreen() {
       }
       setError(null);
     } catch (err) {
+      console.error(`[LLMSettings] Error updating provider ${providerId}:`, err);
       setError(err instanceof Error ? err : new Error('Failed to update provider'));
     }
   }, [llmManager, instance]);

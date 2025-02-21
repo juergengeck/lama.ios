@@ -49,7 +49,6 @@ export interface LLMSettings {
     temperature: number;
     maxTokens: number;
     capabilities: LLMCapability[];
-    apiKey?: string;
     organization?: string;
     endpoint?: string;
     email?: string;

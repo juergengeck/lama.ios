@@ -11,7 +11,7 @@ import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { JournalEntry } from '@src/recipes/JournalRecipes';
 import { LLMSettingsModel } from '@src/models/LLMSettingsModel';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
+import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import { ClaudeService } from '@src/services/ClaudeService';
 import * as FileSystem from 'expo-file-system';
 import { getStorageDir } from '@refinio/one.core/lib/system/storage-base.js';
@@ -21,9 +21,10 @@ import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile.js';
 import type { PersonStatus } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions.js';
 import { ILLMProvider } from './ILLMProvider';
 import { AIAssistantModel } from '@src/models/AIAssistantModel';
-import { createIdentityWithProfile, createSomeoneWithDescription, calculatePersonIdHash } from '../../utils/identity';
+import { createIdentityWithProfile, createSomeoneWithDescription } from '../../utils/identity';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import { TopicModelExtended } from '../../models/TopicModelExtended';
+import type { LLMChannelData } from '../TopicModelExtended.js';
 
 /**
  * Manager for LLM model lifecycle and resources
@@ -325,72 +326,93 @@ export class LLMManager extends Model implements ILLMProvider {
             state: 'starting'
         });
 
-        // 1. Get person ID
-        console.log('[LLMManager] CREATING IDENTITY:', {
+        // 1. Get person ID from email
+        console.log('[LLMManager] CALCULATING PERSON ID:', {
             email,
             name: config.llmName,
             timestamp: Date.now() - startTime,
-            state: 'creating_identity'
+            state: 'calculating_id'
         });
         
-        const personId = await this.createLLMIdentity(config.llmName, email);
+        const personId = await calculateIdHashOfObj({
+            $type$: 'Person',
+            email: email.toLowerCase()
+        }) as SHA256IdHash<Person>;
         
-        console.log('[LLMManager] IDENTITY READY:', {
+        console.log('[LLMManager] PERSON ID READY:', {
             email,
             personId,
             timestamp: Date.now() - startTime,
-            state: 'identity_ready'
+            state: 'person_id_ready'
         });
 
-        // 2. Calculate topic ID - this will be the same as personId for LLM topics
-        const topicId = personId.toString();
+        // 2. Create or get topic
+        console.log('[LLMManager] CREATING TOPIC:', {
+            personId,
+            timestamp: Date.now() - startTime,
+            state: 'creating_topic'
+        });
+
+        // Create base topic first
+        const baseTopic = await (this.topicModel as TopicModelExtended).createLLMTopic(
+            this.ownerPersonId,
+            personId,
+            {
+                llmName: config.llmName,
+                modelType: config.type,
+                capabilities: config.capabilities || ['chat'],
+                personId: personId,
+                temperature: config.temperature,
+                maxTokens: config.maxTokens,
+                lastInitialized: Date.now()
+            },
+            this.ownerPersonId
+        );
+
+        // Create LLM metadata
+        const llmMetadata: LLM = {
+            $type$: 'LLM',
+            llmName: config.llmName,
+            modelType: config.type,
+            capabilities: config.capabilities || ['chat'],
+            temperature: config.temperature,
+            maxTokens: config.maxTokens,
+            personId: personId,
+            parameters: 0,
+            contextLength: config.maxTokens,
+            createdAt: new Date().toISOString(),
+            lastInitialized: Date.now(),
+            lastUsed: new Date().toISOString(),
+            usageCount: 0,
+            deleted: false,
+            size: 0,
+            loaded: true,
+            architecture: config.type === 'local' ? 'llama' : 'cloud',
+            quantization: config.type === 'local' ? 'int8' : 'none'
+        };
+
+        // Convert to LLM assistant topic
+        const aiTopicData = await convertToLLMAssistantTopic(baseTopic, llmMetadata);
+        const storedTopic = await storeVersionedObject(aiTopicData);
+        await this.channelManager.postToChannel(baseTopic.id, aiTopicData);
+        
+        console.log('[LLMManager] TOPIC READY:', {
+            topicId: storedTopic.idHash,
+            timestamp: Date.now() - startTime,
+            state: 'topic_ready'
+        });
         
         console.log('[LLMManager] CONTACT CREATION COMPLETE:', {
             personId,
-            topicId,
+            topicId: storedTopic.idHash,
             duration: Date.now() - startTime,
             state: 'complete'
         });
 
         return {
             personId,
-            topicId
+            topicId: storedTopic.idHash
         };
-    }
-
-    /**
-     * Creates a new LLM identity with profile or updates existing one
-     */
-    private async createLLMIdentity(name: string, email: string): Promise<SHA256IdHash<Person>> {
-        console.log('[LLMManager] Creating/retrieving identity:', {
-            name,
-            email,
-            leuteModel: !!this.leuteModel,
-            state: 'starting'
-        });
-
-        try {
-            // Just calculate the Person ID from email - no object creation
-            const personId = await calculateIdHashOfObj({
-                $type$: 'Person',
-                email: email.toLowerCase()
-            }) as SHA256IdHash<Person>;
-            
-            console.log('[LLMManager] Identity operation complete:', {
-                personId,
-                state: 'complete'
-            });
-            
-            return personId;
-        } catch (error) {
-            console.error('[LLMManager] Error calculating identity:', {
-                error,
-                name,
-                email,
-                state: 'error'
-            });
-            throw error;
-        }
     }
 
     /**
@@ -601,7 +623,7 @@ export class LLMManager extends Model implements ILLMProvider {
             const settings = await this.settingsModel.getSettings('anthropic');
             console.log('[LLMManager] ANTHROPIC SETTINGS:', {
                 enabled: settings?.enabled,
-                hasApiKey: !!settings?.apiKey,
+                hasApiKey: !!settings?.apiKeyOwner,
                 timestamp: Date.now() - startTime,
                 state: 'settings_checked'
             });
@@ -833,7 +855,7 @@ export class LLMManager extends Model implements ILLMProvider {
     public async updateProviderSettings(type: LLMSettings['type'], update: Partial<LLMSettings>): Promise<void> {
         try {
             // Update settings
-            await this.settingsModel.updateSettings(type, update);
+            await this.settingsModel.updateProviderSettings(type, update);
 
             // If this is an activation-related change, handle it
             if (update.enabled !== undefined) {
@@ -944,5 +966,77 @@ export class LLMManager extends Model implements ILLMProvider {
             await this.updateModelStatus(metadata, 'error');
             throw error;
         }
+    }
+
+    /**
+     * Creates an identity for an LLM with the given name and email
+     * Uses the standard identity creation flow from one.models
+     */
+    private async createLLMIdentity(
+        name: string,
+        email: string
+    ): Promise<SHA256IdHash<Person>> {
+        console.log('[LLMManager] Creating LLM identity:', {
+            name,
+            email,
+            timestamp: Date.now(),
+            state: 'starting'
+        });
+
+        try {
+            // Create identity using standard flow
+            const personId = await createSomeoneWithDescription(
+                this.leuteModel,
+                name,
+                email
+            );
+
+            console.log('[LLMManager] LLM identity created:', {
+                name,
+                personId,
+                timestamp: Date.now(),
+                state: 'complete'
+            });
+
+            return personId;
+        } catch (error) {
+            console.error('[LLMManager] Failed to create LLM identity:', error);
+            throw error;
+        }
+    }
+
+    private async createLLMTopic(
+        from: SHA256IdHash<Person>,
+        to: SHA256IdHash<Person>,
+        llmData: LLMChannelData,
+        channelOwner: SHA256IdHash<Person>
+    ): Promise<Topic> {
+        console.log('[LLMManager] Creating LLM topic:', {
+            from,
+            to,
+            llmName: llmData.llmName,
+            modelType: llmData.modelType,
+            channelOwner
+        });
+
+        // Use base TopicModel directly
+        const topicModel = new TopicModel(this.channelManager, this.leuteModel);
+        const topic = await topicModel.createOneToOneTopic(from, to, channelOwner);
+
+        if (!topic.channel) {
+            throw new Error('Topic created without channel ID');
+        }
+
+        // Ensure channel exists
+        const channelExists = await this.channelManager.hasChannel(topic.channel);
+        if (!channelExists) {
+            console.log('[LLMManager] Creating channel for topic:', topic.id);
+            await this.channelManager.createChannel(topic.channel, channelOwner);
+        }
+
+        // Post LLM data to channel
+        await this.channelManager.postToChannel(topic.channel, llmData);
+        console.log('[LLMManager] LLM topic created successfully:', topic.id);
+        return topic;
     }
 } 

@@ -2,12 +2,12 @@ import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { JournalEntry } from '../recipes/JournalRecipes';
-import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import type { Channel } from '@refinio/one.models/lib/models/ChannelManager.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { LLMCapability } from '../recipes/llm';
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
-import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import { convertToLLMAssistantTopic } from '../recipes/llm';
 import type { LLM } from '../recipes/llm';
 
@@ -15,7 +15,18 @@ import type { LLM } from '../recipes/llm';
 declare module '@OneObjectInterfaces' {
     interface OneUnversionedObjectInterfaces {
         LLMChannelData: LLMChannelData;
+        Message: Message;
     }
+}
+
+/**
+ * Message type for chat messages
+ */
+export interface Message {
+    $type$: 'Message';
+    text: string;
+    timestamp: number;
+    from: SHA256IdHash<Person>;
 }
 
 /**
@@ -136,76 +147,50 @@ export class TopicModelExtended extends TopicModel {
     }
 
     /**
-     * Create a topic for LLM chat and store LLM data in the channel
+     * Create a topic for LLM communication
      */
     public async createLLMTopic(
         from: SHA256IdHash<Person>,
         to: SHA256IdHash<Person>,
-        llmData: Omit<LLMChannelData, '$type$'>,
-        channelOwner?: SHA256IdHash<Person>
+        llmData: LLM,
+        channelOwner: SHA256IdHash<Person>
     ): Promise<Topic> {
         console.log('[TopicModelExtended] Creating LLM topic:', {
             from,
             to,
-            llmData,
+            llmName: llmData.llmName,
+            modelType: llmData.modelType,
             channelOwner
         });
 
-        // Create standard one-to-one topic
-        const topic = await this.createOneToOneTopic(from, to, channelOwner);
-        
-        // Wait for channel to be ready
-        await new Promise<void>((resolve) => {
-            const checkChannel = async () => {
-                try {
-                    const exists = await this._channelManager.hasChannel(topic.channel, from);
-                    if (exists) {
-                        resolve();
-                    } else {
-                        setTimeout(checkChannel, 100);
-                    }
-                } catch (e) {
-                    setTimeout(checkChannel, 100);
-                }
-            };
-            checkChannel();
-        });
+        // Create base topic
+        const topic = await super.createOneToOneTopic(from, to, channelOwner);
 
-        // Store LLM data in the channel
+        if (!topic.channel) {
+            throw new Error('Topic created without channel ID');
+        }
+
+        // Create channel if it doesn't exist
+        const channelExists = await this._channelManager.hasChannel(topic.channel, channelOwner);
+        if (!channelExists) {
+            console.log('[TopicModelExtended] Creating channel for topic:', topic.id);
+            await this._channelManager.createChannel(topic.channel, channelOwner);
+            console.log('[TopicModelExtended] Channel created for topic:', topic.id);
+        }
+
+        // Post LLM data to channel
         const llmChannelData: LLMChannelData = {
             $type$: 'LLMChannelData',
-            ...llmData
-        };
-
-        await this._channelManager.postToChannel(topic.channel, llmChannelData);
-        console.log('[TopicModelExtended] LLM data stored in channel:', topic.channel);
-
-        // Create and store LLM metadata
-        const llmMetadata: LLM = {
-            $type$: 'LLM',
             llmName: llmData.llmName,
             modelType: llmData.modelType,
             capabilities: llmData.capabilities,
+            personId: llmData.personId,
             temperature: llmData.temperature,
             maxTokens: llmData.maxTokens,
-            personId: llmData.personId,
-            parameters: 0,
-            contextLength: llmData.maxTokens,
-            createdAt: new Date().toISOString(),
-            lastInitialized: llmData.lastInitialized,
-            lastUsed: new Date().toISOString(),
-            usageCount: 0,
-            deleted: false,
-            size: 0,
-            loaded: true,
-            architecture: llmData.modelType === 'local' ? 'llama' : 'cloud',
-            quantization: llmData.modelType === 'local' ? 'int8' : 'none'
+            lastInitialized: Date.now()
         };
-
-        // Convert to LLM assistant topic
-        const aiTopicData = await convertToLLMAssistantTopic(topic, llmMetadata);
-        await storeVersionedObject(aiTopicData);
-        await this._channelManager.postToChannel(topic.channel, aiTopicData);
+        await this._channelManager.postToChannel(topic.channel, llmChannelData, channelOwner);
+        console.log('[TopicModelExtended] Posted LLM data to channel:', topic.id);
 
         return topic;
     }
@@ -214,6 +199,9 @@ export class TopicModelExtended extends TopicModel {
      * Get LLM data for a topic from its channel
      */
     public async getLLMData(topic: Topic): Promise<LLMChannelData | undefined> {
+        if (!topic.channel) {
+            throw new Error('Topic has no channel');
+        }
         const data = await this._channelManager.getObjectsWithType('LLMChannelData', {
             channelId: topic.channel,
             orderBy: Order.Descending,
@@ -229,6 +217,9 @@ export class TopicModelExtended extends TopicModel {
         topic: Topic,
         llmData: Partial<Omit<LLMChannelData, '$type$'>>
     ): Promise<void> {
+        if (!topic.channel) {
+            throw new Error('Topic has no channel');
+        }
         const currentData = await this.getLLMData(topic);
         if (!currentData) {
             throw new Error('No LLM data found for topic');

@@ -19,7 +19,7 @@ import { StyleSheet, ScrollView } from 'react-native';
 import { Text, Surface, ActivityIndicator, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { LLMProviderSettings } from './LLMProviderSettings';
-import type { LLMSettings, EnableProviderUpdate, UpdateProviderSettingsCommand } from '@src/recipes/llm';
+import type { LLMSettings, UpdateProviderSettingsCommand } from '@src/recipes/llm';
 import { useSettings } from '@src/providers/app/SettingsProvider';
 import { ProviderRegistry } from '@src/models/llm/providers/config';
 import { useInstance } from '@src/providers/app';
@@ -31,21 +31,14 @@ export function LLMSettings() {
   const { providerConfigs, isLoading, error } = useSettings();
   const registry = ProviderRegistry.getInstance();
 
-  // Handle provider updates through the LLM manager
   const handleProviderUpdate = useCallback(async (
     providerId: LLMSettings['type'], 
-    update: EnableProviderUpdate | UpdateProviderSettingsCommand
+    update: UpdateProviderSettingsCommand | { enabled: boolean; settings?: Partial<LLMSettings> }
   ) => {
     if (!instance) return;
-    
     try {
       const llmManager = await instance.getModelManager();
-      
-      // Convert both types of updates to settings updates
-      const settings = 'enabled' in update ? 
-        { enabled: update.enabled } : 
-        update.settings;
-      
+      const settings = 'enabled' in update ? update : update.settings;
       await llmManager.updateProviderSettings(providerId, settings);
     } catch (err) {
       console.error('[LLMSettings] Failed to update provider:', err);

@@ -1,13 +1,20 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useState, useEffect } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { TextInput, HelperText, Surface, Text, List, Button, Divider, IconButton, Switch, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
-import type { LLMSettings } from '@src/recipes/llm';
+import type { LLMSettings, UpdateProviderSettingsCommand } from '@src/recipes/llm';
+import { useInstance } from '@src/providers/app';
+import type { SecuritySettings } from '@src/settings/types';
+
+interface ApiKeyEntry {
+  apiKey: string;
+  lastUpdated: number;
+}
 
 interface LLMProviderSettingsProps {
   providerId: LLMSettings['type'];
   settings: LLMSettings;
-  onUpdate: (update: { enabled?: boolean; settings?: Partial<LLMSettings> }) => void;
+  onUpdate: (update: UpdateProviderSettingsCommand | { enabled: boolean; settings?: Partial<LLMSettings> }) => Promise<void>;
   onTest?: () => void;
   onReset?: () => void;
   error?: string;
@@ -26,48 +33,88 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
   const theme = useTheme();
   const { t } = useTranslation('llm');
   const [expanded, setExpanded] = useState(false);
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [hasStoredKey, setHasStoredKey] = useState(false);
+  const { instance } = useInstance();
 
-  const handleSettingsUpdate = useCallback((update: Partial<LLMSettings>) => {
-    onUpdate({ settings: update });
-  }, [onUpdate]);
+  useEffect(() => {
+    const checkApiKey = async () => {
+      const security = await instance?.settingsManager?.getValue('security');
+      setHasStoredKey(!!security?.apiKeys?.[providerId]?.apiKey);
+    };
+    checkApiKey();
+  }, [providerId, instance?.settingsManager]);
 
-  const handleEnableProvider = useCallback((enabled: boolean) => {
-    // Only allow enabling if we have required credentials
-    if (enabled && !settings.apiKey) {
-      return;
+  useEffect(() => {
+    console.log(`[LLMProviderSettings] Settings for ${providerId}:`, {
+      enabled: settings.enabled,
+      llmName: settings.llmName,
+      apiKeyOwner: settings.apiKeyOwner,
+      email: settings.email,
+      organization: settings.organization,
+      endpoint: settings.endpoint,
+      modelPath: settings.modelPath,
+      lastUpdated: settings.lastUpdated
+    });
+  }, [providerId, settings]);
+
+  const handleSettingsUpdate = useCallback(async (update: Partial<LLMSettings>) => {
+    console.log(`[LLMProviderSettings] Updating settings for ${providerId}:`, update);
+    await onUpdate({ settings: update });
+  }, [onUpdate, providerId]);
+
+  const handleApiKeyUpdate = useCallback(async (apiKey: string) => {
+    if (!apiKey || !instance?.settingsManager) return;
+    
+    try {
+      const security = await instance.settingsManager.getValue('security') || {
+        $type$: 'Settings.security' as const,
+        apiKeys: {}
+      };
+      
+      await instance.settingsManager.setValue('security', {
+        ...security,
+        apiKeys: {
+          ...security.apiKeys,
+          [providerId]: {
+            apiKey,
+            owner: instance.owner?.personId || '',
+            lastUpdated: Date.now()
+          }
+        }
+      });
+      
+      setApiKeyInput(''); // Clear input after successful update
+      setHasStoredKey(true); // Update state after successful storage
+    } catch (error) {
+      console.error(`[LLMProviderSettings] Failed to store API key for ${providerId}:`, error);
     }
-    onUpdate({ enabled });
-  }, [onUpdate, settings.apiKey]);
+  }, [providerId, instance?.settingsManager, instance?.owner]);
+
+  const handleEnableProvider = useCallback(async (enabled: boolean) => {
+    await onUpdate({ enabled });
+  }, [onUpdate]);
 
   const renderAnthropicSettings = () => (
     <View style={styles.section}>
       <TextInput
         label={t('providers.anthropic.apiKey')}
-        value={settings.apiKey ? '••••••••' : ''}
-        onChangeText={(apiKey) => handleSettingsUpdate({ apiKey })}
-        mode="outlined"
-        style={styles.input}
-        placeholder={t('providers.anthropic.apiKey')}
+        value={hasStoredKey && !apiKeyInput ? '● ● ● ● ● ●' : apiKeyInput}
+        onChangeText={setApiKeyInput}
+        onSubmitEditing={() => handleApiKeyUpdate(apiKeyInput)}
         secureTextEntry
-      />
-      <HelperText type="info" visible={!!settings.apiKey}>
-        {t('providers.anthropic.apiKeyConfigured')}
-      </HelperText>
-      <TextInput
-        label={t('providers.anthropic.email')}
-        value={settings.email || ''}
-        onChangeText={(email) => handleSettingsUpdate({ email })}
         mode="outlined"
         style={styles.input}
-        placeholder={t('providers.anthropic.email')}
+      />
+      <TextInput
+        label={t('providers.anthropic.apiKeyOwner')}
+        value={settings.apiKeyOwner || ''}
+        onChangeText={(value) => handleSettingsUpdate({ apiKeyOwner: value })}
+        mode="outlined"
+        style={styles.input}
         keyboardType="email-address"
         autoCapitalize="none"
       />
-      {settings.email && (
-        <HelperText type="info" visible={!!settings.email}>
-          {settings.email}
-        </HelperText>
-      )}
       <TextInput
         label={t('models.parameters.temperature')}
         value={settings.temperature?.toString()}
@@ -110,43 +157,44 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
 
   const renderOpenAISettings = () => (
     <View style={styles.section}>
-      <View>
-        <TextInput
-          label={t('providers.openai.apiKey')}
-          value={settings.apiKey ? '••••••••' : ''}
-          onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
-          secureTextEntry
-          mode="outlined"
-          style={styles.input}
-          placeholder={t('providers.openai.apiKey')}
-        />
-        {settings.apiKey && (
-          <HelperText type="info" visible={true}>
-            {t('providers.openai.apiKeyConfigured')}
-          </HelperText>
-        )}
-      </View>
-      <View>
-        <TextInput
-          label={t('providers.openai.email')}
-          value={settings.email || ''}
-          onChangeText={(value) => handleSettingsUpdate({ email: value })}
-          mode="outlined"
-          style={styles.input}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          placeholder={t('providers.openai.email')}
-        />
-        {settings.email && (
-          <HelperText type="info" visible={true}>
-            {settings.email}
-          </HelperText>
-        )}
-      </View>
+      <TextInput
+        label={t('providers.openai.apiKey')}
+        value={hasStoredKey && !apiKeyInput ? '● ● ● ● ● ●' : apiKeyInput}
+        onChangeText={setApiKeyInput}
+        onSubmitEditing={() => handleApiKeyUpdate(apiKeyInput)}
+        secureTextEntry
+        mode="outlined"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('providers.openai.apiKeyOwner')}
+        value={settings.apiKeyOwner || ''}
+        onChangeText={(value) => handleSettingsUpdate({ apiKeyOwner: value })}
+        mode="outlined"
+        style={styles.input}
+        keyboardType="email-address"
+        autoCapitalize="none"
+      />
       <TextInput
         label={t('providers.openai.organization')}
         value={settings.organization}
         onChangeText={(value) => handleSettingsUpdate({ organization: value })}
+        mode="outlined"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('models.parameters.temperature')}
+        value={settings.temperature?.toString()}
+        onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) || 0.7 })}
+        keyboardType="numeric"
+        mode="outlined"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('models.parameters.maxTokens')}
+        value={settings.maxTokens?.toString()}
+        onChangeText={(value) => handleSettingsUpdate({ maxTokens: parseInt(value) || 2048 })}
+        keyboardType="numeric"
         mode="outlined"
         style={styles.input}
       />
@@ -176,43 +224,44 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
 
   const renderCloudSettings = () => (
     <View style={styles.section}>
-      <View>
-        <TextInput
-          label={t('providers.cloud.apiKey')}
-          value={settings.apiKey ? '••••••••' : ''}
-          onChangeText={(value) => handleSettingsUpdate({ apiKey: value })}
-          secureTextEntry
-          mode="outlined"
-          style={styles.input}
-          placeholder={t('providers.cloud.apiKey')}
-        />
-        {settings.apiKey && (
-          <HelperText type="info" visible={true}>
-            {t('providers.cloud.apiKeyConfigured')}
-          </HelperText>
-        )}
-      </View>
-      <View>
-        <TextInput
-          label={t('providers.cloud.email')}
-          value={settings.email || ''}
-          onChangeText={(value) => handleSettingsUpdate({ email: value })}
-          mode="outlined"
-          style={styles.input}
-          keyboardType="email-address"
-          autoCapitalize="none"
-          placeholder={t('providers.cloud.email')}
-        />
-        {settings.email && (
-          <HelperText type="info" visible={true}>
-            {settings.email}
-          </HelperText>
-        )}
-      </View>
+      <TextInput
+        label={t('providers.cloud.apiKey')}
+        value={hasStoredKey && !apiKeyInput ? '● ● ● ● ● ●' : apiKeyInput}
+        onChangeText={setApiKeyInput}
+        onSubmitEditing={() => handleApiKeyUpdate(apiKeyInput)}
+        secureTextEntry
+        mode="outlined"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('providers.cloud.apiKeyOwner')}
+        value={settings.apiKeyOwner || ''}
+        onChangeText={(value) => handleSettingsUpdate({ apiKeyOwner: value })}
+        mode="outlined"
+        style={styles.input}
+        keyboardType="email-address"
+        autoCapitalize="none"
+      />
       <TextInput
         label={t('providers.cloud.endpoint')}
         value={settings.endpoint}
         onChangeText={(value) => handleSettingsUpdate({ endpoint: value })}
+        mode="outlined"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('models.parameters.temperature')}
+        value={settings.temperature?.toString()}
+        onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) || 0.7 })}
+        keyboardType="numeric"
+        mode="outlined"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('models.parameters.maxTokens')}
+        value={settings.maxTokens?.toString()}
+        onChangeText={(value) => handleSettingsUpdate({ maxTokens: parseInt(value) || 2048 })}
+        keyboardType="numeric"
         mode="outlined"
         style={styles.input}
       />
@@ -246,6 +295,22 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
         label={t('providers.local.modelPath')}
         value={settings.modelPath}
         onChangeText={(value) => handleSettingsUpdate({ modelPath: value })}
+        mode="outlined"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('models.parameters.temperature')}
+        value={settings.temperature?.toString()}
+        onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) || 0.7 })}
+        keyboardType="numeric"
+        mode="outlined"
+        style={styles.input}
+      />
+      <TextInput
+        label={t('models.parameters.maxTokens')}
+        value={settings.maxTokens?.toString()}
+        onChangeText={(value) => handleSettingsUpdate({ maxTokens: parseInt(value) || 2048 })}
+        keyboardType="numeric"
         mode="outlined"
         style={styles.input}
       />
@@ -289,27 +354,6 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
     </View>
   );
 
-  const renderCommonSettings = () => (
-    <View style={styles.section}>
-      <TextInput
-        label={t('models.parameters.temperature')}
-        value={settings.temperature?.toString()}
-        onChangeText={(value) => handleSettingsUpdate({ temperature: parseFloat(value) || 0.7 })}
-        keyboardType="numeric"
-        mode="outlined"
-        style={styles.input}
-      />
-      <TextInput
-        label={t('models.parameters.maxTokens')}
-        value={settings.maxTokens?.toString()}
-        onChangeText={(value) => handleSettingsUpdate({ maxTokens: parseInt(value) || 2048 })}
-        keyboardType="numeric"
-        mode="outlined"
-        style={styles.input}
-      />
-    </View>
-  );
-
   return (
     <Surface style={styles.container} elevation={1}>
       <View style={[styles.containerInner, { backgroundColor: theme.colors.elevation.level1 }]}>
@@ -328,7 +372,6 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
                 value={settings.enabled}
                 onValueChange={handleEnableProvider}
                 color={theme.colors.primary}
-                disabled={false}
               />
               <IconButton
                 icon={expanded ? 'chevron-up' : 'chevron-down'}
@@ -349,24 +392,9 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
             <Divider style={styles.divider} />
             <View style={styles.content}>
               {providerId === 'anthropic' && renderAnthropicSettings()}
-              {providerId === 'openai' && (
-                <>
-                  {renderCommonSettings()}
-                  {renderOpenAISettings()}
-                </>
-              )}
-              {providerId === 'cloud' && (
-                <>
-                  {renderCommonSettings()}
-                  {renderCloudSettings()}
-                </>
-              )}
-              {providerId === 'local' && (
-                <>
-                  {renderCommonSettings()}
-                  {renderLocalSettings()}
-                </>
-              )}
+              {providerId === 'openai' && renderOpenAISettings()}
+              {providerId === 'cloud' && renderCloudSettings()}
+              {providerId === 'local' && renderLocalSettings()}
             </View>
 
             {(onTest || onReset) && (

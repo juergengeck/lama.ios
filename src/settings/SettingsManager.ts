@@ -245,19 +245,23 @@ export class SettingsManager implements ISettingsManager {
    */
   public async getValue<K extends keyof Settings>(key: K): Promise<Settings[K] | undefined> {
     try {
+      console.log(`[SettingsManager] Getting value for key: ${key}`);
+      
       // Check cache first
       if (this.cache.has(key)) {
         const cachedValue = this.cache.get(key);
         console.log(`[SettingsManager] Retrieved ${key} from cache:`, 
-          key === 'security' || (key === 'llm' && this.isLLMSettings(cachedValue)) 
-            ? { type: 'sensitive-data' }
-            : cachedValue
+          key === 'security' ? { type: 'sensitive-data' } :
+          key === 'llm' ? this.formatLLMSettingsForLog(cachedValue) :
+          cachedValue
         );
         return cachedValue as Settings[K];
       }
 
       // Get from PropertyTree
+      console.log(`[SettingsManager] Fetching ${key} from PropertyTree`);
       const value = await this.propertyTree.getValue(key);
+      
       if (!value) {
         console.log(`[SettingsManager] No value found in PropertyTree for key: ${key}`);
         return undefined;
@@ -265,29 +269,11 @@ export class SettingsManager implements ISettingsManager {
 
       // Parse stored JSON
       const parsed = JSON.parse(value);
-      
-      // Log based on data sensitivity
-      if (key === 'security') {
-        console.log('[SettingsManager] Retrieved security settings:', {
-          hasApiKeys: !!parsed.apiKeys,
-          providers: parsed.apiKeys ? Object.keys(parsed.apiKeys) : [],
-          lastUpdated: Object.values(parsed.apiKeys || {}).map((k: any) => k.lastUpdated)
-        });
-      } else if (key === 'llm' && this.isLLMSettings(parsed)) {
-        console.log('[SettingsManager] Retrieved LLM settings:', {
-          providers: Object.keys(parsed.providers || {}),
-          providerDetails: Object.entries(parsed.providers || {}).map(([id, p]: [string, any]) => ({
-            id,
-            llmName: p.llmName,
-            enabled: p.enabled,
-            hasEmail: !!p.email,
-            hasApiKey: !!p.apiKey,
-            lastUpdated: p.lastUpdated
-          }))
-        });
-      } else {
-        console.log(`[SettingsManager] Retrieved ${key} from PropertyTree:`, parsed);
-      }
+      console.log(`[SettingsManager] Successfully parsed ${key} from PropertyTree:`,
+        key === 'security' ? { type: 'sensitive-data' } :
+        key === 'llm' ? this.formatLLMSettingsForLog(parsed) :
+        parsed
+      );
 
       // Cache the parsed value
       this.cache.set(key, parsed);
@@ -297,6 +283,27 @@ export class SettingsManager implements ISettingsManager {
       this.onError.emit(error instanceof Error ? error : new Error(`Failed to get value for key ${key}`));
       throw error;
     }
+  }
+
+  /**
+   * Format LLM settings for logging
+   */
+  private formatLLMSettingsForLog(settings: any) {
+    if (!settings || !settings.providers) {
+      return { error: 'Invalid settings format' };
+    }
+    
+    return {
+      providers: Object.keys(settings.providers),
+      details: Object.entries(settings.providers).map(([id, provider]: [string, any]) => ({
+        id,
+        enabled: provider.enabled,
+        llmName: provider.llmName,
+        apiKeyOwner: provider.apiKeyOwner,
+        hasApiKey: !!provider.apiKey,
+        lastUpdated: provider.lastUpdated
+      }))
+    };
   }
 
   /**
@@ -318,59 +325,32 @@ export class SettingsManager implements ISettingsManager {
    */
   public async setValue<K extends keyof Settings>(key: K, value: Settings[K]): Promise<void> {
     try {
-      // Log based on data sensitivity
-      if (key === 'security') {
-        console.log('[SettingsManager] Setting security settings:', {
-          hasApiKeys: !!(value as any).apiKeys,
-          providers: Object.keys((value as any).apiKeys || {}),
-          lastUpdated: Object.values((value as any).apiKeys || {}).map((k: any) => k.lastUpdated)
-        });
-      } else if (key === 'llm' && this.isLLMSettings(value)) {
-        console.log('[SettingsManager] Setting LLM settings:', {
-          providers: Object.keys(value.providers || {}),
-          providerDetails: Object.entries(value.providers || {}).map(([id, p]: [string, any]) => ({
-            id,
-            llmName: p.llmName,
-            enabled: p.enabled,
-            hasEmail: !!p.email,
-            hasApiKey: !!p.apiKey,
-            lastUpdated: p.lastUpdated
-          }))
-        });
-      } else {
-        console.log(`[SettingsManager] Setting value for key:`, key, value);
-      }
-
-      // Validate system settings
-      if (key === 'system') {
-        const systemSettings = value as Settings['system'];
-        if (!systemSettings.$type$ || systemSettings.$type$ !== 'Settings.system') {
-          throw new Error('Invalid system settings format');
-        }
-        // Ensure darkMode is a boolean
-        value = {
-          ...systemSettings,
-          $type$: 'Settings.system' as const,
-          darkMode: Boolean(systemSettings.darkMode)
-        } as Settings[K];
-      }
+      console.log(`[SettingsManager] Setting value for key: ${key}`);
+      console.log(`[SettingsManager] Value to store:`,
+        key === 'security' ? { type: 'sensitive-data' } :
+        key === 'llm' ? this.formatLLMSettingsForLog(value) :
+        value
+      );
 
       // Clear cache before updating
       this.cache.delete(key);
+      console.log(`[SettingsManager] Cleared cache for key: ${key}`);
 
       // Store as JSON string
       const jsonValue = JSON.stringify(value);
-      console.log(`[SettingsManager] Storing ${key} in PropertyTree, byte length:`, jsonValue.length);
+      console.log(`[SettingsManager] Storing in PropertyTree, byte length: ${jsonValue.length}`);
       
       await this.propertyTree.setValue(key, jsonValue);
+      console.log(`[SettingsManager] Successfully stored in PropertyTree`);
       
       // Update cache with the new value
       this.cache.set(key, value);
+      console.log(`[SettingsManager] Updated cache with new value`);
       
-      // Notify listeners immediately
+      // Notify listeners
       this.onSettingsUpdated.emit(key);
+      console.log(`[SettingsManager] Notified listeners of update`);
       
-      console.log(`[SettingsManager] Successfully stored ${key} in PropertyTree`);
     } catch (error) {
       console.error(`[SettingsManager] Failed to set value for key ${key}:`, error);
       this.onError.emit(error instanceof Error ? error : new Error(`Failed to set value for key ${key}`));

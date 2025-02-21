@@ -451,20 +451,38 @@ export class AIAssistantModel implements ILLMModel {
    */
   async loadModel(metadata: LLM): Promise<void> {
     // Create LLM topic with channel data
-    await (this.topicModel as TopicModelExtended).createLLMTopic(
-      this.ownerPersonId,
-      metadata.personId,
-      {
-        llmName: metadata.llmName,
-        modelType: metadata.modelType,
-        capabilities: metadata.capabilities,
-        personId: metadata.personId,
-        temperature: metadata.temperature,
-        maxTokens: metadata.maxTokens,
-        lastInitialized: Date.now()
-      },
-      this.ownerPersonId  // Owner is the channel owner
+    const topic = await (this.topicModel as TopicModelExtended).createLLMTopic(
+        this.ownerPersonId,
+        metadata.personId,
+        {
+            llmName: metadata.llmName,
+            modelType: metadata.modelType,
+            capabilities: metadata.capabilities,
+            personId: metadata.personId,
+            temperature: metadata.temperature,
+            maxTokens: metadata.maxTokens,
+            lastInitialized: Date.now()
+        },
+        this.ownerPersonId  // Owner is the channel owner
     );
+
+    // Ensure channel exists and is ready
+    if (!topic.channel) {
+        throw new Error('Topic created without channel ID');
+    }
+
+    const channelExists = await this.channelManager.hasChannel(topic.channel, this.ownerPersonId);
+    if (!channelExists) {
+        console.log('[AIAssistantModel] Creating channel for topic:', topic.id);
+        await this.channelManager.createChannel(topic.channel, this.ownerPersonId);
+        
+        // Verify channel was created
+        const channelCreated = await this.channelManager.hasChannel(topic.channel, this.ownerPersonId);
+        if (!channelCreated) {
+            throw new Error('Failed to create channel for topic');
+        }
+        console.log('[AIAssistantModel] Channel created and verified for topic:', topic.id);
+    }
   }
 
   async loadModelMetadata(metadata: LLM): Promise<void> {
