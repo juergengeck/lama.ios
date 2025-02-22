@@ -30,7 +30,6 @@ module.exports = {
       '@': path.resolve(projectRoot, 'src'),
       '@refinio/one.core': path.resolve(workspaceRoot, 'one.core'),
       '@refinio/one.models': path.resolve(workspaceRoot, 'one.models'),
-      '@refinio/one.leute': path.resolve(workspaceRoot, 'one.leute'),
       '@refinio/one.lama.mlx': path.resolve(workspaceRoot, 'one.lama.mlx'),
       'expo-asset': path.resolve(projectRoot, 'node_modules/expo-asset'),
       'isomorphic-gecko': hasWorkspaceIsomorphicGecko 
@@ -42,7 +41,6 @@ module.exports = {
       path.resolve(projectRoot, 'node_modules'),
       path.resolve(workspaceRoot, 'one.core/node_modules'),
       path.resolve(workspaceRoot, 'one.models/node_modules'),
-      path.resolve(workspaceRoot, 'one.leute/node_modules'),
       path.resolve(workspaceRoot, 'one.lama.mlx/node_modules'),
       workspaceRoot
     ],
