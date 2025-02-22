@@ -26,25 +26,12 @@ export interface SystemSettings {
 }
 
 /**
- * Security settings interface
- */
-export interface SecuritySettings {
-  $type$: 'Settings.security';
-  apiKeys: {
-    [providerId: string]: {
-      apiKey: string;
-      owner: string;
-      lastUpdated: number;
-    };
-  };
-}
-
-/**
- * LLM settings group interface - only UI state
+ * LLM settings group interface
  */
 export interface LLMSettingsGroup {
   $type$: 'Settings.llm';
   providers: Record<string, LLMSettings>;
+  apiKeys: Record<string, string>;  // providerId -> apiKey mapping
   summaryConfig?: {
     enabled: boolean;
     maxLength: number;
@@ -81,7 +68,6 @@ export interface ProfileSettings {
  */
 export interface Settings {
   system: SystemSettings;
-  security: SecuritySettings;
   profile: ProfileSettings;
   llm: LLMSettingsGroup;
 }
@@ -97,10 +83,6 @@ export const DEFAULT_SETTINGS: Settings = {
     $type$: 'Settings.system',
     language: 'en',
     darkMode: false
-  },
-  security: {
-    $type$: 'Settings.security',
-    apiKeys: {}
   },
   profile: {
     $type$: 'Settings.profile',
@@ -168,6 +150,7 @@ export const DEFAULT_SETTINGS: Settings = {
         apiKeyOwner: ''
       }
     },
+    apiKeys: {},  // API keys stored directly in PropertyTree
     summaryConfig: {
       enabled: false,
       maxLength: 500
@@ -178,7 +161,7 @@ export const DEFAULT_SETTINGS: Settings = {
 /**
  * Settings that are stored in SecureStore for fast boot-time access
  */
-export type SecureSettings = Pick<Settings, 'system' | 'security'>;
+export type SecureSettings = Pick<Settings, 'system'>;
 
 /**
  * Settings that are stored in PropertyTree

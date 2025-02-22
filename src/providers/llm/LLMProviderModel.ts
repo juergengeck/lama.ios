@@ -170,13 +170,13 @@ export abstract class LLMProviderModel extends Model {
     protected redactConfig(config: Partial<LLMSettings>): Partial<LLMSettings> {
         return {
             ...config,
-            apiKey: config.apiKey ? '[REDACTED]' : undefined,
-            email: config.email ? '[REDACTED]' : undefined
+            email: config.email ? '[REDACTED]' : undefined,
+            apiKeyOwner: config.apiKeyOwner ? '[REDACTED]' : undefined
         };
     }
 
     /**
-     * Get stored API key
+     * Get stored API key from LLM settings
      */
     protected async getStoredApiKey(): Promise<string | null> {
         if (!this.settingsManager) {
@@ -184,8 +184,8 @@ export abstract class LLMProviderModel extends Model {
         }
 
         try {
-            const security = await this.settingsManager.getValue('security');
-            return security?.apiKeys?.[this.type] || null;
+            const llmSettings = await this.settingsManager.getValue('llm');
+            return llmSettings?.apiKeys?.[this.type] || null;
         } catch (error) {
             console.error(`[${this.type}Provider] Failed to get stored API key:`, error);
             return null;
@@ -193,7 +193,7 @@ export abstract class LLMProviderModel extends Model {
     }
 
     /**
-     * Store API key securely
+     * Store API key securely in LLM settings
      */
     public async storeApiKey(apiKey: string): Promise<void> {
         if (!this.settingsManager) {
@@ -201,24 +201,25 @@ export abstract class LLMProviderModel extends Model {
         }
 
         try {
-            // Get current security settings
-            const security = await this.settingsManager.getValue('security') || { 
+            // Get current LLM settings
+            const llmSettings = await this.settingsManager.getValue('llm') || {
+                $type$: 'Settings.llm',
+                providers: {},
                 apiKeys: {},
-                version: 1
+                summaryConfig: { enabled: false, maxLength: 500 }
             };
             
             // Update API keys
-            await this.settingsManager.setValue('security', {
-                ...security,
+            await this.settingsManager.setValue('llm', {
+                ...llmSettings,
                 apiKeys: {
-                    ...security.apiKeys,
+                    ...llmSettings.apiKeys,
                     [this.type]: apiKey
                 }
             });
             
-            // Update config
+            // Update config timestamp only
             await this.updateConfig({
-                apiKey,
                 lastUpdated: Date.now()
             });
             

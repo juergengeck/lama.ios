@@ -3,13 +3,16 @@ import type { QueryOptions } from '@refinio/one.models/lib/models/ChannelManager
 import ChannelManager, { Order } from '@refinio/one.models/lib/models/ChannelManager';
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
 import type { JournalEntry } from '../../recipes/JournalRecipes';
-import type { RawChannelEntry } from '@refinio/one.models/src/models/ChannelManager.js';
+import type { RawChannelEntry } from '@refinio/one.models/lib/models/ChannelManager.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import { getInstanceOwnerEmail } from '@refinio/one.core/lib/instance.js';
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 /**
  * Event data structure for journal updates.
@@ -36,7 +39,7 @@ export class JournalModel extends Model {
      * Event emitted when journal entries are added, updated, or deleted.
      * Consumers should listen to this event to update their views.
      */
-    public readonly onUpdated = new OEvent<(data: JournalEventData) => void>();
+    public readonly onJournalUpdated = new OEvent<(data: JournalEventData) => void>();
 
     /**
      * Event emitted when an error occurs during journal operations.
@@ -60,6 +63,15 @@ export class JournalModel extends Model {
         private readonly leuteModel: LeuteModel
     ) {
         super();
+        // Add state change listener
+        this.state.onStateChange.listen((fromState, toState, event) => {
+            console.log('[JournalModel] State transition:', {
+                from: fromState,
+                to: toState,
+                event,
+                timestamp: Date.now()
+            });
+        });
     }
 
     /**
@@ -70,6 +82,7 @@ export class JournalModel extends Model {
 
         try {
             console.log('[JournalModel] Starting initialization');
+            console.log('[JournalModel] Current state:', this.state.currentState);
             
             // Get owner email from instance - this is our journal name
             const ownerEmail = getInstanceOwnerEmail();
@@ -77,11 +90,17 @@ export class JournalModel extends Model {
                 throw new Error('Cannot initialize journal: No instance owner');
             }
 
+            // Convert email to person ID hash
+            const ownerId = await calculateIdHashOfObj({
+                $type$: 'Person',
+                email: ownerEmail
+            }) as SHA256IdHash<Person>;
+
             // Create journal channel if it doesn't exist
-            const channelExists = await this.channelManager.hasChannel(JournalModel.channelId);
+            const channelExists = await this.channelManager.hasChannel(JournalModel.channelId, ownerId);
             if (!channelExists) {
                 console.log('[JournalModel] Creating journal channel');
-                await this.channelManager.createChannel(JournalModel.channelId);
+                await this.channelManager.createChannel(JournalModel.channelId, ownerId);
             }
             console.log('[JournalModel] Journal channel ready');
 
@@ -117,7 +136,9 @@ export class JournalModel extends Model {
             this.setupObjectEventListener();
 
             // Mark as initialized
+            console.log('[JournalModel] Triggering init event...');
             this.state.triggerEvent('init');
+            console.log('[JournalModel] Current state after init:', this.state.currentState);
             console.log('[JournalModel] Initialization complete');
 
         } catch (error) {
@@ -155,7 +176,7 @@ export class JournalModel extends Model {
             this._entries.sort((a, b) => b.timestamp - a.timestamp);
 
             // Emit event
-            this.onUpdated.emit({
+            this.onJournalUpdated.emit({
                 type: 'add',
                 entry
             });
@@ -229,7 +250,7 @@ export class JournalModel extends Model {
                                 name: event.entry.name,
                                 entryType: event.entry.type
                             });
-                            this.onUpdated.emit(event);
+                            this.onJournalUpdated.emit(event);
                         }
                     });
                 } catch (error) {
@@ -266,7 +287,7 @@ export class JournalModel extends Model {
 
                         // Emit event
                         console.log('[JournalModel] Emitting delete event for:', entry.name);
-                        this.onUpdated.emit({
+                        this.onJournalUpdated.emit({
                             type: 'delete',
                             entry
                         });

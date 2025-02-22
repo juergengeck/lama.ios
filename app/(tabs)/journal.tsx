@@ -95,7 +95,7 @@ export default function JournalScreen() {
         }
 
         debug('useEffect', 'Setting up journal subscriptions');
-        const unsubscribeUpdated = instance.journalModel.onUpdated.listen(handleJournalEvent);
+        const unsubscribeUpdated = instance.journalModel.onJournalUpdated.listen(handleJournalEvent);
         const unsubscribeError = instance.journalModel.onError.listen(handleJournalError);
 
         return () => {

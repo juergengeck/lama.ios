@@ -56,3 +56,11 @@ one.leute is in our package root folder, and it contains the sourcecode of the w
 
 https://huggingface.co/docs/hub/gguf
 
+
+
+please read
+
+/Users/gecko/src/lama/node_modules/@refinio/one.models/src/models/Chat/TopicModel.ts
+/Users/gecko/src/lama/node_modules/@refinio/one.models/src/models/Chat/TopicRegistry.ts
+/Users/gecko/src/lama/node_modules/@refinio/one.models/src/models/Chat/TopicRoom.ts
+/Users/gecko/src/lama/node_modules/@refinio/one.models/src/models/ChannelManager.ts

@@ -4,7 +4,6 @@ import { TextInput, HelperText, Surface, Text, List, Button, Divider, IconButton
 import { useTranslation } from 'react-i18next';
 import type { LLMSettings, UpdateProviderSettingsCommand } from '@src/recipes/llm';
 import { useInstance } from '@src/providers/app';
-import type { SecuritySettings } from '@src/settings/types';
 
 interface ApiKeyEntry {
   apiKey: string;
@@ -34,13 +33,14 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
   const { t } = useTranslation('llm');
   const [expanded, setExpanded] = useState(false);
   const [apiKeyInput, setApiKeyInput] = useState('');
+  const [apiKeyOwner, setApiKeyOwner] = useState(settings.apiKeyOwner || '');
   const [hasStoredKey, setHasStoredKey] = useState(false);
   const { instance } = useInstance();
 
   useEffect(() => {
     const checkApiKey = async () => {
-      const security = await instance?.settingsManager?.getValue('security');
-      setHasStoredKey(!!security?.apiKeys?.[providerId]?.apiKey);
+      const settings = await instance?.settingsManager?.getValue('llm');
+      setHasStoredKey(!!settings?.apiKeys?.[providerId]);
     };
     checkApiKey();
   }, [providerId, instance?.settingsManager]);
@@ -59,41 +59,61 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
   }, [providerId, settings]);
 
   const handleSettingsUpdate = useCallback(async (update: Partial<LLMSettings>) => {
-    console.log(`[LLMProviderSettings] Updating settings for ${providerId}:`, update);
-    await onUpdate({ settings: update });
-  }, [onUpdate, providerId]);
-
-  const handleApiKeyUpdate = useCallback(async (apiKey: string) => {
-    if (!apiKey || !instance?.settingsManager) return;
-    
-    try {
-      const security = await instance.settingsManager.getValue('security') || {
-        $type$: 'Settings.security' as const,
-        apiKeys: {}
-      };
-      
-      await instance.settingsManager.setValue('security', {
-        ...security,
-        apiKeys: {
-          ...security.apiKeys,
-          [providerId]: {
-            apiKey,
-            owner: instance.owner?.personId || '',
-            lastUpdated: Date.now()
-          }
-        }
-      });
-      
-      setApiKeyInput(''); // Clear input after successful update
-      setHasStoredKey(true); // Update state after successful storage
-    } catch (error) {
-      console.error(`[LLMProviderSettings] Failed to store API key for ${providerId}:`, error);
+    // Only update UI state
+    if (update.apiKeyOwner) {
+      setApiKeyOwner(update.apiKeyOwner);
+      return;
     }
-  }, [providerId, instance?.settingsManager, instance?.owner]);
+    // Other settings can go through
+    await onUpdate({ settings: update });
+  }, [onUpdate]);
 
   const handleEnableProvider = useCallback(async (enabled: boolean) => {
-    await onUpdate({ enabled });
-  }, [onUpdate]);
+    if (!enabled) {
+      await onUpdate({ enabled });
+      return;
+    }
+
+    try {
+      // When enabling, first store API key if we have one
+      if (apiKeyInput && instance?.settingsManager) {
+        const settings = await instance.settingsManager.getValue('llm') || {
+          $type$: 'Settings.llm',
+          providers: {},
+          apiKeys: {},
+          summaryConfig: { enabled: false, maxLength: 500 }
+        };
+        
+        // Store API key first
+        await instance.settingsManager.setValue('llm', {
+          ...settings,
+          apiKeys: {
+            ...settings.apiKeys,
+            [providerId]: apiKeyInput
+          }
+        });
+
+        // Wait a moment for the settings to propagate
+        await new Promise(resolve => setTimeout(resolve, 100));
+        
+        setApiKeyInput('');
+        setHasStoredKey(true);
+      }
+
+      // Then enable with all current settings
+      await onUpdate({ 
+        enabled,
+        settings: {
+          ...settings,
+          apiKeyOwner
+        }
+      });
+    } catch (error) {
+      console.error('[LLMProviderSettings] Failed to enable provider:', error);
+      // Let the error propagate up
+      throw error;
+    }
+  }, [onUpdate, settings, apiKeyOwner, apiKeyInput, instance?.settingsManager, providerId]);
 
   const renderAnthropicSettings = () => (
     <View style={styles.section}>
@@ -101,15 +121,15 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
         label={t('providers.anthropic.apiKey')}
         value={hasStoredKey && !apiKeyInput ? '● ● ● ● ● ●' : apiKeyInput}
         onChangeText={setApiKeyInput}
-        onSubmitEditing={() => handleApiKeyUpdate(apiKeyInput)}
+        onSubmitEditing={() => handleSettingsUpdate({ apiKeyOwner: apiKeyOwner })}
         secureTextEntry
         mode="outlined"
         style={styles.input}
       />
       <TextInput
         label={t('providers.anthropic.apiKeyOwner')}
-        value={settings.apiKeyOwner || ''}
-        onChangeText={(value) => handleSettingsUpdate({ apiKeyOwner: value })}
+        value={apiKeyOwner}
+        onChangeText={setApiKeyOwner}
         mode="outlined"
         style={styles.input}
         keyboardType="email-address"
@@ -161,15 +181,15 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
         label={t('providers.openai.apiKey')}
         value={hasStoredKey && !apiKeyInput ? '● ● ● ● ● ●' : apiKeyInput}
         onChangeText={setApiKeyInput}
-        onSubmitEditing={() => handleApiKeyUpdate(apiKeyInput)}
+        onSubmitEditing={() => handleSettingsUpdate({ apiKeyOwner: apiKeyOwner })}
         secureTextEntry
         mode="outlined"
         style={styles.input}
       />
       <TextInput
         label={t('providers.openai.apiKeyOwner')}
-        value={settings.apiKeyOwner || ''}
-        onChangeText={(value) => handleSettingsUpdate({ apiKeyOwner: value })}
+        value={apiKeyOwner}
+        onChangeText={setApiKeyOwner}
         mode="outlined"
         style={styles.input}
         keyboardType="email-address"
@@ -228,15 +248,15 @@ export function LLMProviderSettings({ providerId, settings, onUpdate, onTest, on
         label={t('providers.cloud.apiKey')}
         value={hasStoredKey && !apiKeyInput ? '● ● ● ● ● ●' : apiKeyInput}
         onChangeText={setApiKeyInput}
-        onSubmitEditing={() => handleApiKeyUpdate(apiKeyInput)}
+        onSubmitEditing={() => handleSettingsUpdate({ apiKeyOwner: apiKeyOwner })}
         secureTextEntry
         mode="outlined"
         style={styles.input}
       />
       <TextInput
         label={t('providers.cloud.apiKeyOwner')}
-        value={settings.apiKeyOwner || ''}
-        onChangeText={(value) => handleSettingsUpdate({ apiKeyOwner: value })}
+        value={apiKeyOwner}
+        onChangeText={setApiKeyOwner}
         mode="outlined"
         style={styles.input}
         keyboardType="email-address"

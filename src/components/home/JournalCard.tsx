@@ -42,7 +42,7 @@ export function JournalCard() {
         });
 
         // Set up event listener for updates
-        const unsubscribeUpdated = model.journalModel.onUpdated.listen(event => {
+        const unsubscribeUpdated = model.journalModel.onJournalUpdated.listen(event => {
             if (!mounted) return;
             setEntries(current => {
                 switch (event.type) {

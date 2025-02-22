@@ -13,7 +13,7 @@ import { useTranslation } from 'react-i18next';
 import { useRouter } from 'expo-router';
 import { Calendar, type DateData } from 'react-native-calendars';
 import type { MarkedDates } from 'react-native-calendars/src/types';
-import type { JournalEntry } from '@src/models/journal/JournalModel';
+import type { JournalEntry } from '@src/recipes/JournalRecipes';
 
 export default function CalendarScreen() {
   const { instance, isAuthenticated } = useInstance();
@@ -32,7 +32,7 @@ export default function CalendarScreen() {
     const handleJournalEvent = (data: { type: string; entry: JournalEntry }) => {
       setEntries(current => {
         const newEntries = [...current];
-        const index = newEntries.findIndex(e => e.id === data.entry.id);
+        const index = newEntries.findIndex(e => e.name === data.entry.name);
         if (index === -1) {
           newEntries.push(data.entry);
         } else {
@@ -42,7 +42,7 @@ export default function CalendarScreen() {
       });
     };
 
-    const unsubscribeUpdated = instance.journalModel.onUpdated.listen(handleJournalEvent);
+    const unsubscribeUpdated = instance.journalModel.onJournalUpdated.listen(handleJournalEvent);
     return () => unsubscribeUpdated();
   }, [instance?.journalModel]);
 
@@ -78,6 +78,10 @@ export default function CalendarScreen() {
     return entryDate === selectedDate;
   });
 
+  const formatEntryData = useCallback((data: any): string => {
+    return typeof data === 'string' ? data : JSON.stringify(data);
+  }, []);
+
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.content}>
@@ -101,14 +105,14 @@ export default function CalendarScreen() {
           {selectedEntries.length > 0 ? (
             selectedEntries.map(entry => (
               <View 
-                key={entry.id} 
+                key={entry.name} 
                 style={[styles.entryCard, { backgroundColor: theme.colors.surfaceVariant }]}
               >
                 <Text style={[styles.entryTime, { color: theme.colors.onSurfaceVariant }]}>
                   {new Date(entry.timestamp).toLocaleTimeString()}
                 </Text>
                 <Text style={[styles.entryData, { color: theme.colors.onSurfaceVariant }]}>
-                  {entry.data}
+                  {formatEntryData(entry.data)}
                 </Text>
               </View>
             ))

@@ -454,16 +454,8 @@ export class AIAssistantModel implements ILLMModel {
     const topic = await (this.topicModel as TopicModelExtended).createLLMTopic(
         this.ownerPersonId,
         metadata.personId,
-        {
-            llmName: metadata.llmName,
-            modelType: metadata.modelType,
-            capabilities: metadata.capabilities,
-            personId: metadata.personId,
-            temperature: metadata.temperature,
-            maxTokens: metadata.maxTokens,
-            lastInitialized: Date.now()
-        },
-        this.ownerPersonId  // Owner is the channel owner
+        metadata,  // Pass the full LLM object
+        undefined  // Let TopicModel use default owner behavior
     );
 
     // Ensure channel exists and is ready
@@ -471,13 +463,14 @@ export class AIAssistantModel implements ILLMModel {
         throw new Error('Topic created without channel ID');
     }
 
-    const channelExists = await this.channelManager.hasChannel(topic.channel, this.ownerPersonId);
+    // Use null for no owner in ChannelManager methods
+    const channelExists = await this.channelManager.hasChannel(topic.channel, null);
     if (!channelExists) {
         console.log('[AIAssistantModel] Creating channel for topic:', topic.id);
-        await this.channelManager.createChannel(topic.channel, this.ownerPersonId);
+        await this.channelManager.createChannel(topic.channel, null);
         
         // Verify channel was created
-        const channelCreated = await this.channelManager.hasChannel(topic.channel, this.ownerPersonId);
+        const channelCreated = await this.channelManager.hasChannel(topic.channel, null);
         if (!channelCreated) {
             throw new Error('Failed to create channel for topic');
         }

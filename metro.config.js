@@ -18,7 +18,6 @@ module.exports = {
     projectRoot,
     path.resolve(workspaceRoot, 'one.core'),
     path.resolve(workspaceRoot, 'one.models'),
-    path.resolve(workspaceRoot, 'one.leute'),
     path.resolve(workspaceRoot, 'one.lama.mlx'),
     ...(hasWorkspaceIsomorphicGecko ? [isomorphicGeckoWorkspacePath] : [])
   ],

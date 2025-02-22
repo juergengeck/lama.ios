@@ -262,6 +262,13 @@ export class LLMManager extends Model implements ILLMProvider {
         const defaultConfigs = registry.getOrderedDefaultSettings();
         console.log('[LLMManager] Created default configs:', defaultConfigs.map(s => s.type));
 
+        // Check if settings already exist
+        const existingSettings = await this.settingsManager.getValue('llm');
+        if (existingSettings?.providers && Object.keys(existingSettings.providers).length > 0) {
+            console.log('[LLMManager] Using existing provider settings');
+            return Object.values(existingSettings.providers);
+        }
+
         // Store settings in the settings manager
         const providerSettings = {
             $type$: 'Settings.llm' as const,
@@ -275,12 +282,13 @@ export class LLMManager extends Model implements ILLMProvider {
                     }
                 ])
             ),
+            apiKeys: {} as Record<string, string>,
             summaryConfig: {
                 enabled: false,
                 maxLength: 500
             }
         };
-        console.log('[LLMManager] Storing provider settings:', providerSettings);
+        console.log('[LLMManager] Storing initial provider settings:', providerSettings);
         await this.settingsManager.setValue('llm', providerSettings);
 
         return defaultConfigs;
@@ -354,44 +362,34 @@ export class LLMManager extends Model implements ILLMProvider {
         });
 
         // Create base topic first
-        const baseTopic = await (this.topicModel as TopicModelExtended).createLLMTopic(
-            this.ownerPersonId,
-            personId,
-            {
-                llmName: config.llmName,
-                modelType: config.type,
-                capabilities: config.capabilities || ['chat'],
-                personId: personId,
-                temperature: config.temperature,
-                maxTokens: config.maxTokens,
-                lastInitialized: Date.now()
-            },
-            this.ownerPersonId
-        );
-
-        // Create LLM metadata
         const llmMetadata: LLM = {
             $type$: 'LLM',
             llmName: config.llmName,
             modelType: config.type,
             capabilities: config.capabilities || ['chat'],
+            personId: personId,
             temperature: config.temperature,
             maxTokens: config.maxTokens,
-            personId: personId,
-            parameters: 0,
-            contextLength: config.maxTokens,
-            createdAt: new Date().toISOString(),
             lastInitialized: Date.now(),
+            architecture: config.type === 'local' ? 'llama' : 'cloud',
+            parameters: 0,
+            contextLength: config.maxTokens || 2048,
+            quantization: config.type === 'local' ? 'int8' : 'none',
+            createdAt: new Date().toISOString(),
             lastUsed: new Date().toISOString(),
             usageCount: 0,
             deleted: false,
             size: 0,
-            loaded: true,
-            architecture: config.type === 'local' ? 'llama' : 'cloud',
-            quantization: config.type === 'local' ? 'int8' : 'none'
+            loaded: true
         };
 
-        // Convert to LLM assistant topic
+        const baseTopic = await (this.topicModel as TopicModelExtended).createLLMTopic(
+            this.ownerPersonId,
+            personId,
+            llmMetadata
+        );
+
+        // Convert to LLM assistant topic using the metadata
         const aiTopicData = await convertToLLMAssistantTopic(baseTopic, llmMetadata);
         const storedTopic = await storeVersionedObject(aiTopicData);
         await this.channelManager.postToChannel(baseTopic.id, aiTopicData);
@@ -522,6 +520,11 @@ export class LLMManager extends Model implements ILLMProvider {
                 timestamp: Date.now() - startTime,
                 state: 'settings_model_init'
             });
+            
+            // Initialize default providers first if needed
+            await this.initializeDefaultProviders();
+            
+            // Then initialize settings model which will use existing settings
             await this.settingsModel.initialize();
 
             this._isInitialized = true;
@@ -852,22 +855,59 @@ export class LLMManager extends Model implements ILLMProvider {
     /**
      * Update provider settings and handle activation
      */
-    public async updateProviderSettings(type: LLMSettings['type'], update: Partial<LLMSettings>): Promise<void> {
+    public async updateProviderSettings(
+        providerId: LLMSettings['type'],
+        settings: Partial<LLMSettings>
+    ): Promise<void> {
         try {
-            // Update settings
-            await this.settingsModel.updateProviderSettings(type, update);
+            // Get current settings
+            const currentSettings = await this.settingsManager.getValue('llm') || {
+                $type$: 'Settings.llm',
+                providers: {},
+                apiKeys: {},
+                summaryConfig: {
+                    enabled: false,
+                    maxLength: 500
+                }
+            };
 
-            // If this is an activation-related change, handle it
-            if (update.enabled !== undefined) {
-                const settings = await this.settingsModel.getSettings(type);
-                if (settings?.enabled) {
-                    await this.activateProvider(type);
+            // Get current provider settings
+            const currentProviderSettings = currentSettings.providers[providerId];
+            if (!currentProviderSettings) {
+                throw new Error(`No settings found for provider ${providerId}`);
+            }
+
+            // Create updated provider settings
+            const updatedProviderSettings: LLMSettings = {
+                ...currentProviderSettings,
+                ...settings,
+                lastUpdated: Date.now()
+            };
+
+            // Update settings in PropertyTree first
+            await this.settingsManager.setValue('llm', {
+                ...currentSettings,
+                providers: {
+                    ...currentSettings.providers,
+                    [providerId]: updatedProviderSettings
+                }
+            });
+
+            // Store in versioned storage
+            await this.settingsModel.updateProviderSettings(providerId, settings);
+
+            // Now handle activation changes with updated settings
+            if (settings.enabled !== undefined && settings.enabled !== currentProviderSettings.enabled) {
+                if (settings.enabled) {
+                    // Attempting to enable - validate and activate with new settings
+                    await this.activateProvider(providerId);
                 } else {
-                    await this.deactivateProvider(type);
+                    // Disabling - deactivate first
+                    await this.deactivateProvider(providerId);
                 }
             }
         } catch (error) {
-            console.error('[LLMManager] Failed to update provider settings:', error);
+            console.error(`[LLMManager] Failed to update provider settings for ${providerId}:`, error);
             throw error;
         }
     }
@@ -1003,40 +1043,5 @@ export class LLMManager extends Model implements ILLMProvider {
             console.error('[LLMManager] Failed to create LLM identity:', error);
             throw error;
         }
-    }
-
-    private async createLLMTopic(
-        from: SHA256IdHash<Person>,
-        to: SHA256IdHash<Person>,
-        llmData: LLMChannelData,
-        channelOwner: SHA256IdHash<Person>
-    ): Promise<Topic> {
-        console.log('[LLMManager] Creating LLM topic:', {
-            from,
-            to,
-            llmName: llmData.llmName,
-            modelType: llmData.modelType,
-            channelOwner
-        });
-
-        // Use base TopicModel directly
-        const topicModel = new TopicModel(this.channelManager, this.leuteModel);
-        const topic = await topicModel.createOneToOneTopic(from, to, channelOwner);
-
-        if (!topic.channel) {
-            throw new Error('Topic created without channel ID');
-        }
-
-        // Ensure channel exists
-        const channelExists = await this.channelManager.hasChannel(topic.channel);
-        if (!channelExists) {
-            console.log('[LLMManager] Creating channel for topic:', topic.id);
-            await this.channelManager.createChannel(topic.channel, channelOwner);
-        }
-
-        // Post LLM data to channel
-        await this.channelManager.postToChannel(topic.channel, llmData);
-        console.log('[LLMManager] LLM topic created successfully:', topic.id);
-        return topic;
     }
 } 

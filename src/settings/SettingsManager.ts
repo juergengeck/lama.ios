@@ -197,8 +197,8 @@ export class SettingsManager implements ISettingsManager {
         threads: config.threads,
         backend: config.backend,
         batchSize: config.batchSize,
-        // Store owner info for audit purposes
-        apiKeyOwner: config.apiKeyOwner || config.email || ''
+        // Preserve existing apiKeyOwner if present
+        apiKeyOwner: config.apiKeyOwner || settings.providers?.[type]?.apiKeyOwner || config.email || ''
       };
       
       settings.providers = {
@@ -221,8 +221,8 @@ export class SettingsManager implements ISettingsManager {
         maxTokens: config.maxTokens || 4096,
         temperature: config.temperature || 0.7,
         lastUpdated: Date.now(),
-        // Include owner email in audit trail for accountability
-        apiKeyOwner: config.apiKeyOwner || config.email || '',
+        // Preserve existing apiKeyOwner in versioned storage
+        apiKeyOwner: config.apiKeyOwner || settings.providers?.[type]?.apiKeyOwner || config.email || '',
         email: config.email || '',
         organization: config.organization || '',
         endpoint: config.endpoint || '',
