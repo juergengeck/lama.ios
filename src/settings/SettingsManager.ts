@@ -1,4 +1,4 @@
-import type { Settings, LLMSettingsGroup, ProfileSettings, ProfileStatus, ProfileStatusType } from './types';
+import type { Settings, LLMSettingsGroup, ProfileSettings, ProfileStatus, ProfileStatusType, SecuritySettings } from './types';
 import { DEFAULT_SETTINGS } from './types';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
@@ -6,6 +6,8 @@ import { storeVersionedObject, getObjectByIdObj } from '@refinio/one.core/lib/st
 import type { LLMSettings, LLMCapability } from '@src/recipes/llm';
 import { LLMSettingsRecipe } from '../recipes/llm';
 import { ProviderRegistry } from '@src/models/llm/providers/config';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 /**
  * Settings manager interface
@@ -21,8 +23,8 @@ export interface ISettingsManager {
  * Core settings manager that handles all application settings
  * 
  * Storage Architecture:
- * 1. API Keys (Secure)
- *    - Stored in Secure Store via PropertyTree
+ * 1. API Keys
+ *    - Stored in PropertyTree (which is already secure)
  *    - Never stored in versioned storage/merkle tree
  *    - Accessed through security settings
  *    - Keeps credentials secure and out of audit trail
@@ -30,14 +32,8 @@ export interface ISettingsManager {
  * 2. API Key Owner Information (Auditable)
  *    - Stored in versioned storage/merkle tree
  *    - Part of the audit trail
- *    - Documents ownership of API keys
+ *    - Documents who is using the API key
  *    - Non-functional but important for accountability
- * 
- * This separation ensures:
- * - Credentials remain secure
- * - Ownership is tracked and auditable
- * - No sensitive data in merkle tree
- * - Clear accountability for API key usage
  */
 export class SettingsManager implements ISettingsManager {
   // Events
@@ -152,37 +148,26 @@ export class SettingsManager implements ISettingsManager {
    * Store provider configuration
    * 
    * Storage Strategy:
-   * 1. API Key (if provided)
-   *    - Stored securely in PropertyTree -> Settings Store -> Secure Store
-   *    - Never included in versioned storage
-   *    - Kept separate from audit trail
+   * 1. Provider Settings
+   *    - All non-sensitive settings stored in versioned storage
+   *    - Used for audit trail and configuration
    * 
-   * 2. Provider Settings
-   *    - Basic settings stored in PropertyTree for quick access
-   *    - Full settings (including owner info) stored in versioned storage
-   *    - Owner email included in audit trail but API key is not
+   * Note: API keys are handled separately through security settings
    */
   public async storeProviderConfig(type: LLMSettings['type'], config: LLMSettings): Promise<void> {
     try {
       console.log('[SettingsManager] Storing provider config for type:', type);
 
-      // Update settings in PropertyTree
-      const settings = await this.getValue('llm') || { 
-        $type$: 'Settings.llm',
-        providers: {},
-        summaryConfig: {
-          enabled: false,
-          maxLength: 500
-        }
-      };
-      
-      // Ensure capabilities is properly typed and never undefined
+      // Get current security settings to check for API key
+      const security = await this.getValue('security');
+      const hasStoredApiKey = !!security?.apiKeys?.[type]?.key;
+
+      // Ensure capabilities is properly typed
       const capabilities: LLMCapability[] = config.capabilities || ['chat', 'inference'];
-      
-      // Create provider object for PropertyTree
-      // Note: API key is handled separately in security settings
-      const updatedProvider: LLMSettings = {
-        $type$: 'LLMSettings',
+
+      // Create settings for versioned storage
+      const versionedSettings: LLMSettings = {
+        $type$: 'LLMSettings' as const,
         type,
         llmName: config.llmName || type,
         enabled: config.enabled ?? false,
@@ -190,53 +175,97 @@ export class SettingsManager implements ISettingsManager {
         maxTokens: config.maxTokens || 4096,
         temperature: config.temperature || 0.7,
         lastUpdated: Date.now(),
-        email: config.email || '',
+        apiKeyOwner: config.apiKeyOwner || '',
         organization: config.organization || '',
         endpoint: config.endpoint || '',
         modelPath: config.modelPath || '',
         threads: config.threads,
-        backend: config.backend,
         batchSize: config.batchSize,
-        // Preserve existing apiKeyOwner if present
-        apiKeyOwner: config.apiKeyOwner || settings.providers?.[type]?.apiKeyOwner || config.email || ''
+        backend: config.backend,
+        hasApiKey: hasStoredApiKey // Set based on actual API key presence
       };
-      
-      settings.providers = {
-        ...settings.providers,
-        [type]: updatedProvider
-      };
-      
-      // Store in PropertyTree for quick access
-      await this.setValue('llm', settings);
-      console.log('[SettingsManager] Successfully stored config');
-      
-      // Create version for audit trail
-      // Note: This version includes owner info but NOT the API key
-      const versionedSettings: LLMSettings = {
-        $type$: 'LLMSettings',
-        type,
-        llmName: config.llmName || type,
-        enabled: config.enabled ?? false,
-        capabilities,
-        maxTokens: config.maxTokens || 4096,
-        temperature: config.temperature || 0.7,
-        lastUpdated: Date.now(),
-        // Preserve existing apiKeyOwner in versioned storage
-        apiKeyOwner: config.apiKeyOwner || settings.providers?.[type]?.apiKeyOwner || config.email || '',
-        email: config.email || '',
-        organization: config.organization || '',
-        endpoint: config.endpoint || '',
-        modelPath: config.modelPath || ''
-      };
-      
+
       // Store in versioned storage for audit trail
       await storeVersionedObject(versionedSettings);
-      
+
     } catch (error) {
       console.error('[SettingsManager] Error storing provider config:', error);
       const err = error instanceof Error ? error : new Error(`Failed to store provider config: ${type}`);
       this.onError.emit(err);
       throw err;
+    }
+  }
+
+  /**
+   * Store API key in PropertyTree
+   * Does not update version store - that only happens during provider activation
+   */
+  public async storeProviderApiKey(
+    type: LLMSettings['type'], 
+    apiKey: string,
+    apiKeyOwner: string
+  ): Promise<void> {
+    const security = await this.getValue('security') || {
+      $type$: 'Settings.security',
+      apiKeys: {} as SecuritySettings['apiKeys'],
+      version: 1
+    } as SecuritySettings;
+
+    // Update API key with metadata
+    security.apiKeys[type] = {
+      key: apiKey,
+      lastUpdated: Date.now()
+    };
+
+    // Store updated security settings
+    await this.setValue('security', security);
+
+    // Update the versioned settings with owner information
+    const llmSettings = await this.getValue('llm');
+    if (llmSettings?.providers?.[type]) {
+      const updatedProvider = {
+        ...llmSettings.providers[type],
+        apiKeyOwner,
+        lastUpdated: Date.now(),
+        hasApiKey: true // Set to true when API key is stored
+      };
+      await this.setValue('llm', {
+        ...llmSettings,
+        providers: {
+          ...llmSettings.providers,
+          [type]: updatedProvider
+        }
+      });
+    }
+  }
+
+  /**
+   * Remove API key from PropertyTree
+   * Does not update version store - that only happens during provider activation
+   */
+  public async removeProviderApiKey(type: LLMSettings['type']): Promise<void> {
+    const security = await this.getValue('security');
+    if (!security?.apiKeys) return;
+
+    // Remove API key
+    delete security.apiKeys[type];
+    await this.setValue('security', security);
+
+    // Update the versioned settings to reflect API key removal
+    const llmSettings = await this.getValue('llm');
+    if (llmSettings?.providers?.[type]) {
+        const updatedProvider = {
+            ...llmSettings.providers[type],
+            lastUpdated: Date.now(),
+            hasApiKey: false // Set to false when API key is removed
+        };
+        await this.setValue('llm', {
+            ...llmSettings,
+            providers: {
+                ...llmSettings.providers,
+                [type]: updatedProvider
+            }
+        });
     }
   }
 
@@ -300,7 +329,7 @@ export class SettingsManager implements ISettingsManager {
         enabled: provider.enabled,
         llmName: provider.llmName,
         apiKeyOwner: provider.apiKeyOwner,
-        hasApiKey: !!provider.apiKey,
+        hasApiKey: provider.hasApiKey,
         lastUpdated: provider.lastUpdated
       }))
     };
@@ -345,11 +374,7 @@ export class SettingsManager implements ISettingsManager {
       
       // Update cache with the new value
       this.cache.set(key, value);
-      console.log(`[SettingsManager] Updated cache with new value`);
-      
-      // Notify listeners
-      this.onSettingsUpdated.emit(key);
-      console.log(`[SettingsManager] Notified listeners of update`);
+      console.log(`[SettingsManager] Successfully stored in PropertyTree`);
       
     } catch (error) {
       console.error(`[SettingsManager] Failed to set value for key ${key}:`, error);
@@ -363,9 +388,9 @@ export class SettingsManager implements ISettingsManager {
    */
   public clearCache(key?: keyof Settings): void {
     if (key) {
-      this.cache.delete(key);
+        this.cache.delete(key);
     } else {
-      this.cache.clear();
+        this.cache.clear();
     }
   }
 
@@ -381,48 +406,32 @@ export class SettingsManager implements ISettingsManager {
   }
 
   /**
-   * Initialize security settings with defaults
-   */
-  private async initializeSecurityWithDefaults(): Promise<void> {
-    await this.setValue('security', {
-        $type$: 'Settings.security',
-        apiKeys: {}
-    });
-  }
-
-  /**
    * Initialize LLM settings with defaults
    * 
    * Storage Handling:
    * 1. API Keys
    *    - Retrieved from security settings (PropertyTree -> Secure Store)
-   *    - Preserved during initialization
    *    - Never stored in versioned storage
    * 
    * 2. Owner Information
    *    - Retrieved from existing LLM settings
    *    - Preserved for audit trail
-   *    - Stored in both PropertyTree and versioned storage
+   *    - Stored in versioned storage
    */
   private async initializeLLMWithDefaults(): Promise<void> {
     const registry = ProviderRegistry.getInstance();
     const defaultConfigs = registry.getOrderedDefaultSettings();
-    const providers: Record<string, LLMSettings> = {};
-    
-    // Get existing settings to preserve both API keys and owner info
-    // - Security settings contain API keys (in Secure Store)
-    // - LLM settings contain owner info (in versioned storage)
-    const security = await this.getValue('security');
     const existingLLMSettings = await this.getValue('llm');
-    
+    const security = await this.getValue('security');
+    const providers: Record<string, LLMSettings> = {};
+
     for (const config of defaultConfigs) {
-        // Get API key from secure storage
-        const apiKey = security?.apiKeys?.[config.type]?.apiKey;
         // Get existing provider settings including owner info
         const existingProvider = existingLLMSettings?.providers?.[config.type];
+        const hasStoredApiKey = config.type !== 'local' ? !!security?.apiKeys?.[config.type]?.key : false;
         
         providers[config.type] = {
-            $type$: 'LLMSettings',
+            $type$: 'LLMSettings' as const,
             type: config.type,
             llmName: existingProvider?.llmName || config.llmName,
             enabled: existingProvider?.enabled || false,
@@ -431,22 +440,19 @@ export class SettingsManager implements ISettingsManager {
             temperature: existingProvider?.temperature || config.temperature,
             lastUpdated: Date.now(),
             // Preserve owner info for audit trail
-            apiKeyOwner: existingProvider?.apiKeyOwner || config.apiKeyOwner || config.email || '',
-            email: existingProvider?.email || config.email || '',
+            apiKeyOwner: existingProvider?.apiKeyOwner || config.apiKeyOwner || '',
             organization: existingProvider?.organization || config.organization || '',
             endpoint: existingProvider?.endpoint || config.endpoint || '',
             modelPath: existingProvider?.modelPath || config.modelPath || '',
             threads: existingProvider?.threads || config.threads,
             backend: existingProvider?.backend || config.backend,
             batchSize: existingProvider?.batchSize || config.batchSize,
-            // Include API key from secure storage if available
-            apiKey
+            // Set hasApiKey based on actual API key presence
+            hasApiKey: hasStoredApiKey
         };
     }
     
     // Store complete settings
-    // - API keys will be handled by PropertyTree -> Secure Store
-    // - Owner info will be included in versioned storage
     await this.setValue('llm', {
         $type$: 'Settings.llm',
         providers,
@@ -457,6 +463,9 @@ export class SettingsManager implements ISettingsManager {
     });
   }
 
+  /**
+   * Initialize profile settings with defaults
+   */
   private async initializeProfileWithDefaults(): Promise<void> {
     const defaultProfile: ProfileSettings = {
         $type$: 'Settings.profile',
@@ -484,6 +493,63 @@ export class SettingsManager implements ISettingsManager {
             email: existingProfile.email || defaultProfile.email,
             status: existingProfile.status || defaultProfile.status
         });
+    }
+  }
+
+  private async initializeSecurityWithDefaults(): Promise<void> {
+    const security = await this.getValue('security');
+    if (!security) {
+        await this.setValue('security', {
+            $type$: 'Settings.security',
+            apiKeys: {} as SecuritySettings['apiKeys'],
+            version: 1
+        } as SecuritySettings);
+    }
+  }
+
+  /**
+   * Check if a provider has an API key in PropertyTree
+   */
+  private async hasApiKeyForProvider(llmName: string): Promise<boolean> {
+    const settings = await this.getValue('llm');
+    const security = await this.getValue('security');
+    const provider = settings?.providers?.[llmName];
+    return provider?.type !== 'local' ? !!security?.apiKeys?.[provider.type]?.key : false;
+  }
+
+  /**
+   * Get settings from versioned storage by provider name
+   */
+  public async getVersionedSettings(provider: { llmName: string } | undefined): Promise<LLMSettings | undefined> {
+    if (!provider?.llmName) return undefined;
+
+    try {
+        // Get current settings to determine provider type
+        const settings = await this.getValue('llm');
+        const currentProvider = settings?.providers?.[provider.llmName];
+        if (!currentProvider) return undefined;
+
+        // Get from versioned storage using ID object
+        const result = await getObjectByIdObj<{ $type$: 'LLMSettings', llmName: string }>({ 
+            $type$: 'LLMSettings', 
+            llmName: provider.llmName 
+        });
+
+        if (!result?.obj) {
+            return undefined;
+        }
+
+        // Compute hasApiKey from PropertyTree
+        const hasApiKey = await this.hasApiKeyForProvider(provider.llmName);
+
+        // Return settings with computed hasApiKey
+        return {
+            ...result.obj,
+            hasApiKey
+        };
+    } catch (e) {
+        console.error('Failed to get versioned settings:', e);
+        return undefined;
     }
   }
 }

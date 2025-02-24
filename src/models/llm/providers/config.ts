@@ -4,14 +4,29 @@ import { Recipe } from '@refinio/one.core/lib/recipes.js';
 import { LLMSettingsRecipe } from '../../../recipes/llm';
 
 /**
- * Provider configuration interface
+ * Base settings type for all providers
  */
-export interface ProviderConfig {
-  type: 'local' | 'cloud' | 'anthropic' | 'openai';
+type BaseProviderSettings = {
+  $type$: 'LLMSettings';
+  type: LLMSettings['type'];
+  enabled: boolean;
   llmName: string;
   temperature: number;
   maxTokens: number;
+  lastUpdated: number;
+  apiKeyOwner: string;
+  hasApiKey: boolean;
   capabilities: LLMCapability[];
+};
+
+/**
+ * Provider configuration interface
+ */
+export interface ProviderConfig {
+  type: 'local' | 'huggingface' | 'anthropic' | 'openai';
+  llmName: string;
+  temperature: number;
+  maxTokens: number;
   enabled: boolean;
 }
 
@@ -30,7 +45,7 @@ export class ProviderRegistry {
   public static readonly PROVIDER_ORDER: readonly LLMSettings['type'][] = [
     'anthropic',
     'openai',
-    'cloud',
+    'huggingface',
     'local'
   ] as const;
 
@@ -42,13 +57,13 @@ export class ProviderRegistry {
       temperature: 0.7,
       maxTokens: 4096,
       llmName: 'opus-20240229',
-      capabilities: ['chat', 'completion', 'tool_calling', 'code'],
       lastUpdated: Date.now(),
-      email: '',
       apiKeyOwner: '',
       organization: '',
       endpoint: '',
-      modelPath: ''
+      modelPath: '',
+      hasApiKey: false,
+      capabilities: ['chat', 'completion', 'tool_calling', 'code']
     },
     openai: {
       $type$: 'LLMSettings',
@@ -57,28 +72,28 @@ export class ProviderRegistry {
       temperature: 0.7,
       maxTokens: 4096,
       llmName: 'gpt-4-turbo',
-      capabilities: ['chat', 'completion', 'tool_calling'],
       lastUpdated: Date.now(),
       organization: '',
       apiKeyOwner: '',
-      email: '',
       endpoint: '',
-      modelPath: ''
+      modelPath: '',
+      hasApiKey: false,
+      capabilities: ['chat', 'completion', 'tool_calling', 'code']
     },
-    cloud: {
+    huggingface: {
       $type$: 'LLMSettings',
-      type: 'cloud',
+      type: 'huggingface',
       enabled: false,
       temperature: 0.7,
       maxTokens: 4096,
-      llmName: 'mixtral-8x7b',
-      capabilities: ['chat', 'completion'],
+      llmName: 'mistralai/Mixtral-8x7B-Instruct-v0.1',
       lastUpdated: Date.now(),
       endpoint: '',
       apiKeyOwner: '',
-      email: '',
       organization: '',
-      modelPath: ''
+      modelPath: '',
+      hasApiKey: false,
+      capabilities: ['chat', 'completion']
     },
     local: {
       $type$: 'LLMSettings',
@@ -87,16 +102,16 @@ export class ProviderRegistry {
       temperature: 0.7,
       maxTokens: 4096,
       llmName: 'llama-2-7b-chat',
-      capabilities: ['chat', 'completion'],
       lastUpdated: Date.now(),
       threads: 4,
       batchSize: 512,
       backend: 'llama',
       modelPath: '',
       apiKeyOwner: '',
-      email: '',
       organization: '',
-      endpoint: ''
+      endpoint: '',
+      hasApiKey: false,
+      capabilities: ['chat', 'completion']
     }
   };
 
@@ -124,13 +139,14 @@ export class ProviderRegistry {
 
   /**
    * Get capabilities for a provider type
+   * Note: This is used for LLM objects, not LLMSettings
    */
   public getProviderCapabilities(type: LLMSettings['type']): LLMCapability[] {
     switch (type) {
       case 'anthropic':
       case 'openai':
         return ['chat', 'completion', 'tool_calling', 'code'];
-      case 'cloud':
+      case 'huggingface':
       case 'local':
         return ['chat', 'completion'];
       default:
@@ -143,69 +159,42 @@ export class ProviderRegistry {
    */
   public getDefaultConfig(type: LLMSettings['type']): LLMSettings {
     const now = Date.now();
+    const baseSettings: BaseProviderSettings = {
+      $type$: 'LLMSettings',
+      type,
+      enabled: false,
+      llmName: '',
+      temperature: 0.7,
+      maxTokens: 4096,
+      lastUpdated: now,
+      apiKeyOwner: '',
+      hasApiKey: false,
+      capabilities: this.getProviderCapabilities(type)
+    };
+
     switch (type) {
       case 'anthropic':
         return {
-          $type$: 'LLMSettings',
-          type: 'anthropic',
-          enabled: false,
+          ...baseSettings,
           llmName: 'opus-20240229',
-          temperature: 0.7,
-          maxTokens: 4096,
-          capabilities: ['chat', 'completion', 'tool_calling', 'code'],
-          lastUpdated: now,
-          apiKeyOwner: '',
-          email: '',
-          organization: '',
-          endpoint: '',
-          modelPath: ''
+          organization: ''
         };
       case 'openai':
         return {
-          $type$: 'LLMSettings',
-          type: 'openai',
-          enabled: false,
-          temperature: 0.7,
-          maxTokens: 4096,
+          ...baseSettings,
           llmName: 'gpt-4-turbo',
-          capabilities: ['chat', 'completion', 'tool_calling'],
-          lastUpdated: now,
-          apiKeyOwner: '',
-          email: '',
-          organization: '',
-          endpoint: '',
-          modelPath: ''
+          organization: ''
         };
-      case 'cloud':
+      case 'huggingface':
         return {
-          $type$: 'LLMSettings',
-          type: 'cloud',
-          enabled: false,
-          temperature: 0.7,
-          maxTokens: 4096,
-          llmName: 'mixtral-8x7b',
-          capabilities: ['chat', 'completion'],
-          lastUpdated: now,
-          apiKeyOwner: '',
-          email: '',
-          organization: '',
-          endpoint: '',
-          modelPath: ''
+          ...baseSettings,
+          llmName: 'mistralai/Mixtral-8x7B-Instruct-v0.1',
+          endpoint: ''
         };
       case 'local':
         return {
-          $type$: 'LLMSettings',
-          type: 'local',
-          enabled: false,
+          ...baseSettings,
           llmName: 'llama-2-7b-chat',
-          temperature: 0.7,
-          maxTokens: 4096,
-          capabilities: ['chat', 'completion'],
-          lastUpdated: now,
-          apiKeyOwner: '',
-          email: '',
-          organization: '',
-          endpoint: '',
           modelPath: '',
           threads: 4,
           batchSize: 512,

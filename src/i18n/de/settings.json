@@ -18,6 +18,94 @@
     "title": "Sprachmodelle",
     "description": "KI-Sprachmodelleinstellungen konfigurieren"
   },
+  "devices": {
+    "title": "Geräte",
+    "description": "Verbundene Geräte und Verbindungen verwalten",
+    "add": "Gerät hinzufügen",
+    "discovery": {
+      "title": "Gerätesuche",
+      "scanning": "Suche nach Geräten...\nUDP {{port}} | {{bytes}}B | {{address}}\n{{data}}",
+      "noDevices": "Keine Geräte gefunden",
+      "close": "Schließen",
+      "retry": "Erneut versuchen",
+      "formats": {
+        "json": "JSON-Daten",
+        "binary": "Binärdaten",
+        "text": "Textdaten"
+      }
+    },
+    "status": {
+      "connected": "Verbunden",
+      "connecting": "Verbinde...",
+      "disconnected": "Nicht verbunden",
+      "paired": "Gekoppelt",
+      "unpaired": "Nicht gekoppelt",
+      "scanning": "Suche..."
+    },
+    "actions": {
+      "pair": "Gerät koppeln",
+      "unpair": "Gerät entkoppeln",
+      "connect": "Verbinden",
+      "disconnect": "Trennen",
+      "add": "+ Gerät hinzufügen"
+    },
+    "types": {
+      "iom": "Eigene Geräte",
+      "iop": "Partner-Geräte"
+    },
+    "empty": {
+      "title": "Keine Geräte",
+      "description": "Sie haben noch keine Geräte verbunden",
+      "action": "Fügen Sie Ihr erstes Gerät hinzu"
+    },
+    "errors": {
+      "discoveryFailed": "Gerätesuche fehlgeschlagen",
+      "connectionFailed": "Verbindung fehlgeschlagen",
+      "pairingFailed": "Kopplung fehlgeschlagen",
+      "retry": "Bitte versuchen Sie es erneut"
+    },
+    "debug": {
+      "title": "Debug-Informationen",
+      "network": {
+        "title": "Netzwerkdaten",
+        "udp": {
+          "title": "UDP-Verkehr",
+          "incoming": "Eingehende Daten",
+          "outgoing": "Ausgehende Daten",
+          "port": "Port: {{port}}",
+          "address": "Adresse: {{address}}",
+          "timestamp": "Zeit: {{time}}",
+          "size": "Größe: {{bytes}} Bytes",
+          "noData": "Keine Daten empfangen"
+        },
+        "discovery": {
+          "packet": "Discovery-Paket",
+          "broadcast": "Broadcast",
+          "multicast": "Multicast",
+          "protocol": "Protokoll: {{protocol}}"
+        }
+      },
+      "data": {
+        "title": "Dateninspektor",
+        "raw": "Rohdaten",
+        "decoded": "Decodierte Daten",
+        "format": "Format: {{format}}",
+        "copy": "In Zwischenablage kopieren",
+        "clear": "Log löschen",
+        "export": "Log exportieren"
+      },
+      "actions": {
+        "enableDebug": "Debug-Modus aktivieren",
+        "disableDebug": "Debug-Modus deaktivieren",
+        "clearLogs": "Alle Logs löschen"
+      },
+      "status": {
+        "enabled": "Debug-Modus aktiv",
+        "disabled": "Debug-Modus inaktiv",
+        "recording": "Zeichne Datenverkehr auf..."
+      }
+    }
+  },
   "llmProviders": {
     "status": {
       "connected": "Verbunden",

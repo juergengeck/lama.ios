@@ -26,7 +26,7 @@
  * Based on one.leute settings implementation.
  */
 
-import React from 'react';
+import React, { useState } from 'react';
 import { View, StyleSheet, ScrollView, Alert, Switch, Text, TouchableOpacity, useColorScheme } from 'react-native';
 import { useRouter } from 'expo-router';
 import { useInstance } from '@src/providers/app/useInstance';
@@ -55,8 +55,10 @@ export default function SettingsScreen() {
     darkMode, 
     setDarkMode,
     isLoading,
+    deviceSettings,
   } = useSettings();
   const { theme } = useTheme();
+  const [isDiscoveryDialogVisible, setDiscoveryDialogVisible] = useState(false);
 
   const colorScheme = useColorScheme();
   const isDark = darkMode ?? colorScheme === 'dark';
@@ -141,6 +143,17 @@ export default function SettingsScreen() {
             onPress={() => router.push('/(screens)/llm-settings')}
           >
             <Text style={styles.label}>{t('llm.title')}</Text>
+            <Text style={styles.chevron}>›</Text>
+          </TouchableOpacity>
+        </View>
+
+        <View style={styles.group}>
+          <Text style={styles.header}>{t('devices.title')}</Text>
+          <TouchableOpacity 
+            style={styles.row}
+            onPress={() => router.push('/(screens)/device-settings')}
+          >
+            <Text style={styles.label}>{t('devices.title')}</Text>
             <Text style={styles.chevron}>›</Text>
           </TouchableOpacity>
         </View>

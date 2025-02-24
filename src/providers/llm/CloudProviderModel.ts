@@ -4,16 +4,17 @@ import type { LLMSettings } from '@src/recipes/llm';
 import type { SettingsManager } from '@src/settings/SettingsManager';
 
 /**
- * Cloud provider implementation
- * Handles cloud-based models and API integration
+ * HuggingFace provider implementation
+ * Handles HuggingFace models and API integration
+ * Supports both Inference API and Inference Endpoints
  */
-export class CloudProviderModel extends LLMProviderModel {
-  protected readonly type = 'cloud';
+export class HuggingFaceProviderModel extends LLMProviderModel {
+  protected readonly type = 'huggingface';
   protected readonly capabilities: LLMCapability[] = ['chat', 'inference'];
 
   constructor(config: LLMSettings, settingsManager: SettingsManager) {
-    if (config.type !== 'cloud') {
-      throw new Error('Invalid provider type for Cloud provider');
+    if (config.type !== 'huggingface') {
+      throw new Error('Invalid provider type for HuggingFace provider');
     }
     super(config, settingsManager);
   }
@@ -31,17 +32,10 @@ export class CloudProviderModel extends LLMProviderModel {
       try {
         // Get API key from secure settings
         const security = await this.settingsManager?.getValue('security');
-        const storedApiKey = security?.apiKeys?.cloud;
+        const storedApiKey = security?.apiKeys?.huggingface?.key;
 
-        // Use stored API key if available
-        const effectiveApiKey = settingsToValidate.apiKey || storedApiKey;
-
-        if (!effectiveApiKey) {
+        if (!storedApiKey) {
           this.onError.emit(new Error('API key is required'));
-          return false;
-        }
-        if (!settingsToValidate.endpoint) {
-          this.onError.emit(new Error('Endpoint URL is required'));
           return false;
         }
         if (!settingsToValidate.llmName) {
@@ -49,27 +43,17 @@ export class CloudProviderModel extends LLMProviderModel {
           return false;
         }
 
-        // Store the API key if it's new
-        if (settingsToValidate.apiKey && (!security?.apiKeys?.cloud || security.apiKeys.cloud !== settingsToValidate.apiKey)) {
-          await this.settingsManager?.setValue('security', {
-            ...security,
-            apiKeys: {
-              ...security?.apiKeys,
-              cloud: settingsToValidate.apiKey
-            },
-            version: 1
-          });
-        }
-
-        // Validate endpoint URL
-        try {
-          new URL(settingsToValidate.endpoint);
-        } catch (error) {
-          this.onError.emit(new Error('Invalid endpoint URL'));
-          return false;
+        // If endpoint is provided, validate URL
+        if (settingsToValidate.endpoint) {
+          try {
+            new URL(settingsToValidate.endpoint);
+          } catch (error) {
+            this.onError.emit(new Error('Invalid endpoint URL'));
+            return false;
+          }
         }
       } catch (error) {
-        console.error('[CloudProvider] Error accessing settings:', error);
+        console.error('[HuggingFaceProvider] Error accessing settings:', error);
         this.onError.emit(new Error('Failed to validate configuration'));
         return false;
       }
@@ -80,81 +64,30 @@ export class CloudProviderModel extends LLMProviderModel {
 
   protected async doInitialize(): Promise<void> {
     try {
-      console.log(`[CloudProvider] Starting initialization`, {
+      console.log(`[HuggingFaceProvider] Starting initialization`, {
         model: this.config.llmName,
-        enabled: this.config.enabled,
-        hasApiKey: !!this.config.apiKey
+        enabled: this.config.enabled
       });
       
       if (this.config.enabled) {
-        // Get API key from secure settings
-        const security = await this.settingsManager?.getValue('security');
-        const storedApiKey = security?.apiKeys?.cloud;
-
-        // Use stored API key if available
-        if (storedApiKey && !this.config.apiKey) {
-          this.config = {
-            ...this.config,
-            apiKey: storedApiKey
-          };
-        }
-
         // Validate configuration before proceeding
         if (!await this.validateConfig()) {
           throw new Error('Invalid configuration');
         }
         
-        // Initialize cloud-specific resources here
-        console.log('[CloudProvider] Successfully initialized');
+        // Initialize HuggingFace-specific resources here
+        console.log('[HuggingFaceProvider] Successfully initialized');
       } else {
-        console.log('[CloudProvider] Provider is disabled, skipping initialization');
+        console.log('[HuggingFaceProvider] Provider is disabled, skipping initialization');
       }
     } catch (error) {
-      console.error('[CloudProvider] Initialization failed:', error);
+      console.error('[HuggingFaceProvider] Initialization failed:', error);
       throw error;
     }
   }
 
   protected async doShutdown(): Promise<void> {
-    // Clean up any cloud-specific resources
-    console.log('[CloudProvider] Shutting down');
-  }
-
-  /**
-   * Store API key in secure settings
-   * @param apiKey API key to store
-   */
-  public async storeApiKey(apiKey: string): Promise<void> {
-    if (!this.settingsManager) {
-      throw new Error('Settings manager not available');
-    }
-
-    try {
-      // Get current security settings
-      const security = await this.settingsManager.getValue('security') || {
-        apiKeys: {},
-        version: 1
-      };
-
-      // Update Cloud API key
-      await this.settingsManager.setValue('security', {
-        ...security,
-        apiKeys: {
-          ...security.apiKeys,
-          cloud: apiKey
-        }
-      });
-
-      // Update current config
-      this.config = {
-        ...this.config,
-        apiKey
-      };
-
-      console.log('[CloudProvider] API key stored successfully');
-    } catch (error) {
-      console.error('[CloudProvider] Failed to store API key:', error);
-      throw error;
-    }
+    // Clean up any HuggingFace-specific resources
+    console.log('[HuggingFaceProvider] Shutting down');
   }
 } 

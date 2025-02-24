@@ -17,17 +17,20 @@
       "buildNumber": "1",
       "newArchEnabled": true,
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
+        "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing, device discovery, and UDP communication",
+        "NSBonjourServices": ["_lama._udp", "_lama._tcp"],
         "NSMicrophoneUsageDescription": "lama.one uses microphone for voice interactions",
         "UIBackgroundModes": [
           "fetch",
-          "processing"
+          "processing",
+          "network-authentication"
         ],
         "NSBluetoothAlwaysUsageDescription": "Allow $(PRODUCT_NAME) to use Bluetooth",
         "NSBluetoothPeripheralUsageDescription": "Allow $(PRODUCT_NAME) to use Bluetooth",
         "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to use the camera",
         "NSPhotoLibraryUsageDescription": "Allow $(PRODUCT_NAME) to access your photos",
-        "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos"
+        "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos",
+        "UIRequiresPersistentWiFi": true
       },
       "appleTeamId": "33LCU2GTFG"
     },
@@ -38,12 +41,16 @@
       "permissions": [
         "android.permission.INTERNET",
         "android.permission.ACCESS_NETWORK_STATE",
+        "android.permission.ACCESS_WIFI_STATE",
+        "android.permission.CHANGE_WIFI_MULTICAST_STATE",
         "android.permission.READ_EXTERNAL_STORAGE",
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.BLUETOOTH",
         "android.permission.BLUETOOTH_ADMIN",
         "android.permission.BLUETOOTH_CONNECT",
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.CHANGE_WIFI_STATE",
+        "android.permission.ACCESS_WIFI_STATE"
       ]
     },
     "web": {
@@ -61,7 +68,10 @@
           "android": {
             "compileSdkVersion": 34,
             "targetSdkVersion": 34,
-            "buildToolsVersion": "34.0.0"
+            "buildToolsVersion": "34.0.0",
+            "extraMavenRepos": [
+              "https://jitpack.io"
+            ]
           }
         }
       ],
@@ -108,6 +118,35 @@
       "dynamicConfigPath": null,
       "staticConfigPath": "./app.json",
       "packageJsonPath": "./package.json"
+    },
+    "doctor": {
+      "skipAssetValidation": true,
+      "reactNativeDirectoryCheck": {
+        "listUnknownPackages": false,
+        "exclude": [
+          "@refinio/one.core",
+          "@refinio/one.models",
+          "@babel/plugin-transform-export-namespace-from",
+          "@expo/cli",
+          "@expo/config-plugins",
+          "@expo/metro-config",
+          "@expo/prebuild-config",
+          "@react-native-community/cli-config-apple",
+          "@react-native-community/cli-platform-ios",
+          "date-fns",
+          "entities",
+          "i18next",
+          "i18next-icu",
+          "ics",
+          "isomorphic-gecko",
+          "metro-react-native-babel-transformer",
+          "tweetnacl",
+          "use-latest-callback",
+          "react-native-health",
+          "react-native-event-listeners",
+          "react-native-udp"
+        ]
+      }
     }
   }
 }

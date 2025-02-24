@@ -10,17 +10,9 @@ declare module '@OneCoreTypes' {
     export * from '@refinio/one.core/lib/websocket-promisifier';
     export * from '@refinio/one.core/lib/errors';
     export * from '@refinio/one.core/lib/objects';
-}
 
-declare module '@refinio/one.core/lib/recipes' {
-    export type OneObjectTypeNames = 
-        | 'Recipe'
-        | 'LLMProviderConfig'
-        | 'LLMProcessingStatus'
-        | 'LLMMessage'
-        | 'LLMResponse'
-        | 'LLMConversation'
-        | 'LLMConversationList'
-        | 'LocalLLMConfig'
-        | OneVersionedObjectTypeNames;
+    // Additional type definitions that are used across the codebase
+    export type LLMCapability = 'chat' | 'inference' | 'tool_calling' | 'summarize' | 'code' | 'completion';
+    export type LLMBackend = 'llama' | 'gguf' | 'onnx' | 'mlx';
+    export type ModelState = 'ready' | 'loading' | 'error' | 'offline';
 } 

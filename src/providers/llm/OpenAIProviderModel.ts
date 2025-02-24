@@ -8,7 +8,7 @@ import type { SettingsManager } from '@src/settings/SettingsManager';
  * Handles GPT models and API integration
  */
 export class OpenAIProviderModel extends LLMProviderModel {
-  protected readonly type = 'openai';
+  protected readonly type: LLMSettings['type'] = 'openai';
   protected readonly capabilities: LLMCapability[] = ['chat', 'inference', 'tool_calling', 'code'];
 
   constructor(config: LLMSettings, settingsManager: SettingsManager) {
@@ -31,30 +31,15 @@ export class OpenAIProviderModel extends LLMProviderModel {
       try {
         // Get API key from secure settings
         const security = await this.settingsManager?.getValue('security');
-        const storedApiKey = security?.apiKeys?.openai;
+        const storedApiKey = security?.apiKeys?.openai?.key;
 
-        // Use stored API key if available
-        const effectiveApiKey = settingsToValidate.apiKey || storedApiKey;
-
-        if (!effectiveApiKey) {
+        if (!storedApiKey) {
           this.onError.emit(new Error('API key is required'));
           return false;
         }
         if (!settingsToValidate.llmName) {
           this.onError.emit(new Error('Model name is required'));
           return false;
-        }
-
-        // Store the API key if it's new
-        if (settingsToValidate.apiKey && (!security?.apiKeys?.openai || security.apiKeys.openai !== settingsToValidate.apiKey)) {
-          await this.settingsManager?.setValue('security', {
-            ...security,
-            apiKeys: {
-              ...security?.apiKeys,
-              openai: settingsToValidate.apiKey
-            },
-            version: 1
-          });
         }
       } catch (error) {
         console.error('[OpenAIProvider] Error accessing settings:', error);
@@ -70,23 +55,10 @@ export class OpenAIProviderModel extends LLMProviderModel {
     try {
       console.log(`[OpenAIProvider] Starting initialization`, {
         model: this.config.llmName,
-        enabled: this.config.enabled,
-        hasApiKey: !!this.config.apiKey
+        enabled: this.config.enabled
       });
       
       if (this.config.enabled) {
-        // Get API key from secure settings
-        const security = await this.settingsManager?.getValue('security');
-        const storedApiKey = security?.apiKeys?.openai;
-
-        // Use stored API key if available
-        if (storedApiKey && !this.config.apiKey) {
-          this.config = {
-            ...this.config,
-            apiKey: storedApiKey
-          };
-        }
-
         // Validate configuration before proceeding
         if (!await this.validateConfig()) {
           throw new Error('Invalid configuration');
@@ -118,31 +90,20 @@ export class OpenAIProviderModel extends LLMProviderModel {
     }
 
     try {
-      // Get current security settings
-      const security = await this.settingsManager.getValue('security') || {
-        apiKeys: {},
-        version: 1
-      };
+      // Use centralized API key storage
+      await this.settingsManager.storeProviderApiKey(this.type, apiKey, this.config.apiKeyOwner || '');
 
-      // Update OpenAI API key
-      await this.settingsManager.setValue('security', {
-        ...security,
-        apiKeys: {
-          ...security.apiKeys,
-          openai: apiKey
-        }
-      });
-
-      // Update current config
+      // Update local config to reflect new state
       this.config = {
         ...this.config,
-        apiKey
+        lastUpdated: Date.now()
       };
 
-      console.log('[OpenAIProvider] API key stored successfully');
+      this.onSettingsUpdated.emit();
     } catch (error) {
-      console.error('[OpenAIProvider] Failed to store API key:', error);
-      throw error;
+      const err = error instanceof Error ? error : new Error('Failed to store API key');
+      this.onError.emit(err);
+      throw err;
     }
   }
 } 

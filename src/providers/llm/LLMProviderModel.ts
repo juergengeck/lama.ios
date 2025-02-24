@@ -176,7 +176,7 @@ export abstract class LLMProviderModel extends Model {
     }
 
     /**
-     * Get stored API key from LLM settings
+     * Get stored API key from secure storage
      */
     protected async getStoredApiKey(): Promise<string | null> {
         if (!this.settingsManager) {
@@ -184,8 +184,8 @@ export abstract class LLMProviderModel extends Model {
         }
 
         try {
-            const llmSettings = await this.settingsManager.getValue('llm');
-            return llmSettings?.apiKeys?.[this.type] || null;
+            const security = await this.settingsManager.getValue('security');
+            return security?.apiKeys?.[this.type]?.key || null;
         } catch (error) {
             console.error(`[${this.type}Provider] Failed to get stored API key:`, error);
             return null;
@@ -193,7 +193,7 @@ export abstract class LLMProviderModel extends Model {
     }
 
     /**
-     * Store API key securely in LLM settings
+     * Store API key securely
      */
     public async storeApiKey(apiKey: string): Promise<void> {
         if (!this.settingsManager) {
@@ -201,28 +201,15 @@ export abstract class LLMProviderModel extends Model {
         }
 
         try {
-            // Get current LLM settings
-            const llmSettings = await this.settingsManager.getValue('llm') || {
-                $type$: 'Settings.llm',
-                providers: {},
-                apiKeys: {},
-                summaryConfig: { enabled: false, maxLength: 500 }
-            };
-            
-            // Update API keys
-            await this.settingsManager.setValue('llm', {
-                ...llmSettings,
-                apiKeys: {
-                    ...llmSettings.apiKeys,
-                    [this.type]: apiKey
-                }
-            });
-            
-            // Update config timestamp only
-            await this.updateConfig({
+            // Use centralized API key storage
+            await this.settingsManager.storeProviderApiKey(this.type, apiKey, this.config.apiKeyOwner || '');
+
+            // Update local config to reflect new state
+            this.config = {
+                ...this.config,
                 lastUpdated: Date.now()
-            });
-            
+            };
+
             this.onSettingsUpdated.emit();
         } catch (error) {
             const err = error instanceof Error ? error : new Error('Failed to store API key');

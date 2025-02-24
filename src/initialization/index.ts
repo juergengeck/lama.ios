@@ -156,8 +156,7 @@ export async function createInstance(): Promise<MultiUser> {
     const recipes: Recipe[] = [
       ...RecipesStable,
       ...RecipesExperimental,
-      ...ALL_RECIPES,
-      LLMSettingsRecipe
+      ...ALL_RECIPES
     ];
 
     authenticator = new MultiUser({

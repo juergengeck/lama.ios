@@ -12,13 +12,14 @@ import { LLMSettingsRecipe } from '../recipes/llm';
 import type { OneIdObjectInterfaces } from '@OneObjectInterfaces';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { SecuritySettings, Settings } from '@src/settings/types';
 
 /**
  * Model for managing LLM provider settings
  * 
  * Architecture:
- * - Versioned Objects: Source of truth for all settings (except API keys)
- * - PropertyTree: Secure storage for API keys and cache for fast access
+ * - Versioned Objects: Source of truth for all settings
+ * - PropertyTree: Secure storage for API keys
  */
 export class LLMSettingsModel extends Model {
   private readonly settingsManager: SettingsManager;
@@ -37,8 +38,18 @@ export class LLMSettingsModel extends Model {
   }
 
   /**
+   * Determine if a provider has an API key
+   */
+  public async hasApiKeyForProvider(type: LLMSettings['type']): Promise<boolean> {
+    if (type === 'local') return false;
+    const security = await this.settingsManager.getValue('security');
+    return !!security?.apiKeys?.[type]?.key;
+  }
+
+  /**
    * Initialize settings state
-   * Reads from versioned storage and updates PropertyTree cache
+   * Only sets up basic structure without storing settings
+   * No versioned storage until explicitly enabled
    */
   public async initialize(): Promise<void> {
     // Get existing settings from PropertyTree first
@@ -48,81 +59,84 @@ export class LLMSettingsModel extends Model {
     const defaultConfigs = this.registry.getOrderedDefaultSettings();
     const providers: Record<string, LLMSettings> = {};
     
-    // For each provider type, get latest state from versioned storage
+    // For each provider type, only set up basic structure
     for (const config of defaultConfigs) {
-        const type = config.type;
+      const type = config.type;
+      
+      try {
+        // Get existing provider settings
+        const existingProvider = existingSettings?.providers?.[type];
         
-        try {
-            // Get latest state from versioned storage using minimal template
-            const storedData = await getObjectByIdObj<LLMSettings>({
-                $type$: 'LLMSettings',
-                type,
-                llmName: config.llmName,
-                enabled: false,
-                capabilities: ['chat', 'inference']
-            } as LLMSettings).catch(() => null);
+        if (existingProvider?.enabled) {
+          // Only keep settings for previously enabled providers
+          const hasApiKey = await this.hasApiKeyForProvider(type);
+          providers[type] = {
+            ...existingProvider,
+            $type$: 'LLMSettings' as const,
+            type,
+            lastUpdated: Date.now(),
+            hasApiKey: hasApiKey
+          };
+        } else {
+          // For new or disabled providers, just set up minimal structure
+          const baseSettings = {
+            $type$: 'LLMSettings' as const,
+            type,
+            enabled: false,
+            llmName: config.llmName,
+            temperature: 0.7,
+            maxTokens: 4096,
+            lastUpdated: Date.now(),
+            apiKeyOwner: '',
+            hasApiKey: false,
+            capabilities: config.capabilities || []
+          };
 
-            // Get existing provider settings
-            const existingProvider = existingSettings?.providers?.[type];
-
-            if (storedData?.obj) {
-                // Use stored settings but preserve critical existing values
-                providers[type] = {
-                    ...storedData.obj,
-                    // Preserve enabled state and API key owner from existing settings
-                    enabled: existingProvider?.enabled ?? false,
-                    apiKeyOwner: existingProvider?.apiKeyOwner || '',
-                    // Preserve other sensitive data
-                    organization: existingProvider?.organization || '',
-                    endpoint: existingProvider?.endpoint || '',
-                    email: existingProvider?.email || ''
-                };
-            } else if (existingProvider) {
-                // Use existing settings if available
-                providers[type] = {
-                    ...existingProvider,
-                    // Ensure type safety
-                    $type$: 'LLMSettings',
-                    type,
-                    lastUpdated: Date.now()
-                };
-            } else {
-                // No settings yet, use defaults
-                providers[type] = {
-                    $type$: 'LLMSettings',
-                    type,
-                    llmName: config.llmName,
-                    enabled: false,
-                    capabilities: config.capabilities || ['chat', 'inference'],
-                    maxTokens: config.maxTokens || 4096,
-                    temperature: config.temperature || 0.7,
-                    lastUpdated: Date.now(),
-                    apiKeyOwner: '',
-                    email: '',
-                    organization: '',
-                    endpoint: '',
-                    modelPath: '',
-                    threads: config.threads,
-                    backend: config.backend,
-                    batchSize: config.batchSize
-                };
-            }
-        } catch (error) {
-            console.error(`[LLMSettingsModel] Failed to initialize provider ${type}:`, error);
-            // Continue with next provider
+          // Add provider-specific fields only if needed
+          switch (type) {
+            case 'anthropic':
+            case 'openai':
+              providers[type] = {
+                ...baseSettings,
+                organization: '',
+                capabilities: ['chat', 'completion', 'tool_calling', 'code']
+              };
+              break;
+            case 'huggingface':
+              providers[type] = {
+                ...baseSettings,
+                endpoint: '',
+                capabilities: ['chat', 'completion']
+              };
+              break;
+            case 'local':
+              providers[type] = {
+                ...baseSettings,
+                modelPath: '',
+                threads: 4,
+                batchSize: 512,
+                backend: 'llama',
+                capabilities: ['chat', 'completion']
+              };
+              break;
+            default:
+              providers[type] = baseSettings;
+          }
         }
+      } catch (error) {
+        console.error(`[LLMSettingsModel] Failed to initialize provider ${type}:`, error);
+        // Continue with next provider
+      }
     }
     
-    // Update PropertyTree with merged state
+    // Update PropertyTree with minimal state
     await this.settingsManager.setValue('llm', {
-        $type$: 'Settings.llm',
-        providers,
-        // Preserve existing API keys and summary config
-        apiKeys: existingSettings?.apiKeys || {},
-        summaryConfig: existingSettings?.summaryConfig || {
-            enabled: false,
-            maxLength: 500
-        }
+      $type$: 'Settings.llm',
+      providers,
+      summaryConfig: existingSettings?.summaryConfig || {
+        enabled: false,
+        maxLength: 500
+      }
     });
   }
 
@@ -142,61 +156,111 @@ export class LLMSettingsModel extends Model {
 
   /**
    * Get provider settings
+   * Merges base settings with computed properties like hasApiKey
    */
   public async getSettings(type: LLMSettings['type']): Promise<LLMSettings | undefined> {
     const settings = await this.settingsManager.getValue('llm');
-    return settings?.providers?.[type];
-  }
+    const baseSettings = settings?.providers?.[type];
+    if (!baseSettings) return undefined;
 
-  /**
-   * Get API key status for a provider
-   */
-  public async getApiKeyStatus(type: LLMSettings['type']): Promise<boolean> {
-    const settings = await this.settingsManager.getValue('llm');
-    return !!settings?.apiKeys?.[type];
-  }
-
-  /**
-   * Store API key in PropertyTree
-   */
-  public async updateApiKey(type: LLMSettings['type'], apiKey: string): Promise<void> {
-    const settings = await this.settingsManager.getValue('llm') || {
-      $type$: 'Settings.llm' as const,
-      providers: {} as Record<string, LLMSettings>,
-      apiKeys: {} as Record<string, string>,
-      summaryConfig: { enabled: false, maxLength: 500 }
+    // Compute hasApiKey based on security settings
+    const hasApiKey = await this.hasApiKeyForProvider(type);
+    
+    return {
+        ...baseSettings,
+        hasApiKey // Always return the current state
     };
-    
-    settings.apiKeys[type] = apiKey;
-    
-    console.log(`[LLMSettingsModel] Storing API key in PropertyTree for ${type}:`, {
-      hasApiKey: true
-    });
-    
-    await this.settingsManager.setValue('llm', settings);
+  }
+
+  /**
+   * Store API key in PropertyTree's secure storage and update API key ownership
+   */
+  public async updateApiKey(type: LLMSettings['type'], apiKey: string, apiKeyOwner: SHA256IdHash<Person>): Promise<void> {
+    if (type === 'local') {
+      throw new Error('Cannot set API key for local provider');
+    }
+
+    // Get current security settings
+    const security = await this.settingsManager.getValue('security') || {
+      $type$: 'Settings.security',
+      apiKeys: {} as SecuritySettings['apiKeys'],
+      version: 1
+    } as SecuritySettings;
+
+    // Update API key in secure storage
+    security.apiKeys[type] = {
+      key: apiKey,
+      lastUpdated: Date.now()
+    };
+
+    // Store updated security settings
+    await this.settingsManager.setValue('security', security);
+
+    // Update provider settings with API key owner
+    const settings = await this.getSettings(type);
+    if (settings) {
+      const hasApiKey = await this.hasApiKeyForProvider(type);
+      await this.updateProviderSettings(type, {
+        ...settings,
+        apiKeyOwner,
+        hasApiKey
+      });
+    }
+
+    // Notify listeners
     this.onSettingsUpdated.emit(type);
   }
 
   /**
    * Update provider settings
+   * Simplified to focus on the actual settings without managing hasApiKey
    */
   public async updateProviderSettings(
       providerId: LLMSettings['type'],
       update: Partial<LLMSettings>
   ): Promise<void> {
-      const currentSettings = await this.getSettings(providerId);
-      if (!currentSettings) {
-          throw new Error(`No settings found for provider ${providerId}`);
-      }
+    const settings = await this.settingsManager.getValue('llm');
+    if (!settings?.providers) {
+        throw new Error('No provider settings found');
+    }
 
-      // Update settings
-      const updatedSettings: LLMSettings = {
-          ...currentSettings,
-          ...update,
-          lastUpdated: Date.now()
-      };
+    const currentSettings = settings.providers[providerId];
+    if (!currentSettings) {
+        throw new Error(`No settings found for provider ${providerId}`);
+    }
 
-      await this.storeVersionedSettings(providerId, updatedSettings);
+    // Compute hasApiKey first - it's always derived from PropertyTree
+    const hasApiKey = await this.hasApiKeyForProvider(providerId);
+    
+    // Remove hasApiKey from update as we'll use our computed value
+    const { hasApiKey: _, ...cleanUpdate } = update;
+    const updatedSettings = {
+        ...currentSettings,
+        ...cleanUpdate,
+        hasApiKey, // Use computed value
+        lastUpdated: Date.now()
+    };
+
+    // Store in PropertyTree
+    await this.settingsManager.setValue('llm', {
+        ...settings,
+        providers: {
+            ...settings.providers,
+            [providerId]: updatedSettings
+        }
+    });
+
+    // Only store in versioned storage if enabled
+    if (updatedSettings.enabled) {
+        const defaultConfig = this.registry.getDefaultConfig(providerId);
+        await this.storeVersionedSettings(providerId, {
+            ...defaultConfig,
+            ...updatedSettings,
+            hasApiKey // Use same computed value
+        });
+    }
+
+    this.onSettingsUpdated.emit(providerId);
   }
 
   /**
@@ -212,7 +276,12 @@ export class LLMSettingsModel extends Model {
       lastUpdated: Date.now()
     };
 
-    await this.storeVersionedSettings(type, updatedSettings);
+    // Always compute hasApiKey from PropertyTree when storing
+    const hasApiKey = await this.hasApiKeyForProvider(type);
+    await this.storeVersionedSettings(type, {
+      ...updatedSettings,
+      hasApiKey
+    });
   }
 
   /**
@@ -226,27 +295,26 @@ export class LLMSettingsModel extends Model {
     
     if (!settings.llmName) missing.push('Model name');
 
-    // Get API key from PropertyTree
-    const llmSettings = await this.settingsManager.getValue('llm');
-    const hasApiKey = !!llmSettings?.apiKeys?.[type];
+    // Get API key from security settings
+    const security = await this.settingsManager.getValue('security');
+    const hasApiKey = !!security?.apiKeys?.[type]?.key;
 
     switch (type) {
-      case 'anthropic':
-      case 'openai':
-        if (!hasApiKey) missing.push('API key');
-        break;
-      case 'cloud':
-        if (!hasApiKey) missing.push('API key');
-        if (!settings.endpoint) missing.push('Endpoint');
-        break;
-      case 'local':
-        if (!settings.modelPath) missing.push('Model path');
-        break;
+        case 'anthropic':
+        case 'openai':
+        case 'huggingface':
+            if (!hasApiKey) missing.push('API key');
+            if (type === 'huggingface' && !settings.endpoint) missing.push('Endpoint');
+            break;
+        case 'local':
+            if (!settings.modelPath) missing.push('Model path');
+            // Local providers don't need an API key
+            break;
     }
 
     return {
-      valid: missing.length === 0,
-      missing
+        valid: missing.length === 0,
+        missing
     };
   }
 
@@ -268,83 +336,88 @@ export class LLMSettingsModel extends Model {
   }
 
   /**
-   * Store versioned settings for a provider
+   * Store settings in versioned storage
    */
-  private async storeVersionedSettings(
-      providerId: LLMSettings['type'],
-      settings: LLMSettings,
-      createJournalEntry = true
-  ): Promise<void> {
-      try {
-          // Only include properties defined in LLMSettings recipe
-          const settingsWithDefaults: LLMSettings = {
-              $type$: 'LLMSettings',
-              type: providerId,
-              llmName: settings.llmName,
-              enabled: settings.enabled ?? false,
-              capabilities: settings.capabilities || ['chat', 'inference'],
-              maxTokens: settings.maxTokens || 4096,
-              temperature: settings.temperature || 0.7,
-              lastUpdated: settings.lastUpdated || Date.now(),
-              apiKeyOwner: settings.apiKeyOwner || '',
-              email: settings.email || '',
-              organization: settings.organization || '',
-              endpoint: settings.endpoint || '',
-              modelPath: settings.modelPath || '',
-              threads: settings.threads,
-              backend: settings.backend,
-              batchSize: settings.batchSize
-          };
+  private async storeVersionedSettings(type: LLMSettings['type'], settings: LLMSettings): Promise<void> {
+    try {
+        console.log('[LLMSettingsModel] Storing settings in versioned storage:', {
+            $type$: settings.$type$,
+            type: settings.type,
+            enabled: settings.enabled,
+            llmName: settings.llmName,
+            temperature: settings.temperature,
+            maxTokens: settings.maxTokens,
+            lastUpdated: settings.lastUpdated,
+            apiKeyOwner: settings.apiKeyOwner,
+            hasApiKey: settings.hasApiKey,
+            capabilities: settings.capabilities,
+            organization: settings.organization,
+            endpoint: settings.endpoint,
+            modelPath: settings.modelPath,
+            threads: settings.threads,
+            batchSize: settings.batchSize,
+            backend: settings.backend
+        });
+        await storeVersionedObject(settings);
+    } catch (error) {
+        console.error(`[LLMSettingsModel] Failed to store settings for ${type}:`, error);
+        throw error;
+    }
+  }
 
-          // Update settings in PropertyTree first
-          const currentSettings = await this.settingsManager.getValue('llm') || {
-              $type$: 'Settings.llm' as const,
-              providers: {} as Record<string, LLMSettings>,
-              apiKeys: {} as Record<string, string>,
-              summaryConfig: { enabled: false, maxLength: 500 }
-          };
+  /**
+   * Remove API key from PropertyTree's secure storage
+   */
+  public async removeApiKey(type: LLMSettings['type']): Promise<void> {
+    if (type === 'local') {
+      throw new Error('Cannot remove API key from local provider');
+    }
 
-          currentSettings.providers[providerId] = settingsWithDefaults;
-          await this.settingsManager.setValue('llm', currentSettings);
+    // Get current security settings
+    const security = await this.settingsManager.getValue('security');
+    if (!security?.apiKeys) return;
 
-          // Store in versioned objects for audit trail
-          console.log(`[LLMSettingsModel] Storing versioned settings for ${providerId}:`, {
-              llmName: settings.llmName,
-              enabled: settings.enabled,
-              hasApiKeyOwner: !!settings.apiKeyOwner,
-              lastUpdated: settings.lastUpdated,
-              capabilities: settings.capabilities
-          });
+    // Remove API key from secure storage
+    delete security.apiKeys[type];
 
-          await storeVersionedObject(settingsWithDefaults);
+    // Store updated security settings
+    await this.settingsManager.setValue('security', security);
 
-          // Only attempt journal entry if channels are ready
-          if (createJournalEntry) {
-              const channelsReady = await this.channelManager.hasChannel('journal', this.ownerPersonId);
-              if (channelsReady) {
-                  // Create journal entry for audit
-                  await this.channelManager.postToChannel('journal', {
-                      $type$: 'JournalEntry',
-                      name: settings.llmName,
-                      timestamp: Date.now(),
-                      type: 'llm-provider-settings-updated',
-                      data: {
-                          providerId,
-                          llmName: settings.llmName,
-                          apiKeyOwner: settings.apiKeyOwner,
-                          hasApiKeyOwner: !!settings.apiKeyOwner,
-                          lastUpdated: settings.lastUpdated
-                      }
-                  });
-              }
-          }
+    // Update provider settings to reflect removed API key
+    const settings = await this.getSettings(type);
+    if (settings) {
+      const hasApiKey = await this.hasApiKeyForProvider(type);
+      await this.updateProviderSettings(type, {
+        ...settings,
+        apiKeyOwner: '',
+        hasApiKey
+      });
+    }
 
-          // Notify listeners
-          this.onSettingsUpdated.emit(providerId);
-      } catch (error) {
-          const err = error instanceof Error ? error : new Error('Failed to store settings');
-          this.onError.emit(err);
-          throw err;
+    // Notify listeners
+    this.onSettingsUpdated.emit(type);
+  }
+
+  /**
+   * Create a journal entry for settings updates
+   */
+  private async createJournalEntry(providerId: LLMSettings['type'], settings: LLMSettings): Promise<void> {
+    const channelsReady = await this.channelManager.hasChannel('journal', this.ownerPersonId);
+    if (!channelsReady) return;
+
+    await this.channelManager.postToChannel('journal', {
+      $type$: 'JournalEntry',
+      name: settings.llmName,
+      timestamp: Date.now(),
+      type: 'llm-provider-settings-updated',
+      data: {
+        providerId,
+        llmName: settings.llmName,
+        apiKeyOwner: settings.apiKeyOwner,
+        hasApiKey: settings.hasApiKey,
+        hasApiKeyOwner: !!settings.apiKeyOwner,
+        lastUpdated: settings.lastUpdated
       }
+    });
   }
 } 

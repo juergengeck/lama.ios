@@ -25,6 +25,7 @@ import { createIdentityWithProfile, createSomeoneWithDescription } from '../../u
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import { TopicModelExtended } from '../../models/TopicModelExtended';
 import type { LLMChannelData } from '../TopicModelExtended.js';
+import { DEFAULT_SETTINGS } from '@src/settings/types';
 
 /**
  * Manager for LLM model lifecycle and resources
@@ -41,7 +42,8 @@ export class LLMManager extends Model implements ILLMProvider {
     private readonly leuteModel: LeuteModel;
     private readonly topicModel: TopicModel;
     private readonly ownerPersonId: SHA256IdHash<Person>;
-    private readonly settingsModel: LLMSettingsModel;
+    public readonly settingsModel: LLMSettingsModel;
+    private readonly registry: ProviderRegistry;
     private claudeService: ClaudeService | null = null;
     private _modelState: ModelState = 'loading';
     private _isInitialized = false;
@@ -67,6 +69,7 @@ export class LLMManager extends Model implements ILLMProvider {
         this.topicModel = topicModel;
         this.settingsManager = settingsManager;
         this.settingsModel = new LLMSettingsModel(settingsManager, channelManager, this.ownerPersonId);
+        this.registry = ProviderRegistry.getInstance();
     }
 
     /**
@@ -122,7 +125,6 @@ export class LLMManager extends Model implements ILLMProvider {
             type,
             llmName: settings?.llmName,
             enabled: settings?.enabled,
-            capabilities: settings?.capabilities,
             apiKeyOwner: settings?.apiKeyOwner || 'none',
             timestamp: Date.now() - startTime,
             state: 'settings_loaded'
@@ -162,7 +164,6 @@ export class LLMManager extends Model implements ILLMProvider {
             if (type === 'anthropic') {
                 console.log('[LLMManager] CLAUDE SERVICE INIT START:', {
                     llmName: settings.llmName,
-                    capabilities: settings.capabilities,
                     maxTokens: settings.maxTokens,
                     temperature: settings.temperature,
                     timestamp: Date.now() - startTime,
@@ -178,6 +179,9 @@ export class LLMManager extends Model implements ILLMProvider {
                 });
             }
 
+            // Get provider capabilities
+            const capabilities = this.registry.getProviderCapabilities(type);
+
             // 4. Create activation record
             const activationEntry: JournalEntry = {
                 $type$: 'JournalEntry',
@@ -189,7 +193,7 @@ export class LLMManager extends Model implements ILLMProvider {
                     llmName: settings.llmName,
                     personId,
                     topicId,
-                    capabilities: settings.capabilities,
+                    capabilities,
                     email: settings.email,
                     endpoint: settings.endpoint,
                     organization: settings.organization,
@@ -244,8 +248,8 @@ export class LLMManager extends Model implements ILLMProvider {
             case 'openai':
                 // Cleanup OpenAI provider
                 break;
-            case 'cloud':
-                // Cleanup cloud provider
+            case 'huggingface':
+                // Cleanup huggingface provider
                 break;
             case 'local':
                 // Cleanup local provider
@@ -277,12 +281,10 @@ export class LLMManager extends Model implements ILLMProvider {
                     config.type,
                     {
                         ...config,
-                        capabilities: config.capabilities || ['chat', 'inference'],
                         lastUpdated: Date.now()
                     }
                 ])
             ),
-            apiKeys: {} as Record<string, string>,
             summaryConfig: {
                 enabled: false,
                 maxLength: 500
@@ -302,16 +304,16 @@ export class LLMManager extends Model implements ILLMProvider {
             throw new Error('Invalid settings type for Claude service');
         }
 
-        try {
-            this.claudeService = new ClaudeService(
-                config,
-                this.channelManager,
-                this.ownerPersonId
-            );
-        } catch (error) {
-            console.error('[LLMManager] Claude service initialization failed:', error);
-            throw error;
+        if (this.claudeService) {
+            await this.claudeService.shutdown();
         }
+
+        // Create new Claude service instance
+        this.claudeService = new ClaudeService(
+            config,
+            this.channelManager,
+            this.ownerPersonId
+        );
     }
 
     /**
@@ -321,96 +323,45 @@ export class LLMManager extends Model implements ILLMProvider {
         personId: SHA256IdHash<Person>;
         topicId: string;
     }> {
-        const startTime = Date.now();
-        const email = `${config.llmName}@${config.type}.local`;
-        
-        console.log('[LLMManager] CONTACT CREATION START:', {
-            llmName: config.llmName,
-            type: config.type,
-            email,
-            capabilities: config.capabilities,
-            backend: config.backend,
-            timestamp: startTime,
-            state: 'starting'
-        });
+        try {
+            // Create LLM metadata
+            const metadata = await this.createLLMMetadata({
+                llmName: config.llmName,
+                modelType: config.type,
+                temperature: config.temperature,
+                maxTokens: config.maxTokens,
+                backend: config.backend,
+                threads: config.threads,
+                path: config.modelPath,
+                personId: this.ownerPersonId,
+                apiKeyOwner: config.apiKeyOwner
+            });
 
-        // 1. Get person ID from email
-        console.log('[LLMManager] CALCULATING PERSON ID:', {
-            email,
-            name: config.llmName,
-            timestamp: Date.now() - startTime,
-            state: 'calculating_id'
-        });
-        
-        const personId = await calculateIdHashOfObj({
-            $type$: 'Person',
-            email: email.toLowerCase()
-        }) as SHA256IdHash<Person>;
-        
-        console.log('[LLMManager] PERSON ID READY:', {
-            email,
-            personId,
-            timestamp: Date.now() - startTime,
-            state: 'person_id_ready'
-        });
+            // Create identity for LLM
+            const personId = await this.createLLMIdentity(
+                metadata.llmName,
+                config.email || `${config.type}@lama.local`
+            );
 
-        // 2. Create or get topic
-        console.log('[LLMManager] CREATING TOPIC:', {
-            personId,
-            timestamp: Date.now() - startTime,
-            state: 'creating_topic'
-        });
+            // Create topic for LLM
+            const baseTopic = await (this.topicModel as TopicModelExtended).createLLMTopic(
+                this.ownerPersonId,
+                personId,
+                metadata
+            );
 
-        // Create base topic first
-        const llmMetadata: LLM = {
-            $type$: 'LLM',
-            llmName: config.llmName,
-            modelType: config.type,
-            capabilities: config.capabilities || ['chat'],
-            personId: personId,
-            temperature: config.temperature,
-            maxTokens: config.maxTokens,
-            lastInitialized: Date.now(),
-            architecture: config.type === 'local' ? 'llama' : 'cloud',
-            parameters: 0,
-            contextLength: config.maxTokens || 2048,
-            quantization: config.type === 'local' ? 'int8' : 'none',
-            createdAt: new Date().toISOString(),
-            lastUsed: new Date().toISOString(),
-            usageCount: 0,
-            deleted: false,
-            size: 0,
-            loaded: true
-        };
+            // Convert to LLM assistant topic using the metadata
+            const aiTopicData = await convertToLLMAssistantTopic(baseTopic, metadata);
+            const storedTopic = await storeVersionedObject(aiTopicData);
 
-        const baseTopic = await (this.topicModel as TopicModelExtended).createLLMTopic(
-            this.ownerPersonId,
-            personId,
-            llmMetadata
-        );
-
-        // Convert to LLM assistant topic using the metadata
-        const aiTopicData = await convertToLLMAssistantTopic(baseTopic, llmMetadata);
-        const storedTopic = await storeVersionedObject(aiTopicData);
-        await this.channelManager.postToChannel(baseTopic.id, aiTopicData);
-        
-        console.log('[LLMManager] TOPIC READY:', {
-            topicId: storedTopic.idHash,
-            timestamp: Date.now() - startTime,
-            state: 'topic_ready'
-        });
-        
-        console.log('[LLMManager] CONTACT CREATION COMPLETE:', {
-            personId,
-            topicId: storedTopic.idHash,
-            duration: Date.now() - startTime,
-            state: 'complete'
-        });
-
-        return {
-            personId,
-            topicId: storedTopic.idHash
-        };
+            return {
+                personId,
+                topicId: storedTopic.idHash
+            };
+        } catch (error) {
+            console.error('[LLMManager] Failed to create LLM contact:', error);
+            throw error;
+        }
     }
 
     /**
@@ -667,95 +618,56 @@ export class LLMManager extends Model implements ILLMProvider {
     }
 
     /**
-     * Creates standardized LLM metadata
-     */
-    private createLLMMetadata(params: {
-        llmName: string;
-        modelType: 'local' | 'cloud' | 'anthropic' | 'openai';
-        capabilities?: LLMCapability[];
-        temperature?: number;
-        maxTokens?: number;
-        architecture?: string;
-        parameters?: number;
-        contextLength?: number;
-        quantization?: string;
-        size?: number;
-        threads?: number;
-        path?: string;
-        personId: SHA256IdHash<Person>;
-        apiKeyOwner?: string;
-        backend?: LLMBackend;
-    }): LLM {
-        return {
-            $type$: 'LLM',
-            llmName: params.llmName,
-            architecture: params.architecture || (params.modelType === 'anthropic' ? 'cloud' : 'unknown'),
-            capabilities: params.capabilities || ['chat'],
-            temperature: params.temperature || 0.7,
-            maxTokens: params.maxTokens || 2048,
-            parameters: params.parameters || 0,
-            contextLength: params.contextLength || 8192,
-            quantization: params.quantization || 'none',
-            size: params.size || 0,
-            threads: params.threads || 1,
-            path: params.path || '',
-            loaded: false,
-            modelType: params.modelType,
-            apiKeyOwner: params.apiKeyOwner,
-            personId: params.personId,
-            createdAt: new Date().toISOString(),
-            lastInitialized: Date.now(),
-            lastUsed: new Date().toISOString(),
-            usageCount: 0,
-            deleted: false,
-            backend: params.modelType === 'anthropic' ? undefined : (params.backend || 'mlx')
-        };
-    }
-
-    /**
-     * Update model configuration
+     * Update model metadata
      */
     public async updateModel(metadata: LLM): Promise<void> {
-        if (!metadata.personId) {
-            throw new Error('Model configuration must include personId');
-        }
-
         try {
-            // Get provider settings to ensure we have the latest config
-            const settings = await this.settingsManager.getValue('llm');
-            const providerId = metadata.modelType || 'local';
-            const providerSettings = settings?.providers?.[providerId];
-            
-            if (!providerSettings) {
-                throw new Error(`Provider settings not found for ${providerId}`);
-            }
-
-            // Store metadata in versioned object
-            await storeVersionedObject(this.createLLMMetadata({
-                ...metadata,
+            // Create updated metadata
+            const updatedMetadata: LLM = {
+                $type$: 'LLM',
                 llmName: metadata.llmName || 'Unknown Model',
                 modelType: metadata.modelType || 'local',
-                personId: metadata.personId
-            }));
-
-            // Update provider settings if needed
-            const updatedProviderSettings = {
-                ...providerSettings,
-                lastUpdated: Date.now()
+                architecture: metadata.architecture || 'unknown',
+                parameters: metadata.parameters || 0,
+                contextLength: metadata.contextLength || 4096,
+                quantization: metadata.quantization || 'none',
+                size: metadata.size,
+                threads: metadata.threads,
+                path: metadata.path,
+                loaded: false,
+                temperature: metadata.temperature || 0.7,
+                maxTokens: metadata.maxTokens || 4096,
+                capabilities: metadata.capabilities || ['chat', 'inference'],
+                backend: metadata.backend,
+                apiKeyOwner: metadata.apiKeyOwner,
+                personId: metadata.personId,
+                createdAt: new Date().toISOString(),
+                lastInitialized: Date.now(),
+                lastUsed: new Date().toISOString(),
+                usageCount: 0,
+                deleted: false
             };
 
-            // Only update if there are changes
-            if (JSON.stringify(providerSettings) !== JSON.stringify(updatedProviderSettings)) {
-                await this.settingsManager.setValue('llm', {
-                    ...settings,
-                    providers: {
-                        ...settings.providers,
-                        [providerId]: updatedProviderSettings
-                    }
-                });
+            // Store metadata in versioned object
+            const storedMetadata = await storeVersionedObject(updatedMetadata);
+
+            // Update provider settings if needed
+            const currentSettings = await this.settingsManager.getValue('llm');
+            if (currentSettings?.providers) {
+                const providerSettings = currentSettings.providers[metadata.modelType];
+                if (providerSettings) {
+                    await this.updateProviderSettings(metadata.modelType, {
+                        llmName: metadata.llmName,
+                        temperature: metadata.temperature,
+                        maxTokens: metadata.maxTokens,
+                        capabilities: metadata.capabilities,
+                        lastUpdated: Date.now()
+                    });
+                }
             }
 
-            this._currentModel = metadata;
+            // Notify listeners
+            this.onStateChange.emit('ready');
         } catch (error) {
             console.error('[LLMManager] Failed to update model:', error);
             throw error;
@@ -771,85 +683,73 @@ export class LLMManager extends Model implements ILLMProvider {
     }
 
     /**
-     * Gets metadata for a specific provider
+     * Get provider metadata including capabilities
      */
-    public async getProviderMetadata(providerId: string): Promise<{
+    public getProviderMetadata(providerId: LLMSettings['type']): {
         displayName: string;
-        capabilities: string[];
-    }> {
-        const providerInfo: Record<string, {displayName: string; capabilities: string[]}> = {
-            'anthropic': {
-                displayName: 'Claude AI',
-            capabilities: ['chat', 'completion']
-            },
-            'openai': {
-                displayName: 'OpenAI',
-                capabilities: ['chat', 'completion']
-            },
-            'cloud': {
-                displayName: 'Cloud Service',
-                capabilities: ['chat', 'completion']
-            },
-            'local': {
-                displayName: 'Local Model',
-                capabilities: ['chat', 'completion']
-            }
-        };
-
-        return providerInfo[providerId] || {
-            displayName: providerId,
-            capabilities: ['chat']
+        capabilities: LLMCapability[];
+    } {
+        const capabilities = this.registry.getProviderCapabilities(providerId);
+        const displayName = providerId.charAt(0).toUpperCase() + providerId.slice(1);
+        return {
+            displayName,
+            capabilities
         };
     }
 
     /**
-     * Imports a model from a file
+     * Create LLM metadata
      */
-    public async importFromFile(fileUri: string, metadata: Partial<LLM>): Promise<void> {
-        try {
-            // Get file info
-            const fileInfo = await FileSystem.getInfoAsync(fileUri, { size: true });
-            if (!fileInfo.exists || !('size' in fileInfo)) {
-                throw new Error('File not found or size unknown');
-            }
+    private async createLLMMetadata(config: {
+        llmName: string;
+        modelType: LLMSettings['type'];
+        temperature: number;
+        maxTokens: number;
+        backend?: LLMBackend;
+        threads?: number;
+        path?: string;
+        personId: SHA256IdHash<Person>;
+        apiKeyOwner?: string;
+    }): Promise<LLM> {
+        const capabilities = this.registry.getProviderCapabilities(config.modelType);
+        
+        return {
+            $type$: 'LLM',
+            llmName: config.llmName,
+            modelType: config.modelType,
+            capabilities,
+            personId: config.personId,
+            temperature: config.temperature,
+            maxTokens: config.maxTokens,
+            lastInitialized: Date.now(),
+            architecture: config.modelType === 'local' ? 'llama' : 'cloud',
+            parameters: 0,
+            contextLength: config.maxTokens,
+            quantization: config.modelType === 'local' ? 'int8' : 'none',
+            createdAt: new Date().toISOString(),
+            lastUsed: new Date().toISOString(),
+            usageCount: 0,
+            deleted: false,
+            size: 0,
+            loaded: true
+        };
+    }
 
-            // Create models directory if it doesn't exist
-            const modelDir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
-            await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+    /**
+     * Create LLM identity
+     */
+    private async createLLMIdentity(
+        name: string,
+        email: string
+    ): Promise<SHA256IdHash<Person>> {
+        // Create identity for LLM
+        const personId = await createSomeoneWithDescription(
+            this.leuteModel,
+            name,
+            email
+        );
 
-            // Determine filename and path
-            const filename = metadata.llmName ? `${metadata.llmName}.gguf` : 'model.gguf';
-            const targetPath = `${modelDir}/${filename}`;
-
-            // Copy file
-            await FileSystem.copyAsync({
-                from: fileUri,
-                to: targetPath
-            });
-
-            // Create and store model metadata
-            await this.updateModel(this.createLLMMetadata({
-                llmName: metadata.llmName || 'Unknown Model',
-                modelType: metadata.modelType || 'local',
-                architecture: metadata.architecture,
-                capabilities: metadata.capabilities,
-                temperature: metadata.temperature,
-                maxTokens: metadata.maxTokens,
-                parameters: metadata.parameters,
-                contextLength: metadata.contextLength,
-                quantization: metadata.quantization,
-                size: fileInfo.size,
-                threads: metadata.threads,
-                path: targetPath,
-                personId: metadata.personId!,
-                apiKeyOwner: metadata.apiKeyOwner,
-                backend: metadata.backend
-            }));
-
-        } catch (error) {
-            console.error('[LLMManager] Import failed:', error);
-            throw error;
-        }
+        return personId;
     }
 
     /**
@@ -863,7 +763,7 @@ export class LLMManager extends Model implements ILLMProvider {
             // Get current settings
             const currentSettings = await this.settingsManager.getValue('llm') || {
                 $type$: 'Settings.llm',
-                providers: {},
+                providers: {} as Record<LLMSettings['type'], LLMSettings>,
                 apiKeys: {},
                 summaryConfig: {
                     enabled: false,
@@ -907,7 +807,7 @@ export class LLMManager extends Model implements ILLMProvider {
                 }
             }
         } catch (error) {
-            console.error(`[LLMManager] Failed to update provider settings for ${providerId}:`, error);
+            console.error('[LLMManager] Failed to update provider settings:', error);
             throw error;
         }
     }
@@ -1009,38 +909,46 @@ export class LLMManager extends Model implements ILLMProvider {
     }
 
     /**
-     * Creates an identity for an LLM with the given name and email
-     * Uses the standard identity creation flow from one.models
+     * Import a model from a file
      */
-    private async createLLMIdentity(
-        name: string,
-        email: string
-    ): Promise<SHA256IdHash<Person>> {
-        console.log('[LLMManager] Creating LLM identity:', {
-            name,
-            email,
-            timestamp: Date.now(),
-            state: 'starting'
-        });
-
+    public async importFromFile(fileUri: string, metadata: Partial<LLM>): Promise<void> {
         try {
-            // Create identity using standard flow
-            const personId = await createSomeoneWithDescription(
-                this.leuteModel,
-                name,
-                email
-            );
+            // Get file info
+            const fileInfo = await FileSystem.getInfoAsync(fileUri, { size: true });
+            if (!fileInfo.exists || !('size' in fileInfo)) {
+                throw new Error('File not found or size unknown');
+            }
 
-            console.log('[LLMManager] LLM identity created:', {
-                name,
-                personId,
-                timestamp: Date.now(),
-                state: 'complete'
+            // Create models directory if it doesn't exist
+            const modelDir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
+            await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+
+            // Determine filename and path
+            const filename = metadata.llmName ? `${metadata.llmName}.gguf` : 'model.gguf';
+            const targetPath = `${modelDir}/${filename}`;
+
+            // Copy file
+            await FileSystem.copyAsync({
+                from: fileUri,
+                to: targetPath
             });
 
-            return personId;
+            // Create and store model metadata
+            const llmMetadata = await this.createLLMMetadata({
+                llmName: metadata.llmName || 'Unknown Model',
+                modelType: metadata.modelType || 'local',
+                temperature: metadata.temperature || 0.7,
+                maxTokens: metadata.maxTokens || 4096,
+                backend: metadata.backend,
+                threads: metadata.threads,
+                path: targetPath,
+                personId: metadata.personId!,
+                apiKeyOwner: metadata.apiKeyOwner
+            });
+
+            await this.updateModel(llmMetadata);
         } catch (error) {
-            console.error('[LLMManager] Failed to create LLM identity:', error);
+            console.error('[LLMManager] Import failed:', error);
             throw error;
         }
     }

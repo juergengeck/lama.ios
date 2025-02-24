@@ -1,19 +1,42 @@
 import type { LLMSettings, LLMCapability } from '@src/recipes/llm';
 import { ProviderRegistry } from '@src/models/llm/providers/config';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { DeviceSettingsGroup } from '@src/recipes/device';
+
+export type { DeviceSettingsGroup };
 
 /**
  * Settings types for the application
- * Split between secure storage and PropertyTree storage
+ * Split between PropertyTree secure storage and version store
  */
 
 /**
- * Core settings that are loaded at boot time
- * These are stored in SecureStore for immediate access
+ * Security settings interface
+ * Stored in PropertyTree's secure storage
  */
-export interface SecureSettingsType {
-  API_KEYS: Record<string, string>;
-  LANGUAGE: string;
-  DARK_MODE: string;
+export interface SecuritySettings {
+  $type$: 'Settings.security';
+  apiKeys: {
+    [providerId: string]: {
+      key: string;
+      lastUpdated: number;
+    };
+  };
+  version: number;
+}
+
+/**
+ * LLM settings group interface
+ * Runtime settings stored in property tree
+ */
+export interface LLMSettingsGroup {
+  $type$: 'Settings.llm';
+  providers: Record<string, LLMSettings>;
+  summaryConfig?: {
+    enabled: boolean;
+    maxLength: number;
+  };
 }
 
 /**
@@ -23,19 +46,6 @@ export interface SystemSettings {
   $type$: 'Settings.system';
   language: string;
   darkMode: boolean;
-}
-
-/**
- * LLM settings group interface
- */
-export interface LLMSettingsGroup {
-  $type$: 'Settings.llm';
-  providers: Record<string, LLMSettings>;
-  apiKeys: Record<string, string>;  // providerId -> apiKey mapping
-  summaryConfig?: {
-    enabled: boolean;
-    maxLength: number;
-  };
 }
 
 /**
@@ -64,12 +74,14 @@ export interface ProfileSettings {
 }
 
 /**
- * Combined settings type
+ * Combined settings interface
  */
 export interface Settings {
   system: SystemSettings;
   profile: ProfileSettings;
   llm: LLMSettingsGroup;
+  security: SecuritySettings;
+  device: DeviceSettingsGroup;
 }
 
 // Initialize provider registry
@@ -106,9 +118,10 @@ export const DEFAULT_SETTINGS: Settings = {
         capabilities: ['chat', 'inference', 'tool_calling', 'code'],
         maxTokens: 4096,
         temperature: 0.7,
-        email: '',
         lastUpdated: Date.now(),
-        apiKeyOwner: ''
+        organization: '',
+        apiKeyOwner: '',
+        hasApiKey: false
       },
       openai: {
         $type$: 'LLMSettings',
@@ -120,19 +133,21 @@ export const DEFAULT_SETTINGS: Settings = {
         temperature: 0.7,
         organization: '',
         lastUpdated: Date.now(),
-        apiKeyOwner: ''
+        apiKeyOwner: '',
+        hasApiKey: false
       },
-      cloud: {
+      huggingface: {
         $type$: 'LLMSettings',
-        type: 'cloud',
-        llmName: 'cloud-default',
+        type: 'huggingface',
+        llmName: 'mistralai/Mixtral-8x7B-Instruct-v0.1',
         enabled: false,
         capabilities: ['chat', 'inference'],
         maxTokens: 4096,
         temperature: 0.7,
         endpoint: '',
         lastUpdated: Date.now(),
-        apiKeyOwner: ''
+        apiKeyOwner: '',
+        hasApiKey: false
       },
       local: {
         $type$: 'LLMSettings',
@@ -147,16 +162,32 @@ export const DEFAULT_SETTINGS: Settings = {
         backend: 'llama',
         batchSize: 512,
         lastUpdated: Date.now(),
-        apiKeyOwner: ''
+        apiKeyOwner: '',
+        hasApiKey: false
       }
     },
-    apiKeys: {},  // API keys stored directly in PropertyTree
     summaryConfig: {
       enabled: false,
       maxLength: 500
     }
+  },
+  security: {
+    $type$: 'Settings.security',
+    apiKeys: {} as SecuritySettings['apiKeys'],
+    version: 1
+  } as SecuritySettings,
+  device: {
+    $type$: 'Settings.device',
+    devices: {},
+    discoveryEnabled: true,  // Enable device discovery by default
+    discoveryPort: 49497,  // Default discovery port - always use 49497
+    autoConnect: false,
+    defaultDataPresentation: {
+      $type$: 'ESP32DataPresentation',
+      format: 'json'
+    }
   }
-};
+} as const;
 
 /**
  * Settings that are stored in SecureStore for fast boot-time access

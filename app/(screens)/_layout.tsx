@@ -73,6 +73,28 @@ export default function ScreensLayout() {
                     }}
                 />
                 <Stack.Screen
+                    name="device-settings"
+                    options={{
+                        headerTitle: t('devices.title'),
+                        headerLeft: () => (
+                            <IconButton
+                                icon="chevron-left"
+                                onPress={() => router.back()}
+                                size={24}
+                                style={{ margin: 0 }}
+                            />
+                        ),
+                        headerRight: () => (
+                            <IconButton
+                                icon="home"
+                                onPress={() => router.push('/(tabs)/')}
+                                size={24}
+                                style={{ margin: 0, marginRight: -8 }}
+                            />
+                        ),
+                    }}
+                />
+                <Stack.Screen
                     name="edit-profile"
                     options={{
                         headerTitle: t('profile.edit'),

@@ -20,23 +20,28 @@ import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher
 import { getStorageDir } from '@refinio/one.core/lib/system/storage-base';
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
 import { SettingsManager } from '../settings/SettingsManager';
-import { LeuteModelExtended } from './LeuteModelExtended';
+import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import { TopicModelExtended } from './TopicModelExtended';
-import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import type { Settings } from '@src/settings/types';
+import IoMManager from '@refinio/one.models/lib/models/IoM/IoMManager.js';
+import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
+import { DeviceDiscoveryManager } from './device/DeviceDiscoveryManager';
 
 /**
  * The main application model that manages questionnaires and user data.
  */
 export class AppModel extends Model {
     // Core infrastructure - created in constructor
-    private _propertyTree: PropertyTreeStore | null = null;
-    private _settingsManager: SettingsManager | null = null;
-    private _leuteModel: LeuteModelExtended | null = null;
-    private _channelManager: ChannelManager | null = null;
-    private _questionnaireModel: QuestionnaireModel | null = null;
-    private _topicModel: TopicModelExtended | null = null;
-    private _notifications: Notifications | null = null;
+    private _propertyTree: PropertyTreeStore;
+    private _settingsManager: SettingsManager;
+    private _leuteModel: LeuteModel;
+    private _channelManager: ChannelManager;
+    private _questionnaireModel: QuestionnaireModel;
+    private _topicModel: TopicModelExtended;
+    private _notifications: Notifications;
     private _journalModel: JournalModel | null = null;
+    private _iom: IoMManager;
+    private _connections: ConnectionsModel;
     private readonly _commServerUrl: string;
     
     // Runtime models - initialized after auth
@@ -61,8 +66,15 @@ export class AppModel extends Model {
 
     private _initializationPromise: Promise<void> | null = null;
 
-    constructor(commServerUrl: string) {
+    protected readonly personId: SHA256IdHash<Person>;
+
+    private initialized = false;
+
+    private _deviceDiscovery: DeviceDiscoveryManager | undefined;
+
+    constructor(personId: SHA256IdHash<Person>, commServerUrl: string) {
         super();
+        this.personId = personId;
         this._commServerUrl = commServerUrl;
         
         // Initialize PropertyTreeStore early since it doesn't require crypto
@@ -71,10 +83,37 @@ export class AppModel extends Model {
             throw new Error('Instance ID not available');
         }
         this._propertyTree = new PropertyTreeStore(instanceId);
+        this._settingsManager = new SettingsManager(this._propertyTree);
+
+        // Initialize core infrastructure
+        this._leuteModel = new LeuteModel(this._commServerUrl, true);
+        this._channelManager = new ChannelManager(this._leuteModel);
+        this._questionnaireModel = new QuestionnaireModel(this._channelManager);
+        this._topicModel = new TopicModelExtended(this._channelManager, this._leuteModel);
+        this._notifications = new Notifications(this._channelManager);
+        this._iom = new IoMManager(this._leuteModel, this._commServerUrl);
+        
+        // Initialize connections model
+        this._connections = new ConnectionsModel(this._leuteModel, {
+            commServerUrl: this._commServerUrl,
+            acceptIncomingConnections: true,
+            acceptUnknownInstances: true,
+            acceptUnknownPersons: false,
+            allowPairing: true,
+            allowDebugRequests: true,
+            pairingTokenExpirationDuration: 60000 * 15, // 15 minutes for pairing token expiration
+            establishOutgoingConnections: true
+        });
+
+        // Ensure all core models are initialized
+        if (!this._leuteModel || !this._channelManager || !this._questionnaireModel || 
+            !this._topicModel || !this._notifications || !this._iom || !this._connections) {
+            throw new Error('Failed to initialize core infrastructure');
+        }
     }
 
     // Public getters with null checks
-    public get leuteModel(): LeuteModelExtended {
+    public get leuteModel(): LeuteModel {
         if (!this._leuteModel) throw new Error('LeuteModel not initialized');
         return this._leuteModel;
     }
@@ -104,6 +143,11 @@ export class AppModel extends Model {
         return this._journalModel;
     }
 
+    public get iom(): IoMManager {
+        if (!this._iom) throw new Error('IoMManager not initialized');
+        return this._iom;
+    }
+
     /**
      * Get the settings manager instance
      * @throws Error if settings manager is not initialized
@@ -126,48 +170,10 @@ export class AppModel extends Model {
         return this._propertyTree;
     }
 
-    /**
-     * Wait for channel manager to be fully ready and operational
-     */
-    private async waitForChannelManager(): Promise<void> {
-        // Check if we can query channels
-        try {
-            const channels = await this.channelManager.channels({});
-            if (channels !== undefined) return;
-        } catch {
-            // Not ready yet
-        }
-        
-        return new Promise((resolve, reject) => {
-            const unsubscribe = this.channelManager.onUpdated.listen(() => {
-                // Check if we can query channels
-                this.channelManager.channels({}).then(channels => {
-                    if (channels !== undefined) {
-                        unsubscribe();
-                        resolve();
-                    }
-                }).catch(err => reject(err));
-            });
-        });
-    }
-
-    /**
-     * Wait for LeuteModel to be fully initialized and ready
-     */
-    private async waitForLeuteModel(): Promise<void> {
-        if (this.leuteModel.state.currentState === 'Initialised') return;
-
-        return new Promise((resolve, reject) => {
-            const unsubscribe = this.leuteModel.state.onStateChange.listen((state: string) => {
-                if (state === 'Initialised') {
-                    unsubscribe();
-                    resolve();
-                } else if (state === 'Error') {
-                    unsubscribe();
-                    reject(new Error('LeuteModel failed to initialize'));
-                }
-            });
-        });
+    // Add getter for connections
+    public get connections(): ConnectionsModel {
+        if (!this._connections) throw new Error('ConnectionsModel not initialized');
+        return this._connections;
     }
 
     /**
@@ -211,32 +217,33 @@ export class AppModel extends Model {
                 state: 'core_starting'
             });
 
-            this._leuteModel = new LeuteModelExtended(this._commServerUrl);
-            console.log('[AppModel] LEUTE MODEL CREATED:', {
-                commServerUrl: this._commServerUrl,
-                timestamp: Date.now() - startTime,
-                state: 'leute_created'
-            });
-
             await this._leuteModel.init();
             console.log('[AppModel] LEUTE MODEL READY:', {
                 timestamp: Date.now() - startTime,
                 state: 'leute_ready'
             });
             
-            this._channelManager = new ChannelManager(this._leuteModel);
-            console.log('[AppModel] CHANNEL MANAGER CREATED:', {
-                timestamp: Date.now() - startTime,
-                state: 'channel_created'
-            });
-
             await this._channelManager.init();
             console.log('[AppModel] CHANNEL MANAGER READY:', {
                 timestamp: Date.now() - startTime,
                 state: 'channel_ready'
             });
-            
-            this._leuteModel.setChannelManager(this._channelManager);
+
+            // Initialize IoM after LeuteModel
+            await this._iom.init();
+            console.log('[AppModel] IoM READY:', {
+                timestamp: Date.now() - startTime,
+                state: 'iom_ready'
+            });
+
+            // Get IoM group for device management
+            const iomGroup = await this._iom.iomGroup();
+            console.log('[AppModel] IoM GROUP READY:', {
+                groupId: iomGroup.groupIdHash,
+                timestamp: Date.now() - startTime,
+                state: 'iom_group_ready'
+            });
+
             console.log('[AppModel] CORE INFRASTRUCTURE READY:', {
                 timestamp: Date.now() - startTime,
                 state: 'core_ready'
@@ -315,6 +322,22 @@ export class AppModel extends Model {
                 console.log('[AppModel] SETTINGS READY:', {
                     timestamp: Date.now() - startTime,
                     state: 'settings_ready'
+                });
+
+                // Initialize device discovery after settings are ready
+                console.log('[AppModel] DEVICE DISCOVERY INIT START:', {
+                    timestamp: Date.now() - startTime,
+                    state: 'device_discovery_starting'
+                });
+                const deviceSettings = await this._settingsManager.getValue('device');
+                this._deviceDiscovery = new DeviceDiscoveryManager({
+                    discoveryPort: 49497,  // Always use port 49497 to match ESP32 firmware
+                    host: '0.0.0.0',
+                    maxDatagramSize: 1500
+                });
+                console.log('[AppModel] DEVICE DISCOVERY READY:', {
+                    timestamp: Date.now() - startTime,
+                    state: 'device_discovery_ready'
                 });
             } else {
                 console.log('[AppModel] SETTINGS INIT SKIPPED:', {
@@ -430,6 +453,9 @@ export class AppModel extends Model {
             if (this._journalModel) {
                 await this._journalModel.shutdown();
             }
+            if (this._iom) {
+                await this._iom.shutdown();
+            }
             await this.topicModel.shutdown();
             await this.questionnaireModel.shutdown();
             await this.channelManager.shutdown();
@@ -465,31 +491,17 @@ export class AppModel extends Model {
 
     /**
      * Get or initialize the LLM manager instance
-     * Required by the Model interface
-     * 
-     * This method ensures:
-     * 1. We have a valid owner profile and ID
-     * 2. The LLMManager is properly initialized with all dependencies
-     * 3. The manager is a singleton instance
-     * 
-     * @throws Error if:
-     * - Profile is not available (not logged in or initialized)
-     * - Required dependencies are missing
-     * - Initialization fails
      */
     public async getModelManager(): Promise<LLMManager> {
-        // First verify we have a profile, which is required for the owner ID
         if (!this._profile) {
             console.error('[AppModel] Cannot get LLMManager - profile not available');
             throw new Error('Profile not available - please log in');
         }
 
-        // Return existing manager if available and initialized
         if (this._modelManager?.state.currentState === 'Initialised') {
             return this._modelManager;
         }
 
-        // Initialize the AI system if needed
         if (!this._modelManager && this._profile && this._channelManager && this._leuteModel && this._topicModel && this._settingsManager) {
             console.log('[AppModel] Initializing AI system...');
             this._modelManager = await LLMManager.getInstance(
@@ -504,7 +516,6 @@ export class AppModel extends Model {
             console.log('[AppModel] AI system initialized');
         }
 
-        // At this point initialization should be complete
         if (!this._modelManager) {
             console.error('[AppModel] LLMManager not available after initialization');
             throw new Error('LLMManager not available');
@@ -539,5 +550,20 @@ export class AppModel extends Model {
             throw new Error('Profile not available');
         }
         return { personId: this._profile.personId };
+    }
+
+    public getPersonId(): SHA256IdHash<Person> {
+        return this.personId;
+    }
+
+    /**
+     * Get the device discovery manager instance
+     * @throws Error if device discovery manager is not initialized
+     */
+    public get deviceDiscovery(): DeviceDiscoveryManager {
+        if (!this._deviceDiscovery) {
+            throw new Error('DeviceDiscoveryManager not initialized');
+        }
+        return this._deviceDiscovery;
     }
 }

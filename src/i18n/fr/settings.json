@@ -18,6 +18,94 @@
     "title": "Modèles de langue",
     "description": "Configurer les paramètres des modèles de langue IA"
   },
+  "devices": {
+    "title": "Appareils",
+    "description": "Gérer les appareils et les connexions",
+    "add": "Ajouter un appareil",
+    "discovery": {
+      "title": "Découverte d'appareils",
+      "scanning": "Recherche d'appareils...\nUDP {{port}} | {{bytes}}o | {{address}}\n{{data}}",
+      "noDevices": "Aucun appareil trouvé",
+      "close": "Fermer",
+      "retry": "Réessayer",
+      "formats": {
+        "json": "Données JSON",
+        "binary": "Données binaires",
+        "text": "Données texte"
+      }
+    },
+    "status": {
+      "connected": "Connecté",
+      "connecting": "Connexion...",
+      "disconnected": "Déconnecté",
+      "paired": "Appairé",
+      "unpaired": "Non appairé",
+      "scanning": "Recherche..."
+    },
+    "actions": {
+      "pair": "Appairer l'appareil",
+      "unpair": "Désappairer l'appareil",
+      "connect": "Connecter",
+      "disconnect": "Déconnecter",
+      "add": "+ Ajouter un appareil"
+    },
+    "types": {
+      "iom": "Appareils personnels",
+      "iop": "Appareils partenaires"
+    },
+    "empty": {
+      "title": "Aucun appareil",
+      "description": "Vous n'avez pas encore connecté d'appareils",
+      "action": "Ajouter votre premier appareil"
+    },
+    "errors": {
+      "discoveryFailed": "Échec de la découverte d'appareils",
+      "connectionFailed": "Échec de la connexion",
+      "pairingFailed": "Échec de l'appairage",
+      "retry": "Veuillez réessayer"
+    },
+    "debug": {
+      "title": "Informations de débogage",
+      "network": {
+        "title": "Données réseau",
+        "udp": {
+          "title": "Trafic UDP",
+          "incoming": "Données entrantes",
+          "outgoing": "Données sortantes",
+          "port": "Port : {{port}}",
+          "address": "Adresse : {{address}}",
+          "timestamp": "Heure : {{time}}",
+          "size": "Taille : {{bytes}} octets",
+          "noData": "Aucune donnée reçue"
+        },
+        "discovery": {
+          "packet": "Paquet de découverte",
+          "broadcast": "Diffusion",
+          "multicast": "Multidiffusion",
+          "protocol": "Protocole : {{protocol}}"
+        }
+      },
+      "data": {
+        "title": "Inspecteur de données",
+        "raw": "Données brutes",
+        "decoded": "Données décodées",
+        "format": "Format : {{format}}",
+        "copy": "Copier dans le presse-papiers",
+        "clear": "Effacer le journal",
+        "export": "Exporter le journal"
+      },
+      "actions": {
+        "enableDebug": "Activer le mode débogage",
+        "disableDebug": "Désactiver le mode débogage",
+        "clearLogs": "Effacer tous les journaux"
+      },
+      "status": {
+        "enabled": "Mode débogage actif",
+        "disabled": "Mode débogage inactif",
+        "recording": "Enregistrement du trafic..."
+      }
+    }
+  },
   "llmProviders": {
     "status": {
       "connected": "Connecté",

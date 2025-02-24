@@ -18,6 +18,94 @@
     "title": "Language Models",
     "description": "Configure AI language model settings"
   },
+  "devices": {
+    "title": "Devices",
+    "description": "Manage connected devices and connections",
+    "add": "Add Device",
+    "discovery": {
+      "title": "Device Discovery",
+      "scanning": "Scanning for devices...\nUDP {{port}} | {{bytes}}b | {{address}}\n{{data}}",
+      "noDevices": "No devices found",
+      "close": "Close",
+      "retry": "Try Again",
+      "formats": {
+        "json": "JSON data",
+        "binary": "Binary data",
+        "text": "Text data"
+      }
+    },
+    "status": {
+      "connected": "Connected",
+      "connecting": "Connecting...",
+      "disconnected": "Disconnected",
+      "paired": "Paired",
+      "unpaired": "Not Paired",
+      "scanning": "Scanning..."
+    },
+    "actions": {
+      "pair": "Pair Device",
+      "unpair": "Unpair Device",
+      "connect": "Connect",
+      "disconnect": "Disconnect",
+      "add": "+ Add Device"
+    },
+    "types": {
+      "iom": "Own Devices",
+      "iop": "Partner Devices"
+    },
+    "empty": {
+      "title": "No Devices",
+      "description": "You haven't connected any devices yet",
+      "action": "Add your first device"
+    },
+    "errors": {
+      "discoveryFailed": "Device discovery failed",
+      "connectionFailed": "Connection failed",
+      "pairingFailed": "Pairing failed",
+      "retry": "Please try again"
+    },
+    "debug": {
+      "title": "Debug Information",
+      "network": {
+        "title": "Network Data",
+        "udp": {
+          "title": "UDP Traffic",
+          "incoming": "Incoming Data",
+          "outgoing": "Outgoing Data",
+          "port": "Port: {{port}}",
+          "address": "Address: {{address}}",
+          "timestamp": "Time: {{time}}",
+          "size": "Size: {{bytes}} bytes",
+          "noData": "No data received"
+        },
+        "discovery": {
+          "packet": "Discovery Packet",
+          "broadcast": "Broadcast",
+          "multicast": "Multicast",
+          "protocol": "Protocol: {{protocol}}"
+        }
+      },
+      "data": {
+        "title": "Data Inspector",
+        "raw": "Raw Data",
+        "decoded": "Decoded Data",
+        "format": "Format: {{format}}",
+        "copy": "Copy to Clipboard",
+        "clear": "Clear Log",
+        "export": "Export Log"
+      },
+      "actions": {
+        "enableDebug": "Enable Debug Mode",
+        "disableDebug": "Disable Debug Mode",
+        "clearLogs": "Clear All Logs"
+      },
+      "status": {
+        "enabled": "Debug Mode Active",
+        "disabled": "Debug Mode Inactive",
+        "recording": "Recording Traffic..."
+      }
+    }
+  },
   "llmProviders": {
     "status": {
       "connected": "Connected",

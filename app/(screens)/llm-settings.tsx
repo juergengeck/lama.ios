@@ -43,17 +43,35 @@ export default function LLMSettingsScreen() {
       try {
         const manager = await instance.getModelManager();
         if (!mounted) return;
-
         setLLMManager(manager);
-        const llm = await instance.settingsManager.getValue('llm');
-        console.log('[LLMSettings] Initial LLM settings:', llm);
-        
-        // Initialize settings if they don't exist
+
+        // First try to get settings from versioned storage
         const registry = ProviderRegistry.getInstance();
-        let providers: LLMSettings[];
+        let providers: LLMSettings[] = [];
         
-        if (!llm?.providers || Object.keys(llm.providers).length === 0) {
-          console.log('[LLMSettings] No providers found, initializing defaults');
+        // Get all provider types to check
+        const providerTypes = registry.getProviderOrder();
+        
+        // Try to get each provider's settings from versioned storage
+        for (const type of providerTypes) {
+          try {
+            const versionedSettings = await instance.settingsManager.getVersionedSettings(type);
+            if (versionedSettings) {
+              // Update hasApiKey to current state
+              const hasApiKey = await manager.settingsModel.hasApiKeyForProvider(type);
+              providers.push({
+                ...versionedSettings,
+                hasApiKey
+              });
+            }
+          } catch (e) {
+            console.log(`[LLMSettings] No versioned settings for ${type}, will use defaults`);
+          }
+        }
+
+        // If no providers found in versioned storage, initialize with defaults
+        if (providers.length === 0) {
+          console.log('[LLMSettings] No providers found in versioned storage, initializing defaults');
           providers = registry.getOrderedDefaultSettings();
           
           // Store the default settings
@@ -76,34 +94,17 @@ export default function LLMSettingsScreen() {
           };
           
           await instance.settingsManager.setValue('llm', defaultLLMSettings);
-        } else {
-          console.log('[LLMSettings] Using existing providers:', Object.keys(llm.providers));
-          // Ensure all providers exist
-          const existingProviders = new Set(Object.keys(llm.providers));
-          const allProviders = { ...llm.providers };
-          
-          // Add any missing providers with default settings
-          for (const type of registry.getProviderOrder()) {
-            if (!existingProviders.has(type)) {
-              console.log('[LLMSettings] Adding missing provider:', type);
-              const defaultConfig = registry.getDefaultConfig(type);
-              allProviders[type] = {
-                ...defaultConfig,
-                capabilities: defaultConfig.capabilities || ['chat', 'inference'],
-                lastUpdated: Date.now()
-              };
-            }
-          }
-          
-          providers = registry.sortProviders(Object.values(allProviders));
         }
+        
+        // Sort providers according to registry order
+        providers = registry.sortProviders(providers);
         
         console.log('[LLMSettings] Final providers:', providers.map(p => p.type));
         setSettings(providers);
         setError(null);
         setIsLoading(false);
       } catch (err) {
-        console.error('[LLMSettings] Failed to load settings:', err);
+        console.error('[LLMSettings] Error loading settings:', err);
         if (mounted) {
           setError(err instanceof Error ? err : new Error('Failed to load settings'));
           setIsLoading(false);

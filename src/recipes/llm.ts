@@ -17,46 +17,29 @@ export type ModelState = 'ready' | 'loading' | 'error' | 'offline';
 export type LLMCapability = 'chat' | 'inference' | 'tool_calling' | 'summarize' | 'code' | 'completion';
 export type LLMBackend = 'llama' | 'gguf' | 'onnx' | 'mlx';
 
-declare module '@OneObjectInterfaces' {
-    interface OneVersionedObjectInterfaces {
-        LLMSettings: LLMSettings;
-        LLM: LLM;
-        Topic: Topic;
-        LLMAssistantTopic: LLMAssistantTopic;
-    }
-
-    interface OneUnversionedObjectInterfaces {
-        LLMProcessingStatus: LLMProcessingStatus;
-        LLMResponse: LLMResponse;
-        LLMUIModel: LLMUIModel;
-    }
-
-    interface OneIdObjectInterfaces {
-        LLM: { llmName: string };
-        LLMSettings: { llmName: string };
-        Topic: { id: string };
-        LLMAssistantTopic: { name: string };
-    }
-}
-
 // Core interfaces
+/**
+ * Core LLM provider settings interface
+ * Defines the complete structure for LLM settings in versioned storage
+ */
 export interface LLMSettings {
     $type$: 'LLMSettings';
-    type: 'anthropic' | 'openai' | 'cloud' | 'local';
+    type: 'anthropic' | 'openai' | 'huggingface' | 'local';
     enabled: boolean;
     lastUpdated: number;
     llmName: string;
     temperature: number;
     maxTokens: number;
-    capabilities: LLMCapability[];
     organization?: string;
     endpoint?: string;
-    email?: string;
     modelPath?: string;
     threads?: number;
     batchSize?: number;
     backend?: 'llama' | 'gguf' | 'onnx';
     apiKeyOwner: string;
+    /** Required identification field - must always be present in settings objects */
+    hasApiKey: boolean;
+    capabilities?: LLMCapability[];
 }
 
 export interface LLM {
@@ -74,7 +57,7 @@ export interface LLM {
     maxTokens: number;
     capabilities: LLMCapability[];
     backend?: LLMBackend;
-    modelType: 'local' | 'cloud' | 'anthropic' | 'openai';
+    modelType: 'local' | 'huggingface' | 'anthropic' | 'openai';
     apiKeyOwner?: string;
     personId: SHA256IdHash<Person>;
     createdAt: string;
@@ -108,13 +91,24 @@ export interface LLMUIModel {
 }
 
 // Recipes
+/**
+ * Recipe for LLM settings
+ * Defines the structure and validation for LLM provider settings
+ */
 export const LLMSettingsRecipe: Recipe = {
     $type$: 'Recipe',
     name: 'LLMSettings',
     rule: [
         {
-            itemprop: 'type',
+            itemprop: '$type$',
             itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'type',
+            itemtype: { 
+                type: 'string',
+                regexp: /^(anthropic|openai|huggingface|local)$/
+            }
         },
         {
             itemprop: 'llmName',
@@ -122,12 +116,12 @@ export const LLMSettingsRecipe: Recipe = {
             isId: true
         },
         {
-            itemprop: 'enabled',
+            itemprop: 'hasApiKey',
             itemtype: { type: 'boolean' }
         },
         {
-            itemprop: 'capabilities',
-            itemtype: { type: 'array', item: { type: 'string' } }
+            itemprop: 'enabled',
+            itemtype: { type: 'boolean' }
         },
         {
             itemprop: 'maxTokens',
@@ -146,8 +140,11 @@ export const LLMSettingsRecipe: Recipe = {
             itemtype: { type: 'string' }
         },
         {
-            itemprop: 'email',
-            itemtype: { type: 'string' },
+            itemprop: 'capabilities',
+            itemtype: { 
+                type: 'array',
+                item: { type: 'string' }
+            },
             optional: true
         },
         {
@@ -541,27 +538,11 @@ export const isProviderSettings = (
 ): boolean => settings.type === type;
 
 // Register with one.core recipes
-declare module '@refinio/one.core/lib/recipes' {
-    interface RecipeTypes {
+declare module '@OneCoreTypes' {
+    interface OneVersionedObjectInterfaces {
         'LLMSettings': LLMSettings;
         'Topic': Topic;
         'LLMAssistantTopic': LLMAssistantTopic;
-    }
-}
-
-// Register with OneObjectInterfaces
-declare module '@OneObjectInterfaces' {
-    interface OneVersionedObjectInterfaces {
-        LLMSettings: LLMSettings;
-        LLM: LLM;
-        Topic: Topic;
-        LLMAssistantTopic: LLMAssistantTopic;
-    }
-    
-    interface OneIdObjectInterfaces {
-        LLMSettings: { llmName: string };
-        Topic: { id: string };
-        LLMAssistantTopic: { name: string };
     }
 }
 
@@ -575,8 +556,13 @@ const LLMRecipes: Recipe[] = [
     LLMAssistantTopicRecipe
 ];
 
-// Remove manual registration - recipes are registered through export
-// LLMRecipes.forEach(recipe => addRecipeToRuntime(recipe));
+// Debug output for recipe loading
+console.log('[LLMRecipes] Loading recipes:', {
+    settingsRecipe: {
+        name: LLMSettingsRecipe.name,
+        rules: LLMSettingsRecipe.rule.map(r => r.itemprop)
+    }
+});
 
 export default LLMRecipes;
 
@@ -604,4 +590,34 @@ export async function convertToLLMAssistantTopic(topic: Topic, metadata: LLM): P
         summaryLastSummaryProvider: undefined,
         metadata: llmHash
     };
+}
+
+// Declare module augmentation for ONE object interfaces
+declare module '@OneObjectInterfaces' {
+    export interface OneUnversionedObjectInterfaces {
+        LLMProcessingStatus: LLMProcessingStatus;
+        LLMResponse: LLMResponse;
+        LLMUIModel: LLMUIModel;
+    }
+
+    export interface OneIdObjectInterfaces {
+        LLM: {
+            $type$: 'LLM';
+            llmName: string;  // Used for ID calculation
+        };
+        LLMSettings: { 
+            $type$: 'LLMSettings';
+            llmName: string;  // Used for ID calculation
+        };
+        LLMAssistantTopic: { 
+            $type$: 'LLMAssistantTopic';
+            name: string;  // Used for ID calculation
+        };
+    }
+
+    export interface OneVersionedObjectInterfaces {
+        LLM: LLM;
+        LLMSettings: LLMSettings;
+        LLMAssistantTopic: LLMAssistantTopic;
+    }
 }

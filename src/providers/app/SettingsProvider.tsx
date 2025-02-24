@@ -2,7 +2,7 @@ import React, { createContext, useContext, useCallback, useState, useEffect, use
 import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model';
 import type { LLMSettings } from '@src/recipes/llm';
-import type { Settings, SystemSettings, LLMSettingsGroup } from '@src/settings/types';
+import type { Settings, SystemSettings, LLMSettingsGroup, DeviceSettingsGroup } from '@src/settings/types';
 import { useInstance } from './useInstance';
 import i18nInstance from '@src/i18n/config';
 import * as SecureStore from 'expo-secure-store';
@@ -32,6 +32,8 @@ type SettingsContextValue = {
   isLoading: boolean;
   /** Error message if something went wrong */
   error?: string;
+
+  deviceSettings?: DeviceSettingsGroup;
 };
 
 /**
@@ -98,6 +100,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   const [language, setLanguageState] = useState<string>('en');
   const [darkMode, setDarkModeState] = useState<boolean>(false);
   const [providers, setProviders] = useState<Settings['llm']['providers']>({});
+  const [deviceSettings, setDeviceSettings] = useState<DeviceSettingsGroup>();
 
   /**
    * Load settings from SecureStore at startup
@@ -213,6 +216,29 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     return () => unsubscribe();
   }, [instance?.settingsManager]);
 
+  useEffect(() => {
+    if (!instance) return;
+
+    const loadSettings = async () => {
+      try {
+        setState(prev => ({ ...prev, isLoading: true }));
+        const deviceSettings = await instance.settingsManager.getValue('device');
+        setDeviceSettings(deviceSettings);
+        setState(prev => ({ ...prev, error: undefined }));
+      } catch (err) {
+        console.error('[SettingsProvider] Failed to load settings:', err);
+        setState(prev => ({ 
+          ...prev, 
+          error: err instanceof Error ? err.message : 'Failed to load settings' 
+        }));
+      } finally {
+        setState(prev => ({ ...prev, isLoading: false }));
+      }
+    };
+
+    loadSettings();
+  }, [instance]);
+
   /**
    * Memoized context value containing all settings state and update functions
    * Includes:
@@ -325,8 +351,9 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       }
     },
     isLoading: state.isLoading,
-    error: state.error
-  }), [language, darkMode, providers, state.isLoading, state.error]);
+    error: state.error,
+    deviceSettings
+  }), [language, darkMode, providers, state.isLoading, state.error, deviceSettings]);
 
   return (
     <SettingsContext.Provider value={value}>
