@@ -4,14 +4,20 @@ import { Text, useTheme, IconButton } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
 import { useRouter } from 'expo-router';
-import type { JournalModel, JournalEventData, JournalEntry } from '@src/models/journal/JournalModel';
+import type { JournalModel, JournalEventData } from '@src/models/journal/JournalModel';
+import type { JournalEntry as BaseJournalEntry } from '@src/recipes/JournalRecipes';
 import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
 import CalendarScreen from '../(screens)/calendar';
 
-// Debug helper
+// Define a local interface that extends the base JournalEntry but allows string data
+interface JournalEntry extends Omit<BaseJournalEntry, 'data'> {
+    data: string | object;
+}
+
+// Debug helper with more detailed information
 const debug = (method: string, message: string, data?: any) => {
-    console.log(`[JournalScreen:${method}] ${message}`, data ? data : '');
+    console.log(`[JournalScreen:${method}] ${message}`, data ? JSON.stringify(data, null, 2) : '');
 };
 
 export default function JournalScreen() {
@@ -21,7 +27,8 @@ export default function JournalScreen() {
     const theme = useTheme();
     const router = useRouter();
     
-    debug('render', 'Initial state', {
+    // More detailed debug info about the instance
+    debug('render', 'Instance state', {
         hasInstance: !!instance,
         isAuthenticated,
         hasJournalModel: !!instance?.journalModel,
@@ -32,27 +39,37 @@ export default function JournalScreen() {
     const [timeOfEarliestChange, setTimeOfEarliestChange] = useState<Date>(new Date());
     const [error, setError] = useState<Error | null>(null);
     const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
+    const [isLoading, setIsLoading] = useState<boolean>(true);
+
+    // Debug loading state changes
+    useEffect(() => {
+        debug('loadingState', `Loading state changed to: ${isLoading}`);
+    }, [isLoading]);
 
     const handleJournalEvent = useCallback((data: JournalEventData) => {
         debug('handleJournalEvent', `Received ${data.type} event`, data);
         setEntries(current => {
+            const newEntries = [...current];
             switch (data.type) {
                 case 'add': {
-                    const newEntries = [...current];
                     const index = newEntries.findIndex(e => e.id === data.entry.id);
                     if (index === -1) {
                         newEntries.push(data.entry);
+                        debug('handleJournalEvent', 'Added new entry', data.entry);
                     } else {
                         newEntries[index] = data.entry;
+                        debug('handleJournalEvent', 'Updated existing entry', data.entry);
                     }
                     return newEntries.sort((a, b) => b.timestamp - a.timestamp);
                 }
                 case 'update': {
+                    debug('handleJournalEvent', 'Updating entry', data.entry);
                     return current.map(entry => 
                         entry.id === data.entry.id ? data.entry : entry
                     );
                 }
                 case 'delete': {
+                    debug('handleJournalEvent', 'Deleting entry', data.entry);
                     return current.filter(entry => entry.id !== data.entry.id);
                 }
                 default:
@@ -60,18 +77,47 @@ export default function JournalScreen() {
             }
         });
         setTimeOfEarliestChange(new Date());
+        setIsLoading(false);
     }, []);
 
     const handleJournalError = useCallback((error: Error) => {
         debug('handleJournalError', 'Journal error received', error);
         setError(error);
+        setIsLoading(false);
+    }, []);
+
+    const handleJournalStateChange = useCallback((state: 'initializing' | 'ready' | 'error') => {
+        debug('handleJournalStateChange', `Journal state changed to ${state}`);
+        if (state === 'ready') {
+            debug('handleJournalStateChange', 'Journal is ready, setting isLoading to false');
+            setIsLoading(false);
+        } else if (state === 'error') {
+            debug('handleJournalStateChange', 'Journal is in error state, setting isLoading to false');
+            setIsLoading(false);
+        } else {
+            debug('handleJournalStateChange', 'Journal is initializing');
+        }
     }, []);
 
     useEffect(() => {
+        debug('useEffect', 'Journal effect running', {
+            hasJournalModel: !!instance?.journalModel,
+            entriesCount: entries.length,
+            isLoading
+        });
+
         if (!instance?.journalModel) {
-            debug('useEffect', 'No journal model available');
+            debug('useEffect', 'No journal model available, returning early');
             return;
         }
+
+        // Log journal model availability
+        debug('useEffect', 'Journal model available', {
+            hasModel: !!instance.journalModel,
+            hasOnUpdated: !!instance.journalModel.onUpdated,
+            hasOnError: !!instance.journalModel.onError,
+            hasOnStateChange: !!instance.journalModel.onStateChange
+        });
 
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -83,6 +129,7 @@ export default function JournalScreen() {
         });
 
         if (!existingEntry) {
+            debug('useEffect', 'Creating dummy entry for today');
             const newEntry: JournalEntry = {
                 $type$: 'JournalEntry',
                 id: `entry-${today.getTime()}`,
@@ -96,13 +143,41 @@ export default function JournalScreen() {
         debug('useEffect', 'Setting up journal subscriptions');
         const unsubscribeUpdated = instance.journalModel.onUpdated.listen(handleJournalEvent);
         const unsubscribeError = instance.journalModel.onError.listen(handleJournalError);
+        const unsubscribeStateChange = instance.journalModel.onStateChange.listen(handleJournalStateChange);
+
+        // Set initial entries if available
+        if (entries.length === 0) {
+            debug('useEffect', 'No entries, creating dummy entry');
+            // Create a dummy entry to show something immediately
+            setEntries([{
+                $type$: 'JournalEntry',
+                id: `entry-${today.getTime()}`,
+                timestamp: today.getTime(),
+                type: 'Daily Entry',
+                data: 'No incidents reported.',
+            }]);
+            
+            // Force loading to false after a short delay if we have a dummy entry
+            setTimeout(() => {
+                debug('useEffect', 'Forcing loading state to false after timeout');
+                setIsLoading(false);
+            }, 1000);
+        }
+
+        // Force loading to false after a reasonable timeout
+        const forceLoadingTimeout = setTimeout(() => {
+            debug('useEffect', 'Force timeout reached, setting isLoading to false');
+            setIsLoading(false);
+        }, 3000);
 
         return () => {
             debug('useEffect', 'Cleaning up journal subscriptions');
             unsubscribeUpdated();
             unsubscribeError();
+            unsubscribeStateChange();
+            clearTimeout(forceLoadingTimeout);
         };
-    }, [instance?.journalModel, entries, handleJournalEvent, handleJournalError]);
+    }, [instance?.journalModel, entries, handleJournalEvent, handleJournalError, handleJournalStateChange]);
 
     const renderItem = ({ item }: { item: JournalEntry }) => (
         <View style={[styles.entryContainer, { 
@@ -113,7 +188,7 @@ export default function JournalScreen() {
                 {new Date(item.timestamp).toLocaleDateString()}
             </Text>
             <Text style={[styles.entryData, { color: theme.colors.onSurfaceVariant }]}>
-                {item.data}
+                {typeof item.data === 'string' ? item.data : JSON.stringify(item.data)}
             </Text>
         </View>
     );
@@ -126,26 +201,54 @@ export default function JournalScreen() {
         }
     };
 
+    // Debug render conditions
+    debug('render', 'Render conditions', {
+        isAuthenticated,
+        hasJournalModel: !!instance?.journalModel,
+        hasError: !!error,
+        isLoading,
+        entriesCount: entries.length,
+        shouldShowLoading: isLoading && entries.length === 0
+    });
+
     if (!isAuthenticated) {
+        debug('render', 'Not authenticated, showing loading view');
         return <LoadingView message={t('notAuthenticated')} />;
     }
 
     if (!instance?.journalModel) {
+        debug('render', 'No journal model, showing loading view');
         return <LoadingView message={t('loading')} />;
     }
 
     if (error) {
+        debug('render', 'Error occurred, showing error view', error);
         return <ErrorView error={error} onRetry={() => setError(null)} />;
     }
 
+    // Modified condition to prevent infinite spinner
+    if (isLoading && entries.length === 0) {
+        debug('render', 'Loading and no entries, showing loading view');
+        return <LoadingView message={t('loading')} />;
+    }
+
+    debug('render', 'Rendering journal list with entries', { count: entries.length });
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-            <FlatList
-                data={entries}
-                renderItem={renderItem}
-                keyExtractor={(item) => item.id}
-                contentContainerStyle={styles.listContent}
-            />
+            {entries.length === 0 ? (
+                <View style={[styles.emptyContainer, { backgroundColor: theme.colors.background }]}>
+                    <Text style={[styles.emptyText, { color: theme.colors.onBackground }]}>
+                        {t('noEntries')}
+                    </Text>
+                </View>
+            ) : (
+                <FlatList
+                    data={entries}
+                    renderItem={renderItem}
+                    keyExtractor={(item) => item.id}
+                    contentContainerStyle={styles.listContent}
+                />
+            )}
         </View>
     );
 }

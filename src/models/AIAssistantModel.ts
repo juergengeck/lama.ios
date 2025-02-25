@@ -163,7 +163,7 @@ export class AIAssistantModel {
   async generate(params: GenerateParams): Promise<GenerateResult> {
     const model = await this.getModel();
     try {
-      return await model.generate(params);
+      return await model.complete(params);
     } finally {
       await model.cleanup();
     }
@@ -182,7 +182,14 @@ export class AIAssistantModel {
       const model = await this.getModel();
       const status = model.getStatus();
       await model.cleanup();
-      return status;
+      
+      // Map gpuEnabled to metalEnabled for compatibility
+      return {
+        state: status.state,
+        isInitialized: status.isInitialized,
+        metalEnabled: status.gpuEnabled,
+        metalReason: status.gpuReason
+      };
     } catch (error) {
       return {
         state: 'error',
@@ -223,33 +230,40 @@ export class AIAssistantModel {
    * Initialize a model from configuration
    */
   async initializeModel(modelConfig: LLM): Promise<void> {
-    if (!modelConfig.personId) {
-      throw new Error('Model configuration must include personId');
+    try {
+      if (!modelConfig.personId) {
+        console.error('[AIAssistantModel] Model configuration missing personId');
+        return; // Skip initialization instead of throwing an error
+      }
+
+      // Initialize model
+      const model: LLM = {
+        $type$: 'LLM',
+        name: modelConfig.name,
+        filename: modelConfig.filename,
+        modelType: modelConfig.modelType,
+        deleted: modelConfig.deleted,
+        createdAt: modelConfig.createdAt,
+        size: modelConfig.size,
+        capabilities: modelConfig.capabilities,
+        lastInitialized: Date.now(),
+        lastUsed: modelConfig.lastUsed,
+        usageCount: modelConfig.usageCount,
+        personId: modelConfig.personId,
+        architecture: modelConfig.architecture,
+        parameters: modelConfig.parameters,
+        contextLength: modelConfig.contextLength,
+        threads: modelConfig.threads,
+        quantization: modelConfig.quantization,
+        localModel: modelConfig.localModel
+      };
+
+      await storeVersionedObject(model);
+      console.log('[AIAssistantModel] Model initialized successfully:', model.name);
+    } catch (error) {
+      console.error('[AIAssistantModel] Failed to initialize model:', error);
+      // Don't throw, just log the error
     }
-
-    // Initialize model
-    const model: LLM = {
-      $type$: 'LLM',
-      name: modelConfig.name,
-      filename: modelConfig.filename,
-      modelType: modelConfig.modelType,
-      deleted: modelConfig.deleted,
-      createdAt: modelConfig.createdAt,
-      size: modelConfig.size,
-      capabilities: modelConfig.capabilities,
-      lastInitialized: Date.now(),
-      lastUsed: modelConfig.lastUsed,
-      usageCount: modelConfig.usageCount,
-      personId: modelConfig.personId,
-      architecture: modelConfig.architecture,
-      parameters: modelConfig.parameters,
-      contextLength: modelConfig.contextLength,
-      threads: modelConfig.threads,
-      quantization: modelConfig.quantization,
-      localModel: modelConfig.localModel
-    };
-
-    await storeVersionedObject(model);
   }
 
   async createNewTopic(name: string): Promise<string> {
@@ -333,7 +347,7 @@ export class AIAssistantModel {
           input: message.data.text,
           temperature: 0.7 // Use default temperature
         }
-        result = await this.llamaInstance!.generate(params)
+        result = await this.llamaInstance!.complete(params)
       } else {
         // Cloud model processing would go here
         throw new Error('Cloud AI not implemented')
@@ -695,13 +709,20 @@ export class AIAssistantModel {
   }
 
   async initializeAI(llmManager: LLMManager): Promise<void> {
-    const models = await llmManager.listModels();
-    const model = models[0]; // Get first available model
-    if (!model) {
-      throw new Error('No model available');
-    }
+    try {
+      const models = await llmManager.listModels();
+      const model = models[0]; // Get first available model
+      
+      if (!model) {
+        console.log('[AIAssistantModel] No models available, skipping initialization');
+        return; // Skip initialization instead of throwing an error
+      }
 
-    await this.initializeModel(model);
+      await this.initializeModel(model);
+    } catch (error) {
+      console.error('[AIAssistantModel] Failed to initialize AI:', error);
+      // Don't throw, just log the error
+    }
   }
 
   async loadAI(metadata: LLM): Promise<void> {

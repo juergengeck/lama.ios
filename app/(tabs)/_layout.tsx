@@ -46,12 +46,12 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen 
-        name="contacts" 
+        name="messages" 
         options={{
-          title: t('tabs.contacts'),
-          tabBarLabel: t('tabs.contacts'),
+          title: t('tabs.messages'),
+          tabBarLabel: t('tabs.messages'),
           tabBarIcon: ({ color, size }) => (
-            <MaterialCommunityIcons name="account-group" size={size} color={color} />
+            <MaterialCommunityIcons name="message" size={size} color={color} />
           ),
         }}
       />
@@ -84,12 +84,12 @@ export default function TabsLayout() {
         }}
       />
       <Tabs.Screen 
-        name="messages" 
+        name="contacts" 
         options={{
-          title: t('tabs.messages'),
-          tabBarLabel: t('tabs.messages'),
+          title: t('tabs.contacts'),
+          tabBarLabel: t('tabs.contacts'),
           tabBarIcon: ({ color, size }) => (
-            <MaterialCommunityIcons name="message" size={size} color={color} />
+            <MaterialCommunityIcons name="account-group" size={size} color={color} />
           ),
         }}
       />

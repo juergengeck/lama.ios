@@ -114,25 +114,39 @@ declare module '@refinio/one.models' {
 }
 
 declare module 'llama.rn' {
-  export interface LlamaModelConfig {
+  export interface ContextParams {
     model: string;
-    numThreads?: number;
-    contextSize?: number;
-    batchSize?: number;
-    gpuLayers?: number;
+    n_threads?: number;
+    n_ctx?: number;
+    n_batch?: number;
+    n_gpu_layers?: number;
   }
 
-  export interface LlamaGenerateOptions {
-    maxTokens?: number;
+  export interface CompletionParams {
+    prompt: string;
+    n_predict?: number;
     temperature?: number;
-    topP?: number;
-    stopSequences?: string[];
-    onToken?: (token: string) => void;
+    top_p?: number;
+    stop?: string[];
   }
 
-  export class LlamaModel {
-    static create(config: LlamaModelConfig): Promise<LlamaModel>;
-    complete(prompt: string, options?: LlamaGenerateOptions): Promise<string>;
-    destroy(): Promise<void>;
+  export interface TokenData {
+    token: string;
+    logprob?: number;
   }
+
+  export interface ModelInfo {
+    architecture: string;
+    quantization: string;
+    parameters: number;
+    contextLength: number;
+  }
+
+  export class LlamaContext {
+    completion(params: CompletionParams, onToken?: (token: TokenData) => void): Promise<string>;
+    release(): Promise<void>;
+  }
+
+  export function initLlama(config: ContextParams): Promise<LlamaContext>;
+  export function loadLlamaModelInfo(modelPath: string): Promise<ModelInfo>;
 } 

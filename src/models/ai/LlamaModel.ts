@@ -1,6 +1,6 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent, ModelInfo } from './types';
-import { initLlama, LlamaContext, type ContextParams, type TokenData, type CompletionParams } from 'llama.rn/src/index';
+import { initLlama, LlamaContext, loadLlamaModelInfo, type ContextParams, type TokenData, type CompletionParams, type ModelInfo as LlamaModelInfo } from 'llama.rn';
 import * as FileSystem from 'expo-file-system';
 
 export interface LlamaRNModel {
@@ -99,7 +99,7 @@ export class LlamaModel implements LlamaRNModel {
       console.log('[LlamaModel] Creating model with config:', JSON.stringify(modelConfig, null, 2));
       this.model = await initLlama(modelConfig);
       
-      // GPU status not available in 0.2.0-rc.1
+      // GPU status not directly available, but we can infer from config
       this.gpuEnabled = (modelConfig.n_gpu_layers ?? 0) > 0;
       
       if (this.gpuEnabled) {
@@ -154,14 +154,31 @@ export class LlamaModel implements LlamaRNModel {
   }
 
   /**
-   * Get basic model information (limited in 0.2.0-rc.1)
+   * Get basic model information using loadLlamaModelInfo
    */
   async getModelInfo(): Promise<ModelInfo> {
-    return {
-      name: this.modelPath.split('/').pop() || '',
-      path: this.modelPath,
-      size: 0, // Not available in 0.2.0-rc.1
-    };
+    try {
+      // Use the new loadLlamaModelInfo function from llama.rn 0.5.4
+      const modelInfo = await loadLlamaModelInfo(this.modelPath);
+      
+      return {
+        name: this.modelPath.split('/').pop() || '',
+        path: this.modelPath,
+        size: 0, // Not directly available
+        architecture: modelInfo.architecture,
+        contextLength: modelInfo.contextLength,
+        parameters: modelInfo.parameters,
+        quantization: modelInfo.quantization
+      };
+    } catch (error) {
+      console.error('[LlamaModel] Failed to get model info:', error);
+      // Return basic info if detailed info is not available
+      return {
+        name: this.modelPath.split('/').pop() || '',
+        path: this.modelPath,
+        size: 0
+      };
+    }
   }
 
   /**
@@ -184,18 +201,23 @@ export class LlamaModel implements LlamaRNModel {
       this.setState('generating');
       let fullText = '';
       let tokens: TokenData[] = [];
+      const startTime = Date.now();
 
-      const result = await this.model.completion(completionParams, (token: TokenData) => {
+      // In 0.5.4, completion returns the generated text directly
+      fullText = await this.model.completion(completionParams, (token: TokenData) => {
         tokens.push(token);
-        fullText += token.token;
         
         this.onProgress.emit({
           generatedTokens: tokens.length,
           partialText: token.token,
-          elapsedTime: 0,
-          tokensPerSecond: 0
+          elapsedTime: Date.now() - startTime,
+          tokensPerSecond: tokens.length / ((Date.now() - startTime) / 1000)
         });
       });
+
+      const endTime = Date.now();
+      const elapsed = endTime - startTime;
+      const tokensPerSecond = tokens.length / (elapsed / 1000);
 
       this.setState('ready');
       
@@ -203,10 +225,10 @@ export class LlamaModel implements LlamaRNModel {
         text: fullText,
         tokens: tokens.length,
         timings: {
-          start: 0,
-          end: 0,
-          elapsed: 0,
-          tokensPerSecond: 0
+          start: startTime,
+          end: endTime,
+          elapsed,
+          tokensPerSecond
         }
       };
     } catch (error) {

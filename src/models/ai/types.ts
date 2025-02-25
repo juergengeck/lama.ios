@@ -79,6 +79,10 @@ export interface ModelInfo {
   name: string;
   path: string;
   size: number;
+  architecture?: string;
+  parameters?: number;
+  contextLength?: number;
+  quantization?: string;
 }
 
 export interface ProgressInfo {

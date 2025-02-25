@@ -16,7 +16,7 @@
       "bundleIdentifier": "one.refinio.lama",
       "buildNumber": "1",
       "newArchEnabled": false,
-      "minVersion": "15.1",
+      "minVersion": "16.0",
       "icon": "./src/assets/images/lama.one.png",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
@@ -62,7 +62,7 @@
         {
           "ios": {
             "useFrameworks": "static",
-            "deploymentTarget": "15.1",
+            "deploymentTarget": "16.0",
             "enableBitcode": false
           },
           "android": {

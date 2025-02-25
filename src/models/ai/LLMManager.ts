@@ -127,6 +127,11 @@ export class LLMManager {
       'LLMManager.onModelsUpdated',
       'LLM'
     );
+    
+    // Ensure models directory exists
+    this.ensureModelsDirectoryExists().catch(err => {
+      console.error('[LLMManager] Failed to create models directory:', err);
+    });
   }
 
   /**
@@ -302,10 +307,10 @@ export class LLMManager {
       lastUsed: new Date().toISOString(),
       usageCount: 0,
       personId: this.ownerPersonId,
-      architecture: modelInfo.type || 'llama',
-      contextLength: modelInfo.context_length || 2048,
-      threads: modelInfo.thread_count || 4,
-      parameters: modelInfo.parameter_count || 0,
+      architecture: modelInfo.architecture || 'llama',
+      contextLength: modelInfo.contextLength || 2048,
+      threads: 4, // Default value
+      parameters: modelInfo.parameters || 0,
       quantization: modelInfo.quantization || 'unknown',
       localModel: {
         path: targetPath,
@@ -325,21 +330,35 @@ export class LLMManager {
    */
   async listModels(): Promise<LLM[]> {
     const models: LLM[] = [];
-    const dir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
-    const files = await FileSystem.readDirectoryAsync(dir);
-    
-    for (const file of files) {
-      if (!file.endsWith('.json')) continue;
-      try {
-        const path = `${dir}/${file}`;
-        const content = await FileSystem.readAsStringAsync(path);
-        const model = JSON.parse(content) as LLM;
-        if (model.$type$ === 'LLM' && !model.deleted) {
-          models.push(model);
-        }
-      } catch (err) {
-        console.warn('Failed to read model file:', file, err);
+    try {
+      const dir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
+      
+      // Check if directory exists
+      const dirInfo = await FileSystem.getInfoAsync(dir);
+      if (!dirInfo.exists) {
+        console.log('[LLMManager] Models directory does not exist, creating it');
+        await FileSystem.makeDirectoryAsync(dir, { intermediates: true });
+        return models; // Return empty array since directory was just created
       }
+      
+      const files = await FileSystem.readDirectoryAsync(dir);
+      
+      for (const file of files) {
+        if (!file.endsWith('.json')) continue;
+        try {
+          const path = `${dir}/${file}`;
+          const content = await FileSystem.readAsStringAsync(path);
+          const model = JSON.parse(content) as LLM;
+          if (model.$type$ === 'LLM' && !model.deleted) {
+            models.push(model);
+          }
+        } catch (err) {
+          console.warn('[LLMManager] Failed to read model file:', file, err);
+        }
+      }
+    } catch (error) {
+      console.error('[LLMManager] Error listing models:', error);
+      // Don't throw, just return empty array
     }
     
     return models;
@@ -583,5 +602,20 @@ export class LLMManager {
     await profile.saveAndLoad();
 
     return person.idHash;
+  }
+
+  /**
+   * Ensure the models directory exists
+   * This is called during initialization to prevent errors when accessing models
+   */
+  private async ensureModelsDirectoryExists(): Promise<void> {
+    try {
+      const modelDir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
+      console.log('[LLMManager] Ensuring models directory exists:', modelDir);
+      await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+    } catch (error) {
+      console.error('[LLMManager] Error creating models directory:', error);
+      throw error;
+    }
   }
 } 
