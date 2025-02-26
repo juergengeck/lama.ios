@@ -32,6 +32,8 @@ import { hasRecipe, addRecipeToRuntime } from '@refinio/one.core/lib/object-reci
 import { addEnabledRvMapType } from '@refinio/one.core/lib/reverse-map-updater';
 import { ALL_RECIPES } from '../recipes/index';
 import { getInstanceIdHash } from '@refinio/one.core/lib/instance';
+import { createDeviceSettingsService } from '@src/services/createDeviceSettingsService';
+import { registerServices } from '@src/services/registerServices';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
@@ -80,6 +82,16 @@ export async function initializePlatform(): Promise<void> {
   try {
     earlyDebug('Starting platform initialization');
     
+    // Try to ensure platform is loaded, which will skip if already loaded
+    try {
+      earlyDebug('Ensuring platform is loaded');
+      await ensurePlatformLoaded();
+      earlyDebug('Platform loaded successfully');
+    } catch (platformErr) {
+      console.error('[Init] Platform loading error:', platformErr);
+      // Continue with initialization, as some components might work without platform
+    }
+    
     // Initialize object events first if not already initialized
     if (!objectEventsInitialized) {
       earlyDebug('Initializing object events');
@@ -87,10 +99,6 @@ export async function initializePlatform(): Promise<void> {
       objectEventsInitialized = true;
       earlyDebug('Object events initialized');
     }
-    
-    // Ensure platform is loaded next
-    await ensurePlatformLoaded();
-    earlyDebug('Platform loaded');
     
     // Initialize crypto helpers
     await initCryptoHelpers();
@@ -168,12 +176,18 @@ export async function initModel(auth: MultiUser): Promise<Model> {
     newModel.setAuth(auth);
     await newModel.init();
 
+    // Create and register device settings service
+    console.log('[Init] Creating DeviceSettingsService');
+    const deviceSettingsService = await createDeviceSettingsService(newModel as any);
+    registerServices(newModel, deviceSettingsService);
+    console.log('[Init] DeviceSettingsService registered');
+
     const me = await newModel.leuteModel.me();
     const profile = await me.mainProfile();
     const modelManager = await LLMManager.getInstance(
         profile.personId,
-        me.idHash,
-        newModel.channelManager
+        newModel.channelManager,
+        newModel.leuteModel
     );
     console.log('[Init] LLMManager initialized');
 

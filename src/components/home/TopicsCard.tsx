@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { useTopics, type TopicListItem } from '@/hooks/chat/topicHooks';
 import { useModel } from '@/hooks/model';
 import { Button } from '@/components/Button';
+import type { Model } from '@src/models/Model';
 
 /**
  * Component for displaying recent topics in a collapsible card on the home screen
@@ -12,7 +13,17 @@ import { Button } from '@/components/Button';
 export function TopicsCard() {
   const [expanded, setExpanded] = useState(true);
   const theme = useTheme();
-  const { model } = useModel();
+  
+  // Safely access the model with error handling
+  let model: Model | undefined;
+  try {
+    const oneContext = useModel();
+    model = oneContext.model;
+  } catch (error) {
+    console.log('Model not yet initialized:', error);
+    model = undefined;
+  }
+  
   const topics = useTopics(model?.topicModel, model?.channelManager, 10); // Limit to 10 entries
 
   const handleTopicPress = (topicId: string) => {
@@ -22,6 +33,18 @@ export function TopicsCard() {
   const handleAddTopic = () => {
     router.push('/chat/new');
   };
+
+  // If model is not initialized, show a loading state
+  if (!model) {
+    return (
+      <Card style={styles.card}>
+        <Card.Title title="Topics" />
+        <Card.Content>
+          <Text>Loading topics...</Text>
+        </Card.Content>
+      </Card>
+    );
+  }
 
   return (
     <Card style={styles.card}>

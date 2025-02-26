@@ -17,6 +17,50 @@ The app follows ONE platform's model hierarchy:
   - `BlobCollectionModel`: File and binary data handling
   - `Notifications`: System notifications
   - `Settings`: Application configuration
+  - `QuicModel`: QUIC transport and UDP socket management
+
+### Platform Implementation
+
+The app integrates with the ONE platform through carefully designed platform-specific implementations:
+
+#### QUIC Transport and UDP Management
+
+- **QuicModel**: Follows one.models pattern for consistent architecture
+  - Centralizes initialization and management of QUIC transport
+  - Provides event-based communication using OEvents
+  - Handles proper lifecycle management with shutdown capabilities
+  - Integrates with AppModel for consistent access
+  - Prevents "QUIC transport already initialized" errors
+
+- **UDPManager**: Manages UDP sockets with proper lifecycle handling
+  - Provides socket creation and tracking
+  - Implements event-based notifications for socket lifecycle events
+  - Ensures proper cleanup of resources
+  - Centralizes error handling and reporting
+
+- **Integration with DeviceDiscoveryManager**:
+  - Uses dependency injection for QuicModel access
+  - Provides fallback mechanism for backward compatibility
+  - Improves error handling and logging
+
+#### UDP Module
+
+The UDP module follows a clean integration with one.core:
+
+- **Native Implementation**:
+  - iOS: Network.framework-based implementation in `ios/UDPModule/`
+  - Android: Java socket implementation in `android-custom-modules/`
+
+- **JavaScript Interface Layers**:
+  - `one.core/lib/system/UDPModule.js`: Core implementation used in production
+  - `udp-module/`: Package that re-exports one.core's UDPModule for Expo/RN discoverability
+  - `src/models/quic/UDPManager.ts`: Model-based wrapper for UDP functionality
+
+- **Integration Strategy**:
+  - Production code accesses UDP through `AppModel.createUdpSocket()` or `QuicModel.createUdpSocket()`
+  - This ensures consistent usage of one.core's implementation
+  - Prevents duplicate implementations and compatibility issues
+  - Follows the principle of using one.models pattern for all components
 
 ### Initialization Process
 
@@ -26,6 +70,7 @@ The app follows ONE platform's three-phase initialization process:
    - Prepare initial platform
    - Load model definitions
    - Setup hashes and essential services
+   - Initialize QUIC transport in the entry point
 
 2. **MultiUser Creation and Login**
    - Create MultiUser instance with recipes
@@ -38,8 +83,9 @@ The app follows ONE platform's three-phase initialization process:
    - Create and initialize models in sequence:
      1. Base models (LeuteModel, Settings)
      2. Core services (Channels, etc.)
-     3. Communication and sharing
+     3. Communication and sharing (including QuicModel)
      4. Application models
+   - Set up cross-model dependencies
 
 ### Trust Management
 
@@ -98,8 +144,48 @@ app/
     │   └── chat/      # Chat-specific components
     ├── hooks/         # Custom React hooks
     ├── models/        # Model implementations
+    ├── platform/      # Platform-specific implementations
+    │   ├── index.ts   # Platform initialization
+    │   └── udp/       # UDP module implementation
     ├── types/         # TypeScript definitions
     └── utils/         # Utility functions
+```
+
+## Native Modules
+
+### UDP Module
+
+The app includes a custom UDP module implementation for React Native:
+
+- **iOS Implementation**: Uses Apple's Network.framework for modern UDP socket handling
+- **Android Implementation**: Uses Java sockets for UDP communication
+- **JavaScript Interface**: Provides a Node.js-like UDP socket interface
+- **Integration with one.core**: Compatible with one.core's UDPModule interface
+
+#### Usage
+
+```javascript
+// Production usage (recommended)
+import { useAppModel } from '@src/hooks/useAppModel';
+
+// Using AppModel convenience method
+const appModel = useAppModel();
+const socket = appModel.createUdpSocket({ type: 'udp4' });
+
+// Or directly from QuicModel
+const quicModel = appModel.quicModel;
+const socket = quicModel.createUdpSocket({ type: 'udp4' });
+
+// Legacy approach (not recommended)
+import UDPModule from '@lama/UDPModule';
+const socket = UDPModule.createSocket({ type: 'udp4' });
+
+// Basic UDP communication
+socket.on('message', (msg, rinfo) => {
+  console.log(`Message from ${rinfo.address}:${rinfo.port}: ${msg}`);
+});
+socket.bind(8080);
+socket.send(data, port, address);
 ```
 
 ## Development
@@ -161,6 +247,8 @@ npm run test:coverage
    - Access control and storage management
    - Object event system
    - Storage base implementation
+   - QUIC transport implementation
+   - UDP module interface
 
 2. **one.models**
    - LeuteModel for profile operations
@@ -185,6 +273,33 @@ Models have three states:
 - `Uninitialised`: Initial state
 - `Initialising`: Model is in the process of setting up
 - `Initialised`: Model is ready for use
+
+## QuicModel State Management
+
+The QuicModel follows the same state machine pattern but adds additional internal state tracking:
+
+- **Initialization States**:
+  - `_initialized`: Indicates if the model is fully initialized
+  - `_initializing`: Prevents concurrent initialization attempts
+
+- **Event Notifications**:
+  - `onQuicReady`: Emitted when QUIC transport is ready
+  - `onUdpReady`: Emitted when UDP manager is ready
+  - `onQuicError`: Emitted when errors occur during initialization
+
+- **Initialization Process**:
+  1. Check if already initialized or initializing
+  2. Initialize QUIC transport (retrieve existing instance)
+  3. Initialize UDP manager
+  4. Set initialization flags
+  5. Emit appropriate events
+
+- **Shutdown Process**:
+  1. Shutdown UDP manager (close all sockets)
+  2. Reset QUIC transport reference
+  3. Reset initialization flags
+
+This approach ensures proper resource management and prevents initialization issues that were previously encountered with the platform-specific implementation.
 
 ## Usage in Components
 Components that use models must use the `useModelState` hook:
@@ -234,4 +349,4 @@ Copyright © 2024 Refinio. All rights reserved.
 
 ## Acknowledgments
 
-Special thanks to the [fullmoon-ios](https://github.com/mainframecomputer/fullmoon-ios) project for pioneering local LLM integration on iOS with MLX. While we maintain our own implementation, their groundbreaking work in optimizing LLMs for Apple Silicon has been inspirational for our local-first AI approach. 
+Special thanks to the [fullmoon-ios](https://github.com/mainframecomputer/fullmoon-ios) project for pioneering local LLM integration on iOS with MLX. While we maintain our own implementation, their groundbreaking work in optimizing LLMs for Apple Silicon has been inspirational for our local-first AI approach.

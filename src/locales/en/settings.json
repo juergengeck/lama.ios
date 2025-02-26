@@ -156,6 +156,24 @@
       "error": {
         "updateFailed": "Failed to update summary settings"
       }
+    },
+    "device": {
+      "title": "Devices",
+      "discovery": "Device Discovery",
+      "discoveryDescription": "Allow the app to discover nearby devices",
+      "autoConnect": "Auto Connect",
+      "autoConnectDescription": "Automatically connect to known devices",
+      "port": "Discovery Port",
+      "portDescription": "Port for device discovery (1024-65535)",
+      "update": "Update",
+      "devices": "Connected Devices",
+      "noDevices": "No devices found. Enable discovery to find nearby devices.",
+      "error": "Device Error",
+      "toggleError": "Failed to update device setting",
+      "portError": "Port must be between 1024 and 65535",
+      "removeTitle": "Remove Device",
+      "removeConfirm": "Are you sure you want to remove this device?",
+      "removeError": "Failed to remove device"
     }
   },
   "common": {

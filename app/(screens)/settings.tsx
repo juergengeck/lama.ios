@@ -43,6 +43,7 @@ import { AISettings } from '@src/components/settings/AISettings';
 import { AIModelSettings } from '@src/components/settings/AIModelSettings';
 import { BackupSection } from '@src/components/settings/BackupSection';
 import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
+import { DeviceSettings } from '@src/components/settings/DeviceSettings';
 
 // Types
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
@@ -231,6 +232,14 @@ export default function SettingsScreen() {
         </Text>
         <View style={themedStyles.settingsSection}>
           <AIModelSettings />
+        </View>
+
+        {/* Device Settings */}
+        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
+          {t('settings.device.title', { defaultValue: 'DEVICES' }).toUpperCase()}
+        </Text>
+        <View style={themedStyles.settingsSection}>
+          <DeviceSettings />
         </View>
 
         {/* Data Management */}

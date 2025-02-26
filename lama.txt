@@ -18,6 +18,38 @@ Core Components
   * Federated sync capabilities
   * Local-first data sovereignty
 
+Platform Implementation
+----------------------
+- QUIC Transport and UDP Module: Implemented through QuicModel
+  * Created proper QuicModel following one.models pattern
+  * Centralized initialization and management of QUIC transport
+  * Implemented UDPManager for socket management
+  * Integrated with AppModel for consistent access
+  * Prevents "QUIC transport already initialized" error
+  * Provides event-based communication using OEvents
+  * Proper lifecycle management with shutdown capabilities
+  * Clear separation of concerns with model-based architecture
+
+- UDP Module: Architecture follows clean integration with one.core
+  * Native implementation:
+    - iOS: Network.framework-based implementation in ios/UDPModule/
+    - Android: Java socket implementation in android-custom-modules/
+  * JavaScript interface layers:
+    - one.core/lib/system/UDPModule.js: Core implementation used in production
+    - udp-module/: Package that re-exports one.core's UDPModule for Expo/RN discoverability
+    - src/models/quic/UDPManager.ts: Model-based wrapper for UDP functionality
+  * Integration strategy:
+    - Production code should import from QuicModel's createUdpSocket method
+    - This ensures consistent usage of one.core's implementation
+    - Prevents duplicate implementations and compatibility issues
+    - Follows the principle of using one.models pattern for all components
+
+- DeviceDiscoveryManager Integration:
+  * Updated to use QuicModel through dependency injection
+  * Added setQuicModel method for proper integration
+  * Implemented fallback mechanism for backward compatibility
+  * Improved error handling and logging
+
 2. Chat Implementation (from one.leute)
 - Using existing chat components from one.models:
   * TopicModel for chat functionality and message management

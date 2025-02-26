@@ -1,5 +1,7 @@
 # Dependencies
 node_modules/
+lama.chaos
+
 ios
 android
 

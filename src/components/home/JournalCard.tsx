@@ -4,7 +4,8 @@ import { Card, List, Text, IconButton, useTheme } from 'react-native-paper';
 import { router } from 'expo-router';
 import { useModel } from '@/hooks/model';
 import { Button } from '@/components/Button';
-import type { JournalEntry } from '@/models/journal/JournalModel';
+import type { JournalEntry } from '@/recipes/JournalRecipes';
+import type { Model } from '@src/models/Model';
 
 /**
  * Component for displaying recent journal entries in a collapsible card on the home screen
@@ -12,7 +13,17 @@ import type { JournalEntry } from '@/models/journal/JournalModel';
 export function JournalCard() {
   const [expanded, setExpanded] = useState(true);
   const theme = useTheme();
-  const { model } = useModel();
+  
+  // Safely access the model with error handling
+  let model: Model | undefined;
+  try {
+    const oneContext = useModel();
+    model = oneContext.model;
+  } catch (error) {
+    console.log('Model not yet initialized:', error);
+    model = undefined;
+  }
+  
   const [entries, setEntries] = useState<JournalEntry[]>([]);
 
   // Load journal entries when model changes
@@ -46,6 +57,18 @@ export function JournalCard() {
     router.push('/journal/new');
   };
 
+  // If model is not initialized, show a loading state
+  if (!model) {
+    return (
+      <Card style={styles.card}>
+        <Card.Title title="Recent Journal Entries" />
+        <Card.Content>
+          <Text>Loading journal entries...</Text>
+        </Card.Content>
+      </Card>
+    );
+  }
+
   return (
     <Card style={styles.card}>
       <TouchableOpacity onPress={() => setExpanded(!expanded)}>
@@ -77,7 +100,7 @@ export function JournalCard() {
                 <List.Item
                   key={entry.id}
                   title={new Date(entry.timestamp).toLocaleDateString()}
-                  description={entry.data}
+                  description={typeof entry.data === 'string' ? entry.data : JSON.stringify(entry.data)}
                   right={(props) => (
                     <View style={styles.rightContent}>
                       <Text style={styles.timestamp}>

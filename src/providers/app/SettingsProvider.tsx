@@ -2,6 +2,8 @@ import React, { createContext, useContext, useCallback, useState, useEffect } fr
 import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
 import type { AIProviderConfig, AISummaryConfig } from '@src/types/ai';
+import type { DeviceConfig, DeviceSettingsGroup } from '@src/types/device';
+import { defaultDeviceConfig } from '@src/types/device';
 import { useInstance } from './useInstance';
 import i18n from '@src/i18n/config';
 
@@ -24,6 +26,12 @@ interface SettingsContextType {
   summaryConfig: AISummaryConfig;
   updateProvider: (providerId: string, config: Partial<AIProviderConfig>) => Promise<void>;
   updateSummary: (config: Partial<AISummaryConfig>) => Promise<void>;
+  
+  // Device settings
+  deviceConfig: DeviceConfig;
+  deviceSettings: DeviceSettingsGroup;
+  updateDeviceConfig: (config: Partial<DeviceConfig>) => Promise<void>;
+  updateDeviceSettings: (settings: Partial<DeviceSettingsGroup>) => Promise<void>;
   
   // Loading states
   isLoading: boolean;
@@ -92,6 +100,20 @@ const defaultSummaryConfig: AISummaryConfig = {
   presencePenalty: 0,
 };
 
+// Default device settings
+const defaultDeviceSettingsGroup: DeviceSettingsGroup = {
+  $type$: 'Settings.device',
+  devices: {},
+  discoveryEnabled: true,
+  discoveryPort: 49497,
+  autoConnect: false,
+  addOnlyConnectedDevices: false,
+  defaultDataPresentation: {
+    $type$: 'ESP32DataPresentation',
+    format: 'json'
+  }
+};
+
 export function SettingsProvider({ children }: SettingsProviderProps) {
   const { instance } = useInstance() as { instance: Model | undefined };
   const [isLoading, setIsLoading] = useState(false);
@@ -102,6 +124,8 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   const [darkMode, setDarkModeState] = useState(false);
   const [providerConfigs, setProviderConfigs] = useState<Record<string, AIProviderConfig>>(defaultProviderConfigs);
   const [summaryConfig, setSummaryConfig] = useState<AISummaryConfig>(defaultSummaryConfig);
+  const [deviceConfig, setDeviceConfig] = useState<DeviceConfig>(defaultDeviceConfig);
+  const [deviceSettings, setDeviceSettings] = useState<DeviceSettingsGroup>(defaultDeviceSettingsGroup);
 
   // Sync with system color scheme
   const colorScheme = useColorScheme();
@@ -150,6 +174,17 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         const savedSummaryConfig = await instance.propertyTree.getValue('aiSummary');
         if (savedSummaryConfig) {
           setSummaryConfig(JSON.parse(savedSummaryConfig));
+        }
+        
+        // Load device settings
+        const savedDeviceConfig = await instance.propertyTree.getValue('deviceConfig');
+        if (savedDeviceConfig) {
+          setDeviceConfig(JSON.parse(savedDeviceConfig));
+        }
+        
+        const savedDeviceSettings = await instance.propertyTree.getValue('deviceSettings');
+        if (savedDeviceSettings) {
+          setDeviceSettings(JSON.parse(savedDeviceSettings));
         }
       } catch (err) {
         console.error('[Settings] Failed to load settings:', err);
@@ -247,6 +282,52 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       setIsLoading(false);
     }
   }, [instance?.propertyTree, summaryConfig]);
+  
+  // Device settings handlers
+  const updateDeviceConfig = useCallback(async (config: Partial<DeviceConfig>) => {
+    if (!instance?.propertyTree) return;
+    
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      const newConfig = {
+        ...deviceConfig,
+        ...config,
+        lastUpdated: Date.now()
+      };
+      
+      await instance.propertyTree.setValue('deviceConfig', JSON.stringify(newConfig));
+      setDeviceConfig(newConfig);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update device config');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [instance?.propertyTree, deviceConfig]);
+  
+  const updateDeviceSettings = useCallback(async (settings: Partial<DeviceSettingsGroup>) => {
+    if (!instance?.propertyTree) return;
+    
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      const newSettings = {
+        ...deviceSettings,
+        ...settings
+      };
+      
+      await instance.propertyTree.setValue('deviceSettings', JSON.stringify(newSettings));
+      setDeviceSettings(newSettings);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update device settings');
+      throw err;
+    } finally {
+      setIsLoading(false);
+    }
+  }, [instance?.propertyTree, deviceSettings]);
 
   const importSettings = useCallback(async (settings: any) => {
     if (!instance?.propertyTree) return;
@@ -275,6 +356,16 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
         await instance.propertyTree.setValue('aiSummary', JSON.stringify(settings.summaryConfig));
         setSummaryConfig(settings.summaryConfig);
       }
+      
+      if (settings.deviceConfig) {
+        await instance.propertyTree.setValue('deviceConfig', JSON.stringify(settings.deviceConfig));
+        setDeviceConfig(settings.deviceConfig);
+      }
+      
+      if (settings.deviceSettings) {
+        await instance.propertyTree.setValue('deviceSettings', JSON.stringify(settings.deviceSettings));
+        setDeviceSettings(settings.deviceSettings);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to import settings');
       throw err;
@@ -289,8 +380,10 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       darkMode,
       providerConfigs,
       summaryConfig,
+      deviceConfig,
+      deviceSettings,
     }, null, 2);
-  }, [language, darkMode, providerConfigs, summaryConfig]);
+  }, [language, darkMode, providerConfigs, summaryConfig, deviceConfig, deviceSettings]);
 
   const value = {
     language,
@@ -301,6 +394,10 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     summaryConfig,
     updateProvider,
     updateSummary,
+    deviceConfig,
+    deviceSettings,
+    updateDeviceConfig,
+    updateDeviceSettings,
     isLoading,
     error,
     importSettings,

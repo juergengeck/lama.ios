@@ -6,7 +6,6 @@
  */
 
 import { AppState, View, StyleSheet } from 'react-native';
-import '@refinio/one.core/lib/system/load-expo';
 import { initializePlatform, createInstance } from '@src/initialization';
 import { OneProvider } from '@src/providers/app';
 import { AppThemeProvider } from '@src/providers/app/AppTheme';

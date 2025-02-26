@@ -19,6 +19,13 @@ import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import type { JournalSource } from './journal/JournalModel';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile';
+import { QuicModel } from './quic';
+import type { UDPSocketOptions, UDPSocket } from './quic/types';
+import type { QuicTransport } from '@refinio/one.core/lib/system/quic-transport.js';
+import { createDeviceDiscoveryService } from '@src/services/createDeviceDiscoveryService';
+import type { DeviceDiscoveryService } from '@src/services/DeviceDiscoveryService';
+import type { DeviceSettingsService } from '@src/services/DeviceSettingsService';
+import { DeviceDiscoveryManager } from './device/DeviceDiscoveryManager';
 
 /**
  * The main application model that manages questionnaires and user data.
@@ -39,6 +46,9 @@ export class AppModel extends Model {
     private auth?: Authenticator;
     public readonly onModelManagerReady = new OEvent<() => void>();
     private _isModelManagerReady = false;
+    public readonly quicModel: QuicModel;
+    private deviceDiscoveryService?: DeviceDiscoveryService;
+    private services = new Map<string, any>();
 
     constructor(commServerUrl: string) {
         super();
@@ -47,6 +57,9 @@ export class AppModel extends Model {
         this.questionnaireModel = new QuestionnaireModel(this.channelManager);
         this.topicModel = new TopicModel(this.channelManager, this.leuteModel);
         this.notifications = new Notifications(this.channelManager);
+        
+        // Initialize QuicModel
+        this.quicModel = new QuicModel();
         
         // Initialize journal model with channel source
         const journalSource: JournalSource = {
@@ -67,7 +80,6 @@ export class AppModel extends Model {
             this.leuteModel,
             this.channelManager,
             '' as SHA256IdHash<Person>,
-            '' as SHA256IdHash<Someone>,
             '' as SHA256IdHash<Profile>
         );
 
@@ -79,9 +91,27 @@ export class AppModel extends Model {
         this._propertyTree = new PropertyTreeStore(instanceId);
     }
 
+    /**
+     * Register a service
+     * @param name Service name
+     * @param service Service instance
+     */
+    registerService<T>(name: string, service: T): void {
+        this.services.set(name, service);
+    }
+
+    /**
+     * Get a service by name
+     * @param name Service name
+     * @returns Service instance or undefined if not found
+     */
+    getService<T>(name: string): T | undefined {
+        return this.services.get(name) as T | undefined;
+    }
+
     async init(): Promise<void> {
         console.log('[AppModel] Starting initialization');
-
+        
         try {
             // Initialize PropertyTreeStore first
             if (!this._propertyTree) {
@@ -120,6 +150,27 @@ export class AppModel extends Model {
                 checkReady();
             });
             
+            // Initialize QuicModel after Leute model is fully initialized
+            try {
+                await this.quicModel.init();
+                console.log('[AppModel] QuicModel initialized');
+                
+                // Set up device discovery service if we have a device settings service
+                const deviceSettingsService = this.getService<DeviceSettingsService>('deviceSettings');
+                const deviceDiscoveryManager = this.getDeviceDiscoveryManager();
+                
+                if (deviceSettingsService && deviceDiscoveryManager) {
+                    this.deviceDiscoveryService = createDeviceDiscoveryService(
+                        deviceDiscoveryManager,
+                        deviceSettingsService
+                    );
+                    console.log('[AppModel] DeviceDiscoveryService initialized');
+                }
+            } catch (error) {
+                console.warn('[AppModel] QuicModel initialization failed:', error);
+                // Continue with initialization even if QuicModel fails
+            }
+            
             // Initialize dependent models in sequence
             await this.channelManager.init();
             await this.questionnaireModel.init();
@@ -134,8 +185,8 @@ export class AppModel extends Model {
             console.log('[AppModel] Initializing LLMManager');
             const modelManager = await LLMManager.getInstance(
                 this.profile.personId,
-                me.idHash,
-                this.channelManager
+                this.channelManager,
+                this.leuteModel
             );
             this.setModelManager(modelManager);
 
@@ -146,7 +197,6 @@ export class AppModel extends Model {
                 this.leuteModel,
                 this.channelManager,
                 this.profile.personId,
-                me.idHash,
                 this.profile.idHash
             );
 
@@ -165,6 +215,9 @@ export class AppModel extends Model {
             }
             throw error;
         }
+
+        // Set up cross-model dependencies
+        this.setupModelDependencies();
     }
 
     setAuth(auth: Authenticator) {
@@ -272,6 +325,22 @@ export class AppModel extends Model {
     }
 
     /**
+     * Access to QUIC transport through the QuicModel
+     * This provides a convenient shorthand while maintaining proper architecture
+     */
+    get quicTransport(): QuicTransport {
+        return this.quicModel.quicTransport;
+    }
+    
+    /**
+     * Create a UDP socket through the QuicModel
+     * This provides a convenient shorthand while maintaining proper architecture
+     */
+    createUdpSocket(options: UDPSocketOptions = {}): UDPSocket {
+        return this.quicModel.createUdpSocket(options);
+    }
+
+    /**
      * Shutdown the app model
      */
     public async shutdown(): Promise<void> {
@@ -293,6 +362,14 @@ export class AppModel extends Model {
             this.state.triggerEvent('shutdown');
             console.log('[AppModel] Shutdown complete');
 
+            // Shutdown QuicModel last
+            try {
+                await this.quicModel.shutdown();
+                console.log('[AppModel] QuicModel shutdown complete');
+            } catch (error) {
+                console.warn('[AppModel] QuicModel shutdown failed:', error);
+            }
+
         } catch (error) {
             console.error('[AppModel] Shutdown failed:', error);
             if (error instanceof Error) {
@@ -300,5 +377,58 @@ export class AppModel extends Model {
             }
             throw error;
         }
+    }
+
+    /**
+     * Set up cross-model dependencies
+     * 
+     * This method sets up dependencies between models that require
+     * references to each other after initialization.
+     */
+    private setupModelDependencies(): void {
+        // Set QuicModel in DeviceDiscoveryManager if available
+        try {
+            const deviceDiscoveryManager = require('./device/DeviceDiscoveryManager').DeviceDiscoveryManager;
+            if (deviceDiscoveryManager && deviceDiscoveryManager.getInstance) {
+                const instance = deviceDiscoveryManager.getInstance();
+                if (instance && typeof instance.setQuicModel === 'function') {
+                    console.log('[AppModel] Setting QuicModel in DeviceDiscoveryManager');
+                    instance.setQuicModel(this.quicModel);
+                }
+            }
+        } catch (error) {
+            console.warn('[AppModel] Failed to set QuicModel in DeviceDiscoveryManager:', error);
+        }
+    }
+
+    /**
+     * Get the DeviceDiscoveryManager instance
+     * This is a helper method to access the DeviceDiscoveryManager
+     */
+    private getDeviceDiscoveryManager(): DeviceDiscoveryManager | undefined {
+        try {
+            // Try to get the instance from the setupModelDependencies method
+            const deviceDiscoveryManager = require('./device/DeviceDiscoveryManager').DeviceDiscoveryManager;
+            if (deviceDiscoveryManager && deviceDiscoveryManager.getInstance) {
+                return deviceDiscoveryManager.getInstance();
+            }
+            return undefined;
+        } catch (error) {
+            console.warn('[AppModel] Failed to get DeviceDiscoveryManager:', error);
+            return undefined;
+        }
+    }
+
+    /**
+     * Clean up resources
+     */
+    async cleanup(): Promise<void> {
+        // Clean up device discovery service
+        if (this.deviceDiscoveryService) {
+            this.deviceDiscoveryService.dispose();
+            this.deviceDiscoveryService = undefined;
+        }
+        
+        // ... existing cleanup code ...
     }
 } 
