@@ -16,7 +16,6 @@
       "bundleIdentifier": "one.refinio.lama",
       "buildNumber": "1",
       "newArchEnabled": false,
-      "minVersion": "16.0",
       "icon": "./src/assets/images/lama.one.png",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
@@ -80,27 +79,16 @@
           }
         }
       ],
+      "./udp-module-plugin.js",
       "expo-image-picker",
       "expo-document-picker",
       "expo-secure-store",
-      "expo-file-system",
-      [
-        "react-native-ble-plx",
-        {
-          "isBackgroundEnabled": true,
-          "modes": [
-            "peripheral",
-            "central"
-          ],
-          "bluetoothAlwaysPermission": "Allow $(PRODUCT_NAME) to use Bluetooth"
-        }
-      ]
+      "expo-file-system"
     ],
     "scheme": "lama.one",
     "experiments": {
       "tsconfigPaths": true
     },
-    "entryPoint": "./index.js",
     "runtimeVersion": "1.0.0",
     "developmentClient": {
       "silentLaunch": false

@@ -10,16 +10,17 @@
  *    - QUIC transport is initialized in the root index.js file
  *    - We don't handle QUIC transport in this file to avoid initialization issues
  * 
- * 2. For UDP: We import our custom implementation
- *    - This is primarily for development/testing
- *    - In production, the app should use one.core's UDPModule via the udp-module package
- *    - The udp-module package re-exports one.core's UDPModule for Expo/RN discoverability
+ * 2. For UDP: We import our Turbo Module implementation with fallback
+ *    - Primarily uses native UDPModule for improved performance and reliability
+ *    - Falls back to a mock implementation when native module is not available
+ *    - This approach ensures the app can still load even without native UDP support
  */
 
 // Import UDP module implementation
 import './udp';
 
-console.log('[Platform] UDP module initialized');
+// Log UDP module initialization
+console.log(`[Platform] UDP Module initialized`);
 
 // Export our UDP implementation
 // Note: In production, code should import from '@lama/UDPModule' which

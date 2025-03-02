@@ -1,8 +1,10 @@
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useState, useEffect } from 'react';
+import { QuicModel } from '../../models/quic/QuicModel';
 
 type AppState = {
   appState: 'active' | 'background' | 'inactive';
   isReady: boolean;
+  quicModel?: QuicModel;
 };
 
 const AppContext = createContext<AppState>({
@@ -23,10 +25,45 @@ interface AppProviderProps {
 }
 
 export function AppProvider({ children }: AppProviderProps) {
-  const [state] = useState<AppState>({
+  const [state, setState] = useState<AppState>({
     appState: 'active',
     isReady: true
   });
+
+  // Initialize QuicModel
+  useEffect(() => {
+    const initQuicModel = async () => {
+      try {
+        console.log('[AppProvider] Initializing QuicModel');
+        const quicModel = QuicModel.getInstance();
+        
+        // Initialize the model
+        await quicModel.init();
+        
+        console.log('[AppProvider] QuicModel initialized successfully');
+        
+        // Update state with the initialized QuicModel
+        setState(prevState => ({
+          ...prevState,
+          quicModel
+        }));
+      } catch (error) {
+        console.error('[AppProvider] Failed to initialize QuicModel:', error);
+      }
+    };
+    
+    initQuicModel();
+    
+    // Cleanup function
+    return () => {
+      if (state.quicModel) {
+        console.log('[AppProvider] Shutting down QuicModel');
+        state.quicModel.shutdown().catch(error => {
+          console.error('[AppProvider] Error shutting down QuicModel:', error);
+        });
+      }
+    };
+  }, []);
 
   return (
     <AppContext.Provider value={state}>

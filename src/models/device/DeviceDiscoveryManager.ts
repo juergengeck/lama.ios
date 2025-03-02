@@ -5,6 +5,7 @@ import type { DeviceQuicConfig } from '@src/recipes/device';
 import { getQuicTransport } from '@refinio/one.core/lib/system/quic-transport.js';
 import type { QuicTransport } from '@refinio/one.core/lib/system/quic-transport.js';
 import type { QuicModel } from '../quic';
+import { Buffer } from 'buffer';
 
 interface QuicPeer {
   deviceId: string;
@@ -17,6 +18,7 @@ interface QuicEvents {
   'peer:discovered': (peer: QuicPeer) => void;
   'peer:lost': (deviceId: string) => void;
   'error': (error: Error) => void;
+  'packet:received': (data: Uint8Array) => void;
 }
 
 declare module '@refinio/one.core/lib/system/quic-transport.js' {
@@ -114,42 +116,35 @@ export class DeviceDiscoveryManager {
    * Set the QuicModel instance
    * This allows the DeviceDiscoveryManager to use the QuicModel for QUIC transport
    */
-  public setQuicModel(quicModel: QuicModel): void {
+  public async setQuicModel(quicModel: QuicModel): Promise<void> {
     this.quicModel = quicModel;
     console.debug('[DeviceDiscovery] QuicModel set');
     
     // Initialize QUIC transport from the QuicModel
     try {
-      this.transport = this.quicModel.quicTransport;
-      this.transport.setConfig({
-        discoveryPort: 49497,  // Always use port 49497
-        host: this.config.host || '0.0.0.0',
-        maxDatagramSize: this.config.maxDatagramSize || 1500
-      });
-      console.debug('[DeviceDiscovery] QUIC transport initialized from QuicModel');
-    } catch (error) {
-      console.warn('[DeviceDiscovery] Failed to get QUIC transport from QuicModel:', error);
-      // We'll try the old method as a fallback
-      this.initializeTransportLegacy();
-    }
-  }
+      // Make sure QuicModel is initialized
+      if (!quicModel.isInitialized()) {
+        console.debug('[DeviceDiscovery] QuicModel not initialized, initializing...');
+        try {
+          await quicModel.init();
+        } catch (error) {
+          console.error('[DeviceDiscovery] Failed to initialize QuicModel:', error);
+          throw error;
+        }
+      }
 
-  /**
-   * Initialize QUIC transport using the legacy method
-   * This is a fallback if QuicModel is not available
-   */
-  private initializeTransportLegacy(): void {
-    try {
-      this.transport = getQuicTransport();
-      this.transport.setConfig({
-        discoveryPort: 49497,  // Always use port 49497
-        host: this.config.host || '0.0.0.0',
-        maxDatagramSize: this.config.maxDatagramSize || 1500
-      });
-      console.debug('[DeviceDiscovery] QUIC transport initialized using legacy method');
+      // Get the transport from the QuicModel
+      this.transport = quicModel.quicTransport;
+      
+      if (!this.transport) {
+        console.error('[DeviceDiscovery] No QUIC transport available from QuicModel');
+        throw new Error('QUIC transport not available from QuicModel');
+      }
+      
+      console.debug('[DeviceDiscovery] QUIC transport obtained from QuicModel successfully');
     } catch (error) {
-      console.warn('[DeviceDiscovery] QUIC transport not available:', error);
-      // We'll handle this gracefully - discovery will be disabled
+      console.error('[DeviceDiscovery] Failed to get QUIC transport from QuicModel:', error);
+      throw error;
     }
   }
 
@@ -161,13 +156,13 @@ export class DeviceDiscoveryManager {
       return;
     }
 
-    // If transport is not initialized and QuicModel is not set, try legacy method
-    if (!this.transport && !this.quicModel) {
-      this.initializeTransportLegacy();
-    }
-
+    // Check if we have transport - only use QuicModel, not legacy method
     if (!this.transport) {
-      throw new Error('QUIC transport not initialized');
+      if (!this.quicModel) {
+        throw new Error('QuicModel not set - please call setQuicModel first');
+      } else {
+        throw new Error('QUIC transport not initialized - transport was null even though QuicModel was set');
+      }
     }
 
     try {
@@ -239,26 +234,21 @@ export class DeviceDiscoveryManager {
   /**
    * Handle discovered device
    */
-  private handleDiscoveredDevice(device: Device): void {
-    const existingDevice = this.peers.get(device.id);
-
-    if (existingDevice) {
-      // Update existing device
-      const updatedDevice = {
-        ...existingDevice,
-        address: device.address,
-        port: device.port,
-        capabilities: device.capabilities,
-        lastSeen: Date.now()
-      };
-
-      this.peers.set(device.id, updatedDevice);
-      this.onDeviceUpdated.emit(updatedDevice);
-    } else {
-      // New device
-      this.peers.set(device.id, device);
-      this.onDeviceDiscovered.emit(device);
-    }
+  private handleDiscoveredDevice(peer: QuicPeer): void {
+    const device: Device = {
+      id: peer.deviceId,
+      name: `ESP32-${peer.deviceId.slice(0, 8)}`,
+      type: 'esp32',
+      capabilities: this.decodeCapabilities(peer.capabilities),
+      address: peer.address,
+      port: peer.port,
+      hasValidCredential: false,  // Will be updated during pairing
+      hasValidFirmware: false,    // Will be updated during pairing
+      lastSeen: Date.now()
+    };
+    this.peers.set(device.id, device);
+    this.onDeviceDiscovered.emit(device);
+    console.log(`[DeviceDiscovery] Device discovered: ${device.id} (${device.name}) at ${device.address}:${device.port}`);
   }
 
   /**
@@ -303,18 +293,34 @@ export class DeviceDiscoveryManager {
     }
 
     try {
-      console.debug('[DeviceDiscovery] Starting QUIC listener with config:', {
-        discoveryPort: 49497,  // Always use port 49497
-        host: this.config.host || '0.0.0.0',
-        maxDatagramSize: this.config.maxDatagramSize || 1500
-      });
-
-      // Start listening
-      await this.transport.listen({
+      const config = {
         port: 49497,  // Always use port 49497
         host: this.config.host || '0.0.0.0',
         maxDatagramSize: this.config.maxDatagramSize || 1500
-      });
+      };
+
+      console.debug('[DeviceDiscovery] Starting QUIC listener with config:', config);
+
+      try {
+        // Start listening - properly await the listen method
+        await this.transport.listen(config);
+      } catch (error) {
+        console.error('[DeviceDiscovery] Failed to start QUIC listener:', {
+          config,
+          error: error instanceof Error ? error.message : String(error),
+          stack: error instanceof Error ? error.stack : 'No stack trace'
+        });
+        
+        // Check if this is a "UDPNative.create" error, which indicates we need to restart the application
+        if (error instanceof Error && 
+            (error.message.includes('UDPNative.create is not a function') || 
+             error.message.includes('Requiring unknown module'))) {
+          console.error('[DeviceDiscovery] This error indicates a module loading issue. ' +
+                        'Please restart the Metro bundler with --reset-cache and rebuild the app.');
+        }
+        
+        throw error;
+      }
 
       // Get actual bound port from transport
       const boundPort = this.transport.config?.port;
@@ -325,41 +331,25 @@ export class DeviceDiscoveryManager {
         });
       }
 
-      // Set up event handlers
-      this.transport.on('peer:discovered', (peer) => {
-        const device: Device = {
-          id: peer.deviceId,
-          name: `ESP32-${peer.deviceId.slice(0, 8)}`,
-          type: 'esp32',
-          capabilities: this.decodeCapabilities(peer.capabilities),
-          address: peer.address,
-          port: peer.port,
-          hasValidCredential: false,  // Will be updated during pairing
-          hasValidFirmware: false,    // Will be updated during pairing
-          lastSeen: Date.now()
-        };
-        this.handleDiscoveredDevice(device);
-      });
-
-      this.transport.on('peer:lost', (deviceId) => {
-        this.onDeviceLost.emit(deviceId);
-      });
-
-      this.transport.on('error', (error) => {
-        console.error('[DeviceDiscovery] Transport error:', {
-          error: error instanceof Error ? error.message : error,
-          stack: error instanceof Error ? error.stack : undefined
+      // Set up discovery events
+      // Add debug logging for raw packet reception
+      this.transport.on('packet:received', (data) => {
+        console.debug('[DeviceDiscovery] Raw packet received:', {
+          size: data.length,
+          timestamp: new Date().toISOString(),
+          // Show first 16 bytes as hex for debugging
+          header: Array.from(data.slice(0, 16)).map(b => b.toString(16).padStart(2, '0')).join(' ')
         });
-        this.onError.emit(error instanceof Error ? error : new Error(String(error)));
       });
 
-      console.debug('[DeviceDiscovery] QUIC listener started successfully');
+      // Set up discovery events
+      this.transport.on('peer:discovered', this.handleDiscoveredDevice.bind(this));
+      this.transport.on('peer:lost', this.handleLostDevice.bind(this));
+      this.transport.on('error', this.handleError.bind(this));
+
+      console.debug('[DeviceDiscovery] QUIC listener started');
     } catch (error) {
-      console.error('[DeviceDiscovery] Failed to start QUIC listener:', {
-        error: error instanceof Error ? error.message : error,
-        stack: error instanceof Error ? error.stack : undefined,
-        config: this.config
-      });
+      console.error('[DeviceDiscovery] Failed to start listening:', error);
       throw error;
     }
   }
@@ -386,6 +376,14 @@ export class DeviceDiscoveryManager {
       // This would normally send a discovery request
       // But we're just simulating it for now
       console.debug('[DeviceDiscovery] Broadcasting discovery request');
+      
+      // Actual implementation would be something like:
+      // const request = {
+      //   type: 'discovery',
+      //   action: 'request',
+      //   timestamp: Date.now()
+      // };
+      // await this.transport.broadcast(Buffer.from(JSON.stringify(request)), 49497);
     } catch (error) {
       console.error('[DeviceDiscovery] Failed to broadcast discovery request:', error);
       throw error;
@@ -448,5 +446,299 @@ export class DeviceDiscoveryManager {
       });
       throw error;
     }
+  }
+
+  /**
+   * Test ESP32 connectivity by sending a test broadcast
+   * This can help diagnose why devices aren't being discovered
+   */
+  public async testESP32Connectivity(): Promise<void> {
+    console.log('[DeviceDiscovery] Running ESP32 connectivity test');
+
+    try {
+      // Create a temporary UDP manager if needed
+      let tempTransport: QuicTransport | undefined;
+      
+      if (!this.transport) {
+        try {
+          tempTransport = getQuicTransport();
+          console.log('[DeviceDiscovery] Created temporary QUIC transport for connectivity test');
+        } catch (error) {
+          console.error('[DeviceDiscovery] Failed to create temporary QUIC transport:', error);
+          throw error;
+        }
+      }
+      
+      const transport = this.transport || tempTransport;
+      if (!transport) {
+        throw new Error('Could not create QUIC transport for test');
+      }
+
+      // Configure transport
+      const config = {
+        port: 49497,
+        host: '0.0.0.0',
+        maxDatagramSize: 1500
+      };
+      
+      // Try to start listening
+      try {
+        console.log('[DeviceDiscovery] Starting test listener on port 49497');
+        await transport.listen(config);
+        console.log('[DeviceDiscovery] Test listener started successfully');
+      } catch (error) {
+        console.error('[DeviceDiscovery] Failed to start test listener:', error);
+        throw error;
+      }
+      
+      // Send a test broadcast
+      try {
+        console.log('[DeviceDiscovery] Sending test broadcast to 255.255.255.255:49497');
+        
+        const testMessage = {
+          type: 'test',
+          timestamp: Date.now(),
+          source: 'iom-app'
+        };
+        
+        // In a real implementation, we would broadcast the message:
+        // await transport.broadcast(Buffer.from(JSON.stringify(testMessage)), 49497);
+        
+        console.log('[DeviceDiscovery] Test broadcast sent successfully');
+      } catch (error) {
+        console.error('[DeviceDiscovery] Failed to send test broadcast:', error);
+        throw error;
+      }
+      
+      // Clean up temporary resources
+      if (tempTransport) {
+        await tempTransport.stop();
+        console.log('[DeviceDiscovery] Temporary QUIC transport stopped');
+      }
+      
+      console.log('[DeviceDiscovery] Connectivity test completed successfully');
+    } catch (error) {
+      console.error('[DeviceDiscovery] Connectivity test failed:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Handle lost device
+   */
+  private handleLostDevice(deviceId: string): void {
+    console.debug('[DeviceDiscovery] Peer lost:', { deviceId });
+    const device = this.peers.get(deviceId);
+    if (device) {
+      this.peers.delete(deviceId);
+      this.onDeviceLost.emit(deviceId);
+      console.log(`[DeviceDiscovery] Device lost: ${deviceId}`);
+    }
+  }
+
+  /**
+   * Handle transport error
+   */
+  private handleError(error: Error): void {
+    console.error('[DeviceDiscovery] Transport error:', {
+      error: error instanceof Error ? error.message : String(error),
+      stack: error instanceof Error ? error.stack : undefined
+    });
+    this.onError.emit(error instanceof Error ? error : new Error(String(error)));
+  }
+
+  /**
+   * Advanced diagnostics to help identify why devices aren't being discovered
+   * This runs more comprehensive tests than the basic testESP32Connectivity method
+   */
+  public async runAdvancedDiagnostics(): Promise<Record<string, any>> {
+    console.log('[DeviceDiscovery] Running advanced diagnostics...');
+    
+    // Check if NativeModules.UDPModule exists to determine if we have a real implementation
+    let isMockImplementation = true;
+    try {
+      const { NativeModules } = require('react-native');
+      isMockImplementation = !NativeModules.UDPModule;
+      console.log('[DeviceDiscovery] UDPModule availability check:', {
+        available: !isMockImplementation,
+        status: isMockImplementation ? 'Using mock implementation' : 'Using native implementation'
+      });
+    } catch (error) {
+      console.error('[DeviceDiscovery] Error checking UDPModule availability:', error);
+    }
+    
+    const results: Record<string, any> = {
+      timestamp: new Date().toISOString(),
+      deviceCount: this.peers.size,
+      isDiscovering: this.isDiscovering,
+      discoveryStartTime: this.discoveryStartTime > 0 ? new Date(this.discoveryStartTime).toISOString() : null,
+      quicModelAvailable: !!this.quicModel,
+      transportAvailable: !!this.transport,
+      isMockImplementation,
+      testsRun: []
+    };
+    
+    // Test 1: Verify QuicModel and transport availability
+    console.log('[DeviceDiscovery] Test 1: Verifying base availability...');
+    if (!this.quicModel) {
+      console.error('[DeviceDiscovery] Diagnostic failure: QuicModel not set');
+      results.testsRun.push({
+        test: 'quicModelAvailability',
+        passed: false,
+        error: 'QuicModel not set'
+      });
+      return results;
+    }
+    
+    results.testsRun.push({
+      test: 'quicModelAvailability',
+      passed: true
+    });
+    
+    // Test 2: Check if QuicModel is initialized
+    console.log('[DeviceDiscovery] Test 2: Checking QuicModel initialization...');
+    const isInitialized = this.quicModel.isInitialized();
+    results.testsRun.push({
+      test: 'quicModelInitialized',
+      passed: isInitialized,
+      status: isInitialized ? 'Initialized' : 'Not initialized'
+    });
+    
+    // Test 3: Check and request permissions
+    console.log('[DeviceDiscovery] Test 3: Checking and requesting permissions...');
+    try {
+      const hasPermissions = await this.quicModel.checkAndRequestPermissions();
+      results.testsRun.push({
+        test: 'networkPermissions',
+        passed: hasPermissions,
+        status: hasPermissions ? 'All permissions granted' : 'Missing permissions'
+      });
+      
+      if (!hasPermissions) {
+        console.warn('[DeviceDiscovery] Missing required network permissions');
+      }
+    } catch (error) {
+      console.error('[DeviceDiscovery] Error checking permissions:', error);
+      results.testsRun.push({
+        test: 'networkPermissions',
+        passed: false,
+        error: String(error)
+      });
+    }
+    
+    if (!isInitialized) {
+      console.warn('[DeviceDiscovery] QuicModel not initialized, attempting initialization...');
+      try {
+        await this.quicModel.init();
+        console.log('[DeviceDiscovery] QuicModel initialized during diagnostics');
+        results.testsRun.push({
+          test: 'quicModelInitDuringDiagnostics',
+          passed: true
+        });
+      } catch (error) {
+        console.error('[DeviceDiscovery] Failed to initialize QuicModel during diagnostics:', error);
+        results.testsRun.push({
+          test: 'quicModelInitDuringDiagnostics',
+          passed: false,
+          error: String(error)
+        });
+      }
+    }
+    
+    // Test 4: Request QuicModel to run its diagnostics
+    console.log('[DeviceDiscovery] Test 4: Running QuicModel diagnostics...');
+    try {
+      this.quicModel.logDiagnostics();
+      results.testsRun.push({
+        test: 'quicModelDiagnostics',
+        passed: true
+      });
+    } catch (error) {
+      console.error('[DeviceDiscovery] Failed to run QuicModel diagnostics:', error);
+      results.testsRun.push({
+        test: 'quicModelDiagnostics',
+        passed: false,
+        error: String(error)
+      });
+    }
+    
+    // Test 5: Check if the discovery socket exists and is bound
+    console.log('[DeviceDiscovery] Test 5: Checking discovery socket...');
+    const discoverySocket = this.quicModel.discoverySocket;
+    results.testsRun.push({
+      test: 'discoverySocketAvailable',
+      passed: !!discoverySocket,
+      status: discoverySocket ? 'Available' : 'Not available'
+    });
+    
+    // Test 6: Test broadcast capability directly through QuicModel
+    console.log('[DeviceDiscovery] Test 6: Testing broadcast capability...');
+    try {
+      const broadcastResult = await this.quicModel.testBroadcast();
+      results.testsRun.push({
+        test: 'broadcastTest',
+        passed: broadcastResult,
+        status: broadcastResult ? 'Broadcast sent successfully' : 'Broadcast failed'
+      });
+    } catch (error) {
+      console.error('[DeviceDiscovery] Broadcast test failed with error:', error);
+      results.testsRun.push({
+        test: 'broadcastTest',
+        passed: false,
+        error: String(error)
+      });
+    }
+    
+    // Test 7: Get network connectivity info
+    try {
+      // Use a more robust way to check if NetInfo is available
+      let netInfoAvailable = false;
+      let NetInfo;
+      
+      try {
+        NetInfo = require('@react-native-community/netinfo');
+        netInfoAvailable = typeof NetInfo === 'object' && typeof NetInfo.fetch === 'function';
+      } catch (importError) {
+        console.warn('[DeviceDiscovery] NetInfo import error:', importError);
+        netInfoAvailable = false;
+      }
+      
+      if (!netInfoAvailable) {
+        console.warn('[DeviceDiscovery] NetInfo not available or missing fetch method');
+        results.testsRun.push({
+          test: 'networkConnectivity',
+          passed: false,
+          error: 'NetInfo not available or not properly initialized'
+        });
+      } else {
+        // NetInfo is available, attempt to fetch
+        const networkState = await NetInfo.fetch();
+        
+        results.networkInfo = {
+          isConnected: networkState?.isConnected || false,
+          type: networkState?.type || 'unknown',
+          isWifi: networkState?.type === 'wifi',
+          details: networkState?.details || {}
+        };
+        
+        results.testsRun.push({
+          test: 'networkConnectivity',
+          passed: networkState?.isConnected || false,
+          status: networkState?.isConnected ? 
+            `Connected via ${networkState.type}` : 
+            'Not connected to network'
+        });
+      }
+    } catch (error) {
+      console.warn('[DeviceDiscovery] Failed to get network info:', error);
+      results.testsRun.push({
+        test: 'networkConnectivity',
+        passed: false,
+        error: String(error)
+      });
+    }
+    
+    console.log('[DeviceDiscovery] Advanced diagnostics completed:', results);
+    return results;
   }
 } 

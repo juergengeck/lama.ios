@@ -240,6 +240,20 @@ export default function SettingsScreen() {
         </Text>
         <View style={themedStyles.settingsSection}>
           <DeviceSettings />
+          
+          <List.Item
+            title="ESP32 UDP Diagnostics"
+            description="Test and troubleshoot ESP32 UDP communication"
+            style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
+            right={() => (
+              <IconButton
+                icon="wifi"
+                iconColor={theme.colors.primary}
+                onPress={() => router.push('/(screens)/udp-diagnostic')}
+                disabled={isLoading}
+              />
+            )}
+          />
         </View>
 
         {/* Data Management */}

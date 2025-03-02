@@ -11,13 +11,14 @@
  */
 
 import React, { useState } from 'react';
-import { View, StyleSheet, KeyboardAvoidingView, Platform } from 'react-native';
-import { Text, TextInput, useTheme, Button } from 'react-native-paper';
+import { View, StyleSheet, KeyboardAvoidingView, Platform, TouchableOpacity, TextInput as TextInputRN } from 'react-native';
+import { Text, useTheme } from 'react-native-paper';
 import { Link, useRouter } from 'expo-router';
 import { useAuth } from '@src/providers/app/AuthProvider';
 import { routes } from '@app/routes';
 import { AuthLogo } from '@src/components/auth/AuthLogo';
 import { APP_CONFIG } from '@src/config/app';
+import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 
 // Demo credentials
 const DEMO_USERNAME = 'demo';
@@ -35,6 +36,7 @@ export default function LoginScreen() {
   const [loading, setLoading] = useState(false);
   const { authenticator } = useAuth();
   const theme = useTheme();
+  const { styles: themedStyles } = useAppTheme();
   const router = useRouter();
 
   const handleLogin = async () => {
@@ -62,57 +64,59 @@ export default function LoginScreen() {
 
   return (
     <KeyboardAvoidingView 
-      style={[styles.container, { backgroundColor: theme.colors.background }]}
+      style={[themedStyles.screenContainer]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <View style={styles.logoContainer}>
         <AuthLogo fillHeight />
       </View>
       <View style={styles.formContainer}>
-        <TextInput
-          mode="flat"
-          label="Username"
-          value={username}
-          onChangeText={setUsername}
-          autoCapitalize="none"
-          autoComplete="username"
-          disabled={loading}
-          error={!!error}
-          style={styles.input}
-        />
+        <View style={themedStyles.inputContainer}>
+          <Text style={themedStyles.inputLabel}>Username</Text>
+          <TextInput
+            value={username}
+            onChangeText={setUsername}
+            autoCapitalize="none"
+            autoComplete="username"
+            disabled={loading}
+            error={!!error}
+          />
+        </View>
 
-        <TextInput
-          mode="flat"
-          label="Password"
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          autoComplete="password"
-          disabled={loading}
-          error={!!error}
-          style={styles.input}
-        />
+        <View style={themedStyles.inputContainer}>
+          <Text style={themedStyles.inputLabel}>Password</Text>
+          <TextInput
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            autoComplete="password"
+            disabled={loading}
+            error={!!error}
+          />
+        </View>
 
         {error ? (
-          <Text variant="bodySmall" style={[styles.errorText, { color: theme.colors.error }]}>
+          <Text style={themedStyles.error}>
             {error}
           </Text>
         ) : null}
 
-        <Button
-          mode="contained"
+        <TouchableOpacity
           onPress={handleLogin}
-          loading={loading}
           disabled={loading || !username || !password}
-          style={[styles.button, { borderRadius: 8 }]}
+          style={[themedStyles.buttonPrimary, { marginTop: 16 }]}
         >
-          Login
-        </Button>
+          <Text style={themedStyles.buttonPrimaryText}>
+            {loading ? 'Logging in...' : 'Login'}
+          </Text>
+        </TouchableOpacity>
 
         <Link href={routes.auth.signup} asChild>
-          <Text style={[styles.link, { color: theme.colors.primary }]}>
-            Don't have an account? Sign up
-          </Text>
+          <TouchableOpacity style={[themedStyles.buttonLink, { marginTop: 16 }]}>
+            <Text style={themedStyles.buttonLinkText}>
+              Don't have an account? Sign up
+            </Text>
+          </TouchableOpacity>
         </Link>
       </View>
     </KeyboardAvoidingView>
@@ -120,32 +124,38 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
   logoContainer: {
     flex: 1,
     justifyContent: 'flex-end',
-    marginBottom: 32,
+    alignItems: 'center',
+    marginBottom: 48,
   },
   formContainer: {
-    padding: 16,
+    paddingHorizontal: 16,
     paddingBottom: 48,
   },
-  input: {
-    backgroundColor: 'transparent',
-    marginBottom: 24,
-  },
-  button: {
-    marginBottom: 24,
-  },
-  errorText: {
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  link: {
-    textAlign: 'center',
-    fontSize: 16,
-    paddingVertical: 8,
-  }
-}); 
+});
+
+// Custom TextInput component that matches iOS styling
+const TextInput = ({ 
+  style, 
+  error, 
+  ...props 
+}: {
+  style?: any;
+  error?: boolean;
+  [key: string]: any;
+}) => {
+  const { styles: themedStyles } = useAppTheme();
+  const theme = useTheme();
+  
+  return (
+    <TextInputRN
+      {...props}
+      style={[
+        themedStyles.input,
+        error && { borderBottomColor: theme.colors.error }
+      ]}
+    />
+  );
+}; 

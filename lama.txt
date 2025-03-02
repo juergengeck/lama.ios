@@ -33,16 +33,44 @@ Platform Implementation
 - UDP Module: Architecture follows clean integration with one.core
   * Native implementation:
     - iOS: Network.framework-based implementation in ios/UDPModule/
+      + UDPModuleRegister.mm: Registers the module with React Native and handles events
+      + UDPModule.mm: Core implementation using Network.framework APIs
+      + Event system uses message-${socketId} format for event names
+      + Requires iOS 15+ with no fallbacks
+      + Enhanced logging for debugging packet flow
+      + Fixed broadcast reception by using proper UDP parameters and configuration
+      + Improved buffer size handling for larger packets
+      + Added proper port extraction from incoming connections
     - Android: Java socket implementation in android-custom-modules/
   * JavaScript interface layers:
     - one.core/lib/system/UDPModule.js: Core implementation used in production
     - udp-module/: Package that re-exports one.core's UDPModule for Expo/RN discoverability
     - src/models/quic/UDPManager.ts: Model-based wrapper for UDP functionality
+      + Implements native-first architecture with minimal JS processing
+      + Maps native events to socket instances based on socket ID
+      + Follows TypeScript interface defined in src/models/quic/types.ts
+      + Provides Node.js-like event API (on, once, addListener)
+      + Detailed monitoring and error handling for all operations
   * Integration strategy:
     - Production code should import from QuicModel's createUdpSocket method
     - This ensures consistent usage of one.core's implementation
     - Prevents duplicate implementations and compatibility issues
     - Follows the principle of using one.models pattern for all components
+  * Event System:
+    - Native module emits events in format: message-${socketId}
+    - JavaScript wrapper maps these events to the appropriate socket objects
+    - Clean protocol for data transmission across the bridge
+    - Reliable delivery of UDP packet data to the correct handlers
+  * ESP32 Discovery:
+    - Simplified to focus on primary ESP32 port (49497)
+    - Enhanced error handling and logging for better diagnostics
+    - Improved packet format detection for both binary and JSON formats
+    - Added diagnostic tools for testing ESP32 communication:
+      + ESP32TestButton component for running comprehensive tests
+      + UDPDiagnostic screen with tabbed interface for testing and packet sniffing
+      + Detailed logging of packet contents and communication status
+      + Support for sending test packets to specific IP addresses
+    - Optimized for iOS by ensuring proper broadcast reception configuration
 
 - DeviceDiscoveryManager Integration:
   * Updated to use QuicModel through dependency injection
@@ -1588,3 +1616,49 @@ Benefits:
 3. Clearer separation of concerns
 4. Consistent with industry standards
 5. Easier to understand component roles
+
+## UDP Module Implementation
+
+We've upgraded the UDP API to use a modern Promise-based approach throughout the codebase, providing a consistent and easier to use interface.
+
+Key components:
+
+1. **UDPSocket Interface**: Defined in `src/models/quic/types.ts` with all methods returning Promises:
+   - `bind(port?, address?): Promise<void>`
+   - `send(msg, port, address): Promise<void>`
+   - `close(): Promise<void>`
+   - Additional methods for multicast, TTL, broadcast settings
+
+2. **UDPManager**: Implemented in `src/models/quic/UDPManager.ts` with:
+   - `createSocket(options)` - Creates a socket instance
+   - Internal methods for event routing and socket management
+   - Uses `createTrackingPromise` from one.core to implement Promise-based methods
+   - Native event handling & translation to Node.js-like events
+
+3. **Implementation Pattern**:
+   - Socket operations return Promises that resolve on success or reject on failure
+   - Error handling both emits 'error' events and rejects Promises
+   - Event system compatible with Node.js UDP socket API
+
+4. **Native Module Integration**:
+   - Native module methods defined in `MockUDPModule` interface
+   - Both native and JavaScript layers using consistent Promise-based API
+
+This implementation prioritizes:
+- Consistent Promise-based API throughout
+- Modern async/await patterns
+- Proper error handling
+- Event system compatibility
+- Type safety with TypeScript
+
+## User Journey
+1. Create a UDP socket: `const socket = udpManager.createSocket(options)`
+2. Bind to address/port: `await socket.bind(port, address)`
+3. Send data: `await socket.send(data, port, address)`
+4. Listen for messages: `socket.on('message', (msg, rinfo) => { ... })`
+5. Close when done: `await socket.close()`
+
+## Future Improvements
+- Add buffer pooling for better performance
+- Implement optional timeouts for socket operations
+- Consider adding broadcast, multicast helper methods

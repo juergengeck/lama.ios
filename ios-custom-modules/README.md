@@ -61,4 +61,28 @@ npm run build:android
 When updating the UDPModule:
 1. Update the TypeScript interface in `one.core/src/system/UDPModule.ts`
 2. Update the native implementations in `ios-custom-modules` and `android-custom-modules`
-3. Run `expo prebuild` to apply the changes 
+3. Run `expo prebuild` to apply the changes
+
+## Socket ID Handling
+
+The UDPModule now follows the socket ID handling rule defined in `.cursor/rules/socket_id_handling.md`. Key changes include:
+
+1. **Socket ID Objects**: The `create` method now returns a socket ID object with the following structure:
+   ```javascript
+   {
+     id: number,      // The numeric socket ID
+     type: string,    // The socket type (e.g., "udp4")
+     address: string  // The socket address
+   }
+   ```
+
+2. **Consistent ID Handling**: All methods that accept a socket ID parameter now handle different formats:
+   - Numbers (e.g., `123`)
+   - Strings (e.g., `"123"`)
+   - Objects with an `id` property (e.g., `{ id: 123 }`)
+
+3. **Event Handling**: All events emitted by the UDPModule now include a socket ID object instead of just a number.
+
+4. **Error Handling**: Improved error messages that include details about the socket ID format when errors occur.
+
+These changes ensure consistent socket ID handling across the JavaScript and native layers, making the code more robust and easier to debug. 

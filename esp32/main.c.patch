@@ -1,0 +1,133 @@
+--- main.c.orig
++++ main.c
+@@ -24,7 +24,7 @@
+ #define DISCOVERY_EVENT_RECEIVE 2
+ 
+ // Discovery packet structure (for device identification)
+-#define DISCOVERY_PACKET_HEADER "ONECORE_DISCOVERY"
++#define DISCOVERY_PACKET_HEADER "ONECORE_DISCOVERY"  // Keep the same header for compatibility
+ #define DISCOVERY_PACKET_VERSION 1
+ 
+ // Define discovery port as a constant (fix: use a valid port number)
+@@ -32,6 +32,12 @@
+ // Use a separate port for QUIC transport
+ #define QUIC_PORT 443
+ 
++// Additional discovery ports to broadcast on for better compatibility
++#define ADDITIONAL_DISCOVERY_PORTS { 1234, 11784, 5353, 8266 }
++#define NUM_ADDITIONAL_PORTS 4
++
++#define JSON_BUFFER_SIZE 512
++
+ // Function prototype for our custom discovery function
+ esp_err_t quic_transport_send_discovery_to_ip(quic_transport_t *transport, uint32_t ip);
+ esp_err_t safe_handle_packet(quic_transport_t *transport);
+@@ -43,6 +49,7 @@
+ static volatile int discovery_event = DISCOVERY_EVENT_NONE; // Shared between tasks
+ static uint8_t our_mac_address[6] = {0}; // Store our MAC address for packet identification
+ static volatile uint32_t last_discovery_sender_ip = 0; // Store IP of the last sender
++static char device_id[32] = {0}; // Store device ID based on MAC address
+ static int discovery_socket = -1; // Global socket for discovery
+ 
+ /* The event group allows multiple bits for each event, but we only care about two events:
+@@ -353,6 +360,14 @@
+     ESP_LOGI(TAG, "Device MAC: %02x:%02x:%02x:%02x:%02x:%02x",
+              our_mac_address[0], our_mac_address[1], our_mac_address[2],
+              our_mac_address[3], our_mac_address[4], our_mac_address[5]);
++             
++    // Generate device ID from MAC address
++    sprintf(device_id, "esp32-%02X%02X%02X%02X%02X%02X", 
++            our_mac_address[0], our_mac_address[1], our_mac_address[2],
++            our_mac_address[3], our_mac_address[4], our_mac_address[5]);
++            
++    ESP_LOGI(TAG, "Device ID: %s", device_id);
++
+ 
+     // Create event group for WiFi events
+     wifi_event_group = xEventGroupCreate();
+@@ -499,6 +514,7 @@
+     // Set up destination address
+     dest_addr.sin_family = AF_INET;
+     dest_addr.sin_port = htons(DISCOVERY_PORT); // Use the discovery port constant
++    dest_addr.sin_addr.s_addr = ip;
+     
+     // Prepare enhanced discovery packet with our MAC address for identification
+     // Format: "ONECORE_DISCOVERY" + version byte (1) + MAC address (6 bytes)
+@@ -523,5 +539,77 @@
+     // Close the socket
+     close(sock);
+     
++    // Also send to additional discovery ports for better compatibility
++    const int additional_ports[] = ADDITIONAL_DISCOVERY_PORTS;
++    for (int i = 0; i < NUM_ADDITIONAL_PORTS; i++) {
++        // Skip if it's the same as the main discovery port
++        if (additional_ports[i] == DISCOVERY_PORT) {
++            continue;
++        }
++        
++        // Create a new socket for each port
++        sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
++        if (sock < 0) {
++            ESP_LOGW(TAG, "Unable to create socket for additional port %d: errno %d", 
++                    additional_ports[i], errno);
++            continue;
++        }
++        
++        // Set socket options to allow broadcast
++        if (setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast)) < 0) {
++            ESP_LOGW(TAG, "Failed to set socket broadcast option for port %d: errno %d", 
++                    additional_ports[i], errno);
++            close(sock);
++            continue;
++        }
++        
++        // Update destination port
++        dest_addr.sin_port = htons(additional_ports[i]);
++        
++        // Send the binary packet
++        err = sendto(sock, discovery_packet, packet_len, 0, 
++                    (struct sockaddr *)&dest_addr, sizeof(dest_addr));
++        
++        if (err < 0) {
++            ESP_LOGW(TAG, "Error sending to port %d: errno %d", additional_ports[i], errno);
++        } else {
++            ESP_LOGI(TAG, "Sent discovery packet to port %d", additional_ports[i]);
++        }
++        
++        // Also send a JSON format packet for better compatibility with JavaScript
++        char json_packet[JSON_BUFFER_SIZE];
++        int json_len = snprintf(json_packet, JSON_BUFFER_SIZE,
++                "{\"deviceId\":\"%s\","
++                "\"mac\":\"%02X:%02X:%02X:%02X:%02X:%02X\","
++                "\"type\":\"ESP32\","
++                "\"version\":\"1.0.0\","
++                "\"capabilities\":[\"wifi\",\"ble\",\"gpio\"],"
++                "\"timestamp\":%u}",
++                device_id,
++                our_mac_address[0], our_mac_address[1], our_mac_address[2],
++                our_mac_address[3], our_mac_address[4], our_mac_address[5],
++                (unsigned int)esp_timer_get_time() / 1000);
++        
++        if (json_len > 0 && json_len < JSON_BUFFER_SIZE) {
++            // Send the JSON packet
++            err = sendto(sock, json_packet, json_len, 0, 
++                        (struct sockaddr *)&dest_addr, sizeof(dest_addr));
++            
++            if (err < 0) {
++                ESP_LOGW(TAG, "Error sending JSON to port %d: errno %d", additional_ports[i], errno);
++            } else {
++                ESP_LOGI(TAG, "Sent JSON discovery packet to port %d: %s", additional_ports[i], json_packet);
++            }
++        } else {
++            ESP_LOGW(TAG, "JSON packet too large or error formatting: %d", json_len);
++        }
++        
++        // Close the socket
++        close(sock);
++    }
++    
++    // Log success
++    ESP_LOGI(TAG, "Discovery packets sent to all ports");
++    
+     return ESP_OK;
+ } 

@@ -8,4 +8,6 @@ export * from './settings';
 export * from './services';
 
 // Export recipes
-export * from './recipes/device'; 
+export * from './recipes/device';
+
+export { UDPDiagnosticScreen } from './components/UDPDiagnosticScreen'; 

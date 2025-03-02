@@ -1,7 +1,7 @@
-const { withUDPModule } = require('./udp-module-plugin');
+const withUDPModule = require('./udp-module-plugin');
 
-// Import the existing app.json configuration
-const config = require('./app.json');
-
-// Export the configuration with the UDPModule plugin
-module.exports = withUDPModule(config); 
+// Export a function that receives the config from Expo
+module.exports = function({ config }) {
+  // Apply the UDPModule plugin to the config
+  return withUDPModule(config);
+}; 

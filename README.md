@@ -188,6 +188,18 @@ socket.bind(8080);
 socket.send(data, port, address);
 ```
 
+### Using UDP in your code
+
+To use UDP in your application code, you should access it through the AppModel or QuicModel:
+
+```typescript
+// Using AppModel (recommended for application code)
+const socket = await appModel.createUdpSocket({ type: 'udp4' });
+
+// Using QuicModel directly (for lower-level access)
+const socket = await quicModel.createUdpSocket({ type: 'udp4' });
+```
+
 ## Development
 
 ### Prerequisites

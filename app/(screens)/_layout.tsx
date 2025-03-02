@@ -105,6 +105,15 @@ export default function ScreensLayout() {
                     ),
                 }}
             />
+            
+            <Stack.Screen
+                name="udp-diagnostic"
+                options={{
+                    headerTitle: "ESP32 UDP Diagnostics",
+                    headerLargeTitle: false,
+                    animation: 'slide_from_bottom',
+                }}
+            />
         </Stack>
     );
 } 

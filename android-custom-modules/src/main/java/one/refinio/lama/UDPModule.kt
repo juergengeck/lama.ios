@@ -18,6 +18,12 @@ import kotlin.concurrent.thread
  * 
  * This module provides UDP socket functionality for React Native on Android
  * using Java's DatagramSocket API.
+ * 
+ * Event names have been updated to use standard names with socketId in the payload:
+ * - 'udp-data' for message events (replaced 'message-$socketId')
+ * - 'udp-error' for error events (replaced 'error-$socketId')
+ * - 'udp-listening' for listening events (replaced 'listening-$socketId')
+ * - 'udp-close' for close events (replaced 'close-$socketId')
  */
 class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaModule(reactContext) {
     private val TAG = "UDPModule"
@@ -97,7 +103,9 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
                 startReceiveThread(socketId, socketInfo)
                 
                 // Emit the listening event
-                sendEvent("listening-$socketId", Arguments.createMap())
+                val listeningEvent = Arguments.createMap()
+                listeningEvent.putInt("socketId", socketId)
+                sendEvent("udp-listening", listeningEvent)
                 
                 promise.resolve(null)
             } catch (e: Exception) {
@@ -139,6 +147,17 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
                     Log.d(TAG, "Socket $socketId sent ${bytes.size} bytes to ${address}:$port")
                 }
                 
+                // Create the event data
+                val eventData = Arguments.createMap()
+                eventData.putInt("socketId", socketId)
+                eventData.putString("data", Base64.encodeToString(bytes, 0, bytes.size, Base64.NO_WRAP))
+                eventData.putString("address", address)
+                eventData.putInt("port", port)
+                eventData.putString("family", if (InetAddress.getByName(address).address.size == 4) "IPv4" else "IPv6")
+                
+                // Send the event to the JavaScript side
+                sendEvent("udp-data", eventData)
+                
                 promise.resolve(null)
             } catch (e: Exception) {
                 promise.reject("UDP_SEND_ERROR", "Failed to send data: ${e.message}", e)
@@ -169,7 +188,9 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
                 }
                 
                 // Emit the close event
-                sendEvent("close-$socketId", Arguments.createMap())
+                val closeEvent = Arguments.createMap()
+                closeEvent.putInt("socketId", socketId)
+                sendEvent("udp-close", closeEvent)
                 
                 promise.resolve(null)
             } catch (e: Exception) {
@@ -315,12 +336,14 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
                         
                         // Create the event data
                         val eventData = Arguments.createMap()
-                        eventData.putString("data", Base64.encodeToString(data, Base64.NO_WRAP))
+                        eventData.putInt("socketId", socketId)
+                        eventData.putString("data", Base64.encodeToString(data, 0, data.size, Base64.NO_WRAP))
                         eventData.putString("address", address)
                         eventData.putInt("port", port)
+                        eventData.putString("family", if (packet.address.address.size == 4) "IPv4" else "IPv6")
                         
-                        // Emit the message event
-                        sendEvent("message-$socketId", eventData)
+                        // Send the event to the JavaScript side
+                        sendEvent("udp-data", eventData)
                     } catch (e: Exception) {
                         if (!socketInfo.isClosed && !Thread.currentThread().isInterrupted) {
                             // Only report errors if the socket is still open
@@ -328,10 +351,11 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
                             
                             // Create the error event
                             val eventData = Arguments.createMap()
-                            eventData.putString("error", e.message ?: "Unknown error")
+                            eventData.putInt("socketId", socketId)
+                            eventData.putString("message", e.message ?: "Unknown error in receive thread")
                             
-                            // Emit the error event
-                            sendEvent("error-$socketId", eventData)
+                            // Send the error event
+                            sendEvent("udp-error", eventData)
                         }
                     }
                 }
@@ -341,10 +365,11 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
                     
                     // Create the error event
                     val eventData = Arguments.createMap()
-                    eventData.putString("error", e.message ?: "Unknown error")
+                    eventData.putInt("socketId", socketId)
+                    eventData.putString("message", "Error: socket closed unexpectedly")
                     
-                    // Emit the error event
-                    sendEvent("error-$socketId", eventData)
+                    // Send the error event
+                    sendEvent("udp-error", eventData)
                 }
             }
             
@@ -364,6 +389,55 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
         reactApplicationContext
             .getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
             .emit(eventName, params)
+    }
+    
+    /**
+     * Test event emission for diagnostic purposes
+     */
+    @ReactMethod
+    fun testEventEmission(promise: Promise) {
+        try {
+            Log.d(TAG, "🧪 Testing event emission")
+            
+            // Create a test event
+            val testEvent = Arguments.createMap()
+            testEvent.putInt("socketId", 1)
+            testEvent.putString("data", Base64.encodeToString("TEST_MESSAGE".toByteArray(), Base64.NO_WRAP))
+            testEvent.putString("address", "127.0.0.1")
+            testEvent.putInt("port", 12345)
+            testEvent.putString("family", "IPv4")
+            testEvent.putBoolean("isTestEvent", true)
+            
+            // Send test events
+            sendEvent("udp-data", testEvent)
+            
+            // Create a second test event for socket 2
+            testEvent.putInt("socketId", 2)
+            sendEvent("udp-data", testEvent)
+            
+            // Create an alternate test event
+            val alternateEvent = Arguments.createMap()
+            alternateEvent.putInt("socketId", 1)
+            alternateEvent.putString("data", Base64.encodeToString("ALTERNATE_TEST".toByteArray(), Base64.NO_WRAP))
+            alternateEvent.putString("address", "192.168.1.1")
+            alternateEvent.putInt("port", 54321)
+            alternateEvent.putString("family", "IPv4")
+            alternateEvent.putBoolean("isAlternateTest", true)
+            
+            // Send alternate test event
+            sendEvent("udp-data", alternateEvent)
+            
+            // Create result
+            val result = Arguments.createMap()
+            result.putBoolean("success", true)
+            result.putInt("eventsEmitted", 3)
+            result.putDouble("timestamp", System.currentTimeMillis().toDouble())
+            
+            promise.resolve(result)
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ Error testing event emission: ${e.message}", e)
+            promise.reject("TEST_EVENT_ERROR", "Failed to test event emission: ${e.message}", e)
+        }
     }
     
     /**

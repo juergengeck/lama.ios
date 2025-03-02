@@ -99,14 +99,25 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     
     setState(s => ({ ...s, loading: true }));
     try {
-      const manager = appModel.getModelManager();
-      const modelList = await manager.listModels();
+      // Safely check if modelManager exists
+      const modelManager = appModel.getModelManager?.();
+      if (!modelManager) {
+        setState(s => ({ 
+          ...s, 
+          // We don't treat this as an error, just a state
+          models: [],
+          loading: false 
+        }));
+        return;
+      }
+      
+      const modelList = await modelManager.listModels();
       setState(s => ({ ...s, models: modelList, error: undefined, loading: false }));
     } catch (err) {
       console.error('[AIModelSettings] Failed to load models:', err);
       setState(s => ({ 
         ...s, 
-        error: t('settings.ai.models.error.loadFailed'),
+        models: [], // Empty list instead of error
         loading: false 
       }));
     }
@@ -304,22 +315,40 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     );
   }
 
-  // Show error state if app model is not available after initialization
+  // Show informational state if app model is not available after initialization
   if (!appModel && !isInitializing) {
     return (
       <View style={localStyles.loadingContainer}>
-        <Text style={{ color: paperTheme.colors.error }}>
-          {t('settings.ai.models.error.noModel')}
-        </Text>
+        <View style={localStyles.infoContainer}>
+          <Text style={{ color: paperTheme.colors.onSurface, fontSize: 16, marginBottom: 10 }}>
+            {t('settings.ai.models.noModel')}
+          </Text>
+          <Text style={{ color: paperTheme.colors.onSurfaceVariant, textAlign: 'center' }}>
+            {t('settings.ai.models.noAIModelsDescription')}
+          </Text>
+        </View>
       </View>
     );
   }
 
-  // Show empty state if no models and not importing
-  if (state.models.length === 0 && !state.importing.active) {
+  // Show informational state if model manager is not available
+  if (!appModel?.getModelManager?.() && !isInitializing) {
     return (
       <ScrollView style={localStyles.container}>
         <List.Section>
+          <Text variant="titleMedium" style={[localStyles.sectionTitle, { color: paperTheme.colors.onSurface }]}>
+            {t('settings.ai.models.status')}
+          </Text>
+          
+          <View style={localStyles.infoContainer}>
+            <Text style={{ color: paperTheme.colors.onSurface, fontSize: 16, marginBottom: 10 }}>
+              {t('settings.ai.models.noModelManager', { defaultValue: 'AI models are not configured' })}
+            </Text>
+            <Text style={{ color: paperTheme.colors.onSurfaceVariant, textAlign: 'center', marginBottom: 16 }}>
+              {t('settings.ai.models.needsConfiguration', { defaultValue: 'AI features need to be configured. This could be due to hardware limitations, network issues, or incomplete setup.' })}
+            </Text>
+          </View>
+
           <Text variant="titleMedium" style={[localStyles.sectionTitle, { color: paperTheme.colors.onSurface }]}>
             {t('settings.ai.models.import.title')}
           </Text>
@@ -328,7 +357,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
             title={<Text>{t('settings.ai.models.import.fromFile')}</Text>}
             description={
               <Text>
-                {error || t('settings.ai.models.import.error.noFile')}
+                {t('settings.ai.models.import.error.noFile')}
               </Text>
             }
             right={props => (
@@ -336,72 +365,10 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
                 icon="file-upload"
                 iconColor={paperTheme.colors.primary}
                 onPress={handleFileImport}
-                disabled={state.importing.active}
+                disabled={true}
               />
             )}
           />
-
-          <List.Item
-            title={<Text>{t('settings.ai.models.import.fromUrl')}</Text>}
-            description={
-              <Text>
-                {t('settings.ai.models.import.error.noUrl')}
-              </Text>
-            }
-            right={props => (
-              <IconButton
-                icon="link"
-                iconColor={paperTheme.colors.primary}
-                onPress={() => setState(s => ({ ...s, urlDialog: { visible: true, url: '' } }))}
-                disabled={state.importing.active}
-              />
-            )}
-          />
-
-          <Portal>
-            <Dialog visible={state.urlDialog.visible} onDismiss={() => setState(s => ({ ...s, urlDialog: { visible: false, url: '' } }))} style={localStyles.urlDialog}>
-              <Dialog.Title>{t('settings.ai.models.import.url.title')}</Dialog.Title>
-              <Dialog.Content>
-                <TextInput
-                  label={t('settings.ai.models.import.url.label')}
-                  value={state.urlDialog.url}
-                  onChangeText={url => setState(s => ({ ...s, urlDialog: { ...s.urlDialog, url } }))}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  keyboardType="url"
-                />
-              </Dialog.Content>
-              <Dialog.Actions>
-                <IconButton
-                  icon="close"
-                  onPress={() => setState(s => ({ ...s, urlDialog: { visible: false, url: '' } }))}
-                />
-                <IconButton
-                  icon="check"
-                  onPress={async () => {
-                    const url = state.urlDialog.url;
-                    if (!url) return;
-                    setState(s => ({ 
-                      ...s, 
-                      urlDialog: { visible: false, url: '' },
-                      importing: {
-                        active: true,
-                        file: url,
-                        progress: 0,
-                        status: 'Downloading model...'
-                      }
-                    }));
-                    await handleOperation(async () => {
-                      const manager = appModel?.getModelManager();
-                      if (!manager) return;
-                      await manager.importFromUrl(url);
-                    });
-                  }}
-                  disabled={!state.urlDialog.url}
-                />
-              </Dialog.Actions>
-            </Dialog>
-          </Portal>
 
           <Text variant="bodySmall" style={[localStyles.subsectionTitle, { color: paperTheme.colors.onSurfaceVariant }]}>
             {t('settings.ai.models.recommended')}
@@ -417,16 +384,11 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
                 </Text>
               }
               right={props => (
-                state.importing.active ? (
-                  <ActivityIndicator size="small" color={paperTheme.colors.primary} />
-                ) : (
-                  <IconButton
-                    icon="package-variant"
-                    iconColor={paperTheme.colors.primary}
-                    onPress={() => handleImportFromAsset(predefinedModel)}
-                    disabled={state.importing.active}
-                  />
-                )
+                <IconButton
+                  icon="package-variant"
+                  iconColor={paperTheme.colors.outline}
+                  disabled={true}
+                />
               )}
             />
           ))}
@@ -591,6 +553,18 @@ const localStyles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
+  },
+  errorContainer: {
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    maxWidth: 400,
+  },
+  infoContainer: {
+    padding: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    maxWidth: 400,
   },
   error: {
     marginHorizontal: 16,

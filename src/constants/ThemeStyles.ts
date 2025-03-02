@@ -3,41 +3,89 @@ import type { MD3Theme } from 'react-native-paper';
 
 /**
  * Creates reusable styles that depend on the theme
+ * Following Apple's iOS Settings design patterns for consistency across all screens
  * @param theme The current theme
  * @returns StyleSheet with theme-dependent styles
  */
 export function createThemedStyles(theme: MD3Theme) {
+  // Common values
+  const borderRadius = 10;
+  const standardPadding = 16;
+  const smallPadding = 8;
+  
   return StyleSheet.create({
     // Layout
     screenContainer: {
       flex: 1,
       backgroundColor: theme.colors.background,
     },
-
+    
+    // Typography
+    screenTitle: {
+      fontSize: 34,
+      fontWeight: 'bold',
+      paddingHorizontal: standardPadding,
+      paddingTop: standardPadding,
+      paddingBottom: smallPadding,
+      color: theme.colors.onBackground,
+    },
+    sectionHeader: {
+      fontSize: 13,
+      fontWeight: '500',
+      paddingHorizontal: standardPadding,
+      paddingTop: 24,
+      paddingBottom: 8,
+      color: Platform.select({
+        ios: theme.dark ? '#858585' : '#858585',
+        default: theme.colors.onSurfaceVariant,
+      }),
+      textTransform: 'uppercase',
+    },
+    itemTitle: {
+      fontSize: 17,
+      fontWeight: '400',
+      color: theme.colors.onSurface,
+    },
+    itemDescription: {
+      fontSize: 13,
+      color: theme.colors.onSurfaceVariant,
+    },
+    
     // Error styles
     error: {
-      marginHorizontal: 16,
-      marginBottom: 16,
+      marginHorizontal: standardPadding,
+      marginBottom: standardPadding,
       color: theme.colors.error,
+      fontSize: 13,
     },
-
-    // Settings styles
-    settingsSection: {
-      marginBottom: 16,
-      marginHorizontal: 16,
+    
+    // Card/Container styles - based on iOS Settings
+    card: {
+      marginHorizontal: standardPadding,
+      marginBottom: standardPadding,
       backgroundColor: Platform.select({
         ios: theme.dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 1)',
-        default: 'transparent',
+        default: theme.colors.surface,
       }),
-      borderRadius: Platform.select({
-        ios: 10,
-        default: 0,
+      borderRadius: borderRadius,
+      overflow: 'hidden',
+      // No shadows in iOS Settings
+    },
+    
+    // Settings styles
+    settingsSection: {
+      marginBottom: standardPadding,
+      marginHorizontal: standardPadding,
+      backgroundColor: Platform.select({
+        ios: theme.dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 1)',
+        default: theme.colors.surface,
       }),
+      borderRadius: borderRadius,
       overflow: 'hidden',
     },
     settingsSectionTitle: {
-      paddingHorizontal: 16,
-      paddingTop: 16,
+      paddingHorizontal: standardPadding,
+      paddingTop: 24,
       paddingBottom: 8,
       fontSize: 13,
       color: Platform.select({
@@ -47,21 +95,15 @@ export function createThemedStyles(theme: MD3Theme) {
       textTransform: 'uppercase',
     },
     settingsItem: {
-      paddingVertical: 8,
+      paddingVertical: smallPadding,
       backgroundColor: Platform.select({
         ios: theme.dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 1)',
-        default: 'transparent',
+        default: theme.colors.surface,
       }),
     },
     settingsItemLast: {
-      borderBottomLeftRadius: Platform.select({
-        ios: 10,
-        default: 0,
-      }),
-      borderBottomRightRadius: Platform.select({
-        ios: 10,
-        default: 0,
-      }),
+      borderBottomLeftRadius: borderRadius,
+      borderBottomRightRadius: borderRadius,
     },
     settingsDivider: {
       height: StyleSheet.hairlineWidth,
@@ -69,25 +111,156 @@ export function createThemedStyles(theme: MD3Theme) {
         ios: theme.dark ? 'rgba(60, 60, 67, 0.29)' : 'rgba(60, 60, 67, 0.29)',
         default: theme.colors.outlineVariant,
       }),
-      marginLeft: 16,
+      marginLeft: standardPadding,
     },
-
-    // Surface styles
-    surfaceContainer: {
-      marginHorizontal: 16,
+    
+    // Input fields - iOS style
+    inputContainer: {
+      marginHorizontal: standardPadding,
+      marginBottom: 24,
+    },
+    inputLabel: {
+      fontSize: 17,
+      color: theme.colors.onSurface,
       marginBottom: 8,
     },
-    surface: {
-      borderRadius: 12,
-      overflow: 'hidden',
-      backgroundColor: theme.colors.surfaceVariant,
+    input: {
+      backgroundColor: 'transparent',
+      paddingHorizontal: 0,
+      paddingVertical: 8,
+      paddingBottom: 10,
+      fontSize: 17,
+      color: theme.colors.onSurface,
+      borderWidth: 0,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: Platform.select({
+        ios: theme.dark ? 'rgba(60, 60, 67, 0.3)' : 'rgba(60, 60, 67, 0.3)',
+        default: theme.colors.outline,
+      }),
+      width: '100%',
     },
-
+    
+    // Button styles - iOS style
+    buttonPrimary: {
+      backgroundColor: '#3478F6', // iOS blue
+      borderRadius: borderRadius,
+      paddingVertical: 14,
+      marginHorizontal: standardPadding,
+      marginBottom: standardPadding,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    buttonPrimaryText: {
+      color: 'white',
+      fontSize: 17,
+      fontWeight: '600',
+    },
+    buttonSecondary: {
+      borderRadius: borderRadius,
+      paddingVertical: 14,
+      marginHorizontal: standardPadding,
+      marginBottom: standardPadding,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    buttonSecondaryText: {
+      color: '#3478F6', // iOS blue
+      fontSize: 17,
+      fontWeight: '400',
+    },
+    buttonLink: {
+      paddingVertical: smallPadding,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    buttonLinkText: {
+      color: '#3478F6', // iOS blue
+      fontSize: 17,
+      fontWeight: '400',
+    },
+    
+    // Device settings specific styles
+    deviceItem: {
+      marginBottom: 4,
+    },
+    deviceControls: {
+      flexDirection: 'row',
+      alignItems: 'center',
+    },
+    emptyText: {
+      padding: standardPadding,
+      fontStyle: 'italic',
+      textAlign: 'center',
+      color: theme.colors.onSurfaceVariant,
+    },
+    
+    // Collapsible sections (for Start screen)
+    collapsibleSection: {
+      marginHorizontal: standardPadding,
+      marginBottom: standardPadding,
+      backgroundColor: Platform.select({
+        ios: theme.dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 1)',
+        default: theme.colors.surface,
+      }),
+      borderRadius: borderRadius,
+      overflow: 'hidden',
+    },
+    collapsibleHeader: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      paddingHorizontal: standardPadding,
+      paddingVertical: 14,
+    },
+    collapsibleHeaderText: {
+      fontSize: 17,
+      fontWeight: '600',
+      color: theme.colors.onSurface,
+    },
+    collapsibleContent: {
+      paddingHorizontal: standardPadding,
+      paddingBottom: standardPadding,
+    },
+    
+    // Action buttons (for Start screen)
+    actionButton: {
+      borderWidth: 1,
+      borderColor: '#3478F6', // iOS blue
+      borderRadius: borderRadius,
+      paddingVertical: 12,
+      marginVertical: 8,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    actionButtonText: {
+      color: '#3478F6', // iOS blue
+      fontSize: 17,
+      fontWeight: '400',
+    },
+    
+    // Surface styles
+    surfaceContainer: {
+      marginHorizontal: standardPadding,
+      marginBottom: smallPadding,
+    },
+    surface: {
+      borderRadius: borderRadius,
+      overflow: 'hidden',
+      backgroundColor: Platform.select({
+        ios: theme.dark ? 'rgba(255, 255, 255, 0.05)' : 'rgba(255, 255, 255, 1)',
+        default: theme.colors.surface,
+      }),
+    },
+    
     // Dividers
     divider: {
-      backgroundColor: theme.colors.outlineVariant,
+      height: StyleSheet.hairlineWidth,
+      backgroundColor: Platform.select({
+        ios: theme.dark ? 'rgba(60, 60, 67, 0.29)' : 'rgba(60, 60, 67, 0.29)',
+        default: theme.colors.outlineVariant,
+      }),
     },
-
+    
     // Loading overlay
     loadingOverlay: {
       ...StyleSheet.absoluteFillObject,
@@ -96,36 +269,43 @@ export function createThemedStyles(theme: MD3Theme) {
       justifyContent: 'center',
       zIndex: 1000,
     },
-
-    // Modal styles
+    
+    // Modal styles - iOS style
     modalContainer: {
       flex: 1,
       justifyContent: 'center',
-      padding: 16,
-      backgroundColor: theme.colors.scrim,
+      padding: standardPadding,
+      backgroundColor: 'rgba(0, 0, 0, 0.5)',
     },
     modalContent: {
-      borderRadius: 12,
+      borderRadius: borderRadius,
       padding: 24,
-      backgroundColor: theme.colors.surface,
+      backgroundColor: Platform.select({
+        ios: theme.dark ? '#1C1C1E' : 'white',
+        default: theme.colors.surface,
+      }),
     },
     modalTitle: {
-      marginBottom: 16,
+      marginBottom: standardPadding,
       textAlign: 'center',
+      fontSize: 17,
+      fontWeight: '600',
       color: theme.colors.onSurface,
     },
     modalText: {
-      marginBottom: 16,
+      marginBottom: standardPadding,
       textAlign: 'center',
+      fontSize: 15,
       color: theme.colors.onSurface,
     },
     modalActions: {
       flexDirection: 'row',
-      justifyContent: 'flex-end',
-      marginTop: 16,
+      justifyContent: 'space-between',
+      marginTop: standardPadding,
     },
     modalButton: {
-      marginLeft: 8,
+      flex: 1,
+      marginHorizontal: 4,
     },
   });
 } 

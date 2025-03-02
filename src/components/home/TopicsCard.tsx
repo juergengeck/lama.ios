@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import { Card, List, Text, IconButton, useTheme } from 'react-native-paper';
+import { List, Text, IconButton, useTheme } from 'react-native-paper';
 import { router } from 'expo-router';
 import { useTopics, type TopicListItem } from '@/hooks/chat/topicHooks';
 import { useModel } from '@/hooks/model';
-import { Button } from '@/components/Button';
+import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import type { Model } from '@src/models/Model';
 
 /**
@@ -13,6 +13,7 @@ import type { Model } from '@src/models/Model';
 export function TopicsCard() {
   const [expanded, setExpanded] = useState(true);
   const theme = useTheme();
+  const { styles: themedStyles } = useAppTheme();
   
   // Safely access the model with error handling
   let model: Model | undefined;
@@ -37,79 +38,82 @@ export function TopicsCard() {
   // If model is not initialized, show a loading state
   if (!model) {
     return (
-      <Card style={styles.card}>
-        <Card.Title title="Topics" />
-        <Card.Content>
+      <View style={themedStyles.collapsibleSection}>
+        <View style={themedStyles.collapsibleHeader}>
+          <Text style={themedStyles.collapsibleHeaderText}>Topics</Text>
+        </View>
+        <View style={themedStyles.collapsibleContent}>
           <Text>Loading topics...</Text>
-        </Card.Content>
-      </Card>
+        </View>
+      </View>
     );
   }
 
   return (
-    <Card style={styles.card}>
-      <TouchableOpacity onPress={() => setExpanded(!expanded)}>
-        <Card.Title
-          title="Topics"
-          right={(props) => (
-            <IconButton
-              {...props}
-              icon={expanded ? 'chevron-up' : 'chevron-down'}
-              onPress={() => setExpanded(!expanded)}
-            />
-          )}
+    <View style={themedStyles.collapsibleSection}>
+      <TouchableOpacity onPress={() => setExpanded(!expanded)} style={themedStyles.collapsibleHeader}>
+        <Text style={themedStyles.collapsibleHeaderText}>Topics</Text>
+        <IconButton
+          icon={expanded ? 'chevron-up' : 'chevron-down'}
+          onPress={() => setExpanded(!expanded)}
+          size={20}
         />
       </TouchableOpacity>
 
       {expanded && (
-        <Card.Content>
+        <View style={themedStyles.collapsibleContent}>
           {topics.length === 0 ? (
-            <Button
-              title="Add Topic"
+            <TouchableOpacity
               onPress={handleAddTopic}
-              mode="outlined"
-              style={styles.addButton}
-              textStyle={{ color: theme.colors.primary }}
-            />
+              style={themedStyles.actionButton}
+            >
+              <Text style={themedStyles.actionButtonText}>Add Topic</Text>
+            </TouchableOpacity>
           ) : (
-            <List.Section>
+            <View>
               {topics.map((topic: TopicListItem) => (
-                <List.Item
+                <TouchableOpacity
                   key={topic.id}
-                  title={topic.name}
-                  description={topic.lastMessage}
-                  right={(props) => (
-                    <View style={styles.rightContent}>
-                      <Text style={styles.participantCount}>
-                        {topic.participantCount} participants
-                      </Text>
-                      <IconButton {...props} icon="chevron-right" />
-                    </View>
-                  )}
                   onPress={() => handleTopicPress(topic.id)}
-                />
+                  style={styles.topicItem}
+                >
+                  <View style={styles.topicContent}>
+                    <Text style={themedStyles.itemTitle}>{topic.name}</Text>
+                    <Text style={themedStyles.itemDescription}>{topic.lastMessage}</Text>
+                  </View>
+                  <View style={styles.rightContent}>
+                    <Text style={styles.participantCount}>
+                      {topic.participantCount} participants
+                    </Text>
+                    <IconButton icon="chevron-right" size={20} />
+                  </View>
+                </TouchableOpacity>
               ))}
-              <List.Item
-                title="Add Topic"
-                left={props => <List.Icon {...props} icon="plus" />}
+              <TouchableOpacity
                 onPress={handleAddTopic}
-              />
-            </List.Section>
+                style={themedStyles.actionButton}
+              >
+                <Text style={themedStyles.actionButtonText}>Add Topic</Text>
+              </TouchableOpacity>
+            </View>
           )}
-        </Card.Content>
+        </View>
       )}
-    </Card>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    margin: 16,
+  topicItem: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: 'rgba(60, 60, 67, 0.29)',
   },
-  addButton: {
-    marginVertical: 8,
-    borderRadius: 8,
-    height: 48,
+  topicContent: {
+    flex: 1,
   },
   rightContent: {
     flexDirection: 'row',
@@ -118,5 +122,6 @@ const styles = StyleSheet.create({
   participantCount: {
     opacity: 0.6,
     marginRight: 8,
+    fontSize: 13,
   },
 }); 

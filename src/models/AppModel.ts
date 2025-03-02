@@ -2,7 +2,7 @@ import { Model } from '@refinio/one.models/lib/models/Model.js';
 import QuestionnaireModel from '@refinio/one.models/lib/models/QuestionnaireModel.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import ChannelManager, { QueryOptions } from '@refinio/one.models/lib/models/ChannelManager.js';
 import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import Notifications from '@refinio/one.models/lib/models/Notifications.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
@@ -46,7 +46,7 @@ export class AppModel extends Model {
     private auth?: Authenticator;
     public readonly onModelManagerReady = new OEvent<() => void>();
     private _isModelManagerReady = false;
-    public readonly quicModel: QuicModel;
+    private _quicModel?: QuicModel;
     private deviceDiscoveryService?: DeviceDiscoveryService;
     private services = new Map<string, any>();
 
@@ -58,16 +58,43 @@ export class AppModel extends Model {
         this.topicModel = new TopicModel(this.channelManager, this.leuteModel);
         this.notifications = new Notifications(this.channelManager);
         
-        // Initialize QuicModel
-        this.quicModel = new QuicModel();
-        
         // Initialize journal model with channel source
         const journalSource: JournalSource = {
             event: this.channelManager.onUpdated,
-            retrieveFn: async function* (this: AppModel) {
-                const iterator = this.channelManager.objectIterator({ channelId: 'journal' });
-                for await (const entry of iterator) {
-                    yield entry.data;
+            retrieveFn: async function* (this: AppModel, queryOptions?: QueryOptions) {
+                console.log('[AppModel:JournalSource] retrieveFn called with queryOptions:', queryOptions);
+                try {
+                    console.log('[AppModel:JournalSource] Getting channel manager objectIterator for journal channel');
+                    
+                    // Create the objectIterator for the journal channel
+                    const iterator = this.channelManager.objectIterator({ 
+                        channelId: 'journal', 
+                        ...queryOptions 
+                    });
+                    
+                    console.log('[AppModel:JournalSource] Starting to iterate through journal channel objects');
+                    let count = 0;
+                    
+                    try {
+                        for await (const entry of iterator) {
+                            count++;
+                            console.log(`[AppModel:JournalSource] Processing journal object ${count}:`, entry.id);
+                            yield entry.data;
+                        }
+                    } catch (iteratorError) {
+                        console.error('[AppModel:JournalSource] Error during iteration:', iteratorError);
+                        // Don't rethrow - allow partial processing of what we've got so far
+                    }
+                    
+                    console.log(`[AppModel:JournalSource] Finished iteration, yielded ${count} entries`);
+                } catch (error) {
+                    console.error('[AppModel:JournalSource] Error in retrieveFn:', error);
+                    if (error instanceof Error && error.stack) {
+                        console.error('[AppModel:JournalSource] Error stack:', error.stack);
+                    }
+                    // We'll continue without throwing to keep the app functional
+                    console.warn('[AppModel:JournalSource] Continuing despite error to prevent UI from getting stuck');
+                    // No yield and no throw - the iterator will just finish
                 }
             }.bind(this),
             eventType: 'journal'
@@ -150,38 +177,37 @@ export class AppModel extends Model {
                 checkReady();
             });
             
-            // Initialize QuicModel after Leute model is fully initialized
-            try {
-                await this.quicModel.init();
-                console.log('[AppModel] QuicModel initialized');
-                
-                // Set up device discovery service if we have a device settings service
-                const deviceSettingsService = this.getService<DeviceSettingsService>('deviceSettings');
-                const deviceDiscoveryManager = this.getDeviceDiscoveryManager();
-                
-                if (deviceSettingsService && deviceDiscoveryManager) {
-                    this.deviceDiscoveryService = createDeviceDiscoveryService(
-                        deviceDiscoveryManager,
-                        deviceSettingsService
-                    );
-                    console.log('[AppModel] DeviceDiscoveryService initialized');
-                }
-            } catch (error) {
-                console.warn('[AppModel] QuicModel initialization failed:', error);
-                // Continue with initialization even if QuicModel fails
-            }
-            
-            // Initialize dependent models in sequence
+            // Initialize dependent models in sequence - BEFORE network components
+            console.log('[AppModel] LeuteModel ready, initializing channel manager');
             await this.channelManager.init();
+            console.log('[AppModel] ChannelManager initialized, continuing with app models');
+
+            // *** CRITICAL MODELS - Initialize these first before any network components ***
             await this.questionnaireModel.init();
-            await this.topicModel.init();
+            console.log('[AppModel] QuestionnaireModel initialized');
+            
+            await this.topicModel.init(); 
+            console.log('[AppModel] TopicModel initialized');
+            
             await this.journalModel.init();
+            console.log('[AppModel] JournalModel initialized');
             
             // Get profile after ensuring leute model is fully ready
             const me = await this.leuteModel.me();
             this.profile = await me.mainProfile();
+            console.log('[AppModel] Profile loaded');
 
-            // Initialize LLMManager after profile is available
+            // Now that core models are initialized, start network components in parallel
+            // This ensures the app UI can become functional even if network initialization is slow
+            console.log('[AppModel] Core models initialized, starting network components initialization');
+            
+            // Start QuicModel initialization in the background
+            const quicInitPromise = this.initQuicModel().catch(error => {
+                console.warn('[AppModel] QuicModel initialization failed but continuing app startup:', error);
+                // We continue anyway
+            });
+            
+            // Meanwhile, continue with LLMManager initialization
             console.log('[AppModel] Initializing LLMManager');
             const modelManager = await LLMManager.getInstance(
                 this.profile.personId,
@@ -189,6 +215,7 @@ export class AppModel extends Model {
                 this.leuteModel
             );
             this.setModelManager(modelManager);
+            console.log('[AppModel] LLMManager initialized');
 
             // Initialize AI assistant model with proper IDs
             console.log('[AppModel] Initializing AI assistant model');
@@ -203,6 +230,37 @@ export class AppModel extends Model {
             // Initialize AI topics
             console.log('[AppModel] Initializing AI topics');
             await this.aiAssistantModel.initializeAITopics();
+            console.log('[AppModel] AI topics initialized');
+            
+            // Wait for QuicModel initialization to complete (or timeout)
+            try {
+                await quicInitPromise;
+                console.log('[AppModel] QuicModel initialization completed');
+                
+                // Log diagnostics after initialization
+                try {
+                    this.quicModel.logDiagnostics();
+                } catch (diagnosticError) {
+                    console.warn('[AppModel] Error running QUIC diagnostics:', diagnosticError);
+                }
+            } catch (error) {
+                console.warn('[AppModel] Error while waiting for QuicModel initialization:', error);
+            }
+            
+            // Initialize DeviceDiscoveryManager with QuicModel - AFTER everything else is ready
+            console.log('[AppModel] Setting up DeviceDiscoveryManager...');
+            try {
+                const deviceDiscoveryManager = DeviceDiscoveryManager.getInstance();
+                if (deviceDiscoveryManager) {
+                    await deviceDiscoveryManager.setQuicModel(this.quicModel);
+                    // Start discovery after everything else is initialized
+                    await deviceDiscoveryManager.startDiscovery();
+                    console.log('[AppModel] Device discovery started');
+                }
+            } catch (deviceError) {
+                console.warn('[AppModel] Error during device discovery setup:', deviceError);
+                // Continue even if device discovery fails
+            }
 
             // Finally trigger state change
             this.state.triggerEvent('init');
@@ -333,11 +391,14 @@ export class AppModel extends Model {
     }
     
     /**
-     * Create a UDP socket through the QuicModel
-     * This provides a convenient shorthand while maintaining proper architecture
+     * Create a UDP socket
+     * 
+     * This convenience method creates a UDP socket through the QuicModel.
+     * @param options Socket options
+     * @returns A promise that resolves to the created socket
      */
-    createUdpSocket(options: UDPSocketOptions = {}): UDPSocket {
-        return this.quicModel.createUdpSocket(options);
+    async createUdpSocket(options: UDPSocketOptions = {}): Promise<UDPSocket> {
+        return await this.quicModel.createUdpSocket(options);
     }
 
     /**
@@ -430,5 +491,59 @@ export class AppModel extends Model {
         }
         
         // ... existing cleanup code ...
+    }
+
+    /**
+     * Initialize the QUIC model
+     */
+    private async initQuicModel(): Promise<void> {
+        console.log('[AppModel] Initializing QUIC model');
+        
+        // Set a timeout for the entire initialization process
+        const timeout = setTimeout(() => {
+            console.warn('[AppModel] QuicModel initialization timed out, continuing app startup anyway');
+            // We don't need to do anything else here, just let the app continue
+        }, 7000); // 7 seconds should be enough
+        
+        try {
+            try {
+                // Request permissions right at app startup
+                const permissionsResult = await this.quicModel.checkAndRequestPermissions();
+                console.log('[AppModel] Network permissions check result:', permissionsResult);
+            } catch (permissionError) {
+                console.warn('[AppModel] Error checking network permissions:', permissionError);
+                // Continue with initialization even if permission check fails
+            }
+            
+            try {
+                // Use the static ensureInitialized method to handle initialization safely
+                await QuicModel.ensureInitialized();
+                console.log('[AppModel] QuicModel initialization attempt completed');
+                
+                // Log diagnostics after initialization
+                try {
+                    this.quicModel.logDiagnostics();
+                } catch (diagnosticError) {
+                    console.warn('[AppModel] Error running QUIC diagnostics:', diagnosticError);
+                }
+            } catch (initError) {
+                console.error('[AppModel] Error initializing QuicModel:', initError);
+                console.warn('[AppModel] QuicModel initialization failed, app will continue with limited functionality');
+            }
+        } finally {
+            clearTimeout(timeout);
+            console.log('[AppModel] QuicModel initialization process completed');
+        }
+    }
+
+    /**
+     * Gets the QuicModel singleton instance.
+     * This ensures we always get the singleton instance even if accessed from different places.
+     */
+    public get quicModel(): QuicModel {
+        if (!this._quicModel) {
+            this._quicModel = QuicModel.getInstance();
+        }
+        return this._quicModel;
     }
 } 

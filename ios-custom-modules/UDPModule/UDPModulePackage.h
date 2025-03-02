@@ -1,6 +1,6 @@
 #pragma once
 
-#include <ReactCommon/TurboModuleBinding.h>
+#include <ReactCommon/TurboModule.h>
 
 namespace facebook {
 namespace react {

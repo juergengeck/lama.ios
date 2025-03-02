@@ -119,4 +119,5 @@ function copyDirectory(source, destination) {
   }
 }
 
-module.exports = { withUDPModule }; 
+// Export the function directly instead of an object
+module.exports = withUDPModule; 
