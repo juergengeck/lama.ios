@@ -33,7 +33,7 @@ interface UDPModuleInterface {
   // Event handling
   setDataEventHandler(socketId: number): Promise<void>;
   addListener(eventName: string): void;
-  removeListener(eventName: string): void;
+  removeListeners(count: number): void;
   
   // Constants
   getConstants?(): {
@@ -62,13 +62,6 @@ try {
 // Create a native event emitter for handling all UDP events
 const eventEmitter = new NativeEventEmitter(UDPModule as any);
 
-// Register for UDP events with the native module - only needs to be done once
-// The native module now uses standard event names
-UDPModule.addListener('udp-data');
-UDPModule.addListener('udp-error');
-UDPModule.addListener('udp-listening');
-UDPModule.addListener('udp-close');
-
 /**
  * Enhanced UDP socket interface with multicast support
  */
@@ -91,8 +84,11 @@ export interface UDPSocket {
   
   // Event handling
   addListener: (eventType: string, listener: (...args: any[]) => void) => void;
-  removeListener: (eventType: string, listener: (...args: any[]) => void) => void;
+  removeAllListeners: (eventType: string) => void;
 }
+
+// Track subscriptions for each socket
+const subscriptions: Record<number, any[]> = {};
 
 /**
  * Create a UDP socket
@@ -100,6 +96,9 @@ export interface UDPSocket {
 export function createSocket(options: any = {}): Promise<UDPSocket> {
   return UDPModule.createSocket(options)
     .then((socketId) => {
+      // Initialize subscription array for this socket
+      subscriptions[socketId] = [];
+      
       const socket: UDPSocket = {
         bind: (port, address = '0.0.0.0') => {
           return UDPModule.bind(socketId, port, address);
@@ -117,6 +116,11 @@ export function createSocket(options: any = {}): Promise<UDPSocket> {
           return UDPModule.send(socketId, data, port, host);
         },
         close: () => {
+          // Clean up all subscriptions when socket is closed
+          if (subscriptions[socketId]) {
+            subscriptions[socketId].forEach(sub => sub.remove());
+            delete subscriptions[socketId];
+          }
           return UDPModule.close(socketId);
         },
         
@@ -145,62 +149,71 @@ export function createSocket(options: any = {}): Promise<UDPSocket> {
           return UDPModule.setMulticastLoopback(socketId, flag);
         },
         
-        // Event handling
+        // Event handling - key improvement here
         addListener: (eventType, listener) => {
           if (eventType === 'message') {
+            // Make sure we're set up to receive data events
             UDPModule.setDataEventHandler(socketId)
               .then(() => {
-                // Listen to the generic 'udp-data' event and filter by socketId in the payload
+                // Create subscription specific to this socket
                 const subscription = eventEmitter.addListener('udp-data', (data) => {
                   // Only forward events for this socket
                   if (data && data.socketId === socketId) {
                     listener(data);
                   }
                 });
+                
+                // Store subscription for cleanup
+                if (subscriptions[socketId]) {
+                  subscriptions[socketId].push(subscription);
+                }
               })
               .catch(error => {
                 console.error(`Failed to set data event handler for socket ${socketId}:`, error);
               });
-          }
-          
-          // Add support for other event types
-          if (eventType === 'error') {
-            // Listen to the generic 'udp-error' event and filter by socketId
-            eventEmitter.addListener('udp-error', (data) => {
+          } else if (eventType === 'error') {
+            const subscription = eventEmitter.addListener('udp-error', (data) => {
               if (data && data.socketId === socketId) {
                 listener(data);
               }
             });
-          }
-          
-          if (eventType === 'listening') {
-            // Listen to the generic 'udp-listening' event and filter by socketId
-            eventEmitter.addListener('udp-listening', (data) => {
+            
+            if (subscriptions[socketId]) {
+              subscriptions[socketId].push(subscription);
+            }
+          } else if (eventType === 'listening') {
+            const subscription = eventEmitter.addListener('udp-listening', (data) => {
               if (data && data.socketId === socketId) {
                 listener(data);
               }
             });
-          }
-          
-          if (eventType === 'close') {
-            // Listen to the generic 'udp-close' event and filter by socketId
-            eventEmitter.addListener('udp-close', (data) => {
+            
+            if (subscriptions[socketId]) {
+              subscriptions[socketId].push(subscription);
+            }
+          } else if (eventType === 'close') {
+            const subscription = eventEmitter.addListener('udp-close', (data) => {
               if (data && data.socketId === socketId) {
                 listener(data);
               }
             });
+            
+            if (subscriptions[socketId]) {
+              subscriptions[socketId].push(subscription);
+            }
           }
         },
-        removeListener: (eventType, listener) => {
-          // Note: We can't selectively remove individual listeners with the current API
-          // This is a limitation of the NativeEventEmitter implementation
-          // For a complete solution, we would need to track subscriptions
-          
-          // For now, we could manually remove all listeners for this socket by using
-          // filter functions and re-adding other sockets' listeners, but this is complex
-          
-          // Instead, we warn the user that removeListener has limitations
-          console.warn(`UDP socket ${socketId}: removeListener called, but can't selectively remove listeners. Consider using close() instead.`);
+        removeAllListeners: (eventType) => {
+          // Remove all listeners for a specific event type
+          if (subscriptions[socketId]) {
+            subscriptions[socketId] = subscriptions[socketId].filter(sub => {
+              if (sub.eventType === eventType) {
+                sub.remove();
+                return false;
+              }
+              return true;
+            });
+          }
         }
       };
       

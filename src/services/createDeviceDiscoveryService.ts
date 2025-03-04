@@ -1,16 +1,16 @@
-import { DeviceDiscoveryManager } from '@src/models/device/DeviceDiscoveryManager';
+import { DeviceDiscoveryModel } from '@src/models/network';
 import { DeviceSettingsService } from './DeviceSettingsService';
 import { DeviceDiscoveryService } from './DeviceDiscoveryService';
 
 /**
  * Create a device discovery service
- * @param discoveryManager Device discovery manager
+ * @param discoveryModel Device discovery model
  * @param settingsService Device settings service
  * @returns Device discovery service
  */
 export function createDeviceDiscoveryService(
-  discoveryManager: DeviceDiscoveryManager,
+  discoveryModel: DeviceDiscoveryModel,
   settingsService: DeviceSettingsService
 ): DeviceDiscoveryService {
-  return new DeviceDiscoveryService(discoveryManager, settingsService);
+  return new DeviceDiscoveryService(discoveryModel, settingsService);
 } 

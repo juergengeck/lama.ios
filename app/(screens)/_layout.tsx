@@ -112,6 +112,22 @@ export default function ScreensLayout() {
                     headerTitle: "ESP32 UDP Diagnostics",
                     headerLargeTitle: false,
                     animation: 'slide_from_bottom',
+                    headerLeft: () => (
+                        <IconButton
+                            icon="arrow-left"
+                            onPress={() => router.back()}
+                            size={24}
+                            style={{ margin: 0 }}
+                        />
+                    ),
+                    headerRight: () => (
+                        <IconButton
+                            icon="home"
+                            onPress={() => router.push('/(tabs)/')}
+                            size={24}
+                            style={{ margin: 0, marginRight: -8 }}
+                        />
+                    ),
                 }}
             />
         </Stack>

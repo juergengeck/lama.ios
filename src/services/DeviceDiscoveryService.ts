@@ -1,27 +1,27 @@
-import { DeviceDiscoveryManager, Device } from '@src/models/device/DeviceDiscoveryManager';
+import { DeviceDiscoveryModel, Device } from '@src/models/network';
 import { DeviceSettingsService } from './DeviceSettingsService';
 import type { ESP32DeviceSettings } from '@src/types/device';
 
 /**
- * Service that connects the device discovery manager with the settings service
+ * Service that connects the device discovery model with the settings service
  * Ensures that devices are only added to settings based on the addOnlyConnectedDevices setting
  */
 export class DeviceDiscoveryService {
-  private readonly discoveryManager: DeviceDiscoveryManager;
+  private readonly discoveryModel: DeviceDiscoveryModel;
   private readonly settingsService: DeviceSettingsService;
   private readonly connectedDevices = new Set<string>();
   private eventHandlers: Array<() => void> = [];
 
   /**
    * Create a new DeviceDiscoveryService
-   * @param discoveryManager Device discovery manager
+   * @param discoveryModel Device discovery model
    * @param settingsService Device settings service
    */
   constructor(
-    discoveryManager: DeviceDiscoveryManager,
+    discoveryModel: DeviceDiscoveryModel,
     settingsService: DeviceSettingsService
   ) {
-    this.discoveryManager = discoveryManager;
+    this.discoveryModel = discoveryModel;
     this.settingsService = settingsService;
 
     // Set up event handlers
@@ -33,17 +33,17 @@ export class DeviceDiscoveryService {
    */
   private setupEventHandlers(): void {
     // Handle device discovered
-    const disconnectDiscovered = this.discoveryManager.onDeviceDiscovered.listen((device) => {
+    const disconnectDiscovered = this.discoveryModel.onDeviceDiscovered.listen((device) => {
       this.handleDeviceDiscovered(device);
     });
     
     // Handle device updated
-    const disconnectUpdated = this.discoveryManager.onDeviceUpdated.listen((device) => {
+    const disconnectUpdated = this.discoveryModel.onDeviceUpdated.listen((device) => {
       this.handleDeviceUpdated(device);
     });
     
     // Handle device lost
-    const disconnectLost = this.discoveryManager.onDeviceLost.listen((deviceId) => {
+    const disconnectLost = this.discoveryModel.onDeviceLost.listen((deviceId) => {
       this.handleDeviceLost(deviceId);
     });
     
@@ -122,11 +122,12 @@ export class DeviceDiscoveryService {
    * Connect to a device
    */
   public async connectToDevice(deviceId: string): Promise<void> {
-    await this.discoveryManager.connectToDevice(deviceId);
+    // Not implemented in the new model yet
+    // TODO: Implement device connection in DeviceDiscoveryModel
     this.connectedDevices.add(deviceId);
     
     // Always add connected devices to settings
-    const device = this.discoveryManager.getDevice(deviceId);
+    const device = this.discoveryModel.getDevice(deviceId);
     if (device) {
       this.addDeviceToSettings(device);
     }
@@ -136,7 +137,8 @@ export class DeviceDiscoveryService {
    * Disconnect from a device
    */
   public async disconnectFromDevice(deviceId: string): Promise<void> {
-    await this.discoveryManager.disconnectFromDevice(deviceId);
+    // Not implemented in the new model yet
+    // TODO: Implement device disconnection in DeviceDiscoveryModel
     this.connectedDevices.delete(deviceId);
   }
 
@@ -144,14 +146,14 @@ export class DeviceDiscoveryService {
    * Start device discovery
    */
   public async startDiscovery(): Promise<void> {
-    await this.discoveryManager.startDiscovery();
+    await this.discoveryModel.startDiscovery();
   }
 
   /**
    * Stop device discovery
    */
   public async stopDiscovery(): Promise<void> {
-    await this.discoveryManager.stopDiscovery();
+    await this.discoveryModel.stopDiscovery();
   }
 
   /**

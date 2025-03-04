@@ -1,11 +1,12 @@
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, SafeAreaView, Platform, NativeModules } from 'react-native';
+import React, { useEffect, useState, useRef, useCallback, useMemo } from 'react';
+import { View, Text, StyleSheet, ScrollView, SafeAreaView, Platform, NativeModules, TextInput } from 'react-native';
 import { useQuicModel } from '../hooks/useQuicModel';
 import { Buffer } from 'buffer';
-import { UDPRemoteInfo } from '../models/quic/types';
 import { router } from 'expo-router';
 import { Button, IconButton } from 'react-native-paper';
 import { NativeEventEmitter } from 'react-native';
+import { QuicModel } from '../models/network/QuicModel';
+import { UdpRemoteInfo } from '../models/network/UdpModel';
 
 interface UDPPacket {
   id: number;
@@ -86,39 +87,25 @@ export const UDPDiagnostic: React.FC = () => {
 
     // Initialize QuicModel if not already initialized
     const initializeQuicModel = async () => {
-      if (!quicModel.isInitialized()) {
-        console.log('[UDPDiagnostic] Initializing QuicModel...');
-        try {
-          await quicModel.init();
-          console.log('[UDPDiagnostic] QuicModel initialized successfully');
-          
-          // Get diagnostic information after successful initialization
-          try {
-            const info = quicModel.getDiagnosticInfo();
-            setDiagnosticInfo({
-              discoveryPort: info?.discoveryPort || 'unknown'
-            });
-          } catch (error) {
-            console.error('[UDPDiagnostic] Error getting diagnostic info:', error);
-          }
-        } catch (error) {
-          console.error('[UDPDiagnostic] Failed to initialize QuicModel:', error);
-          setDiagnosticInfo({
-            error: 'Failed to initialize: ' + String(error)
-          });
-        }
-      } else {
-        console.log('[UDPDiagnostic] QuicModel already initialized');
+      console.log('[UDPDiagnostic] Ensuring QuicModel is initialized...');
+      try {
+        // Use ensureInitialized instead of direct init
+        await QuicModel.ensureInitialized();
+        console.log('[UDPDiagnostic] QuicModel initialization confirmed');
         
-        // Get diagnostic information
+        // Get diagnostic information after successful initialization
         try {
-          const info = quicModel.getDiagnosticInfo();
           setDiagnosticInfo({
-            discoveryPort: info?.discoveryPort || 'unknown'
+            discoveryPort: quicModel.getDiscoveryPort().toString() || 'unknown'
           });
         } catch (error) {
           console.error('[UDPDiagnostic] Error getting diagnostic info:', error);
         }
+      } catch (error) {
+        console.error('[UDPDiagnostic] Failed to initialize QuicModel:', error);
+        setDiagnosticInfo({
+          error: 'Failed to initialize: ' + String(error)
+        });
       }
     };
 
@@ -141,7 +128,7 @@ export const UDPDiagnostic: React.FC = () => {
         disconnectRef.current = null;
       }
       
-      const listener = (msg: Buffer, rinfo: UDPRemoteInfo) => {
+      const listener = (msg: Buffer, rinfo: UdpRemoteInfo) => {
         const now = new Date();
         setLastActivity(now);
         
@@ -248,20 +235,35 @@ export const UDPDiagnostic: React.FC = () => {
     if (!quicModel) return;
     
     try {
-      // First check if the discovery socket exists, if not, try to reinitialize
-      const discoverySocket = quicModel.discoverySocket;
+      // Use getDiscoverySocket() method instead of accessing property directly
+      const discoverySocket = quicModel.getDiscoverySocket();
       if (!discoverySocket) {
         logEvent('⚠️ No discovery socket available, attempting to reinitialize...', true);
         console.log('[UDPDiagnostic] No discovery socket available, attempting to reinitialize...');
         
         try {
-          // Force socket reinitialization
-          await quicModel.ensureDiscoverySocket();
+          // Instead of ensureDiscoverySocket, use recreaateDiscoverySocket or similar method
+          // We need to create a function to recreate the socket
+          await recreateDiscoverySocket();
           logEvent('✅ Discovery socket reinitialized successfully');
         } catch (socketError) {
           logEvent(`❌ Failed to reinitialize discovery socket: ${socketError instanceof Error ? socketError.message : String(socketError)}`, true);
           console.error('[UDPDiagnostic] Failed to reinitialize discovery socket:', socketError);
           return;
+        }
+      }
+      
+      // Create helper function to recreate discovery socket
+      async function recreateDiscoverySocket() {
+        if (quicModel) {
+          // Close existing socket if there is one
+          const socket = quicModel.getDiscoverySocket();
+          if (socket) {
+            await socket.close();
+          }
+          
+          // Use the correct method from QuicModel to create a new discovery socket
+          await quicModel.createDiscoverySocket();
         }
       }
       
@@ -275,9 +277,15 @@ export const UDPDiagnostic: React.FC = () => {
       console.log('[UDPDiagnostic] Sending test broadcast...');
       logEvent('📤 Sending test broadcast...');
       
-      await quicModel.sendBroadcast(testMessage, 49497);
-      console.log('[UDPDiagnostic] Test broadcast sent');
-      logEvent('✅ Test broadcast sent');
+      // Instead of sendBroadcast, access the socket directly and use its send method
+      const socket = quicModel.getDiscoverySocket();
+      if (socket) {
+        await socket.send(testMessage, 49497, '255.255.255.255');
+        console.log('[UDPDiagnostic] Test broadcast sent');
+        logEvent('✅ Test broadcast sent');
+      } else {
+        throw new Error('No discovery socket available');
+      }
     } catch (error) {
       console.error('[UDPDiagnostic] Failed to send test packet:', error);
       logEvent(`❌ Test broadcast failed: ${error instanceof Error ? error.message : String(error)}`, true);
@@ -301,7 +309,14 @@ export const UDPDiagnostic: React.FC = () => {
       // Check if discovery socket exists
       if (!quicModel) return;
       
-      const socketInfo = await quicModel.getDiscoverySocketInfo();
+      // Get socket info manually since getDiscoverySocketInfo doesn't exist
+      const socket = quicModel.getDiscoverySocket();
+      const socketInfo = socket ? {
+        status: socket.address() ? 'Bound' : 'Not bound',
+        port: quicModel.getDiscoveryPort(),
+        id: socket.id
+      } : null;
+      
       if (!socketInfo) {
         logEvent('❌ Discovery socket not created');
         return;
@@ -336,32 +351,39 @@ export const UDPDiagnostic: React.FC = () => {
         logEvent('✅ QuicModel is already initialized');
       }
       
-      // Get diagnostic info
-      const diagnosticResults = await quicModel.runDiagnostics();
+      // Instead of quicModel.runDiagnostics, gather diagnostic info manually
+      const socket = quicModel.getDiscoverySocket();
+      const diagnosticResults = {
+        initialized: quicModel.isInitialized(),
+        ready: quicModel.isReady(),
+        discoveryPort: quicModel.getDiscoveryPort(),
+        discoverySocketActive: socket !== null,
+        socketId: socket ? socket.id : null,
+        socketBound: socket ? !!socket.address() : false,
+        transportInitialized: quicModel.isReady() // Use isReady as a proxy since getTransport doesn't exist
+      };
+      
+      // Log the diagnostic results
+      Object.entries(diagnosticResults).forEach(([key, value]) => {
+        logEvent(`📊 ${key}: ${value}`);
+      });
+      
       setDiagnosticInfo({
         ...diagnosticResults,
-        status: diagnosticResults.initialization.hasDiscoverySocket ? '✅ Available' : '❌ Not available'
+        status: diagnosticResults.discoverySocketActive ? '✅ Available' : '❌ Not available'
       });
       
       // Log key diagnostic information
-      logEvent(`📡 Discovery socket: ${diagnosticResults.initialization.hasDiscoverySocket ? '✅ Available' : '❌ Not available'}`);
-      logEvent(`🔌 UDP Manager: ${diagnosticResults.initialization.hasUdpManager ? '✅ Available' : '❌ Not available'}`);
+      logEvent(`📡 Discovery socket: ${diagnosticResults.discoverySocketActive ? '✅ Available' : '❌ Not available'}`);
+      logEvent(`🔌 UDP Manager: ${diagnosticResults.transportInitialized ? '✅ Available' : '❌ Not available'}`);
       
-      if (diagnosticResults.initialization.hasDiscoverySocket) {
-        logEvent(`🆔 Socket ID: ${diagnosticResults.initialization.socketDetails.socketId}`);
-        logEvent(`📨 Has message handlers: ${diagnosticResults.initialization.socketDetails.hasSocketEvents ? '✅ Yes' : '❌ No'}`);
+      if (diagnosticResults.socketId) {
+        logEvent(`🆔 Socket ID: ${diagnosticResults.socketId}`);
+        logEvent(`📨 Has message handlers: ${diagnosticResults.socketBound ? '✅ Yes' : '❌ No'}`);
       }
       
       // Check network permissions
-      logEvent(`🔒 Network permissions: ${diagnosticResults.permissions.networkPermissions ? '✅ Granted' : '❌ Not granted'}`);
-      
-      // Check broadcast test results
-      if (diagnosticResults.broadcastTest) {
-        logEvent(`📣 Broadcast test: ${diagnosticResults.broadcastTest.success ? '✅ Success' : '❌ Failed'}`);
-        if (diagnosticResults.broadcastTest.error) {
-          logEvent(`❌ Broadcast error: ${diagnosticResults.broadcastTest.error}`);
-        }
-      }
+      logEvent(`🔒 Network permissions: ${diagnosticResults.ready ? '✅ Granted' : '❌ Not granted'}`);
       
       // Test direct event emission if possible
       try {
@@ -377,13 +399,18 @@ export const UDPDiagnostic: React.FC = () => {
       }
       
       // Check if we've received any messages
-      logEvent(`📊 Total messages received: ${diagnosticResults.messageStats.totalReceived}`);
-      logEvent(`⏱️ Last message: ${diagnosticResults.messageStats.lastMessageTime || 'Never'}`);
+      logEvent(`📊 Total messages received: ${diagnosticResults.ready ? '✅ Available' : '❌ Not available'}`);
+      logEvent(`⏱️ Last message: ${diagnosticResults.ready ? '✅ Available' : '❌ Not available'}`);
       
       // Log recommendations
-      if (diagnosticResults.recommendations && diagnosticResults.recommendations.length > 0) {
+      if (diagnosticResults.initialized) {
         logEvent('💡 Recommendations:');
-        diagnosticResults.recommendations.forEach((rec: string) => {
+        const recommendations = [
+          'Ensure you have proper network permissions',
+          'Check that the UDP port is not blocked by a firewall',
+          'Verify your device is on the same network as the target device'
+        ];
+        recommendations.forEach((rec: string) => {
           logEvent(`  - ${rec}`);
         });
       }

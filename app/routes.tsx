@@ -26,6 +26,7 @@ type Routes = {
     chat: string;
     inquiriesAndStudies: string;
     udpDiagnostic: string;
+    quicTest: string;
   };
 };
 
@@ -54,6 +55,7 @@ export const routes: Routes = {
     chat: '/(screens)/chat',
     inquiriesAndStudies: '/(screens)/inquiries-and-studies',
     udpDiagnostic: '/(screens)/udp-diagnostic',
+    quicTest: '/(screens)/quic-test',
   },
 };
 

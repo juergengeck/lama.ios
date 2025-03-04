@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { QuicModel } from '../../models/quic/QuicModel';
+import { QuicModel } from '../../models/network/QuicModel';
 
 type AppState = {
   appState: 'active' | 'background' | 'inactive';
@@ -35,12 +35,11 @@ export function AppProvider({ children }: AppProviderProps) {
     const initQuicModel = async () => {
       try {
         console.log('[AppProvider] Initializing QuicModel');
-        const quicModel = QuicModel.getInstance();
         
-        // Initialize the model
-        await quicModel.init();
+        // Use ensureInitialized instead of direct init to prevent double initialization
+        const quicModel = await QuicModel.ensureInitialized();
         
-        console.log('[AppProvider] QuicModel initialized successfully');
+        console.log('[AppProvider] QuicModel initialization complete');
         
         // Update state with the initialized QuicModel
         setState(prevState => ({
@@ -48,7 +47,7 @@ export function AppProvider({ children }: AppProviderProps) {
           quicModel
         }));
       } catch (error) {
-        console.error('[AppProvider] Failed to initialize QuicModel:', error);
+        console.error('[AppProvider] Error initializing QuicModel:', error);
       }
     };
     

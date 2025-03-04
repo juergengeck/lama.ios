@@ -1,0 +1,91 @@
+/**
+ * QUIC transport initialization
+ *
+ * This module handles the initialization of the QUIC transport system
+ * using the one.core implementation.
+ */
+
+import { setPlatformForQt, getQuicTransport, isQuicTransportInitialized } from '@refinio/one.core/lib/system/quic-transport.js';
+import type { QuicTransport } from '@refinio/one.core/lib/system/quic-transport.js';
+import Debug from 'debug';
+import { Platform } from 'react-native';
+import { EventEmitter } from 'events';
+
+// Enable detailed debug logging
+Debug.enable('one:quic:*');
+const debug = Debug('one:quic:setup');
+
+/**
+ * Create a minimal QUIC transport implementation
+ * This is a temporary solution until the native implementation is available
+ */
+function createBasicTransport(): any {
+  // Create a basic transport implementation that satisfies the interface
+  const emitter = new EventEmitter();
+  
+  // This is a minimal implementation to avoid null reference errors
+  // It doesn't actually implement QUIC functionality
+  return {
+    // Basic event methods
+    on: (event: string, listener: (...args: any[]) => void) => emitter.on(event, listener),
+    once: (event: string, listener: (...args: any[]) => void) => emitter.once(event, listener),
+    off: (event: string, listener: (...args: any[]) => void) => emitter.off(event, listener),
+    emit: (event: string, ...args: any[]) => emitter.emit(event, ...args),
+    
+    // Required QuicTransport properties
+    type: 'fallback',
+    listen: () => Promise.resolve(true),
+    createStream: () => ({}),
+    close: () => Promise.resolve(),
+    isConnected: () => false,
+    connect: () => Promise.resolve(true),
+    disconnect: () => Promise.resolve(true),
+    
+    // Mark as a fallback implementation
+    _isFallbackImplementation: true
+  };
+}
+
+/**
+ * Initialize the QUIC transport by configuring one.core
+ * 
+ * @returns true if initialization was successful, false otherwise
+ */
+export function initializeQuicTransport(): boolean {
+  try {
+    debug('Initializing QUIC transport');
+    console.log('[QUIC Setup] Initializing QUIC transport on platform:', Platform.OS);
+    
+    // Check if already initialized
+    if (isQuicTransportInitialized()) {
+      debug('QUIC transport already initialized');
+      return true;
+    }
+    
+    // Create a basic transport implementation that satisfies the interface
+    const transport = createBasicTransport();
+    
+    // Register our transport implementation
+    // We use a type assertion because our minimal implementation doesn't match
+    // the full QuicTransport interface, but has the essential methods needed
+    setPlatformForQt(transport as QuicTransport);
+    
+    // Verify the transport is available
+    const registeredTransport = getQuicTransport();
+    if (!registeredTransport) {
+      debug('QUIC transport not available after initialization');
+      return false;
+    }
+    
+    debug('QUIC transport initialized successfully');
+    return true;
+  } catch (error) {
+    debug('Failed to initialize QUIC transport:', error);
+    console.error('[QUIC] Failed to initialize transport:', error);
+    return false;
+  }
+}
+
+export default {
+  initializeQuicTransport
+}; 

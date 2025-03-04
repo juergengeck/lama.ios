@@ -1,6 +1,6 @@
 import { useContext } from 'react';
 import { useApp } from '../providers/app/AppContext';
-import { QuicModel } from '../models/quic/QuicModel';
+import { QuicModel } from '../models/network/QuicModel';
 
 /**
  * Hook to access the QuicModel from the AppContext

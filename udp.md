@@ -1,436 +1,196 @@
-# Modern UDP Module for React Native
+# Modern UDP Module Integration for React Native
 
 ## Overview
 
-This document outlines the design and implementation of the modern UDP system for React Native using native networking APIs directly, replacing the outdated `react-native-udp` package and its dependency on `CocoaAsyncSocket`.
+This document outlines the design and implementation of our UDP integration with `one.core`, leveraging its modern UDP system for React Native, which uses native networking APIs directly and replaces the outdated `react-native-udp` package.
 
-> **Note**: The previously redundant UDP implementation located at `src/platform/udp/index.ts` has been removed. The current implementation is `UDPModule`, which is accessed through `UDPManager` class.
+> **Note**: We've simplified our architecture by directly utilizing `one.core`'s UDP implementation through `UDPSingleton` which wraps the functionality provided by `@refinio/one.core/lib/system/UDPModule`.
 
 ## Implementation
 
-We've created a modern UDP implementation using:
+Our implementation leverages one.core's modern UDP module, which uses:
 
-1. **iOS**: Network.framework (introduced in iOS 12, but requires iOS 15+ for full functionality)
+1. **iOS**: Network.framework (introduced in iOS 12, requires iOS 15+ for full functionality)
 2. **C++ TurboModule**: For better performance and type safety
 3. **TypeScript Interface**: For a clean, minimal API
 
 ## Features
 
-- Modern implementation using Network.framework on iOS and DatagramSocket on Android
-- Implemented as a TurboModule for better performance
+- Modern implementation using one.core's UDP module
+- Enhanced reliability with initialization checks and recovery mechanisms
 - TypeScript support with full type definitions
 - Compatible API with react-native-udp for easy migration
-- No dependency on unmaintained third-party libraries
 - Improved error handling and debugging capabilities
-- Minimal JavaScript layer that delegates most operations to native code
-- Standard event naming with payload-based socket identification
+- Clear separation of concerns between UDP socket management and higher-level functionality
 
-## Files Organization
+## Recent Native Module Updates (iOS)
 
-### iOS Native Implementation
+We've made several improvements to the iOS implementation:
 
-- `ios-custom-modules/UDPModule/UDPModuleSpec.h` - TurboModule specification
-- `ios-custom-modules/UDPModule/UDPModule.mm` - C++ implementation using Network.framework
-- `ios-custom-modules/UDPModule/UDPModulePackage.h` - TurboModule package header
-- `ios-custom-modules/UDPModule/UDPModulePackage.mm` - TurboModule package implementation
+1. **Fixed Method Compatibility**:
+   - Added aliases for key methods to ensure JavaScript function calls map correctly to native implementations
+   - For example, added `create` method that forwards to `createSocket` implementation
+   - Updated TurboModule provider to register all methods with correct signatures
 
-### Android Native Implementation
+2. **Enhanced Event Handling**:
+   - Improved the event emission system to support both legacy and modern event naming conventions
+   - Native module now emits socket-specific events (e.g., `message-1`, `error-1`) and generic events (e.g., `udp-data`, `udp-error`)
+   - Updated `supportedEvents` method to properly declare all emitted events
 
-- `android-custom-modules/src/main/java/one/refinio/lama/UDPModule.kt` - Kotlin implementation
+3. **TurboModule Compatibility**:
+   - Fixed the C++ wrapper implementation to properly interface with the Objective-C module
+   - Removed invalid `override` keyword and added proper logging
+   - Ensured method map includes all necessary methods with correct parameter counts
 
-### JavaScript Interface
+4. **Diagnostic Improvements**:
+   - Added comprehensive logging throughout the native module
+   - Implemented test methods to verify event emission and socket functionality
+   - Added utilities for verifying network permissions and capabilities
 
-- `src/models/quic/UDPManager.ts` - Lightweight wrapper around the native UDP module
-- `src/models/quic/types.ts` - TypeScript type definitions
+These changes provide better compatibility with the JavaScript layer and improve the reliability of UDP communication on iOS devices. The module now properly handles the TurboModule architecture requirements while maintaining backward compatibility.
 
-## Architecture
+## Architecture and Separation of Concerns
 
-The UDP system follows a native-first architecture:
+The UDP system follows a strict hierarchy with clear separation of concerns:
 
-1. **Native Module**: Handles all socket lifecycle and UDP operations
-2. **JavaScript Wrapper**: Provides a thin abstraction layer with proper type conversion
-3. **Event Bridge**: Maps native events to JavaScript callbacks through a standardized event system
+1. **UDPSingleton** (Lowest Level): 
+   - Wraps one.core's UDPModule functionality
+   - Performs availability checks and initialization of the UDP subsystem
+   - Provides a stable interface for UDP socket creation
+   - Handles error recovery and dynamic imports if needed
 
-### Native Module Interface
+2. **QuicModel** (Middle Layer):
+   - Single centralized owner of discovery sockets
+   - Uses UDPSingleton to access UDP functionality
+   - Provides authenticated communication
+   - Creates and maintains the discovery socket used by all application components
+   - Offers higher-level networking APIs for other components
 
-The native module interface follows a consistent promise-based pattern across both iOS and Android:
+3. **DeviceDiscoveryManager** (High Level):
+   - Uses QuicModel's existing transport layer and discovery socket
+   - Never creates its own sockets independently
+   - Focuses on discovery business logic without duplicating socket management
 
-```typescript
-// Create a socket
-createSocket(options?: UDPSocketOptions): Promise<number>;
+This hierarchy ensures there are no resource conflicts (like port binding collisions) and enforces proper separation of concerns.
 
-// Socket operations
-bind(socketId: number, port: number, address: string): Promise<void>;
-send(socketId: number, data: string, port: number, address: string): Promise<void>;
-close(socketId: number): Promise<void>;
-setBroadcast(socketId: number, flag: boolean): Promise<void>;
-setDataEventHandler(socketId: number): Promise<void>;
+### Socket Ownership Rules
 
-// Additional socket operations
-addMembership(socketId: number, multicastAddress: string, interfaceAddress?: string): Promise<void>;
-dropMembership(socketId: number, multicastAddress: string, interfaceAddress?: string): Promise<void>;
-setTTL(socketId: number, ttl: number): Promise<void>;
-setMulticastTTL(socketId: number, ttl: number): Promise<void>;
-setMulticastLoopback(socketId: number, flag: boolean): Promise<void>;
-getAddress(socketId: number): Promise<{ address: string, port: number, family: string }>;
-```
+To maintain the proper architecture:
 
-### Parameter Order 
+1. **Only UDPSingleton directly interfaces with one.core's UDPModule**
+2. **Only QuicModel creates and manages discovery sockets**
+3. **DeviceDiscoveryManager must use QuicModel's transport facilities**
+4. **All UDP testing tools should check for existing sockets before creating new ones**
 
-**Important Note**: The native implementations expect parameters in the following order:
-
-- `bind(socketId, port, address)` - Not `(socketId, address, port)`
-- `send(socketId, data, port, address)` - Not `(socketId, data, address, port)`
-
-This order must be maintained when implementing or calling these methods to ensure proper functionality.
-
-### Event System
-
-The native module emits standard events with socketId in the payload:
-
-```typescript
-// The native module emits standard events:
-// 'udp-data', 'udp-error', 'udp-listening', 'udp-close'
-{
-  socketId: number;   // The numeric identifier of the socket
-  data?: string;      // Base64 encoded data (for 'udp-data' events)
-  address?: string;   // Source IP address (for 'udp-data' events)
-  port?: number;      // Source port (for 'udp-data' events)
-  error?: string;     // Error message (for 'udp-error' events)
-}
-```
-
-#### Native to JavaScript Event Bridge
-
-The JavaScript layer listens for events from the native module and:
-
-1. Maps the event to the appropriate socket instance based on the socketId in the payload
-2. Extracts the data and converts from base64
-3. Forms a remoteInfo object with address, port, family, and size information
-4. Passes the data and remoteInfo to the registered message handler
-
-The event system follows this flow:
-1. UDP packet received by native code
-2. Native code creates event with standardized format and includes socketId
-3. Native code emits standard event (e.g., 'udp-data')
-4. JavaScript layer receives event, extracts socketId, and routes to the appropriate handler
-5. Handler processes the event data and invokes user callbacks
-
-This standardized event approach offers several advantages:
-- Uses semantic event names that clearly indicate the event type
-- Scales to support any number of sockets without predefined limits
-- Follows React Native's convention for native event handling
-- Simplifies cross-platform compatibility
+This prevents the "Address already in use" errors caused by multiple components trying to bind to the same port.
 
 ### Error Handling Strategy
 
-The UDP module implements a comprehensive error handling strategy:
+Our implementation adds a comprehensive error handling strategy on top of one.core's UDP module:
 
-1. **Promise-based Error Handling**:
-   - All native operations return Promises that reject with clear error messages
-   - JavaScript layer converts errors to appropriate Error objects with detailed information
+1. **Availability Detection**:
+   - `UDPSingleton` includes methods to check if native UDP functionality is available
+   - Tries alternative approaches when the primary initialization fails
+   - Provides detailed error information for debugging
 
-2. **Event-based Error Notifications**:
-   - Native module emits 'udp-error' events for asynchronous errors
-   - Each event includes socketId for proper routing
-
-3. **Graceful Degradation**:
-   - Module detects missing or unavailable functionality
+2. **Graceful Degradation**:
+   - The system detects missing or unavailable functionality
    - Provides clear error messages when operations cannot be completed
+   - Attempts recovery through dynamic imports when possible
 
-4. **Detailed Logging**:
+3. **Detailed Logging**:
    - Debug logging throughout the module for troubleshooting
    - Clear distinction between warnings and errors
 
-## Recent Changes and Fixes
+## Recent Improvements
 
-### Latest Improvements (2023)
+We've improved the architecture to ensure proper separation of concerns:
 
-We've improved the UDPManager to follow a more efficient, native-focused approach:
+1. **Simplified Implementation**:
+   - Removed unnecessary proxy implementations
+   - Directly leverage one.core's UDP module through UDPSingleton
+   - Eliminated redundant code by focusing on integration rather than reimplementation
 
-1. **Standardized Event Handling**:
-   - Using semantic event names: 'udp-data', 'udp-error', 'udp-listening', 'udp-close'
-   - Including socketId in the event payload for routing
-   - Filtering events in JavaScript based on socketId
+2. **Centralized Socket Management**:
+   - `QuicModel` now owns the discovery socket exclusively
+   - `DeviceDiscoveryManager` uses QuicModel's socket instead of creating its own
+   - Test components now check for and reuse existing sockets
 
-2. **Enhanced Typings and Error Handling**:
-   - Improved TypeScript typing of event handlers
-   - Better error propagation from native to JavaScript layer
-   - More consistent error handling patterns
+3. **Enhanced Robustness**:
+   - Added initialization status tracking and error reporting
+   - Implemented recovery mechanisms for UDP module initialization
+   - Improved detection of UDP availability
 
-3. **Comprehensive Logging**:
-   - Added detailed packet tracing capabilities
+4. **Comprehensive Logging**:
+   - Added detailed initialization tracing
    - Enhanced error reporting with context information
    - Better diagnostic information for network issues
 
-4. **Testing and Diagnostics**:
-   - Added loopback test functionality
-   - Added connectivity testing capabilities
-   - Better reporting of network permissions and interfaces
+5. **Native Module Fixes**:
+   - Corrected method naming inconsistencies between JavaScript and native code
+   - Improved event handling with consistent event name patterns
+   - Fixed iOS TurboModule implementation for better compatibility
 
-### Changes in JavaScript Implementation
+## Usage Within the Application
 
-The major improvements in the implementation include:
-
-```typescript
-// Socket creation sets up listeners for standard events
-const socket = await manager.createSocket({ type: 'udp4' });
-
-// Event listeners filter events based on socketId
-this.eventEmitter.addListener('udp-data', (event) => {
-  if (event.socketId === socketId) {
-    // Process message event
-    this.handleMessage(socketId, event);
-  }
-});
-
-this.eventEmitter.addListener('udp-error', (event) => {
-  if (event.socketId === socketId) {
-    // Process error event
-    this.handleError(socketId, event);
-  }
-});
-
-// Message handlers process events for their socket
-private handleMessage(socketId: number, event: any) {
-  const socket = this.sockets.get(socketId.toString());
-  if (socket && socket._events['message']) {
-    // Call registered message handlers with data and remote info
-    const buffer = Buffer.from(event.data, 'base64');
-    const rinfo = {
-      address: event.address,
-      port: event.port,
-      family: event.family || 'IPv4',
-      size: buffer.length
-    };
-    socket.emit('message', buffer, rinfo);
-  }
-}
-```
-
-### Performance Considerations
-
-The standard event system with payload-based routing provides several benefits:
-
-1. **Semantic Clarity**:
-   - Event names clearly indicate their purpose
-   - Standard naming conventions are easier to understand and debug
-
-2. **Scalability**:
-   - No arbitrary limits on the number of sockets
-   - System can handle any number of simultaneous connections
-
-3. **Flexibility**:
-   - Events can carry additional metadata as needed
-   - New event types can be added without changing the core architecture
-
-4. **Cross-Platform Consistency**:
-   - Same event system works on both iOS and Android
-   - Follows React Native conventions for native event handling
-
-## Socket ID Handling
-
-The UDP module uses socket IDs to track and manage socket instances:
-
-1. **Native Module**: 
-   - Creates numeric socket IDs for internal tracking
-   - Includes socket ID in all event payloads
-
-2. **JavaScript Layer**: 
-   - Maps socket IDs to socket objects for event routing
-   - Filters events based on socket ID
-   - Normalizes socket IDs between string and number formats as needed
-
-### Socket ID Scalability
-
-The event system is designed to support any number of simultaneous sockets:
-
-- Socket IDs can be any valid numeric identifier
-- No predefined limit on the number of supported sockets
-- Events are filtered in JavaScript based on the socketId property
-- The socketId is included in every event payload for proper routing
-
-This approach provides better scalability and removes artificial limitations on the number of concurrent connections.
-
-## API Usage Example
+The proper way to access UDP functionality is through this hierarchy:
 
 ```typescript
-import { UDPManager } from './models/quic/UDPManager';
+// High-level components should use QuicModel's functionality
+const quicModel = QuicModel.getInstance();
+await quicModel.initQuicTransport();
 
-const manager = new UDPManager();
-
-async function example() {
-  try {
-    // Create a socket
-    const socket = await manager.createSocket({ type: 'udp4' });
-    
-    // Listen for incoming data
-    socket.on('message', (data, rinfo) => {
-      console.log(`Received data from ${rinfo.address}:${rinfo.port}`);
-    });
-    
-    // Bind to a port
-    await socket.bind(8080, '0.0.0.0');
-    console.log('Socket bound successfully');
-    
-    // Send a message
-    const message = Buffer.from('Hello UDP');
-    await socket.send(message, 8080, '192.168.1.255');
-    console.log('Message sent successfully');
-    
-    // When done
-    await socket.close();
-  } catch (error) {
-    console.error('UDP error:', error);
-  }
+// If you need to check UDP availability:
+const isUDPAvailable = quicModel.isUDPAvailable();
+if (!isUDPAvailable.available) {
+  console.error('UDP is not available:', isUDPAvailable.error);
 }
+
+// Only in specialized cases where you need direct UDP access:
+const udpSingleton = UDPSingleton.getInstance();
+await udpSingleton.initialize();
+const socket = udpSingleton.createSocket({ type: 'udp4', debug: true });
 ```
 
 ## Best Practices
 
-1. **Error Handling**: Always register error handlers for sockets to catch asynchronous errors
+1. **Follow the Hierarchy**: Always use the highest-level component appropriate for your needs
+2. **Check Availability**: Always check UDP availability before relying on it for critical functionality
+3. **Handle Errors**: Implement proper error handling for network operations
+4. **Resource Management**: Close sockets when no longer needed
+5. **Shared Resources**: Never create multiple sockets on the same port
+
+By following these guidelines, you'll ensure reliable UDP functionality while avoiding common pitfalls like port conflicts and resource leaks.
+
+## Debugging Native UDP Implementation
+
+If you encounter issues with the UDP module's native implementation, you can use these techniques:
+
+1. **Enable Debug Logging**:
    ```typescript
-   socket.on('error', (err) => {
-     console.error('Socket error:', err);
-   });
+   const socket = udpSingleton.createSocket({ type: 'udp4', debug: true });
    ```
 
-2. **Socket Cleanup**: Always close sockets when they're no longer needed
+2. **Run Diagnostic Tests**:
    ```typescript
-   try {
-     // Use socket...
-   } finally {
-     await socket.close();
-   }
-   ```
-
-3. **Parameter Types**: Ensure parameters are of the correct type before calling methods
-   ```typescript
-   // Convert port to number if it might be a string
-   await socket.bind(Number(port), address);
-   ```
-
-4. **Event Listener Cleanup**: Remove event listeners when no longer needed
-   ```typescript
-   const messageHandler = (msg, rinfo) => { /* ... */ };
-   socket.on('message', messageHandler);
-   // Later:
-   socket.removeListener('message', messageHandler);
-   ```
-
-5. **Diagnostics**: Use the built-in testing and diagnostics methods for troubleshooting
-   ```typescript
-   const result = await manager.testUDPLoopback();
-   console.log('UDP working?', result.success);
-   ```
-
-## Future Improvements
-
-1. **Unified API**: Consider unifying the API between `create` and `createSocket` to avoid duplication.
-
-2. **Type Safety**: Improve type safety by using more specific types than `any` for options.
-
-3. **Consistent Error Handling**: Standardize error handling in all callback functions to follow the Node.js error-first callback pattern.
-
-4. **Performance Optimizations**: Optimize buffer handling for large UDP packets.
-
-5. **Testing**: Add comprehensive unit and integration tests for the UDP module.
-
-## Open Issues / Errors
-
-The UDP module currently has several known issues that need to be addressed:
-
-1. **TypeScript Type Refinements**: Some areas of the code use generic types that could be made more specific for better type safety.
-
-2. **Event Handler Type Issues**: The `_events` property in the UDPSocket interface needs refinement to handle both single functions and arrays of functions.
-
-3. **Socket Lifecycle Tracking**: There's no comprehensive tracking of socket states (creating, bound, closed), leading to potential race conditions.
-
-4. **Memory Management**: Event listeners created for socket-specific events need to be properly cleaned up when sockets are closed.
-
-5. **Inefficient Buffer Handling**: The current implementation converts buffers to base64 strings when crossing the bridge, which is inefficient for large packets.
-
-### Recommended Future Improvements
-
-To address the TypeScript typing issues, consider updating the `_events` property in the `UDPSocket` interface:
-
-```typescript
-interface UDPSocket {
-  // ...
-  
-  /**
-   * Event handlers map
-   * Each key is an event name, and the value is either a function or an array of functions
-   */
-  _events: Record<string, ((...args: any[]) => void) | Array<((...args: any[]) => void)>>;
-  
-  // ...
-}
-```
-
-For the event listener cleanup, ensure that all listeners are removed when a socket is closed:
-
-```typescript
-// When closing a socket:
-this.eventEmitter.removeListener(`message-${socketId}`, this.messageHandlers.get(socketId));
-this.eventEmitter.removeListener(`error-${socketId}`, this.errorHandlers.get(socketId));
-// etc.
-```
-
-## ESP32 Compatibility
-
-The UDP module has been enhanced to ensure compatibility with ESP32 devices. The ESP32 firmware implements a discovery protocol that uses UDP broadcasts to announce its presence on the network.
-
-### Discovery Protocol
-
-The ESP32 discovery protocol works as follows:
-
-1. **Port**: The ESP32 uses port `49497` as its primary discovery port, with a fallback to `49498` if it can't bind to the primary port.
-
-2. **Packet Formats**: The ESP32 sends two types of discovery packets:
-   - **Binary Format**: A packet starting with "ONECORE_DISCOVERY" header, followed by a version byte (1) and the device's MAC address (6 bytes).
-   - **JSON Format**: A JSON packet containing device information including deviceId, MAC address, type, version, capabilities, and timestamp.
-
-3. **Broadcast Interval**: The ESP32 broadcasts discovery packets every 12 seconds.
-
-4. **Reception**: The ESP32 checks for incoming discovery packets every 100ms.
-
-### Enhanced Discovery Handling
-
-Our discovery implementation has been enhanced to:
-
-1. **Detect Binary Format**: The code now specifically checks for the "ONECORE_DISCOVERY" header in binary packets and extracts the MAC address.
-
-2. **Support Both Formats**: The discovery listener can handle both binary and JSON formats from ESP32 devices.
-
-3. **Send Test Packets**: New methods have been added to send discovery packets to ESP32 devices for testing:
-   - `sendDiscoveryPacket(address, port)`: Sends a binary format discovery packet
-   - `sendJsonDiscoveryPacket(address, port)`: Sends a JSON format discovery packet
-
-### Socket ID Limitations
-
-The native UDP module only supports socket IDs from 1 to 5. The UDPManager enforces this limitation by preventing the creation of more than 5 sockets and properly managing socket IDs.
-
-### Testing ESP32 Communication
-
-To test communication with an ESP32 device:
-
-1. Start the discovery listener:
-   ```typescript
-   import { ESP32DiscoveryListener } from './platform/discovery';
+   // Via UDPSingleton
+   await udpSingleton.runDiagnostics();
    
-   const listener = new ESP32DiscoveryListener({ debug: true });
-   await listener.start();
+   // Or directly if needed (not recommended for general use)
+   import { NativeModules } from 'react-native';
+   await NativeModules.UDPModule.diagnosticTest();
    ```
 
-2. Send a discovery packet to the ESP32's IP address:
+3. **Check Native Event Emission**:
    ```typescript
-   await listener.sendDiscoveryPacket('192.168.1.100');
+   // Test if native events are being properly emitted
+   await NativeModules.UDPModule.testEventEmission();
    ```
 
-3. Listen for discovery events:
+4. **Verify Network Permissions**:
    ```typescript
-   listener.on('discovery', (event) => {
-     console.log('Discovered device:', event);
-   });
+   const permissions = await NativeModules.UDPModule.checkNetworkPermissions();
+   console.log('Network permissions status:', permissions);
    ```
+
+These tools can help identify issues in the native UDP implementation layer.

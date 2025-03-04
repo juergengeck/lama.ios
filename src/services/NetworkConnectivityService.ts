@@ -9,7 +9,7 @@ import { Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import Debug from 'debug';
-import { getUDPManager, testUDPConnectivity, testUDPLoopback } from '../models/quic/UDPSingleton';
+import { getUDPManager, testUDPConnectivity, testUDPLoopback } from '../models/network/UDPSingleton';
 
 // Enable debug logging
 const debug = Debug('one:network:connectivity');

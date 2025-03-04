@@ -37,7 +37,7 @@
 #define DISCOVERY_PACKET_HEADER "ONECORE_DISCOVERY"  // Keep the same header for compatibility
 #define DISCOVERY_PACKET_VERSION 1
 
-// Define discovery port as a constant (fix: use a valid port number)
+// Define the port for our QUIC protocol communication
 #define DISCOVERY_PORT 49497
 // Use a separate port for QUIC transport
 #define QUIC_PORT 443

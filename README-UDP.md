@@ -4,6 +4,26 @@ A modern, high-performance UDP implementation for React Native using native netw
 
 > **Note**: The previously redundant UDP implementation located at `src/platform/udp/index.ts` has been removed. The current implementation is `UDPModule`, which is accessed through the `UDPManager` class.
 
+## Recent Updates
+
+We've made several improvements to the iOS native module implementation:
+
+1. **Fixed Method Compatibility**:
+   - Added an alias for the `create` method that forwards to `createSocket` to match JavaScript expectations
+   - Updated TurboModule provider to correctly register all methods with proper signatures
+   - Fixed compilation errors in the TurboModule implementation
+
+2. **Enhanced Event Handling**:
+   - Native module now emits both legacy events (`udp-data`) and socket-specific events (`message-1`)
+   - Updated `supportedEvents` method to properly declare all events
+   - Improved event payloads for better compatibility
+
+3. **Debugging Improvements**:
+   - Added comprehensive logging throughout the native module
+   - Implemented test methods to verify event emission
+
+These changes provide better compatibility with the JavaScript layer and improve reliability.
+
 ## Features
 
 - Modern implementation using Network.framework on iOS and native DatagramSocket on Android

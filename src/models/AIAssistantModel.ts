@@ -453,72 +453,210 @@ export class AIAssistantModel {
    * Initialize AI topics
    */
   async initializeAITopics(): Promise<void> {
+    console.log('[AIAssistantModel] Starting initialization of AI topics');
     try {
       // Get current metadata from profile
+      console.log('[AIAssistantModel] Getting current user profile');
       const me = await this.leuteModel.me();
+      console.log('[AIAssistantModel] Retrieved me object:', !!me);
+      
       const profile = await me.mainProfile();
-      if (!profile?.loadedVersion) return;
-
-      const metadata = profile.loadedVersion as unknown as {
-        metadata: {
-          capabilities: string[];
-          settings: {
-            threads: number;
-            batchSize: number;
-            temperature: number;
-            gpuLayers?: number;
-          };
-          status: ModelState;
-        }
-      };
-
-      if (!metadata?.metadata) return;
-
-      // Find AI contact by checking profile metadata
-      const contacts = await this.getAIContacts();
-      for (const contact of contacts) {
-        const contactProfile = await contact.mainProfile();
-        if (!contactProfile?.loadedVersion) continue;
+      console.log('[AIAssistantModel] Retrieved profile:', !!profile);
+      
+      // Add more detailed debug logging to catch the undefined error
+      try {
+        console.log('[AIAssistantModel] Debug - Profile type:', Object.prototype.toString.call(profile));
+        console.log('[AIAssistantModel] Debug - Has loadedVersion:', profile?.loadedVersion !== undefined);
         
-        const contactMetadata = contactProfile.loadedVersion as unknown as {
+        if (profile?.loadedVersion) {
+          console.log('[AIAssistantModel] Debug - loadedVersion type:', Object.prototype.toString.call(profile.loadedVersion));
+          try {
+            const serialized = JSON.stringify(profile.loadedVersion);
+            console.log('[AIAssistantModel] Debug - loadedVersion serializable:', serialized.substring(0, 100) + '...');
+          } catch (serializeError) {
+            console.error('[AIAssistantModel] Debug - loadedVersion not serializable:', serializeError);
+          }
+        }
+      } catch (debugError) {
+        console.error('[AIAssistantModel] Debug error examining profile:', debugError);
+      }
+      
+      if (!profile?.loadedVersion) {
+        console.log('[AIAssistantModel] No loaded version in profile, exiting early');
+        return;
+      }
+
+      // Handle case when loadedVersion is a string (hash ID) rather than object
+      if (typeof profile.loadedVersion === 'string') {
+        console.log('[AIAssistantModel] loadedVersion is a string (hash ID), not an object with metadata');
+        console.log('[AIAssistantModel] Creating default AI topic configuration');
+        
+        // Create a default metadata object for AI topics
+        const defaultMetadata = {
+          metadata: {
+            capabilities: ['chat'],
+            settings: {
+              threads: 4,
+              batchSize: 512,
+              temperature: 0.7
+            },
+            status: 'notInitialized'
+          }
+        };
+        
+        // Proceed with default metadata
+        console.log('[AIAssistantModel] Using default AI capabilities configuration');
+        
+        // Find AI contact by checking profile metadata - but don't expect capabilities
+        const contacts = await this.getAIContacts();
+        console.log('[AIAssistantModel] Found contacts:', contacts.length);
+        
+        if (contacts.length > 0) {
+          console.log('[AIAssistantModel] Using existing AI contacts');
+          // Just use first contact
+          const contact = contacts[0];
+          
+          // Create new topic for this AI contact if none exists
+          const allTopics = await Promise.resolve(this.topicModel.topics);
+          const topicIds = Object.entries(allTopics)
+            .filter(([_, topic]) => topic && typeof topic !== 'function')
+            .map(([id]) => id);
+          
+          console.log('[AIAssistantModel] Topic IDs:', topicIds.length);
+          
+          if (topicIds.length === 0) {
+            // Create new topic since none exist
+            const name = await contact.getMainProfileDisplayName() || 'AI Chat';
+            console.log('[AIAssistantModel] Creating new AI topic with name:', name);
+            const topic = await this.createNewTopic(name);
+            console.log('[AIAssistantModel] Successfully created AI topic:', topic);
+          }
+        }
+        
+        console.log('[AIAssistantModel] AI topics initialized with default configuration');
+        return;
+      }
+
+      // Add safe type checking before conversion
+      if (typeof profile.loadedVersion !== 'object' || profile.loadedVersion === null) {
+        console.error('[AIAssistantModel] loadedVersion is not an object:', profile.loadedVersion);
+        return;
+      }
+
+      try {
+        const metadata = profile.loadedVersion as unknown as {
           metadata: {
             capabilities: string[];
-            settings: any;
+            settings: {
+              threads: number;
+              batchSize: number;
+              temperature: number;
+              gpuLayers?: number;
+            };
             status: ModelState;
           }
         };
+        console.log('[AIAssistantModel] Retrieved metadata:', !!metadata?.metadata);
 
-        if (!contactMetadata?.metadata?.capabilities?.includes('chat')) continue;
-
-        // Found our AI contact, create topic if needed
-        const allTopics = await Promise.resolve(this.topicModel.topics);
-        const topicIds = Object.entries(allTopics)
-          .filter(([_, topic]) => topic && typeof topic !== 'function')
-          .map(([id]) => id);
-
-        // Get channel info to find topics where AI is a participant
-        const channelData = await this._channelManager.getObjectsWithType(
-          'ChannelInfo',
-          { channelId: topicIds[0] } // Just check first topic for now
-        );
-
-        // Find topic where AI contact is a participant
-        const mainId = await contact.mainIdentity();
-        const aiTopic = channelData.find(info => 
-          info.sharedWith?.includes(mainId)
-        );
-        
-        if (!aiTopic) {
-          // Create new topic for this AI contact
-          const name = await contact.getMainProfileDisplayName();
-          const topic = await this.createNewTopic(name || 'AI Chat');
-          await this.enterTopicRoom(topic);
+        if (!metadata?.metadata) {
+          console.log('[AIAssistantModel] No metadata found, exiting early');
+          return;
         }
-        break;
+
+        // Find AI contact by checking profile metadata
+        console.log('[AIAssistantModel] Getting AI contacts');
+        const contacts = await this.getAIContacts();
+        console.log('[AIAssistantModel] Found contacts:', contacts.length);
+        
+        for (const contact of contacts) {
+          console.log('[AIAssistantModel] Processing contact');
+          const contactProfile = await contact.mainProfile();
+          console.log('[AIAssistantModel] Contact profile retrieved:', !!contactProfile);
+          
+          if (!contactProfile?.loadedVersion) {
+            console.log('[AIAssistantModel] No loaded version in contact profile, skipping');
+            continue;
+          }
+          
+          const contactMetadata = contactProfile.loadedVersion as unknown as {
+            metadata: {
+              capabilities: string[];
+              settings: any;
+              status: ModelState;
+            }
+          };
+          console.log('[AIAssistantModel] Contact metadata retrieved:', !!contactMetadata?.metadata);
+
+          if (!contactMetadata?.metadata?.capabilities?.includes('chat')) {
+            console.log('[AIAssistantModel] Contact does not have chat capability, skipping');
+            continue;
+          }
+
+          // Found our AI contact, create topic if needed
+          console.log('[AIAssistantModel] Found AI contact with chat capability, checking topics');
+          const allTopics = await Promise.resolve(this.topicModel.topics);
+          console.log('[AIAssistantModel] Retrieved topics object:', !!allTopics);
+          
+          const topicIds = Object.entries(allTopics)
+            .filter(([_, topic]) => topic && typeof topic !== 'function')
+            .map(([id]) => id);
+          console.log('[AIAssistantModel] Topic IDs:', topicIds.length);
+
+          // Get channel info to find topics where AI is a participant
+          console.log('[AIAssistantModel] Getting channel info');
+          try {
+            if (topicIds.length === 0) {
+              console.log('[AIAssistantModel] No topics found, creating new topic');
+              // Create new topic since none exist
+              const name = await contact.getMainProfileDisplayName();
+              const topic = await this.createNewTopic(name || 'AI Chat');
+              console.log('[AIAssistantModel] Created new topic:', topic);
+              await this.enterTopicRoom(topic);
+              break;
+            }
+
+            const channelData = await this._channelManager.getObjectsWithType(
+              'ChannelInfo',
+              { channelId: topicIds[0] } // Just check first topic for now
+            );
+            console.log('[AIAssistantModel] Channel data retrieved:', channelData.length);
+
+            // Find topic where AI contact is a participant
+            const mainId = await contact.mainIdentity();
+            console.log('[AIAssistantModel] Contact main identity:', mainId);
+            
+            const aiTopic = channelData.find(info => 
+              info.sharedWith?.includes(mainId)
+            );
+            console.log('[AIAssistantModel] Found AI topic:', !!aiTopic);
+            
+            if (!aiTopic) {
+              // Create new topic for this AI contact
+              console.log('[AIAssistantModel] No topic found with AI contact, creating new one');
+              const name = await contact.getMainProfileDisplayName();
+              const topic = await this.createNewTopic(name || 'AI Chat');
+              console.log('[AIAssistantModel] Created new topic:', topic);
+              await this.enterTopicRoom(topic);
+            }
+          } catch (channelError) {
+            console.error('[AIAssistantModel] Error processing channel data:', channelError);
+          }
+          break;
+        }
+        console.log('[AIAssistantModel] AI topics initialization completed successfully');
+      } catch (error) {
+        // Log error but don't fail initialization
+        console.error('[AIAssistantModel] Error initializing AI topics:', error);
+        if (error instanceof Error && error.stack) {
+          console.error('[AIAssistantModel] Error stack:', error.stack);
+        }
       }
     } catch (error) {
       // Log error but don't fail initialization
-      console.warn('[AIAssistantModel] Note: AI topics not initialized:', error);
+      console.error('[AIAssistantModel] Error initializing AI topics:', error);
+      if (error instanceof Error && error.stack) {
+        console.error('[AIAssistantModel] Error stack:', error.stack);
+      }
     }
   }
 

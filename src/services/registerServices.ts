@@ -5,7 +5,7 @@
  */
 
 import { NetworkConnectivityService } from './NetworkConnectivityService';
-import { getUDPManager } from '../models/quic/UDPSingleton';
+import { getUDPManager } from '../models/network/UDPSingleton';
 import Debug from 'debug';
 
 // Enable debug logging

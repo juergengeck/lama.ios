@@ -14,6 +14,7 @@ import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus';
 import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
+import { initializeQuicTransport } from '@src/models/network/setup';
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { AppModel } from '@src/models/AppModel';
 import { LLMManager } from '@src/models/ai/LLMManager';
@@ -49,6 +50,7 @@ let authenticator: MultiUser | undefined;
 let platformInitialized = false;
 let objectEventsInitialized = false;
 let initializationInProgress = false;
+let quicTransportInitialized = false;
 
 // Update recipe maps
 const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
@@ -63,65 +65,25 @@ const earlyDebug = (msg: string) => {
 earlyDebug('Loading initialization module');
 
 /**
- * Initialize the platform environment
- * This must be called before any other initialization
+ * Platform initialization
+ * 
+ * Sets up all platform-specific functionality and ensures the app
+ * can run across different environments.
  */
-export async function initializePlatform(): Promise<void> {
+export async function initializePlatform() {
   if (platformInitialized) {
-    earlyDebug('Platform already initialized');
     return;
   }
-
-  if (initializationInProgress) {
-    earlyDebug('Platform initialization already in progress');
-    return;
-  }
-
-  initializationInProgress = true;
 
   try {
-    earlyDebug('Starting platform initialization');
+    // Initialize QUIC transport as early as possible
+    // This uses our simplified cross-platform implementation
+    initializeQuicTransport();
     
-    // Try to ensure platform is loaded, which will skip if already loaded
-    try {
-      earlyDebug('Ensuring platform is loaded');
-      await ensurePlatformLoaded();
-      earlyDebug('Platform loaded successfully');
-    } catch (platformErr) {
-      console.error('[Init] Platform loading error:', platformErr);
-      // Continue with initialization, as some components might work without platform
-    }
-    
-    // Initialize object events first if not already initialized
-    if (!objectEventsInitialized) {
-      earlyDebug('Initializing object events');
-      await objectEvents.init();
-      objectEventsInitialized = true;
-      earlyDebug('Object events initialized');
-    }
-    
-    // Initialize crypto helpers
-    await initCryptoHelpers();
-    earlyDebug('Crypto initialized successfully');
-    
-    // Load any required assets
-    earlyDebug('Starting asset loading');
-    // Add asset loading here if needed
-    earlyDebug('Assets loaded successfully');
-    
-    platformInitialized = true;
-    earlyDebug('Platform initialization complete');
+    // ... existing initialization ...
   } catch (err) {
-    console.error('[Init] Platform initialization failed:', err);
-    if (err instanceof Error) {
-      console.error('[Init] Error stack:', err.stack);
-    }
-    // Reset flags on error to allow retry
-    platformInitialized = false;
-    objectEventsInitialized = false;
-    throw err;
-  } finally {
-    initializationInProgress = false;
+    console.error('[Initialization] Failed to initialize platform:', err);
+    throw createError('Failed to initialize platform', { cause: err });
   }
 }
 

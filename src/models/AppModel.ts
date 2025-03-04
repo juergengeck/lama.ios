@@ -19,13 +19,14 @@ import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import type { JournalSource } from './journal/JournalModel';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile';
-import { QuicModel } from './quic';
-import type { UDPSocketOptions, UDPSocket } from './quic/types';
+import { QuicModel } from './network';
+import type { UdpSocket, UdpSocketOptions } from './network';
 import type { QuicTransport } from '@refinio/one.core/lib/system/quic-transport.js';
 import { createDeviceDiscoveryService } from '@src/services/createDeviceDiscoveryService';
 import type { DeviceDiscoveryService } from '@src/services/DeviceDiscoveryService';
 import type { DeviceSettingsService } from '@src/services/DeviceSettingsService';
-import { DeviceDiscoveryManager } from './device/DeviceDiscoveryManager';
+import { DeviceDiscoveryModel, ensureDeviceDiscoveryInitialized } from './network';
+import NetInfo from '@react-native-community/netinfo';
 
 /**
  * The main application model that manages questionnaires and user data.
@@ -229,8 +230,24 @@ export class AppModel extends Model {
 
             // Initialize AI topics
             console.log('[AppModel] Initializing AI topics');
-            await this.aiAssistantModel.initializeAITopics();
-            console.log('[AppModel] AI topics initialized');
+            try {
+                await this.aiAssistantModel.initializeAITopics();
+                console.log('[AppModel] AI topics initialized');
+            } catch (aiTopicsError) {
+                console.error('[AppModel] ERROR: Exception during AI topics initialization:', aiTopicsError);
+                // Log the stack trace if available
+                if (aiTopicsError instanceof Error && aiTopicsError.stack) {
+                    console.error('[AppModel] AI topics initialization error stack:', aiTopicsError.stack);
+                }
+                // Log some details about the AI assistant model state
+                console.log('[AppModel] AI assistant model state:', {
+                    aiAssistantModelConstructed: !!this.aiAssistantModel,
+                    profilePersonId: this.profile?.personId,
+                    profileIdHash: this.profile?.idHash
+                });
+                // Continue despite the error to keep the app functional
+                console.warn('[AppModel] Continuing despite AI topics initialization error');
+            }
             
             // Wait for QuicModel initialization to complete (or timeout)
             try {
@@ -239,27 +256,34 @@ export class AppModel extends Model {
                 
                 // Log diagnostics after initialization
                 try {
-                    this.quicModel.logDiagnostics();
+                    // Check if the model is ready
+                    console.log('[AppModel] QuicModel ready state:', this.quicModel.isReady());
                 } catch (diagnosticError) {
-                    console.warn('[AppModel] Error running QUIC diagnostics:', diagnosticError);
+                    console.warn('[AppModel] Error checking QuicModel state:', diagnosticError);
                 }
             } catch (error) {
                 console.warn('[AppModel] Error while waiting for QuicModel initialization:', error);
             }
             
-            // Initialize DeviceDiscoveryManager with QuicModel - AFTER everything else is ready
-            console.log('[AppModel] Setting up DeviceDiscoveryManager...');
+            // Initialize DeviceDiscoveryModel with QuicModel - AFTER everything else is ready
+            console.log('[AppModel] Setting up DeviceDiscoveryModel...');
             try {
-                const deviceDiscoveryManager = DeviceDiscoveryManager.getInstance();
-                if (deviceDiscoveryManager) {
-                    await deviceDiscoveryManager.setQuicModel(this.quicModel);
-                    // Start discovery after everything else is initialized
-                    await deviceDiscoveryManager.startDiscovery();
-                    console.log('[AppModel] Device discovery started');
-                }
+                // Ensure QuicModel is initialized first
+                await QuicModel.ensureInitialized();
+                
+                // Now initialize DeviceDiscoveryModel
+                await ensureDeviceDiscoveryInitialized({
+                    discoveryPort: 49497,
+                    host: '0.0.0.0',
+                    discoveryInterval: 5000
+                });
+                
+                // Start discovery
+                const deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
+                await deviceDiscoveryModel.startDiscovery();
+                console.log('[AppModel] Device discovery started');
             } catch (deviceError) {
-                console.warn('[AppModel] Error during device discovery setup:', deviceError);
-                // Continue even if device discovery fails
+                console.error('[AppModel] Error setting up device discovery:', deviceError);
             }
 
             // Finally trigger state change
@@ -383,11 +407,11 @@ export class AppModel extends Model {
     }
 
     /**
-     * Access to QUIC transport through the QuicModel
-     * This provides a convenient shorthand while maintaining proper architecture
+     * Gets the QuicTransport instance.
+     * This is a convenience method to access the QuicTransport from the QuicModel.
      */
-    get quicTransport(): QuicTransport {
-        return this.quicModel.quicTransport;
+    public get quicTransport(): QuicTransport {
+        return this.quicModel.getQuicTransport();
     }
     
     /**
@@ -447,35 +471,30 @@ export class AppModel extends Model {
      * references to each other after initialization.
      */
     private setupModelDependencies(): void {
-        // Set QuicModel in DeviceDiscoveryManager if available
+        // Set QuicModel in DeviceDiscoveryModel if available
         try {
-            const deviceDiscoveryManager = require('./device/DeviceDiscoveryManager').DeviceDiscoveryManager;
-            if (deviceDiscoveryManager && deviceDiscoveryManager.getInstance) {
-                const instance = deviceDiscoveryManager.getInstance();
+            const deviceDiscoveryModel = require('./network').DeviceDiscoveryModel;
+            if (deviceDiscoveryModel && deviceDiscoveryModel.getInstance) {
+                const instance = deviceDiscoveryModel.getInstance();
                 if (instance && typeof instance.setQuicModel === 'function') {
-                    console.log('[AppModel] Setting QuicModel in DeviceDiscoveryManager');
+                    console.log('[AppModel] Setting QuicModel in DeviceDiscoveryModel');
                     instance.setQuicModel(this.quicModel);
                 }
             }
         } catch (error) {
-            console.warn('[AppModel] Failed to set QuicModel in DeviceDiscoveryManager:', error);
+            console.warn('[AppModel] Failed to set QuicModel in DeviceDiscoveryModel:', error);
         }
     }
 
     /**
-     * Get the DeviceDiscoveryManager instance
-     * This is a helper method to access the DeviceDiscoveryManager
+     * Get the DeviceDiscoveryModel instance
+     * This is a helper method to access the DeviceDiscoveryModel
      */
-    private getDeviceDiscoveryManager(): DeviceDiscoveryManager | undefined {
+    private getDeviceDiscoveryModel(): DeviceDiscoveryModel | undefined {
         try {
-            // Try to get the instance from the setupModelDependencies method
-            const deviceDiscoveryManager = require('./device/DeviceDiscoveryManager').DeviceDiscoveryManager;
-            if (deviceDiscoveryManager && deviceDiscoveryManager.getInstance) {
-                return deviceDiscoveryManager.getInstance();
-            }
-            return undefined;
+            return DeviceDiscoveryModel.getInstance();
         } catch (error) {
-            console.warn('[AppModel] Failed to get DeviceDiscoveryManager:', error);
+            console.warn('[AppModel] Failed to get DeviceDiscoveryModel:', error);
             return undefined;
         }
     }
@@ -507,12 +526,15 @@ export class AppModel extends Model {
         
         try {
             try {
-                // Request permissions right at app startup
-                const permissionsResult = await this.quicModel.checkAndRequestPermissions();
-                console.log('[AppModel] Network permissions check result:', permissionsResult);
-            } catch (permissionError) {
-                console.warn('[AppModel] Error checking network permissions:', permissionError);
-                // Continue with initialization even if permission check fails
+                // Check network connectivity instead of permissions
+                const netInfo = await NetInfo.fetch();
+                console.log('[AppModel] Network state:', {
+                    isConnected: netInfo.isConnected,
+                    type: netInfo.type
+                });
+            } catch (networkError) {
+                console.warn('[AppModel] Error checking network state:', networkError);
+                // Continue with initialization even if network check fails
             }
             
             try {
@@ -522,9 +544,10 @@ export class AppModel extends Model {
                 
                 // Log diagnostics after initialization
                 try {
-                    this.quicModel.logDiagnostics();
+                    // Check if the model is ready
+                    console.log('[AppModel] QuicModel ready state:', this.quicModel.isReady());
                 } catch (diagnosticError) {
-                    console.warn('[AppModel] Error running QUIC diagnostics:', diagnosticError);
+                    console.warn('[AppModel] Error checking QuicModel state:', diagnosticError);
                 }
             } catch (initError) {
                 console.error('[AppModel] Error initializing QuicModel:', initError);
@@ -546,4 +569,7 @@ export class AppModel extends Model {
         }
         return this._quicModel;
     }
-} 
+}
+
+export interface UDPSocketOptions extends UdpSocketOptions {}
+export interface UDPSocket extends UdpSocket {} 

@@ -240,7 +240,7 @@ public:
         
         // CRITICAL FIX: Extract port information properly - default to the port we bound to
         // since Network.framework does not expose port easily for UDP connections
-        uint16_t port = 49497;  // Default to the ESP32 discovery port
+        uint16_t port = 49497;  // Default to our designated QUIC protocol port
         
         // Try to get the actual port if available
         if (remote != nullptr && nw_endpoint_get_type(remote) == nw_endpoint_type_host) {

@@ -21,8 +21,10 @@ Core Components
 Platform Implementation
 ----------------------
 - QUIC Transport and UDP Module: Implemented through QuicModel
+  * Standardized on network/QuicModel implementation (removed duplicate in quic/QuicModel)
   * Created proper QuicModel following one.models pattern
   * Centralized initialization and management of QUIC transport
+  * Uses port 49497 as the designated port for QUIC protocol communication
   * Implemented UDPManager for socket management
   * Integrated with AppModel for consistent access
   * Prevents "QUIC transport already initialized" error
@@ -62,7 +64,7 @@ Platform Implementation
     - Clean protocol for data transmission across the bridge
     - Reliable delivery of UDP packet data to the correct handlers
   * ESP32 Discovery:
-    - Simplified to focus on primary ESP32 port (49497)
+    - Uses port 49497 (our designated QUIC protocol port)
     - Enhanced error handling and logging for better diagnostics
     - Improved packet format detection for both binary and JSON formats
     - Added diagnostic tools for testing ESP32 communication:

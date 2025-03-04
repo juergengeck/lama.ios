@@ -22,6 +22,7 @@ interface Packet {
 
 /**
  * Simple UDP Sniffer that displays all packets received on port 49497
+ * (the designated port for QUIC protocol communication)
  */
 export const UDPSniffer: React.FC = () => {
   const [listening, setListening] = useState(false);
@@ -101,10 +102,10 @@ export const UDPSniffer: React.FC = () => {
         });
         
         // Bind to port
-        console.log('Binding to port 49497...');
+        console.log('Binding to port 49497 (QUIC protocol port)...');
         try {
           await socket.bind(49497, '0.0.0.0');
-          console.log('Successfully bound to port 49497');
+          console.log('Successfully bound to port 49497 (QUIC protocol port)');
         } catch (err) {
           console.error('Failed to bind:', err);
           throw err;
@@ -160,7 +161,7 @@ export const UDPSniffer: React.FC = () => {
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.header}>
-        <Text style={styles.title}>UDP Sniffer (Port 49497)</Text>
+        <Text style={styles.title}>UDP Sniffer (QUIC Protocol Port 49497)</Text>
         
         <View style={styles.buttonRow}>
           <TouchableOpacity 

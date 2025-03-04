@@ -3,17 +3,25 @@
  * 
  * A simple button that allows users to run the ESP32 UDP communication test.
  * Displays test progress and results directly in the UI.
+ * Uses the existing discovery socket from QuicModel to receive ESP32 broadcasts.
  */
 
 import React, { useState, useRef } from 'react';
 import { View, Text, StyleSheet, Pressable, ScrollView, TextInput, Platform } from 'react-native';
-import { runESP32Test, testESP32Communication } from '../tools/esp32-test';
+import { QuicModel } from '../models/network/QuicModel';
+import { Buffer } from 'buffer';
+import type { UdpRemoteInfo } from '../models/network/UdpModel';
+import { EventEmitter } from 'events';
+import { Button } from 'react-native-paper';
 
 interface ESP32TestButtonProps {
   onTestComplete?: (success: boolean) => void;
 }
 
-export const ESP32TestButton: React.FC<ESP32TestButtonProps> = ({ onTestComplete }) => {
+// Fixed test duration in seconds
+const TEST_DURATION_SEC = 10;
+
+const ESP32TestButton: React.FC<ESP32TestButtonProps> = ({ onTestComplete }) => {
   const [isRunning, setIsRunning] = useState(false);
   const [logs, setLogs] = useState<string[]>([]);
   const [success, setSuccess] = useState<boolean | null>(null);
@@ -59,44 +67,131 @@ export const ESP32TestButton: React.FC<ESP32TestButtonProps> = ({ onTestComplete
     };
   };
   
-  // Run the diagnostic
+  // Run the diagnostic using the existing discovery socket
   const runDiagnostic = async () => {
-    if (isRunning) return;
-    
-    setIsRunning(true);
-    setLogs([`Starting ESP32 test on ${Platform.OS}...`]);
-    setSuccess(null);
-    
-    // Capture console logs
-    const logger = captureLog();
-    
     try {
-      // Run the test
-      await testESP32Communication({ 
-        targetIp: targetIp.trim() || undefined,
-        listenTime: 30000,
-        debug: true
-      });
+      setIsRunning(true);
+      setSuccess(null);
+      setLogs([]);
       
-      // Check if any packets were received (success criteria)
-      const receivedAny = logger.getLogs().some(log => 
-        log.includes('🟢 [ESP32 Test] RECEIVED PACKET')
-      );
+      // Override console.log to capture logs
+      const originalLog = console.log;
+      const captureLog = (...args: any[]) => {
+        const logMessage = args.map(arg => 
+          typeof arg === 'object' ? JSON.stringify(arg) : String(arg)
+        ).join(' ');
+        
+        setLogs(prev => [...prev, logMessage]);
+        originalLog(...args);
+      };
       
-      setSuccess(receivedAny);
+      console.log = captureLog;
       
-      if (onTestComplete) {
-        onTestComplete(receivedAny);
+      setLogs(['🧪 Starting ESP32 UDP communication test...']);
+      
+      const quicModel = QuicModel.getInstance();
+      
+      // Create a UDP socket if needed
+      let discoverySocket;
+      try {
+        // Try to get the existing discovery socket first
+        discoverySocket = await quicModel.getDiscoverySocket();
+        setLogs(prev => [...prev, `✅ Using existing discovery socket`]);
+      } catch (error) {
+        setLogs(prev => [...prev, `⚠️ No existing discovery socket found, will create one`]);
+        discoverySocket = await quicModel.createUdpSocket({
+          type: 'udp4',
+          reuseAddr: true,
+          broadcast: true
+        });
       }
       
+      if (!discoverySocket) {
+        setLogs(prev => [...prev, `⚠️ Failed to get or create discovery socket`]);
+        throw new Error("Discovery socket not available. Ensure QuicModel is properly initialized.");
+      }
+      
+      // Convert socket.id to string for consistent handling
+      const socketId = String(discoverySocket.id);
+      
+      setLogs(prev => [...prev, `✅ Using discovery socket (ID: ${socketId})`]);
+      setLogs(prev => [...prev, `📢 Ensuring broadcast mode is enabled...`]);
+      
+      // Enable broadcast reception
+      await discoverySocket.setBroadcast(true);
+      
+      // Save a reference to any existing message handlers so we can restore them later
+      const savedMessageHandlers: Array<(msg: Buffer, rinfo: UdpRemoteInfo) => void> = [];
+      
+      // Clear existing message event handlers temporarily
+      // Since UDPSocket doesn't have a listeners() method, we'll use a different approach
+      if (discoverySocket.removeListener) {
+        // Use a trick with a dummy handler to help clear existing handlers
+        const dummyHandler = () => {};
+        discoverySocket.on('message', dummyHandler);
+        discoverySocket.removeListener('message', dummyHandler);
+      }
+      
+      // Create a message counter for received packets
+      let receivedPacketCount = 0;
+      
+      // Our message handler with proper typing
+      const messageHandler = (msg: Buffer, rinfo: UdpRemoteInfo) => {
+        receivedPacketCount++;
+        setLogs(prev => [...prev, `🟢 RECEIVED PACKET from ${rinfo.address}:${String(rinfo.port)} (${String(msg.length)} bytes)`]);
+        
+        // Display packet content
+        try {
+          const textData = msg.toString('utf8');
+          const previewText = textData.substring(0, 50) + (textData.length > 50 ? '...' : '');
+          setLogs(prev => [...prev, `📦 Data: ${previewText}`]);
+        } catch (e) {
+          setLogs(prev => [...prev, `📦 Binary data (${String(msg.length)} bytes)`]);
+        }
+      };
+      
+      // Register our message handler
+      discoverySocket.on('message', messageHandler);
+      
+      // Start a timer to wait for packets
+      setLogs(prev => [...prev, `⏱️ Waiting for ESP32 broadcasts for ${TEST_DURATION_SEC} seconds...`]);
+      
+      // Wait for the test duration
+      await new Promise<void>((resolve) => {
+        setTimeout(() => {
+          resolve();
+        }, TEST_DURATION_SEC * 1000);
+      });
+      
+      // Cleanup: remove our handler
+      if (discoverySocket.removeListener) {
+        discoverySocket.removeListener('message', messageHandler);
+        setLogs(prev => [...prev, `🧹 Removed our test message handler`]);
+      }
+      
+      // Determine test result based on our counter
+      if (receivedPacketCount > 0) {
+        setSuccess(true);
+        setLogs(prev => [...prev, `✅ Test PASSED! Received ${receivedPacketCount} packets from ESP32 device(s).`]);
+      } else {
+        setSuccess(false);
+        setLogs(prev => [...prev, `❌ Test FAILED! No ESP32 devices detected.`]);
+      }
+      
+      // Restore console.log
+      console.log = originalLog;
+      
+      if (onTestComplete) {
+        onTestComplete(receivedPacketCount > 0);
+      }
     } catch (error) {
       setSuccess(false);
+      setLogs(prev => [...prev, `❌ Error: ${error instanceof Error ? error.message : String(error)}`]);
+      
       if (onTestComplete) {
         onTestComplete(false);
       }
     } finally {
-      // Restore console functions
-      logger.restore();
       setIsRunning(false);
     }
   };
@@ -173,8 +268,8 @@ export const ESP32TestButton: React.FC<ESP32TestButtonProps> = ({ onTestComplete
                 key={index} 
                 style={[
                   styles.logText,
-                  log.includes('🟢') ? styles.logSuccess : 
-                    log.includes('🔴') || log.includes('ERROR') ? styles.logError : null
+                  log.includes('🟢') || log.includes('✅') ? styles.logSuccess : 
+                    log.includes('🔴') || log.includes('❌') || log.includes('ERROR') ? styles.logError : null
                 ]}
               >
                 {log}

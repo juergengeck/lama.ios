@@ -8,6 +8,7 @@ import { UDPSniffer } from '@src/components/UDPSniffer';
 import { Stack } from 'expo-router';
 import { View, ScrollView, StyleSheet, Text } from 'react-native';
 import ESP32TestButton from '@src/components/ESP32TestButton';
+import UDPModuleTestButton from '@src/components/UDPModuleTestButton';
 
 /**
  * UDP Diagnostic Page
@@ -15,9 +16,10 @@ import ESP32TestButton from '@src/components/ESP32TestButton';
  * Displays diagnostic tools for ESP32 UDP communication:
  * 1. ESP32 Communication Test - for testing basic connectivity
  * 2. UDP Packet Sniffer - for detailed packet inspection
+ * 3. UDP Module Test - for comprehensive UDP module testing
  */
 export default function UDPDiagnosticPage() {
-  const [activeTab, setActiveTab] = useState<'test' | 'sniffer'>('test');
+  const [activeTab, setActiveTab] = useState<'test' | 'sniffer' | 'module'>('test');
 
   return (
     <>
@@ -54,6 +56,15 @@ export default function UDPDiagnosticPage() {
             >
               UDP Sniffer
             </Text>
+            <Text 
+              style={[
+                styles.tabItem, 
+                activeTab === 'module' && styles.activeTab
+              ]}
+              onPress={() => setActiveTab('module')}
+            >
+              UDP Module
+            </Text>
           </View>
         </View>
         
@@ -76,7 +87,7 @@ export default function UDPDiagnosticPage() {
               </Text>
             </View>
           </View>
-        ) : (
+        ) : activeTab === 'sniffer' ? (
           <View style={styles.contentContainer}>
             <UDPSniffer />
             
@@ -86,6 +97,25 @@ export default function UDPDiagnosticPage() {
                 The UDP Sniffer captures all packets on port 49497 and displays them
                 in detail, showing both ASCII and hexadecimal representations.
                 Use this for in-depth analysis of UDP communication.
+              </Text>
+            </View>
+          </View>
+        ) : (
+          <View style={styles.contentContainer}>
+            <UDPModuleTestButton />
+            
+            <View style={styles.infoBox}>
+              <Text style={styles.infoTitle}>About UDP Module Test</Text>
+              <Text style={styles.infoText}>
+                The UDP Module Test performs comprehensive diagnostics on the UDP implementation:
+              </Text>
+              <Text style={styles.infoBullet}>• Socket creation and binding</Text>
+              <Text style={styles.infoBullet}>• Broadcast capability</Text>
+              <Text style={styles.infoBullet}>• Data sending and receiving</Text>
+              <Text style={styles.infoBullet}>• Event handling</Text>
+              <Text style={styles.infoText}>
+                This test helps identify issues with the underlying UDP implementation,
+                checking if the basic UDP functionality works correctly.
               </Text>
             </View>
           </View>

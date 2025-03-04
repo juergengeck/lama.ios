@@ -6,7 +6,7 @@
  * It can also send test messages to verify bidirectional communication.
  */
 
-import { QuicModel } from '../models/quic/QuicModel';
+import { QuicModel } from '../models/network/QuicModel';
 import { Buffer } from 'buffer';
 
 // Configuration
@@ -60,17 +60,13 @@ async function runUdpTest(): Promise<void> {
     
     // Bind to test port
     log(`Binding UDP socket to ${TEST_ADDRESS}:${TEST_PORT}...`);
-    await new Promise<void>((resolve, reject) => {
-      socket.bind(TEST_PORT, TEST_ADDRESS, (error?: Error) => {
-        if (error) {
-          log('Failed to bind UDP socket:', error);
-          reject(error);
-        } else {
-          log(`UDP socket bound to ${TEST_ADDRESS}:${TEST_PORT}`);
-          resolve();
-        }
-      });
-    });
+    try {
+      await socket.bind(TEST_PORT, TEST_ADDRESS);
+      log(`UDP socket bound to ${TEST_ADDRESS}:${TEST_PORT}`);
+    } catch (error) {
+      log('Failed to bind UDP socket:', error);
+      throw error;
+    }
     
     // Set broadcast mode
     log('Setting broadcast mode...');
