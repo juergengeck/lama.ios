@@ -14,15 +14,31 @@
  *    - Primarily uses native UDPModule for improved performance and reliability
  *    - Falls back to a mock implementation when native module is not available
  *    - This approach ensures the app can still load even without native UDP support
+ * 
+ * 3. For UDP Direct Buffer: We import our Turbo Module implementation
+ *    - Uses native UDPDirectModule for zero-copy buffer handling
+ *    - Provides efficient memory management for UDP communication
+ *    - Works alongside the standard UDP implementation
  */
 
 // Import UDP module implementation
 import './udp';
 
+// Import UDP direct buffer module implementation
+import './udp-direct';
+
 // Log UDP module initialization
 console.log(`[Platform] UDP Module initialized`);
+
+// Log UDP direct buffer module initialization
+console.log(`[Platform] UDP Direct Buffer Module initialized`);
 
 // Export our UDP implementation
 // Note: In production, code should import from '@lama/UDPModule' which
 // re-exports one.core's implementation
-export * from './udp'; 
+export * from './udp';
+
+// Export our UDP direct buffer implementation
+// Note: In production, code should import from '@lama/UDPDirectModule' which
+// re-exports one.core's implementation
+export * from './udp-direct'; 

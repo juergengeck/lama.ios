@@ -14,15 +14,6 @@
 #error "This module requires iOS 15.0 or later"
 #endif
 
-// Check iOS version at runtime
-static void VerifyOSVersion() {
-  if (@available(iOS 15.0, *)) {
-    // We're good to go
-  } else {
-    RCTLogError(@"UDPModule requires iOS 15.0 or later");
-  }
-}
-
 // Network related headers
 #include <net/if.h>
 #include <ifaddrs.h>
@@ -36,6 +27,77 @@ static void VerifyOSVersion() {
 #include <React/RCTEventEmitter.h>
 
 using namespace facebook::react;
+
+// --------------------------
+// Utility Functions
+// --------------------------
+
+// Check iOS version at runtime
+static void VerifyOSVersion() {
+  if (@available(iOS 15.0, *)) {
+    // We're good to go
+  } else {
+    RCTLogError(@"UDPModule requires iOS 15.0 or later");
+  }
+}
+
+// Log formatted UDP module messages with high visibility
+static void UDPModuleLog(NSString *format, ...) {
+  va_list args;
+  va_start(args, format);
+  NSString *formattedMessage = [[NSString alloc] initWithFormat:format arguments:args];
+  va_end(args);
+  
+  NSLog(@"\n\n🔴🔴🔴 UDP MODULE: %@ 🔴🔴🔴\n\n", formattedMessage);
+}
+
+// Log a data buffer for debugging (showing first few bytes)
+static void LogDataBuffer(__unused NSData *data, __unused NSString *prefix) {
+  if (!data || data.length == 0) {
+    NSLog(@"%@ - Empty data buffer", prefix);
+    return;
+  }
+  
+  // Extract the first few bytes for debugging
+  const uint8_t *bytes = (const uint8_t *)data.bytes;
+  NSMutableString *byteString = [NSMutableString string];
+  for (NSUInteger i = 0; i < MIN(16, data.length); i++) {
+    [byteString appendFormat:@"%02X ", bytes[i]];
+  }
+  
+  // Try to interpret as UTF-8 string
+  NSString *dataAsString = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+  if (dataAsString) {
+    NSString *truncatedString = dataAsString.length > 100 ? 
+      [NSString stringWithFormat:@"%@...", [dataAsString substringToIndex:100]] : dataAsString;
+    NSLog(@"%@ - Bytes: %@ | String: %@", prefix, byteString, truncatedString);
+  } else {
+    NSLog(@"%@ - Bytes: %@ | Not valid UTF-8", prefix, byteString);
+  }
+}
+
+// Create a notification dictionary for UDP events
+static NSDictionary* CreateUDPEventPayload(__unused int socketId, __unused const char *address, __unused uint16_t port, __unused NSData *data) {
+  return @{
+    @"socketId": @(socketId),
+    @"address": [NSString stringWithUTF8String:address ? address : "0.0.0.0"],
+    @"port": @(port),
+    @"family": @"IPv4",
+    @"data": [data base64EncodedStringWithOptions:0],
+    @"timestamp": @([[NSDate date] timeIntervalSince1970] * 1000)
+  };
+}
+
+// Post a notification with the proper UDP event format
+static void PostUDPNotification(__unused NSString *eventType, __unused int socketId, __unused NSDictionary *userInfo) {
+  // Generate the event name in the format expected by JS bridge
+  __unused NSString *eventName = [NSString stringWithFormat:@"%@-%d", eventType, socketId];
+  
+  UDPModuleLog([NSString stringWithFormat:@"Posting %@ notification for socket %d", eventType, socketId]);
+  [[NSNotificationCenter defaultCenter] postNotificationName:@"UDPModuleDataReceived"
+                                                     object:nil 
+                                                   userInfo:userInfo];
+}
 
 namespace {
 
@@ -56,12 +118,19 @@ public:
  */
 class UDPSocket {
 public:
-  UDPSocket(bool debug = false) : _debug(debug) {
+  UDPSocket(bool debug = false) : 
+    _debug(debug), 
+    _id(-1), 
+    _broadcastEnabled(false), 
+    _isListening(false),
+    _posixSocketFd(-1),
+    _isClosed(false),
+    _listener(nullptr) {
     // Check OS version at runtime
     VerifyOSVersion();
     
     if (_debug) {
-      NSLog(@"UDPSocket: Creating new socket");
+      UDPModuleLog(@"Creating new UDP socket");
     }
   }
   
@@ -75,33 +144,32 @@ public:
   }
   
   bool bind(uint16_t port, const std::string& address) {
-    NSLog(@"🔌 UDPSocket: Binding socket to %s:%d (broadcast: %d)", 
-          address.empty() ? "0.0.0.0" : address.c_str(), 
-          port, 
-          _broadcastEnabled);
+    UDPModuleLog([NSString stringWithFormat:@"Binding socket to %s:%d (broadcast: %d)", 
+                 address.empty() ? "0.0.0.0" : address.c_str(), 
+                 port, 
+                 _broadcastEnabled]);
       
-    // Create UDP parameters
-    nw_parameters_t parameters = nw_parameters_create_secure_udp(NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    // CRITICAL FIX: Try a direct POSIX socket first, which is more reliable for broadcasts
+    if (_broadcastEnabled) {
+      return bindWithPosixSocket(port, address);
+    }
     
-    // CRITICAL FIX: Always set protocols to insecure for UDP broadcasts
-    nw_protocol_stack_t stack = nw_parameters_copy_default_protocol_stack(parameters);
-    nw_protocol_options_t udpOptions = nw_udp_create_options();
-    nw_protocol_stack_prepend_application_protocol(stack, udpOptions);
+    // Original implementation with Network.framework
+    // Create UDP parameters with common configuration
+    nw_parameters_t parameters = createUDPParameters(port);
     
-    // CRITICAL FIX: Enable explicit options for receiving broadcast packets
-    nw_parameters_set_local_endpoint(parameters, nw_endpoint_create_host("0.0.0.0", std::to_string(port).c_str()));
-    nw_parameters_set_reuse_local_address(parameters, true);
+    // Add parameter validation
+    if (!parameters) {
+      UDPModuleLog(@"Failed to create UDP parameters");
+      return false;
+    }
     
-    // Add more detailed parameter logging
-    NSLog(@"🔧 UDPSocket: UDP parameters created with broadcast receive capability");
-    
-    // CRITICAL FIX: Create the endpoint properly
-    nw_endpoint_t endpoint = nw_endpoint_create_host("0.0.0.0", std::to_string(port).c_str());
-    NSLog(@"🌐 UDPSocket: Using endpoint (0.0.0.0:%d)", port);
+    // Create the endpoint properly
+    nw_endpoint_t endpoint = createEndpoint(port, address);
     
     // Add endpoint validation
     if (!endpoint) {
-      NSLog(@"❌ UDPSocket: Failed to create endpoint");
+      UDPModuleLog(@"Failed to create endpoint");
       return false;
     }
     
@@ -109,63 +177,292 @@ public:
     _listener = nw_listener_create_with_port(std::to_string(port).c_str(), parameters);
     
     if (!_listener) {
-      NSLog(@"❌ UDPSocket: Failed to create listener");
+      UDPModuleLog(@"Failed to create listener");
       return false;
     }
     
-    NSLog(@"👂 UDPSocket: Listener created successfully");
+    UDPModuleLog(@"Listener created successfully");
     
-    // VERBOSE DEBUGGING: Add socket info to help track binding issues
-    NSLog(@"🔍 UDPSocket: DEBUG - Socket info at bind time:");
-    NSLog(@"🔍 UDPSocket: DEBUG - Broadcast enabled: %d", _broadcastEnabled);
-    NSLog(@"🔍 UDPSocket: DEBUG - Socket ID: %d", _id);
-    NSLog(@"🔍 UDPSocket: DEBUG - Binding to port: %d", port);
-    NSLog(@"🔍 UDPSocket: DEBUG - Binding to address: %s", address.empty() ? "0.0.0.0" : address.c_str());
+    // Log socket info for debugging
+    logSocketInfo(port, address);
     
-    // Set up the state handler
-    nw_listener_set_state_changed_handler(_listener, ^(nw_listener_state_t state, nw_error_t error) {
-      NSLog(@"🔄 UDPSocket: Listener state changed to: %d", (int)state);
+    // Set up listener handlers
+    setupListenerHandlers(port);
+    
+    // Start the listener
+    nw_listener_set_queue(_listener, dispatch_get_main_queue());
+    nw_listener_start(_listener);
+    
+    UDPModuleLog([NSString stringWithFormat:@"UDP listener started on port %d", port]);
+    
+    // Return true for success
+    return true;
+  }
+  
+  // CRITICAL FIX: Add a new method using direct POSIX sockets for better broadcast handling
+  bool bindWithPosixSocket(uint16_t port, const std::string& address) {
+    UDPModuleLog(@"Setting up POSIX socket for broadcast support");
+    
+    // Create a socket
+    int socketFd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (socketFd < 0) {
+      UDPModuleLog(@"❌ Failed to create POSIX socket");
+      return false;
+    }
+    
+    // Enable address reuse
+    int reuseAddr = 1;
+    if (setsockopt(socketFd, SOL_SOCKET, SO_REUSEADDR, &reuseAddr, sizeof(reuseAddr)) < 0) {
+      UDPModuleLog(@"⚠️ Failed to set SO_REUSEADDR");
+      ::close(socketFd);
+      return false;
+    }
+    
+    // Enable broadcast
+    int broadcast = 1;
+    if (setsockopt(socketFd, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast)) < 0) {
+      UDPModuleLog(@"⚠️ Failed to set SO_BROADCAST");
+      ::close(socketFd);
+      return false;
+    }
+    
+    // Set up binding address
+    struct sockaddr_in bindAddr;
+    memset(&bindAddr, 0, sizeof(bindAddr));
+    bindAddr.sin_family = AF_INET;
+    bindAddr.sin_port = htons(port);
+    
+    // Use INADDR_ANY (0.0.0.0) for binding to receive broadcasts
+    bindAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+    
+    // Bind the socket
+    if (::bind(socketFd, (struct sockaddr*)&bindAddr, sizeof(bindAddr)) < 0) {
+      UDPModuleLog(@"❌ Failed to bind POSIX socket");
+      ::close(socketFd);
+      return false;
+    }
+    
+    UDPModuleLog(@"✅ Successfully bound POSIX socket to port %d", port);
+    
+    // Store the socket file descriptor
+    _posixSocketFd = socketFd;
+    
+    // Start a thread to receive data
+    startReceiveThread();
+    
+    return true;
+  }
+  
+  // CRITICAL FIX: Add a method to receive data on the POSIX socket
+  void startReceiveThread() {
+    UDPModuleLog(@"Starting POSIX socket receive thread");
+    
+    // Use dispatch queue for receiving
+    dispatch_queue_t receiveQueue = dispatch_queue_create("com.refinio.udpmodule.receive", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(receiveQueue, ^{
+      // Buffer for receiving data
+      char buffer[65536]; // 64KB buffer
+      struct sockaddr_in senderAddr;
+      socklen_t senderAddrLen = sizeof(senderAddr);
       
-      if (state == nw_listener_state_ready) {
-        if (this->_debug) {
-          NSLog(@"UDPSocket: Listener ready on port %d (broadcast: %d)", port, this->_broadcastEnabled);
-        }
-        this->_isListening = true;
-        
-        // Emit listening event
-        if (this->_onListening) {
-          this->_onListening();
-          NSLog(@"✅ UDPSocket: onListening handler called successfully");
-        } else {
-          NSLog(@"⚠️ UDPSocket: No onListening handler registered");
-        }
-      } else if (state == nw_listener_state_failed) {
-        NSString *errorDesc = error ? [NSString stringWithFormat:@"Listener error: %@", error] : @"Unknown listener error";
-        if (this->_debug) {
-          NSLog(@"UDPSocket: Listener failed: %@", errorDesc);
+      while (true) {
+        // Check if we should stop
+        if (this->_isClosed) {
+          UDPModuleLog(@"Receive thread stopping due to socket closure");
+          break;
         }
         
-        // Emit error event
-        if (this->_onError) {
-          this->_onError([errorDesc UTF8String]);
-          NSLog(@"⚠️ UDPSocket: onError handler called with: %@", errorDesc);
-        } else {
-          NSLog(@"⚠️ UDPSocket: No onError handler registered");
+        // Receive data
+        ssize_t bytesReceived = recvfrom(this->_posixSocketFd, buffer, sizeof(buffer), 0,
+                                      (struct sockaddr*)&senderAddr, &senderAddrLen);
+        
+        if (bytesReceived < 0) {
+          // Check if it's just a timeout or if the socket is closed
+          if (errno == EWOULDBLOCK || errno == EAGAIN) {
+            // Just a timeout, continue listening
+            continue;
+          }
+          
+          // Log the error
+          UDPModuleLog(@"❌ Error receiving data on POSIX socket: %s", strerror(errno));
+          continue;
         }
+        
+        // Skip processing if we didn't receive anything
+        if (bytesReceived == 0) {
+          continue;
+        }
+        
+        // Log the received data
+        UDPModuleLog(@"📦 Received %zd bytes on POSIX socket", bytesReceived);
+        
+        // Convert the sender address to a string
+        char senderAddrStr[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &(senderAddr.sin_addr), senderAddrStr, INET_ADDRSTRLEN);
+        uint16_t senderPort = ntohs(senderAddr.sin_port);
+        
+        UDPModuleLog(@"📬 Packet from %s:%d", senderAddrStr, senderPort);
+        
+        // Create NSData from the received buffer
+        NSData *data = [NSData dataWithBytes:buffer length:bytesReceived];
+        
+        // Create a copy of the sender address as an NSString before the block
+        NSString *senderAddrNSString = [NSString stringWithUTF8String:senderAddrStr];
+        
+        // Process the received data
+        dispatch_async(dispatch_get_main_queue(), ^{
+          // Call the message handler if registered
+          if (this->_onMessage) {
+            // Convert NSString back to C string for the callback
+            const char* addrCopy = [senderAddrNSString UTF8String];
+            this->_onMessage((const uint8_t*)data.bytes, data.length, addrCopy, senderPort);
+            // Note: No need to free addrCopy as it's managed by NSString
+          }
+          
+          // Create notification payload
+          NSDictionary *userInfo = @{
+            @"socketId": @(this->_id),
+            @"address": senderAddrNSString,
+            @"port": @(senderPort),
+            @"family": @"IPv4",
+            @"data": [data base64EncodedStringWithOptions:0],
+            @"timestamp": @([[NSDate date] timeIntervalSince1970] * 1000)
+          };
+          
+          // Post notification for the JavaScript bridge
+          UDPModuleLog(@"📢 Posting notification for POSIX socket data");
+          [[NSNotificationCenter defaultCenter] postNotificationName:@"UDPModuleDataReceived"
+                                                           object:nil
+                                                         userInfo:userInfo];
+        });
       }
     });
+  }
+  
+  // Extend destructor to close POSIX socket if needed
+  void close() {
+    _isClosed = true;
     
-    // VERBOSE DEBUGGING: Log the connection handler setup
-    NSLog(@"🔍 UDPSocket: Setting up connection handler...");
+    // Close Network.framework listener
+    if (_listener) {
+      nw_listener_cancel(_listener);
+      _listener = nullptr;
+    }
+    
+    // Close active connections
+    for (auto& conn : _activeConnections) {
+      nw_connection_cancel(conn);
+    }
+    _activeConnections.clear();
+    
+    // Close POSIX socket if it exists
+    if (_posixSocketFd != -1) {
+      ::close(_posixSocketFd);
+      _posixSocketFd = -1;
+      UDPModuleLog(@"Closed POSIX socket");
+    }
+    
+    UDPModuleLog(@"Socket closed");
+  }
+  
+  // Create UDP parameters with proper configuration
+  nw_parameters_t createUDPParameters(uint16_t port) {
+    // Create UDP parameters
+    nw_parameters_t parameters = nw_parameters_create_secure_udp(NW_PARAMETERS_DISABLE_PROTOCOL, NW_PARAMETERS_DEFAULT_CONFIGURATION);
+    
+    // Set protocols to insecure for UDP broadcasts
+    nw_protocol_stack_t stack = nw_parameters_copy_default_protocol_stack(parameters);
+    nw_protocol_options_t udpOptions = nw_udp_create_options();
+    nw_protocol_stack_prepend_application_protocol(stack, udpOptions);
+    
+    // Enable options for receiving broadcast packets
+    nw_parameters_set_local_endpoint(parameters, nw_endpoint_create_host("0.0.0.0", std::to_string(port).c_str()));
+    nw_parameters_set_reuse_local_address(parameters, true);
+    
+    return parameters;
+  }
+  
+  // Create endpoint with the appropriate address and port
+  nw_endpoint_t createEndpoint(uint16_t port, const std::string& address) {
+    const char* host = address.empty() ? "0.0.0.0" : address.c_str();
+    return nw_endpoint_create_host(host, std::to_string(port).c_str());
+  }
+  
+  // Log socket information for debugging
+  void logSocketInfo(uint16_t port, const std::string& address) {
+    UDPModuleLog([NSString stringWithFormat:@"Socket debug info:"
+                 "\n- Broadcast enabled: %d"
+                 "\n- Socket ID: %d"
+                 "\n- Binding to port: %d"
+                 "\n- Binding to address: %s",
+                 _broadcastEnabled, _id, port,
+                 address.empty() ? "0.0.0.0" : address.c_str()]);
+  }
+  
+  // Set up listener state and connection handlers
+  void setupListenerHandlers(uint16_t port) {
+    // Set up the state handler
+    setupStateHandler();
     
     // Set up the connection handler
+    setupConnectionHandler(port);
+  }
+  
+  // Configure listener state change handler
+  void setupStateHandler() {
+    nw_listener_set_state_changed_handler(_listener, ^(nw_listener_state_t state, nw_error_t error) {
+      UDPModuleLog([NSString stringWithFormat:@"Listener state changed to: %d", (int)state]);
+      
+      if (state == nw_listener_state_ready) {
+        handleListenerReady();
+      } else if (state == nw_listener_state_failed) {
+        handleListenerFailed(error);
+      }
+    });
+  }
+  
+  // Handle listener ready state
+  void handleListenerReady() {
+    if (this->_debug) {
+      UDPModuleLog(@"Listener ready");
+    }
+    this->_isListening = true;
+    
+    // Emit listening event
+    if (this->_onListening) {
+      this->_onListening();
+      UDPModuleLog(@"onListening handler called successfully");
+    } else {
+      UDPModuleLog(@"No onListening handler registered");
+    }
+  }
+  
+  // Handle listener failure state
+  void handleListenerFailed(nw_error_t error) {
+    NSString *errorDesc = error ? [NSString stringWithFormat:@"Listener error: %@", error] : @"Unknown listener error";
+    if (this->_debug) {
+      UDPModuleLog([NSString stringWithFormat:@"Listener failed: %@", errorDesc]);
+    }
+    
+    // Emit error event
+    if (this->_onError) {
+      this->_onError([errorDesc UTF8String]);
+      UDPModuleLog([NSString stringWithFormat:@"onError handler called with: %@", errorDesc]);
+    } else {
+      UDPModuleLog(@"No onError handler registered");
+    }
+  }
+  
+  // Configure connection handler for incoming connections
+  void setupConnectionHandler(uint16_t port) {
+    UDPModuleLog(@"Setting up connection handler");
+    
     nw_listener_set_new_connection_handler(_listener, ^(nw_connection_t connection) {
       if (this->_debug) {
-        NSLog(@"UDPSocket: New connection established");
+        UDPModuleLog(@"New connection established");
       }
       
-      // VERBOSE DEBUGGING: Log new connection details
-      NSLog(@"📥 UDPSocket: PACKET CONNECTION - New connection received on port %d", port);
+      UDPModuleLog([NSString stringWithFormat:@"New connection received on port %d", port]);
       
       // Store the connection
       this->_activeConnections.push_back(connection);
@@ -175,15 +472,6 @@ public:
       nw_connection_start(connection);
       this->receiveDataOnConnection(connection);
     });
-    
-    // Start the listener
-    nw_listener_set_queue(_listener, dispatch_get_main_queue());
-    nw_listener_start(_listener);
-    
-    NSLog(@"🚀 UDPSocket: UDP listener started on port %d", port);
-    
-    // Return true for success
-    return true;
   }
   
   void receiveDataOnConnection(nw_connection_t connection) {
@@ -191,6 +479,10 @@ public:
     
     // CRITICAL FIX: Use a larger buffer size for UDP packets
     const size_t bufferSize = 65536; // 64KB buffer for receiving large UDP packets
+    
+    // ADDITIONAL LOGGING: Verbose setup logging
+    NSLog(@"📥 UDPModule: Receiver setup with buffer size: %zu bytes", bufferSize);
+    NSLog(@"📥 UDPModule: Socket ID: %d, Broadcast enabled: %d", this->_id, this->_broadcastEnabled);
     
     // Receive the next packet
     nw_connection_receive(connection, 1, bufferSize, ^(dispatch_data_t content, nw_content_context_t context, bool is_complete, nw_error_t receive_error) {
@@ -240,7 +532,7 @@ public:
         
         // CRITICAL FIX: Extract port information properly - default to the port we bound to
         // since Network.framework does not expose port easily for UDP connections
-        uint16_t port = 49497;  // Default to our designated QUIC protocol port
+        uint16_t port = 49497;  // Default to the ESP32 discovery port
         
         // Try to get the actual port if available
         if (remote != nullptr && nw_endpoint_get_type(remote) == nw_endpoint_type_host) {
@@ -259,6 +551,22 @@ public:
         // Convert dispatch_data to NSData
         NSData *dataToPass = (NSData *)content;
         
+        // DIAGNOSTIC: Create notification dictionary
+        NSDictionary *userInfo = @{
+          @"socketId": @(this->_id),
+          @"address": [NSString stringWithUTF8String:host ? host : "0.0.0.0"],
+          @"port": @(port),
+          @"family": @"IPv4",
+          @"data": [dataToPass base64EncodedStringWithOptions:0],
+          @"timestamp": @([[NSDate date] timeIntervalSince1970] * 1000)
+        };
+        
+        // CRITICAL FIX: Ensure notification is posted to NSNotificationCenter
+        NSLog(@"🚨 UDPModule: Posting UDPModuleDataReceived notification to NotificationCenter");
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"UDPModuleDataReceived" 
+                                                          object:nil 
+                                                        userInfo:userInfo];
+        
         // Emit message event
         if (this->_onMessage) {
           NSLog(@"🔍 UDPSocket: Calling message handler with %lu bytes", (unsigned long)dataToPass.length);
@@ -272,22 +580,12 @@ public:
           this->_onMessage((const uint8_t *)dataToPass.bytes, dataToPass.length, host ? host : "0.0.0.0", port);
           NSLog(@"✅ UDPSocket: Message handler completed successfully");
           
-          // CRITICAL FIX: Create proper notification with correct socket ID and data 
-          NSDictionary *userInfo = @{
-            @"socketId": @(this->_id),
-            @"address": [NSString stringWithUTF8String:host ? host : "0.0.0.0"],
-            @"port": @(port),
-            @"family": @"IPv4",
-            @"data": [dataToPass base64EncodedStringWithOptions:0],
-            @"timestamp": @([[NSDate date] timeIntervalSince1970] * 1000)
-          };
-          
+          // REDUNDANT: Additional notification post to ensure it happens
           // Post notification for the JavaScript bridge using the correct event format
-          NSLog(@"📢 UDPModule: PACKET BRIDGE - Posting notification to JS bridge for socket %d", this->_id);
-          
-          // CRITICAL FIX: Use the specific message event format "message-socketId"
-          NSString *eventName = [NSString stringWithFormat:@"message-%d", this->_id];
-          [[NSNotificationCenter defaultCenter] postNotificationName:eventName object:nil userInfo:userInfo];
+          NSLog(@"📢 UDPModule: PACKET BRIDGE - Posting notification to JS bridge for socket %d (DIRECT)", this->_id);
+          [[NSNotificationCenter defaultCenter] postNotificationName:@"UDPModuleDataReceived" 
+                                                            object:nil 
+                                                          userInfo:userInfo];
         } else {
           NSLog(@"❌ UDPSocket: No message handler registered!");
         }
@@ -309,19 +607,6 @@ public:
   }
   
   bool send(const std::string& data, uint16_t port, const std::string& address) {
-    // TRACE: Log parameters
-    NSLog(@"🔍 UDPSocket[%d]: send() called with parameters:", _id);
-    NSLog(@"🔍 UDPSocket[%d]: - data length: %lu bytes", _id, data.length());
-    NSLog(@"🔍 UDPSocket[%d]: - port: %d", _id, port);
-    NSLog(@"🔍 UDPSocket[%d]: - address: %s", _id, address.c_str());
-    NSLog(@"🔍 UDPSocket[%d]: - broadcast enabled: %d", _id, _broadcastEnabled);
-    
-    // Check for empty data
-    if (data.empty()) {
-      NSLog(@"⚠️ UDPSocket[%d]: ERROR - Attempted to send empty data", _id);
-      return false;
-    }
-    
     // Create UDP options with broadcast support if needed
     nw_parameters_t parameters = nw_parameters_create();
     nw_protocol_stack_t stack = nw_parameters_copy_default_protocol_stack(parameters);
@@ -336,7 +621,7 @@ public:
       bool isBroadcast = (address == "255.255.255.255");
       
       if (isBroadcast && _debug) {
-        NSLog(@"UDPSocket[%d]: Sending to broadcast address with broadcast enabled", _id);
+        NSLog(@"UDPSocket: Sending to broadcast address with broadcast enabled");
       }
     }
     
@@ -348,15 +633,12 @@ public:
     if (_broadcastEnabled && (address == "255.255.255.255" || address == "0.0.0.0")) {
       // Use broadcast endpoint
       endpoint = nw_endpoint_create_host("255.255.255.255", portCString);
-      NSLog(@"🌐 UDPSocket[%d]: Created broadcast endpoint 255.255.255.255:%d", _id, port);
     } else {
       endpoint = nw_endpoint_create_host(address.c_str(), portCString);
-      NSLog(@"🌐 UDPSocket[%d]: Created endpoint %s:%d", _id, address.c_str(), port);
     }
     
     // Create connection
     nw_connection_t connection = nw_connection_create(endpoint, parameters);
-    NSLog(@"🔌 UDPSocket[%d]: Created connection to endpoint", _id);
     
     // Add to active connections
     _activeConnections.push_back(connection);
@@ -366,7 +648,6 @@ public:
     
     // Convert string data to NSData
     NSData *nsData = [NSData dataWithBytes:data.c_str() length:data.length()];
-    NSLog(@"📦 UDPSocket[%d]: Prepared %lu bytes of data to send", _id, (unsigned long)nsData.length);
     
     __block bool success = false;
     __block bool completed = false;
@@ -375,14 +656,15 @@ public:
     // Set up state handler
     nw_connection_set_state_changed_handler(connection, ^(nw_connection_state_t state, nw_error_t error) {
       if (state == nw_connection_state_ready) {
-        NSLog(@"✅ UDPSocket[%d]: Connection ready, sending data", this->_id);
         // Send the data
         nw_connection_send(connection, dispatch_data_create(data.c_str(), data.length(), dispatch_get_main_queue(), ^{
           // Cleanup
         }), NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t sendError) {
           if (sendError) {
             NSString *errorDesc = [NSString stringWithFormat:@"Send error: %@", sendError];
-            NSLog(@"❌ UDPSocket[%d]: %@", this->_id, errorDesc);
+            if (this->_debug) {
+              NSLog(@"UDPSocket: %@", errorDesc);
+            }
             
             // Emit error event
             if (this->_onError) {
@@ -390,8 +672,9 @@ public:
             }
           } else {
             success = true;
-            NSLog(@"✅ UDPSocket[%d]: Successfully sent %lu bytes to %s:%d", 
-                  this->_id, (unsigned long)nsData.length, address.c_str(), port);
+            if (this->_debug) {
+              NSLog(@"UDPSocket: Sent %lu bytes to %s:%d", (unsigned long)nsData.length, address.c_str(), port);
+            }
           }
           
           // Close the connection
@@ -399,7 +682,9 @@ public:
         });
       } else if (state == nw_connection_state_failed) {
         NSString *errorDesc = error ? [NSString stringWithFormat:@"Connection error: %@", error] : @"Unknown connection error";
-        NSLog(@"❌ UDPSocket[%d]: Connection failed: %@", this->_id, errorDesc);
+        if (this->_debug) {
+          NSLog(@"UDPSocket: Connection failed: %@", errorDesc);
+        }
         
         // Emit error event
         if (this->_onError) {
@@ -411,7 +696,6 @@ public:
           dispatch_semaphore_signal(semaphore);
         }
       } else if (state == nw_connection_state_cancelled) {
-        NSLog(@"🔄 UDPSocket[%d]: Connection cancelled", this->_id);
         if (!completed) {
           completed = true;
           dispatch_semaphore_signal(semaphore);
@@ -419,33 +703,13 @@ public:
       }
     });
     
-    NSLog(@"🔄 UDPSocket[%d]: Starting connection", _id);
     nw_connection_start(connection);
     
     // Wait for completion with a timeout
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC));
-    NSLog(@"⏱️ UDPSocket[%d]: Waiting for send completion (timeout: 5s)", _id);
     dispatch_semaphore_wait(semaphore, timeout);
     
-    NSLog(@"🏁 UDPSocket[%d]: Send operation %s", _id, success ? "succeeded" : "failed");
     return success;
-  }
-  
-  void close() {
-    if (_listener) {
-      nw_listener_cancel(_listener);
-      _listener = nullptr;
-    }
-    
-    // Cancel any active connections
-    for (auto& connection : _activeConnections) {
-      if (connection) {
-        nw_connection_cancel(connection);
-      }
-    }
-    _activeConnections.clear();
-    
-    _isListening = false;
   }
   
   void setBroadcastEnabled(bool enabled) {
@@ -487,332 +751,9 @@ private:
   std::function<void()> _onListening;
   std::function<void(const uint8_t*, size_t, const char*, uint16_t)> _onMessage;
   std::function<void(const std::string&)> _onError;
+  
+  int _posixSocketFd = -1;
+  bool _isClosed = false;
 };
 
-/**
- * UDPModule implementation using Network.framework
- * This implementation requires iOS 15 or later.
- */
-class UDPModule : public facebook::react::TurboModule {
-public:
-  UDPModule(std::shared_ptr<facebook::react::CallInvoker> jsInvoker) 
-    : facebook::react::TurboModule("UDPModule", jsInvoker), _runtime(nullptr) {
-    // Register for data events in the constructor
-  }
-  
-  ~UDPModule() {
-    // Clean up any remaining sockets
-    std::lock_guard<std::mutex> lock(_mutex);
-    _sockets.clear();
-  }
-  
-  facebook::jsi::Value create(facebook::jsi::Runtime& runtime, const facebook::jsi::Value& options) {
-    if (!options.isObject()) {
-      throw facebook::jsi::JSError(runtime, "Options must be an object");
-    }
-    
-    // Extract options
-    bool debug = false;
-    
-    auto optionsObj = options.asObject(runtime);
-    if (optionsObj.hasProperty(runtime, "debug")) {
-      auto debugProp = optionsObj.getProperty(runtime, "debug");
-      if (debugProp.isBool()) {
-        debug = debugProp.getBool();
-      }
-    }
-    
-    std::lock_guard<std::mutex> lock(_mutex);
-    
-    // Create a new socket
-    auto socket = std::make_shared<UDPSocket>(debug);
-    
-    // Store the socket with a new ID
-    int socketId = _nextSocketId++;
-    socket->setId(socketId);
-    _sockets[socketId] = socket;
-    
-    // Store the runtime for event emission
-    _runtime = &runtime;
-    
-    return facebook::jsi::Value((double)socketId);
-  }
-  
-  facebook::jsi::Value bind(facebook::jsi::Runtime& runtime, int socketID, int port, const std::string& address) {
-    NSLog(@"📝 UDPModule: Binding socket %d to %s:%d", socketID, address.c_str(), port);
-    
-    auto socket = getSocket(runtime, socketID);
-    
-    // Set up event handlers
-    std::shared_ptr<facebook::jsi::Function> resolveRef = std::make_shared<facebook::jsi::Function>(runtime.global().getPropertyAsFunction(runtime, "Promise").getPropertyAsFunction(runtime, "resolve"));
-    std::shared_ptr<facebook::jsi::Function> rejectRef = std::make_shared<facebook::jsi::Function>(runtime.global().getPropertyAsFunction(runtime, "Promise").getPropertyAsFunction(runtime, "reject"));
-    
-    _promiseCallbacks.push_back(std::make_pair(resolveRef, rejectRef));
-    
-    // Set up socket callbacks with enhanced logging
-    socket->setOnListening([this, resolveRef, &runtime, socketID]() {
-      NSLog(@"👂 UDPModule: Socket %d is now listening, resolving promise", socketID);
-      if (resolveRef) {
-        resolveRef->call(runtime);
-        NSLog(@"✅ UDPModule: Promise resolved for socket %d", socketID);
-      } else {
-        NSLog(@"❌ UDPModule: Unable to resolve promise for socket %d - resolveRef is null", socketID);
-      }
-    });
-    
-    socket->setOnError([this, rejectRef, &runtime, socketID](const std::string& errorMsg) {
-      NSLog(@"❌ UDPModule: Socket %d error: %s", socketID, errorMsg.c_str());
-      if (rejectRef) {
-        rejectRef->call(runtime, facebook::jsi::String::createFromUtf8(runtime, errorMsg));
-        NSLog(@"✅ UDPModule: Promise rejected for socket %d with error: %s", socketID, errorMsg.c_str());
-      } else {
-        NSLog(@"❌ UDPModule: Unable to reject promise for socket %d - rejectRef is null", socketID);
-      }
-    });
-    
-    socket->setOnMessage([this, socketID, &runtime](const uint8_t* data, size_t length, const char* address, uint16_t port) {
-      NSLog(@"🔍 UDPModule: PACKET RECEIVED on socket %d from %s:%d [%zu bytes]", socketID, address, port, length);
-      
-      if (!_runtime) {
-        NSLog(@"❌ UDPModule: Runtime not available when receiving UDP packet!");
-        return;
-      }
-      
-      try {
-        // Convert binary data to Base64 string
-        NSData *nsData = [NSData dataWithBytes:data length:length];
-        NSString *base64String = [nsData base64EncodedStringWithOptions:0];
-        
-        // Print hex representation of first few bytes for debugging
-        if (length > 0) {
-          NSMutableString *byteString = [NSMutableString string];
-          for (NSUInteger i = 0; i < MIN(16, length); i++) {
-            [byteString appendFormat:@"%02X ", data[i]];
-          }
-          NSLog(@"📊 UDPModule: First bytes in _onMessage: %@", byteString);
-        }
-        
-        NSLog(@"📦 UDPModule: Creating event body for packet from %s:%d with %zu bytes", address, port, length);
-        
-        // Create the event body as NSDictionary
-        NSDictionary *eventBody = @{
-          @"socketId": @(socketID),
-          @"data": base64String,
-          @"address": [NSString stringWithUTF8String:address],
-          @"port": @(port)
-        };
-        
-        // Use React Native's bridge to emit the event directly
-        NSLog(@"🔍 UDPModule: Sending 'udp-data' event through notification center for socket %d", socketID);
-        
-        dispatch_async(dispatch_get_main_queue(), ^{
-          // Post notification to be caught by UDPModuleRegister
-          [[NSNotificationCenter defaultCenter] postNotificationName:@"UDPModuleDataReceived" 
-                                                            object:nil 
-                                                          userInfo:eventBody];
-          
-          NSLog(@"✅ UDPModule: Successfully posted UDPModuleDataReceived notification for socket %d", socketID);
-          
-          // For debugging - log if notification center has observers for this notification
-          NSArray *allNotifications = [[NSNotificationCenter defaultCenter] valueForKey:@"_observers"];
-          if (allNotifications) {
-            NSLog(@"🔎 UDPModule: Notification center has observers: %@", allNotifications);
-          } else {
-            NSLog(@"⚠️ UDPModule: Could not determine if notification center has observers");
-          }
-        });
-      } catch (const std::exception& e) {
-        NSLog(@"❌ UDPModule: C++ exception in event handler: %s", e.what());
-      } catch (...) {
-        NSLog(@"❌ UDPModule: Unknown exception in event handler");
-      }
-    });
-    
-    // Bind the socket with enhanced logging
-    NSLog(@"🔌 UDPModule: Calling socket->bind(%d, %s) for socket %d", port, address.c_str(), socketID);
-    bool success = socket->bind((uint16_t)port, address);
-    
-    if (!success) {
-      NSLog(@"❌ UDPModule: Socket %d binding failed", socketID);
-      throw facebook::jsi::JSError(runtime, "Failed to bind socket");
-    }
-    
-    NSLog(@"✅ UDPModule: Socket %d binding successful", socketID);
-    
-    // Return a Promise
-    return facebook::jsi::Object::createFromHostObject(runtime, std::make_shared<PromiseWrapper>(runtime));
-  }
-  
-  facebook::jsi::Value send(facebook::jsi::Runtime& runtime, int socketID, const std::string& data, int port, const std::string& address) {
-    NSLog(@"📣 UDPModule: send() called with parameters:");
-    NSLog(@"📣 UDPModule: - socketID: %d", socketID);
-    NSLog(@"📣 UDPModule: - data length: %lu bytes", data.length());
-    NSLog(@"📣 UDPModule: - port: %d", port);
-    NSLog(@"📣 UDPModule: - address: %s", address.c_str());
-    
-    // Validate parameters
-    if (data.empty()) {
-      NSLog(@"⚠️ UDPModule: ERROR - Attempted to send empty data");
-      throw facebook::jsi::JSError(runtime, "Cannot send empty data");
-    }
-    
-    if (port <= 0 || port > 65535) {
-      NSLog(@"⚠️ UDPModule: ERROR - Invalid port number: %d", port);
-      throw facebook::jsi::JSError(runtime, "Invalid port number");
-    }
-    
-    if (address.empty()) {
-      NSLog(@"⚠️ UDPModule: ERROR - Empty address");
-      throw facebook::jsi::JSError(runtime, "Empty address");
-    }
-    
-    try {
-      auto socket = getSocket(runtime, socketID);
-      NSLog(@"📣 UDPModule: Retrieved socket with ID %d", socketID);
-      
-      bool success = socket->send(data, (uint16_t)port, address);
-      
-      if (!success) {
-        NSLog(@"❌ UDPModule: Failed to send data");
-        throw facebook::jsi::JSError(runtime, "Failed to send data");
-      }
-      
-      NSLog(@"✅ UDPModule: Successfully sent data");
-      return facebook::jsi::Value(true);
-    } catch (const std::exception& e) {
-      NSLog(@"❌ UDPModule: Exception in send: %s", e.what());
-      throw facebook::jsi::JSError(runtime, e.what());
-    } catch (...) {
-      NSLog(@"❌ UDPModule: Unknown exception in send");
-      throw facebook::jsi::JSError(runtime, "Unknown error in send");
-    }
-  }
-  
-  facebook::jsi::Value close(facebook::jsi::Runtime& runtime, int socketID) {
-    auto socket = getSocket(runtime, socketID);
-    
-    socket->close();
-    
-    std::lock_guard<std::mutex> lock(_mutex);
-    _sockets.erase(socketID);
-    
-    return facebook::jsi::Value(true);
-  }
-  
-  facebook::jsi::Value setBroadcast(facebook::jsi::Runtime& runtime, int socketID, bool flag) {
-    auto socket = getSocket(runtime, socketID);
-    
-    socket->setBroadcastEnabled(flag);
-    
-    return facebook::jsi::Value(true);
-  }
-  
-  facebook::jsi::Value getNetworkInterfaces(facebook::jsi::Runtime& runtime) {
-    auto result = facebook::jsi::Object(runtime);
-    
-    // Get list of network interfaces
-    struct ifaddrs *interfaces = NULL;
-    if (getifaddrs(&interfaces) == 0) {
-      struct ifaddrs *interface;
-      for (interface = interfaces; interface; interface = interface->ifa_next) {
-        if (!(interface->ifa_flags & IFF_UP) || !interface->ifa_addr) {
-          continue;
-        }
-        
-        // Only handle IPv4 and IPv6
-        int family = interface->ifa_addr->sa_family;
-        if (family != AF_INET && family != AF_INET6) {
-          continue;
-        }
-        
-        // Get interface name
-        const char* interfaceName = interface->ifa_name;
-        
-        // Create interface object if it doesn't exist
-        if (!result.hasProperty(runtime, interfaceName)) {
-          result.setProperty(runtime, interfaceName, facebook::jsi::Object(runtime));
-        }
-        
-        auto interfaceObj = result.getProperty(runtime, interfaceName).asObject(runtime);
-        
-        // Get IP address
-        char host[NI_MAXHOST];
-        int s = getnameinfo(interface->ifa_addr,
-                           (family == AF_INET) ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6),
-                           host, NI_MAXHOST, NULL, 0, NI_NUMERICHOST);
-        
-        if (s == 0) {
-          // Add address to the interface object
-          std::string familyName = (family == AF_INET) ? "IPv4" : "IPv6";
-          auto addresses = interfaceObj.hasProperty(runtime, familyName.c_str()) ?
-                          interfaceObj.getProperty(runtime, familyName.c_str()).asObject(runtime) :
-                          facebook::jsi::Object(runtime);
-          
-          // Add the address
-          addresses.setProperty(runtime, "address", facebook::jsi::String::createFromUtf8(runtime, host));
-          
-          // Add netmask if available
-          if (interface->ifa_netmask) {
-            char netmask[NI_MAXHOST];
-            s = getnameinfo(interface->ifa_netmask,
-                           (family == AF_INET) ? sizeof(struct sockaddr_in) : sizeof(struct sockaddr_in6),
-                           netmask, NI_MAXHOST, NULL, 0, NI_NUMERICHOST);
-            if (s == 0) {
-              addresses.setProperty(runtime, "netmask", facebook::jsi::String::createFromUtf8(runtime, netmask));
-            }
-          }
-          
-          // Add interface flags
-          addresses.setProperty(runtime, "internal", facebook::jsi::Value(bool(interface->ifa_flags & IFF_LOOPBACK)));
-          
-          // Set the addresses object back to the interface
-          interfaceObj.setProperty(runtime, familyName.c_str(), addresses);
-        }
-      }
-      
-      freeifaddrs(interfaces);
-    }
-    
-    return result;
-  }
-  
-private:
-  std::shared_ptr<UDPSocket> getSocket(facebook::jsi::Runtime& runtime, int socketID) {
-    std::lock_guard<std::mutex> lock(_mutex);
-    
-    auto it = _sockets.find(socketID);
-    if (it == _sockets.end()) {
-      throw facebook::jsi::JSError(runtime, "Socket not found");
-    }
-    
-    return it->second;
-  }
-  
-  std::unordered_map<int, std::shared_ptr<UDPSocket>> _sockets;
-  int _nextSocketId = 1;
-  std::mutex _mutex;
-  facebook::jsi::Runtime* _runtime;  // Store runtime for event emission
-  
-  // Store promise callbacks
-  std::vector<std::pair<std::shared_ptr<facebook::jsi::Function>, std::shared_ptr<facebook::jsi::Function>>> _promiseCallbacks;
-};
-
-// Export the provider function for React Native
-namespace facebook {
-namespace react {
-
-// Add proper export attributes to ensure the function is used
-#if defined(__GNUC__) || defined(__clang__)
-__attribute__((visibility("default")))
-__attribute__((used))
-#endif
-std::shared_ptr<TurboModule> UDPModuleModuleProvider(const std::string& name, std::shared_ptr<CallInvoker> jsInvoker) {
-  if (name == "UDPModule") {
-    return std::make_shared<::UDPModule>(jsInvoker);
-  }
-  return nullptr;
-} 
-
-} // namespace react
-} // namespace facebook
 }  // Close the anonymous namespace 

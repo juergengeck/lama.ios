@@ -5,7 +5,7 @@
  * It provides a consistent entry point for importing network functionality.
  */
 
-import { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo } from './UdpModel';
+import { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo, DirectUdpSocket } from './UdpModel';
 import { QuicModel, QuicTransportOptions } from './QuicModel';
 import { DeviceDiscoveryModel, DeviceDiscoveryConfig, Device, DeviceCapabilities } from './DeviceDiscoveryModel';
 import { 
@@ -16,9 +16,13 @@ import {
   testUDPModule
 } from './UDPSingleton';
 import { initializeQuicTransport } from './setup';
+import { DirectBuffer, DirectBufferPool, getDirectBufferPool as _getDirectBufferPool, isDirectBufferSupported } from './DirectBuffer';
 
 // Export UdpModel and its types
-export { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo };
+export { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo, DirectUdpSocket };
+
+// Export DirectBuffer and its types
+export { DirectBuffer, DirectBufferPool, isDirectBufferSupported };
 
 // Export QuicModel and its types
 export { QuicModel, QuicTransportOptions };
@@ -62,6 +66,19 @@ export const ensureQuicInitialized = async (options?: QuicTransportOptions): Pro
 
 export const ensureDeviceDiscoveryInitialized = async (config?: Partial<DeviceDiscoveryConfig>): Promise<DeviceDiscoveryModel> => {
   return await DeviceDiscoveryModel.ensureInitialized(config);
+};
+
+// Direct buffer helpers
+export const getDirectBufferPool = _getDirectBufferPool;
+
+export const createDirectBuffer = async (size: number = 1500): Promise<DirectBuffer> => {
+  return await getDirectBufferPool().createBuffer(size);
+};
+
+export const releaseDirectBuffer = async (buffer: DirectBuffer): Promise<void> => {
+  if (buffer && !buffer.isReleased()) {
+    await getDirectBufferPool().releaseBuffer(buffer);
+  }
 };
 
 // Export a function to initialize QUIC on demand (rather than at import time)

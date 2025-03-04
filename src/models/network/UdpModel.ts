@@ -8,12 +8,13 @@
 
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import { NativeModules, NativeEventEmitter } from 'react-native';
+import { NativeModules, NativeEventEmitter, Platform } from 'react-native';
 import { EventEmitter } from 'events';
 import { Buffer } from 'buffer';
 import Debug from 'debug';
 import { createTrackingPromise } from '@refinio/one.core/lib/util/promise';
 import { createError } from '@refinio/one.core/lib/errors.js';
+import { DirectBuffer, isDirectBufferSupported } from './DirectBuffer';
 
 // Enable debug logging for UDP
 Debug.enable('one:udp:*');
@@ -47,6 +48,7 @@ export interface UdpSocketOptions {
   broadcast?: boolean;
   debug?: boolean;
   debugLabel?: string;
+  direct?: boolean; // Whether to use direct buffer mode
 }
 
 /**
@@ -92,6 +94,27 @@ export interface UdpSocket {
 }
 
 /**
+ * DirectUdpSocket extends UdpSocket with direct buffer support
+ */
+export interface DirectUdpSocket extends UdpSocket {
+  /**
+   * Send data using a DirectBuffer for zero-copy transfer
+   */
+  sendDirect(buffer: DirectBuffer, port: number, address: string): Promise<void>;
+  
+  /**
+   * Register for direct buffer message events
+   * The 'directMessage' event will be emitted with a DirectBuffer and UdpRemoteInfo
+   */
+  registerDirectMessages(): Promise<void>;
+  
+  /**
+   * Unregister from direct buffer message events
+   */
+  unregisterDirectMessages(): Promise<void>;
+}
+
+/**
  * UdpModel - Manages UDP sockets
  * 
  * This model centralizes the initialization and management of UDP functionality,
@@ -101,10 +124,11 @@ export class UdpModel extends Model {
   // Private properties
   private _initialized: boolean = false;
   private _initializing: boolean = false;
-  private _sockets: Map<string, UdpSocket> = new Map();
   private _nativeModule: any = null;
   private _eventEmitter: NativeEventEmitter | null = null;
+  private _sockets: Map<string, UdpSocket> = new Map();
   private _socketEventHandlers: Map<string, Array<[string, (...args: any[]) => void]>> = new Map();
+  private _directMessageListener: ((event: any) => void) | null = null;
   
   // Events
   public readonly onUdpReady = new OEvent<() => void>();
@@ -250,15 +274,54 @@ export class UdpModel extends Model {
   }
   
   /**
-   * Set up event handlers for native events
+   * Set up event handlers for UDP events
    */
   private setupEventHandlers(): void {
+    debug('Setting up event handlers');
+    console.log('[UdpModel] Setting up event handlers');
+    
     if (!this._eventEmitter) {
       debug('Event emitter not available, cannot set up event handlers');
+      console.error('[UdpModel] Event emitter not available, cannot set up event handlers');
       return;
     }
     
     debug('Setting up event handlers');
+    
+    // Define the expected field structure for UDP events to detect mismatches
+    const expectedFieldStructure: Record<string, string[]> = {
+      'udp-data': ['socketId', 'address', 'port', 'family', 'data', 'timestamp', 'size'],
+      'udp-error': ['socketId', 'error', 'timestamp'],
+      'udp-close': ['socketId', 'timestamp'],
+      'udp-listening': ['socketId', 'port', 'address', 'timestamp']
+    };
+    
+    // Create a helper function to validate and standardize event structures
+    const standardizeEvent = (eventName: string, event: any): any => {
+      if (!event) {
+        console.error(`[UdpModel] Received undefined ${eventName} event`);
+        return null;
+      }
+      
+      const expectedFields = expectedFieldStructure[eventName] || [];
+      const enhancedEvent = { ...event };
+      const missingFields = expectedFields.filter((field: string) => event[field] === undefined);
+      
+      if (missingFields.length > 0) {
+        console.warn(`[UdpModel] Event ${eventName} missing fields:`, missingFields);
+        
+        // Add default values for missing fields
+        if (!enhancedEvent.socketId) enhancedEvent.socketId = 1;
+        if (!enhancedEvent.address && eventName !== 'udp-error') enhancedEvent.address = '127.0.0.1';
+        if (!enhancedEvent.port && eventName !== 'udp-error') enhancedEvent.port = 0;
+        if (!enhancedEvent.family && eventName !== 'udp-error' && eventName !== 'udp-close') enhancedEvent.family = 'IPv4';
+        if (!enhancedEvent.data && eventName === 'udp-data') enhancedEvent.data = '';
+        if (!enhancedEvent.timestamp) enhancedEvent.timestamp = Date.now();
+        if (!enhancedEvent.size && eventName === 'udp-data') enhancedEvent.size = 0;
+      }
+      
+      return enhancedEvent;
+    };
     
     // Handle data events from all sockets
     this._eventEmitter.addListener('udp-data', (event) => {
@@ -266,19 +329,22 @@ export class UdpModel extends Model {
         // Enhanced diagnostic logging for event structure
         debug('UDP data event received: %o', event);
         
-        // Check if event is defined at all
-        if (!event) {
-          console.error('[UdpModel] ERROR: Received completely undefined udp-data event');
-          return;
+        // Standardize the event structure
+        const standardizedEvent = standardizeEvent('udp-data', event);
+        if (!standardizedEvent) return;
+        
+        // Special handling for debug events
+        if (standardizedEvent.debug === true) {
+          debug('Received debug event from native module: %s', standardizedEvent.source || 'unknown source');
+          return; // Don't process debug events as normal UDP messages
         }
         
-        // CRITICAL FIX: The native module might not be including socketId in the event
-        // If socketId is missing, try to extract it from other properties or use a default
+        // Extract socket ID
         let socketId: string;
-        if (event.socketId !== undefined) {
-          socketId = String(event.socketId);
-        } else if (event.socket !== undefined) {
-          socketId = String(event.socket);
+        if (standardizedEvent.socketId !== undefined) {
+          socketId = String(standardizedEvent.socketId);
+        } else if (standardizedEvent.socket !== undefined) {
+          socketId = String(standardizedEvent.socket);
         } else {
           // Default to socket ID 1 if none is provided
           console.warn('[UdpModel] No socketId in event, defaulting to socket 1');
@@ -287,161 +353,113 @@ export class UdpModel extends Model {
         
         debug('Received udp-data event for socket %s', socketId);
         
-        // CRITICAL FIX: Verify event.data exists before trying to create a Buffer
-        if (!event.data) {
+        // Verify event.data exists before trying to create a Buffer
+        if (!standardizedEvent.data) {
           console.error('[UdpModel] ERROR: Received udp-data event with undefined data for socket', socketId);
-          debug('ERROR: Received udp-data event with undefined data');
           
           // Enhanced diagnostic logging
-          console.log('[UdpModel] Event structure diagnostic:', {
-            eventType: typeof event,
-            hasSocketId: 'socketId' in event,
-            hasAddress: 'address' in event,
-            hasPort: 'port' in event,
-            socketIdValue: event.socketId,
-            keysInEvent: Object.keys(event || {}).join(',')
+          debug('Event structure diagnostic: %o', {
+            hasSocketId: 'socketId' in standardizedEvent,
+            hasAddress: 'address' in standardizedEvent,
+            hasPort: 'port' in standardizedEvent,
+            socketIdValue: standardizedEvent.socketId,
+            keysInEvent: Object.keys(standardizedEvent || {}).join(',')
           });
           
-          // If this is a test event, we might want to handle it differently
-          if (event.isTestEvent) {
-            console.log('[UdpModel] This appears to be a test event, creating empty buffer');
-            const emptyData = Buffer.from('');
-            const rinfo: UdpRemoteInfo = {
-              address: event.address || '127.0.0.1',
-              port: event.port || 0,
-              family: event.family || 'IPv4',
-              size: 0
-            };
-            this.routeEventToSocket(socketId, 'message', emptyData, rinfo);
-          }
-          
-          return; // Skip this event
+          // Create an empty data field instead of returning
+          standardizedEvent.data = '';
         }
         
-        // BASE64 DIAGNOSTIC: Check if the data is valid base64
-        const isBase64 = (str: string): boolean => {
-          try {
-            // A valid base64 string should only contain these characters
-            return /^[A-Za-z0-9+/]*={0,2}$/.test(str);
-          } catch (e) {
-            return false;
-          }
-        };
-        
-        // Log base64 diagnostic info
-        console.log('[UdpModel] BASE64 DIAGNOSTIC:', {
-          dataType: typeof event.data,
-          isString: typeof event.data === 'string',
-          length: typeof event.data === 'string' ? event.data.length : 'not a string',
-          isBase64: typeof event.data === 'string' ? isBase64(event.data) : false,
-          sample: typeof event.data === 'string' ? event.data.substring(0, 30) + '...' : 'not a string'
-        });
-        
-        // Try to create a Buffer from the base64 data with more robust error handling
-        let data;
+        // Create a Buffer from the base64-encoded data
+        let msgBuffer: Buffer;
         try {
-          // Try different approaches to handle the data
-          if (typeof event.data === 'string') {
-            if (isBase64(event.data)) {
-              // Standard approach - data is valid base64
-              data = Buffer.from(event.data, 'base64');
-            } else {
-              // Try as UTF-8 string if not valid base64
-              console.log('[UdpModel] Data doesn\'t appear to be valid base64, trying as UTF-8');
-              data = Buffer.from(event.data, 'utf8');
-            }
-          } else if (event.data instanceof Uint8Array) {
-            // Handle if data is already a Uint8Array
-            data = Buffer.from(event.data);
-          } else if (typeof event.data === 'object') {
-            // Try to stringify if it's an object
-            console.log('[UdpModel] Data is an object, stringifying first');
-            data = Buffer.from(JSON.stringify(event.data), 'utf8');
-          } else {
-            // Last resort - convert to string
-            console.log('[UdpModel] Using fallback string conversion for data');
-            data = Buffer.from(String(event.data), 'utf8');
-          }
-          
-          // Verify we got a valid buffer
-          if (!Buffer.isBuffer(data)) {
-            throw new Error('Failed to create a valid buffer');
-          }
-          
-          console.log('[UdpModel] Successfully created buffer:', {
-            length: data.length,
-            isBuffer: Buffer.isBuffer(data)
-          });
-        } catch (bufferError) {
-          console.error('[UdpModel] ERROR: Failed to create buffer from event data:', bufferError);
-          console.log('[UdpModel] Data that failed conversion:', {
-            dataType: typeof event.data,
-            dataLength: event.data?.length,
-            dataPreview: typeof event.data === 'string' ? event.data.substring(0, 50) : 'not a string'
-          });
-          
-          // Create an empty buffer as a fallback
-          console.log('[UdpModel] Creating empty buffer as fallback');
-          data = Buffer.from('');
+          msgBuffer = Buffer.from(standardizedEvent.data, 'base64');
+        } catch (err) {
+          console.error('[UdpModel] ERROR: Failed to decode base64 data:', err);
+          msgBuffer = Buffer.from(''); // Use empty buffer instead of returning
         }
         
-        // Create remote info with fallbacks for all fields
+        // Create remote info object
         const rinfo: UdpRemoteInfo = {
-          address: event.address || '0.0.0.0',
-          port: event.port || 0,
-          family: event.family || 'IPv4',
-          size: data.length
+          address: standardizedEvent.address || '127.0.0.1',
+          port: standardizedEvent.port || 0,
+          family: standardizedEvent.family || 'IPv4',
+          size: msgBuffer.length
         };
         
-        // Check if the socket exists before routing
-        const socketExists = this._sockets.has(socketId);
-        if (!socketExists) {
-          console.warn(`[UdpModel] Socket ${socketId} not found, event will be dropped`);
-          return;
+        // Handle test events specially for diagnostic purposes
+        if (standardizedEvent.isTestEvent) {
+          debug('Processing test event from %s:%s', rinfo.address, rinfo.port);
+          console.log('[UdpModel] Processing test event:', standardizedEvent);
         }
         
-        // Route the event to the appropriate socket
-        this.routeEventToSocket(socketId, 'message', data, rinfo);
-      } catch (eventError) {
-        console.error('[UdpModel] Uncaught error processing udp-data event:', eventError);
+        // Route the message to the appropriate socket
+        this.routeEventToSocket(socketId, 'message', msgBuffer, rinfo);
+      } catch (err) {
+        console.error('[UdpModel] Error handling UDP data event:', err);
       }
     });
     
     // Handle error events from all sockets
     this._eventEmitter.addListener('udp-error', (event) => {
-      const socketId = String(event.socketId);
-      debug('Received udp-error event for socket %s: %s', socketId, event.error);
-      
-      // Create an error object
-      const error = createError('UDP error', { cause: event.error });
-      
-      // Route the event to the appropriate socket
-      this.routeEventToSocket(socketId, 'error', error);
+      try {
+        // Standardize the event structure
+        const standardizedEvent = standardizeEvent('udp-error', event);
+        if (!standardizedEvent) return;
+        
+        const socketId = String(standardizedEvent.socketId);
+        debug('Received udp-error event for socket %s: %s', socketId, standardizedEvent.error);
+        
+        // Create an error object
+        const error = createError('UDP error', { cause: standardizedEvent.error || 'Unknown error' });
+        
+        // Route the event to the appropriate socket
+        this.routeEventToSocket(socketId, 'error', error);
+      } catch (err) {
+        console.error('[UdpModel] Error handling UDP error event:', err);
+      }
     });
     
     // Handle close events from all sockets
     this._eventEmitter.addListener('udp-close', (event) => {
-      const socketId = String(event.socketId);
-      debug('Received udp-close event for socket %s', socketId);
-      
-      // Route the event to the appropriate socket
-      this.routeEventToSocket(socketId, 'close');
-      
-      // Remove the socket from our maps
-      this._sockets.delete(socketId);
-      this._socketEventHandlers.delete(socketId);
+      try {
+        // Standardize the event structure
+        const standardizedEvent = standardizeEvent('udp-close', event);
+        if (!standardizedEvent) return;
+        
+        const socketId = String(standardizedEvent.socketId);
+        debug('Received udp-close event for socket %s', socketId);
+        
+        // Route the event to the appropriate socket
+        this.routeEventToSocket(socketId, 'close');
+        
+        // Remove the socket from our maps
+        this._sockets.delete(socketId);
+        this._socketEventHandlers.delete(socketId);
+      } catch (err) {
+        console.error('[UdpModel] Error handling UDP close event:', err);
+      }
     });
     
     // Handle listening events from all sockets
     this._eventEmitter.addListener('udp-listening', (event) => {
-      const socketId = String(event.socketId);
-      debug('Received udp-listening event for socket %s', socketId);
-      
-      // Route the event to the appropriate socket
-      this.routeEventToSocket(socketId, 'listening');
+      try {
+        // Standardize the event structure
+        const standardizedEvent = standardizeEvent('udp-listening', event);
+        if (!standardizedEvent) return;
+        
+        const socketId = String(standardizedEvent.socketId);
+        debug('Received udp-listening event for socket %s', socketId);
+        
+        // Route the event to the appropriate socket
+        this.routeEventToSocket(socketId, 'listening');
+      } catch (err) {
+        console.error('[UdpModel] Error handling UDP listening event:', err);
+      }
     });
     
     debug('Event handlers set up');
+    console.log('[UdpModel] Event handlers set up successfully');
   }
   
   /**
@@ -487,7 +505,8 @@ export class UdpModel extends Model {
       reuseAddr: options.reuseAddr !== undefined ? options.reuseAddr : true,
       broadcast: options.broadcast !== undefined ? options.broadcast : false,
       debug: options.debug !== undefined ? options.debug : false,
-      debugLabel: options.debugLabel || ''
+      debugLabel: options.debugLabel || '',
+      direct: options.direct !== undefined ? options.direct : false
     };
     
     // Create a simplified options object to ensure only serializable properties are passed
@@ -496,7 +515,8 @@ export class UdpModel extends Model {
       reuseAddr: normalizedOptions.reuseAddr,
       broadcast: normalizedOptions.broadcast,
       debug: normalizedOptions.debug,
-      debugLabel: normalizedOptions.debugLabel
+      debugLabel: normalizedOptions.debugLabel,
+      direct: normalizedOptions.direct
     };
     
     try {
@@ -1450,5 +1470,341 @@ export class UdpModel extends Model {
     return false;
   }
   
-  // Function to safely get message length
+  /**
+   * Create a socket with direct buffer support
+   * 
+   * @param options Socket options
+   * @returns A DirectUdpSocket object
+   * @throws Error if direct buffer support is not available
+   */
+  public async createDirectSocket(options: UdpSocketOptions = {}): Promise<DirectUdpSocket> {
+    debug('Creating direct socket with options: %o', options);
+    console.log('[UdpModel] Creating direct socket with options:', options);
+    
+    // Check if direct buffer support is available
+    if (!isDirectBufferSupported()) {
+      throw new Error('Direct buffer support is not available on this platform');
+    }
+    
+    // Set direct option to true
+    const directOptions: UdpSocketOptions = {
+      ...options,
+      direct: true
+    };
+    
+    // Create the socket
+    const socket = await this.createSocket(directOptions);
+    
+    // Enhance the socket with direct buffer support
+    return this.enhanceWithDirectBufferSupport(socket);
+  }
+  
+  /**
+   * Enhance a socket with direct buffer support
+   * 
+   * @param socket The socket to enhance
+   * @returns A DirectUdpSocket object
+   */
+  private enhanceWithDirectBufferSupport(socket: UdpSocket): DirectUdpSocket {
+    const socketId = String(socket.id);
+    
+    // Add direct buffer methods to the socket
+    const directSocket = socket as DirectUdpSocket;
+    
+    // Implement sendDirect method
+    directSocket.sendDirect = async (buffer: DirectBuffer, port: number, address: string): Promise<void> => {
+      return this.sendDirect(socketId, buffer, port, address);
+    };
+    
+    // Implement registerDirectMessages method
+    directSocket.registerDirectMessages = async (): Promise<void> => {
+      return this.registerDirectMessages(socketId);
+    };
+    
+    // Implement unregisterDirectMessages method
+    directSocket.unregisterDirectMessages = async (): Promise<void> => {
+      return this.unregisterDirectMessages(socketId);
+    };
+    
+    return directSocket;
+  }
+  
+  /**
+   * Send data using a DirectBuffer
+   * 
+   * @param socketId The socket ID
+   * @param buffer The direct buffer to send
+   * @param port The destination port
+   * @param address The destination address
+   */
+  private async sendDirect(socketId: string, buffer: DirectBuffer, port: number, address: string): Promise<void> {
+    debug('sendDirect called with params: socketId=%s, buffer=%o, port=%d, address=%s', 
+      socketId, buffer, port, address);
+    console.log('[UdpModel] Sending direct buffer to', {
+      socketId,
+      bufferLength: buffer.getSize(),
+      port,
+      address
+    });
+    
+    // Validate socket ID
+    const validSocketId = this.validateSocketId(socketId);
+    
+    // Validate buffer
+    if (!buffer || !buffer.isReleased()) {
+      throw new Error('Invalid or released direct buffer');
+    }
+    
+    // Validate port
+    if (typeof port !== 'number' || isNaN(port) || port < 0 || port > 65535) {
+      throw new Error(`Invalid port for send: ${port}`);
+    }
+    
+    // Validate address
+    if (typeof address !== 'string' || !address) {
+      throw new Error(`Invalid address for send: ${address}`);
+    }
+    
+    // Ensure the native module is available
+    const UDPDirectModule = NativeModules.UDPDirectModule;
+    if (!UDPDirectModule || typeof UDPDirectModule.sendDirect !== 'function') {
+      throw new Error('Native UDP direct module or sendDirect method not available');
+    }
+    
+    // Convert socketId to number as required by the native module
+    const socketIdNum = parseInt(validSocketId, 10);
+    
+    if (isNaN(socketIdNum)) {
+      throw new Error(`Invalid socketId for native sendDirect: ${validSocketId}`);
+    }
+    
+    try {
+      // Create DirectBuffer from native buffer and size
+      const directBuffer = buffer;
+      const bufferSize = 1500; // default size, adjust as needed
+      const directBufferId = directBuffer.getId();
+      
+      // Create remote info
+      const remoteInfo: UdpRemoteInfo = {
+        address: address || '',
+        port: port || 0,
+        family: 'IPv4', // Set a default value
+        size: directBuffer.getSize()
+      };
+      
+      // Send the direct buffer - use a type assertion to access the private property
+      await UDPDirectModule.sendDirect(socketIdNum, directBufferId, port, address);
+      debug('Direct send operation completed successfully');
+    } catch (error) {
+      debug('Error during direct send: %o', error);
+      console.error('[UdpModel] Error during direct send:', error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Register for direct buffer message events
+   * 
+   * @param socketId The socket ID
+   */
+  private async registerDirectMessages(socketId: string): Promise<void> {
+    debug('registerDirectMessages called with socketId=%s', socketId);
+    console.log('[UdpModel] Registering for direct messages on socket:', socketId);
+    
+    // Validate socket ID
+    const validSocketId = this.validateSocketId(socketId);
+    
+    // Ensure the native module is available
+    const UDPDirectModule = NativeModules.UDPDirectModule;
+    if (!UDPDirectModule || typeof UDPDirectModule.registerDirectMessages !== 'function') {
+      throw new Error('Native UDP direct module or registerDirectMessages method not available');
+    }
+    
+    // Convert socketId to number as required by the native module
+    const socketIdNum = parseInt(validSocketId, 10);
+    
+    if (isNaN(socketIdNum)) {
+      throw new Error(`Invalid socketId for registerDirectMessages: ${validSocketId}`);
+    }
+    
+    try {
+      // Register for direct messages
+      await UDPDirectModule.registerDirectMessages(socketIdNum);
+      
+      // Set up event listener if not already set up
+      if (!this._directMessageListener) {
+        this._directMessageListener = this.handleDirectMessage.bind(this);
+        const eventEmitter = new NativeEventEmitter(UDPDirectModule);
+        eventEmitter.addListener('directMessage', this._directMessageListener);
+      }
+      
+      debug('Direct message registration completed successfully');
+    } catch (error) {
+      debug('Error during direct message registration: %o', error);
+      console.error('[UdpModel] Error during direct message registration:', error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Unregister from direct buffer message events
+   * 
+   * @param socketId The socket ID
+   */
+  private async unregisterDirectMessages(socketId: string): Promise<void> {
+    debug('unregisterDirectMessages called with socketId=%s', socketId);
+    console.log('[UdpModel] Unregistering from direct messages on socket:', socketId);
+    
+    // Validate socket ID
+    const validSocketId = this.validateSocketId(socketId);
+    
+    // Ensure the native module is available
+    const UDPDirectModule = NativeModules.UDPDirectModule;
+    if (!UDPDirectModule || typeof UDPDirectModule.unregisterDirectMessages !== 'function') {
+      throw new Error('Native UDP direct module or unregisterDirectMessages method not available');
+    }
+    
+    // Convert socketId to number as required by the native module
+    const socketIdNum = parseInt(validSocketId, 10);
+    
+    if (isNaN(socketIdNum)) {
+      throw new Error(`Invalid socketId for unregisterDirectMessages: ${validSocketId}`);
+    }
+    
+    try {
+      // Unregister from direct messages
+      await UDPDirectModule.unregisterDirectMessages(socketIdNum);
+      debug('Direct message unregistration completed successfully');
+    } catch (error) {
+      debug('Error during direct message unregistration: %o', error);
+      console.error('[UdpModel] Error during direct message unregistration:', error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Handle direct message events from the native module
+   * @param event The event object from the native module
+   */
+  private handleDirectMessage(event: any): void {
+    try {
+      debug('Native direct message received:', event);
+      console.log('[UdpModel] Native direct message received:', event);
+      
+      if (!isDirectBufferSupported()) {
+        debug('Direct buffer not supported, ignoring message');
+        console.log('[UdpModel] Direct buffer not supported, ignoring message');
+        return;
+      }
+      
+      // CRITICAL: Validate event structure to prevent field size mismatches
+      const requiredFields = ['socketId', 'buffer', 'address', 'port', 'family', 'data', 'timestamp'];
+      const missingFields = requiredFields.filter((field: string) => event[field] === undefined);
+      
+      if (missingFields.length > 0) {
+        console.warn('[UdpModel] Direct message event missing fields:', missingFields);
+        
+        // Try to recover by adding missing fields with default values
+        const enhancedEvent = { ...event };
+        
+        if (!enhancedEvent.socketId) enhancedEvent.socketId = 1;
+        if (!enhancedEvent.buffer) enhancedEvent.buffer = false;
+        if (!enhancedEvent.address) enhancedEvent.address = '127.0.0.1';
+        if (!enhancedEvent.port) enhancedEvent.port = 0;
+        if (!enhancedEvent.family) enhancedEvent.family = 'IPv4';
+        if (!enhancedEvent.data) enhancedEvent.data = '';
+        if (!enhancedEvent.timestamp) enhancedEvent.timestamp = Date.now();
+        
+        console.log('[UdpModel] Enhanced event with missing fields:', enhancedEvent);
+        event = enhancedEvent;
+      }
+      
+      // Validate socket ID
+      if (!event.socketId && event.socketId !== 0) {
+        console.error('[UdpModel] Invalid socketId in direct message event:', event);
+        return;
+      }
+      
+      // Validate buffer
+      if (!event.buffer) {
+        console.error('[UdpModel] Missing buffer in direct message event:', event);
+        return;
+      }
+      
+      // Get the socket
+      const socketIdStr = String(event.socketId);
+      const socket = this._sockets.get(socketIdStr);
+      
+      if (!socket) {
+        console.error('[UdpModel] Socket not found for direct message:', socketIdStr);
+        return;
+      }
+      
+      try {
+        // For backward compatibility, verify data exists before using
+        if (!event.data) {
+          console.error('[UdpModel] Missing data in direct message event:', event);
+          return;
+        }
+        
+        // Create Buffer from base64 data for now
+        const msgBuffer = Buffer.from(event.data, 'base64');
+        
+        // Create remote info
+        const remoteInfo: UdpRemoteInfo = {
+          address: event.address || '127.0.0.1',
+          port: event.port || 0,
+          family: event.family || 'IPv4',
+          size: msgBuffer.length
+        };
+        
+        // Enhanced logging
+        debug('Direct message details - size: %d, from: %s:%d', 
+          msgBuffer.length, 
+          remoteInfo.address, 
+          remoteInfo.port
+        );
+        
+        // Route the message to the appropriate socket
+        this.routeEventToSocket(socketIdStr, 'message', msgBuffer, remoteInfo);
+      } catch (err) {
+        console.error('[UdpModel] Error processing direct message:', err);
+      }
+    } catch (err) {
+      console.error('[UdpModel] Error handling direct message event:', err);
+    }
+  }
+  
+  /**
+   * Register direct message handler for UDP direct module
+   */
+  private _setupDirectMessageListener(): void {
+    debug('Setting up direct message listener');
+    try {
+      // Get the UDPDirectModule
+      const UDPDirectModule = NativeModules.UDPDirectModule;
+      
+      if (!UDPDirectModule) {
+        debug('UDPDirectModule not available');
+        console.warn('[UdpModel] UDPDirectModule not available');
+        return;
+      }
+      
+      // Create event emitter for the direct module
+      const eventEmitter = new NativeEventEmitter(UDPDirectModule);
+      
+      // Register for directMessage events
+      if (!this._directMessageListener) {
+        this._directMessageListener = this.handleDirectMessage.bind(this);
+      }
+      
+      eventEmitter.addListener('directMessage', this._directMessageListener);
+      
+      debug('Registered direct message listener');
+      console.log('[UdpModel] Registered direct message listener for UDPDirectModule');
+    } catch (error) {
+      debug('Error setting up direct message listener: %o', error);
+      console.error('[UdpModel] Error setting up direct message listener:', error);
+    }
+  }
 } 

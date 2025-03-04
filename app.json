@@ -80,6 +80,7 @@
         }
       ],
       "./udp-module-plugin.js",
+      "./udp-direct-module-plugin.js",
       "expo-image-picker",
       "expo-document-picker",
       "expo-secure-store",

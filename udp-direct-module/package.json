@@ -1,0 +1,33 @@
+{
+  "name": "@lama/udp-direct-module",
+  "version": "1.0.0",
+  "description": "Direct buffer UDP module for Lama",
+  "main": "src/index",
+  "types": "src/index.d.ts",
+  "author": "Refinio",
+  "license": "UNLICENSED",
+  "private": true,
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@refinio/one.core": "*",
+    "@refinio/one.models": "*"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": "*"
+  },
+  "devDependencies": {
+    "@types/react": "*",
+    "@types/react-native": "*",
+    "typescript": "^4.9.4"
+  },
+  "config": {
+    "expo": {
+      "plugins": [
+        "./udp-direct-module-plugin.js"
+      ]
+    }
+  }
+} 
