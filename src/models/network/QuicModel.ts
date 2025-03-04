@@ -56,7 +56,7 @@ export class QuicModel extends Model {
   private _discoverySocket: UdpSocket | null = null;
   private _messageCount: number = 0;
   private _lastMessageTime: number = 0;
-  private _discoveryPort: number = 49497;
+  private _discoveryPort: number = 49497; // Default discovery port
   private _ready: boolean = false;
   private _maxDatagramSize: number = 1500; // Default maximum datagram size
   
@@ -353,160 +353,226 @@ export class QuicModel extends Model {
   }
   
   /**
-   * Get the discovery socket
+   * Get a UDP socket for discovery
    * 
-   * This method returns the existing discovery socket or creates a new one.
-   * Socket creation is centralized through this method to prevent duplicates.
+   * This method creates or returns an existing UDP socket for device discovery.
+   * The socket will be bound to the specified port and configured for broadcasting.
+   * If port is undefined, it will use the default discovery port (49497).
+   * @param port The port to bind to (default: 49497)
+   * @returns A UDP socket for discovery
    */
-  public async getDiscoverySocket(port?: number): Promise<UdpSocket> {
-    debug('getDiscoverySocket called');
-    console.log('[QuicModel] getDiscoverySocket called with port:', port);
-    
-    // Use a lock to prevent multiple parallel socket creation attempts
-    if (this._gettingDiscoverySocket) {
-      console.log('[QuicModel] Another getDiscoverySocket operation is in progress, waiting...');
-      await new Promise(resolve => setTimeout(resolve, 100));
-      return this.getDiscoverySocket(port);
-    }
-    
-    this._gettingDiscoverySocket = true;
-    
+  async getDiscoverySocket(port?: number): Promise<UdpSocket | null> {
     try {
-      // Check for valid existing socket first
-      if (this._discoverySocket) {
-        try {
-          // Verify socket is still valid
-          const address = await this._discoverySocket.address();
-          debug('Using existing discovery socket with address %o', address);
-          console.log('[QuicModel] Using existing discovery socket with address:', address);
-          this._gettingDiscoverySocket = false;
+      debug('Getting discovery socket');
+      console.log('[QuicModel] Getting discovery socket');
+      
+      // Check if we're already retrieving a discovery socket
+      if (this._gettingDiscoverySocket) {
+        debug('Already retrieving discovery socket, waiting...');
+        console.log('[QuicModel] Already retrieving discovery socket, waiting...');
+        
+        // Wait for the existing operation to complete
+        await new Promise<void>(resolve => {
+          const checkInterval = setInterval(() => {
+            if (!this._gettingDiscoverySocket) {
+              clearInterval(checkInterval);
+              resolve();
+            }
+          }, 100);
+        });
+        
+        // If we already have a valid socket, return it
+        if (this._discoverySocket) {
+          debug('Using existing discovery socket');
+          console.log('[QuicModel] Using existing discovery socket');
           return this._discoverySocket;
-        } catch (error) {
-          // Socket is no longer valid
-          debug('Existing discovery socket is invalid, will create a new one: %o', error);
-          console.log('[QuicModel] Existing discovery socket is invalid, creating a new one:', error);
-          this._discoverySocket = null;
         }
       }
       
-      // Initialize UDP model if needed
-      if (!this._udpModel || !this._udpModel.isInitialized()) {
-        debug('Ensuring UdpModel is initialized');
-        console.log('[QuicModel] Ensuring UdpModel is initialized');
-        await UdpModel.ensureInitialized();
-        this._udpModel = UdpModel.getInstance();
-        
-        if (!this._udpModel || !this._udpModel.isInitialized()) {
-          const error = new Error('Failed to initialize UdpModel');
-          console.error('[QuicModel] Failed to initialize UdpModel');
-          this._gettingDiscoverySocket = false;
-          throw error;
-        }
-      }
+      // Mark that we're retrieving a discovery socket
+      this._gettingDiscoverySocket = true;
       
-      // Create the socket with proper error handling
       try {
-        console.log('[QuicModel] Creating new discovery socket');
-        const discoveryPort = typeof port === 'number' ? port : this._discoveryPort;
-        
-        if (typeof discoveryPort !== 'number' || discoveryPort <= 0) {
-          const error = new Error(`Invalid discovery port: ${discoveryPort}`);
-          console.error('[QuicModel] Invalid discovery port:', discoveryPort);
-          this._gettingDiscoverySocket = false;
-          throw error;
+        // Validate port parameter
+        let validPort = port;
+        if (validPort === undefined || validPort === null || 
+            typeof validPort !== 'number' || 
+            isNaN(validPort) || 
+            validPort <= 0 || 
+            validPort > 65535) {
+          console.warn('[QuicModel] Invalid port for discovery socket:', port);
+          // Use default discovery port
+          validPort = this._discoveryPort || 49497;
+          console.log('[QuicModel] Using default discovery port:', validPort);
         }
         
-        const socket = await this.createDiscoverySocket(discoveryPort);
+        // Check if we already have a valid discovery socket
+        if (this._discoverySocket) {
+          try {
+            // Try to get the socket address to verify it's still valid
+            const address = await this._discoverySocket.address();
+            debug('Using existing discovery socket with address %o', address);
+            console.log('[QuicModel] Using existing discovery socket with address:', address);
+            
+            // IMPORTANT: Make sure the socket is ready for broadcasting
+            try {
+              await this._discoverySocket.setBroadcast(true);
+              console.log('[QuicModel] Ensured broadcast is enabled on existing socket');
+            } catch (broadcastError) {
+              console.warn('[QuicModel] Could not enable broadcast on existing socket:', broadcastError);
+            }
+            
+            return this._discoverySocket;
+          } catch (error) {
+            debug('Existing discovery socket is invalid, creating a new one');
+            console.log('[QuicModel] Existing discovery socket is invalid, creating a new one');
+            this._discoverySocket = null;
+          }
+        }
+        
+        // Create a new discovery socket
+        const socket = await this.createDiscoverySocket(validPort);
         
         if (!socket) {
-          const error = new Error('Failed to create discovery socket: returned null');
-          console.error('[QuicModel] Error creating discovery socket:', error);
-          this._gettingDiscoverySocket = false;
-          throw error;
+          throw new Error('Failed to create discovery socket');
         }
         
-        // Store the socket
+        // Store the socket for future use
         this._discoverySocket = socket;
-        console.log('[QuicModel] Discovery socket created and stored successfully');
         
-        // Notify listeners that the discovery socket was recreated
-        this.onDiscoverySocketRecreated.emit();
-        
-        this._gettingDiscoverySocket = false;
         return socket;
-      } catch (error) {
-        console.error('[QuicModel] Error in getDiscoverySocket:', error);
+      } finally {
+        // Mark that we're no longer retrieving a discovery socket
         this._gettingDiscoverySocket = false;
-        throw error;
       }
     } catch (error) {
-      this._gettingDiscoverySocket = false;
-      console.error('[QuicModel] Error in getDiscoverySocket:', error);
-      throw error;
+      debug('Error getting discovery socket: %o', error);
+      console.error('[QuicModel] Error getting discovery socket:', error);
+      return null;
     }
   }
   
   /**
-   * Create a discovery socket
-   * 
-   * This method creates a UDP socket for device discovery.
-   * It is only called by getDiscoverySocket to prevent duplicate sockets.
+   * Create a UDP socket for discovery
+   * @param port The port to bind to (default: 49497)
+   * @returns A UDP socket for discovery
    */
-  private async createDiscoverySocket(port: number): Promise<UdpSocket> {
-    debug('Creating discovery socket on port %d', port);
-    console.log('[QuicModel] Creating discovery socket on port:', port);
-    
-    if (!this._udpModel) {
-      const error = new Error('UDP model not initialized');
-      console.error('[QuicModel] UDP model not initialized when creating discovery socket');
-      throw error;
-    }
-    
-    if (!this._udpModel.isInitialized()) {
-      const error = new Error('UDP model not fully initialized');
-      console.error('[QuicModel] UDP model not fully initialized when creating discovery socket');
-      throw error;
-    }
-    
+  private async createDiscoverySocket(port?: number): Promise<UdpSocket | null> {
     try {
-      // Create a UDP socket with broadcast enabled
-      console.log('[QuicModel] Creating UDP socket with broadcast enabled');
+      debug('Creating discovery socket');
+      console.log('[QuicModel] TRACE: Creating discovery socket with port:', {
+        port,
+        portType: typeof port,
+        isNumber: typeof port === 'number',
+        isNaN: typeof port === 'number' && isNaN(port),
+        isValid: typeof port === 'number' && !isNaN(port) && port > 0 && port <= 65535
+      });
       
+      // Validate port parameter
+      let validPort = port;
+      if (validPort === undefined || validPort === null || 
+          typeof validPort !== 'number' || 
+          isNaN(validPort) || 
+          validPort <= 0 || 
+          validPort > 65535) {
+        console.warn('[QuicModel] TRACE WARNING: Invalid port for discovery socket:', {
+          originalPort: port,
+          reason: validPort === undefined ? 'undefined' : 
+                 validPort === null ? 'null' : 
+                 typeof validPort !== 'number' ? `wrong type: ${typeof validPort}` :
+                 isNaN(validPort) ? 'NaN' :
+                 validPort <= 0 ? 'less than or equal to zero' :
+                 'greater than 65535'
+        });
+        // Use default discovery port
+        validPort = this._discoveryPort || 49497;
+        console.log('[QuicModel] TRACE: Using default discovery port:', validPort);
+      }
+      
+      // Ensure UdpModel is initialized
+      console.log('[QuicModel] TRACE: Checking UdpModel availability:', {
+        exists: this._udpModel !== null && this._udpModel !== undefined,
+        type: typeof this._udpModel
+      });
+      
+      if (!this._udpModel) {
+        console.error('[QuicModel] TRACE ERROR: UdpModel not initialized');
+        throw new Error('UdpModel not initialized');
+      }
+      
+      // Log UdpModel capabilities
+      console.log('[QuicModel] TRACE: UdpModel capabilities:', {
+        hasCreateSocket: typeof this._udpModel.createSocket === 'function',
+        hasCreateSocketMethod: this._udpModel && 'createSocket' in this._udpModel
+      });
+      
+      // Create socket with options
       const socketOptions: UdpSocketOptions = {
         type: 'udp4',
         reuseAddr: true,
         broadcast: true,
         debug: true,
-        debugLabel: 'discovery'
+        debugLabel: 'DiscoverySocket'
       };
       
-      console.log('[QuicModel] Socket options:', socketOptions);
-      const socket = await this._udpModel.createSocket(socketOptions);
+      console.log('[QuicModel] TRACE: Creating socket with options:', socketOptions);
       
-      // Verify socket was created successfully
-      if (!socket) {
-        const error = new Error('UDP model returned null socket');
-        console.error('[QuicModel] UDP model returned null socket');
-        throw error;
+      // Create socket
+      let socket: UdpSocket | null = null;
+      try {
+        socket = await this._udpModel.createSocket(socketOptions);
+        console.log('[QuicModel] TRACE: Socket creation result:', {
+          success: socket !== null && socket !== undefined,
+          socketId: socket?.id,
+          hasBindMethod: socket && typeof socket.bind === 'function',
+          hasSetBroadcastMethod: socket && typeof socket.setBroadcast === 'function'
+        });
+      } catch (createError) {
+        console.error('[QuicModel] TRACE ERROR: Failed to create discovery socket:', createError);
+        console.error('[QuicModel] TRACE ERROR: Error details:', {
+          name: createError instanceof Error ? createError.name : 'Unknown',
+          message: createError instanceof Error ? createError.message : String(createError),
+          stack: createError instanceof Error ? createError.stack : 'No stack available'
+        });
+        throw new Error(`Failed to create discovery socket: ${createError instanceof Error ? createError.message : String(createError)}`);
       }
       
-      // Bind the socket to the specified port
-      console.log('[QuicModel] Binding discovery socket to port:', port);
-      await socket.bind(port);
-      console.log('[QuicModel] Socket bound successfully to port:', port);
+      if (!socket) {
+        console.error('[QuicModel] TRACE ERROR: Socket creation returned null/undefined');
+        throw new Error('Failed to create discovery socket: null socket returned');
+      }
       
-      // Enable broadcast mode
-      await socket.setBroadcast(true);
-      console.log('[QuicModel] Broadcast mode enabled on socket');
+      // Bind socket to port
+      try {
+        console.log('[QuicModel] TRACE: Binding socket to port:', validPort);
+        await socket.bind(validPort);
+        console.log('[QuicModel] TRACE: Socket successfully bound to port:', validPort);
+      } catch (bindError) {
+        console.error('[QuicModel] TRACE ERROR: Error binding discovery socket:', bindError);
+        console.error('[QuicModel] TRACE ERROR: Bind error details:', {
+          name: bindError instanceof Error ? bindError.name : 'Unknown',
+          message: bindError instanceof Error ? bindError.message : String(bindError),
+          stack: bindError instanceof Error ? bindError.stack : 'No stack available',
+          port: validPort
+        });
+        throw bindError;
+      }
       
-      // Verify socket is working by getting its address
-      const address = await socket.address();
-      console.log('[QuicModel] Socket address after binding:', address);
+      // Enable broadcast
+      try {
+        console.log('[QuicModel] TRACE: Enabling broadcast on socket');
+        await socket.setBroadcast(true);
+        console.log('[QuicModel] TRACE: Broadcast successfully enabled on socket');
+      } catch (broadcastError) {
+        console.error('[QuicModel] TRACE ERROR: Error enabling broadcast:', broadcastError);
+        // Continue despite broadcast error - it might still work for local network
+      }
       
       return socket;
     } catch (error) {
+      debug('Error creating discovery socket: %o', error);
       console.error('[QuicModel] Error creating discovery socket:', error);
-      throw new Error(`Failed to create discovery socket: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
     }
   }
   
