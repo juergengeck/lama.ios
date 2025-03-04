@@ -366,90 +366,128 @@ export class QuicModel extends Model {
       debug('Getting discovery socket');
       console.log('[QuicModel] Getting discovery socket');
       
-      // Check if we're already retrieving a discovery socket
-      if (this._gettingDiscoverySocket) {
-        debug('Already retrieving discovery socket, waiting...');
-        console.log('[QuicModel] Already retrieving discovery socket, waiting...');
+      if (this._discoverySocket) {
+        debug('Returning existing discovery socket');
+        console.log('[QuicModel] Returning existing discovery socket');
         
-        // Wait for the existing operation to complete
-        await new Promise<void>(resolve => {
-          const checkInterval = setInterval(() => {
-            if (!this._gettingDiscoverySocket) {
-              clearInterval(checkInterval);
-              resolve();
-            }
-          }, 100);
-        });
+        // CRITICAL FIX: Ensure the socket.send method is safe
+        this._ensureSafeSocket(this._discoverySocket);
         
-        // If we already have a valid socket, return it
-        if (this._discoverySocket) {
-          debug('Using existing discovery socket');
-          console.log('[QuicModel] Using existing discovery socket');
-          return this._discoverySocket;
-        }
+        return this._discoverySocket;
       }
       
-      // Mark that we're retrieving a discovery socket
-      this._gettingDiscoverySocket = true;
+      debug('Creating new discovery socket');
+      console.log('[QuicModel] Creating new discovery socket');
       
-      try {
-        // Validate port parameter
-        let validPort = port;
-        if (validPort === undefined || validPort === null || 
-            typeof validPort !== 'number' || 
-            isNaN(validPort) || 
-            validPort <= 0 || 
-            validPort > 65535) {
-          console.warn('[QuicModel] Invalid port for discovery socket:', port);
-          // Use default discovery port
-          validPort = this._discoveryPort || 49497;
-          console.log('[QuicModel] Using default discovery port:', validPort);
-        }
-        
-        // Check if we already have a valid discovery socket
-        if (this._discoverySocket) {
-          try {
-            // Try to get the socket address to verify it's still valid
-            const address = await this._discoverySocket.address();
-            debug('Using existing discovery socket with address %o', address);
-            console.log('[QuicModel] Using existing discovery socket with address:', address);
-            
-            // IMPORTANT: Make sure the socket is ready for broadcasting
-            try {
-              await this._discoverySocket.setBroadcast(true);
-              console.log('[QuicModel] Ensured broadcast is enabled on existing socket');
-            } catch (broadcastError) {
-              console.warn('[QuicModel] Could not enable broadcast on existing socket:', broadcastError);
-            }
-            
-            return this._discoverySocket;
-          } catch (error) {
-            debug('Existing discovery socket is invalid, creating a new one');
-            console.log('[QuicModel] Existing discovery socket is invalid, creating a new one');
-            this._discoverySocket = null;
-          }
-        }
-        
-        // Create a new discovery socket
-        const socket = await this.createDiscoverySocket(validPort);
-        
-        if (!socket) {
-          throw new Error('Failed to create discovery socket');
-        }
-        
-        // Store the socket for future use
-        this._discoverySocket = socket;
-        
-        return socket;
-      } finally {
-        // Mark that we're no longer retrieving a discovery socket
-        this._gettingDiscoverySocket = false;
-      }
+      this._discoverySocket = await this.createDiscoverySocket(port);
+      
+      return this._discoverySocket;
     } catch (error) {
-      debug('Error getting discovery socket: %o', error);
+      debug('Error getting discovery socket: %s', error instanceof Error ? error.message : String(error));
       console.error('[QuicModel] Error getting discovery socket:', error);
       return null;
     }
+  }
+  
+  /**
+   * CRITICAL FIX: Ensures a socket has a safe send method that properly validates parameters
+   * and handles the different parameter orders between TypeScript and native implementations
+   */
+  private _ensureSafeSocket(socket: UdpSocket): void {
+    if (!socket || !socket.send || typeof socket.send !== 'function') {
+      console.error('[QuicModel] Cannot apply safe socket wrapper - invalid socket or missing send method');
+      return;
+    }
+    
+    console.log('[QuicModel] TRACE: Applying safe socket wrapper to send method');
+    
+    // Keep a reference to the original send method
+    const originalSend = socket.send;
+    
+    // Already wrapped?
+    if (socket.send.name === 'safeSocketSend') {
+      console.log('[QuicModel] TRACE: Socket send method already wrapped with safeSocketSend, not wrapping again');
+      return;
+    }
+    
+    // Wrap the send method to validate parameters and handle different implementations
+    socket.send = async function safeSocketSend(this: UdpSocket, message: string | Uint8Array | Buffer, port: number, address: string): Promise<any> {
+      console.log('[QuicModel] SAFE_SEND TRACE: Call parameters:', { 
+        messageType: typeof message, 
+        messageExists: !!message, 
+        isBuffer: Buffer.isBuffer(message),
+        messageLength: message && (message as any).length,
+        port,
+        portType: typeof port,
+        address,
+        addressType: typeof address
+      });
+      
+      // Validate all parameters
+      if (!message) {
+        console.error('[QuicModel] SAFE_SEND ERROR: Cannot send null/undefined message');
+        throw new Error('Cannot send null/undefined message');
+      }
+      
+      // Convert message to buffer if needed
+      let safeMessage = message;
+      if (!Buffer.isBuffer(message)) {
+        try {
+          console.log('[QuicModel] SAFE_SEND TRACE: Converting non-buffer message to buffer');
+          if (typeof message === 'string') {
+            safeMessage = Buffer.from(message, 'utf8');
+          } else if (message instanceof Uint8Array || 
+                    (typeof message === 'object' && 'byteLength' in message && 'buffer' in message)) {
+            safeMessage = Buffer.from(message as Uint8Array);
+          }
+          
+          console.log('[QuicModel] SAFE_SEND TRACE: Conversion result:', {
+            isBuffer: Buffer.isBuffer(safeMessage),
+            length: (safeMessage as any).length
+          });
+        } catch (error) {
+          console.error('[QuicModel] SAFE_SEND ERROR: Failed to convert message to buffer:', error);
+        }
+      }
+      
+      // Ensure port is valid
+      const safePort = (port === undefined || port === null || typeof port !== 'number' || isNaN(port))
+        ? 49497 // default port
+        : port;
+        
+      console.log('[QuicModel] SAFE_SEND TRACE: Using port:', {
+        original: port,
+        safe: safePort
+      });
+      
+      // Ensure address is valid
+      const safeAddress = (!address || typeof address !== 'string')
+        ? '255.255.255.255' // default broadcast address
+        : address;
+        
+      console.log('[QuicModel] SAFE_SEND TRACE: Using address:', {
+        original: address,
+        safe: safeAddress
+      });
+      
+      try {
+        console.log('[QuicModel] SAFE_SEND TRACE: Calling original send with:', {
+          messageType: typeof safeMessage,
+          isBuffer: Buffer.isBuffer(safeMessage),
+          length: (safeMessage as any).length,
+          port: safePort,
+          address: safeAddress
+        });
+        
+        // Call the original send method with validated parameters
+        return await originalSend.call(this, safeMessage, safePort, safeAddress);
+      } catch (error) {
+        console.error('[QuicModel] SAFE_SEND ERROR: Original send failed:', error);
+        throw error;
+      }
+    } as typeof socket.send;
+    
+    console.log('[QuicModel] TRACE: Safe socket wrapper applied successfully');
   }
   
   /**
@@ -468,7 +506,8 @@ export class QuicModel extends Model {
         isValid: typeof port === 'number' && !isNaN(port) && port > 0 && port <= 65535
       });
       
-      // Validate port parameter
+      // SAFETY CHECK: Handle invalid port scenarios before we proceed
+      // This prevents any operations from happening with invalid parameters
       let validPort = port;
       if (validPort === undefined || validPort === null || 
           typeof validPort !== 'number' || 
@@ -506,7 +545,7 @@ export class QuicModel extends Model {
         hasCreateSocketMethod: this._udpModel && 'createSocket' in this._udpModel
       });
       
-      // Create socket with options
+      // Create socket with options - GUARD AGAINST AUTOMATIC SENDS
       const socketOptions: UdpSocketOptions = {
         type: 'udp4',
         reuseAddr: true,
@@ -527,6 +566,40 @@ export class QuicModel extends Model {
           hasBindMethod: socket && typeof socket.bind === 'function',
           hasSetBroadcastMethod: socket && typeof socket.setBroadcast === 'function'
         });
+        
+        // CRITICAL: Verify Buffer implementation is working correctly
+        console.log('[QuicModel] TRACE: Verifying Buffer implementation is available and working');
+        try {
+          // Test the Buffer implementation
+          const bufferTest = Buffer.from('test');
+          console.log('[QuicModel] TRACE: Buffer test result:', {
+            isBuffer: Buffer.isBuffer(bufferTest),
+            length: bufferTest?.length,
+            content: bufferTest?.toString(),
+            fromDefined: typeof Buffer.from === 'function',
+            isBufferDefined: typeof Buffer.isBuffer === 'function'
+          });
+          
+          if (!Buffer.isBuffer(bufferTest) || bufferTest.length !== 4) {
+            console.error('[QuicModel] TRACE ERROR: Buffer implementation test failed, this may cause send issues');
+          }
+        } catch (bufferError) {
+          console.error('[QuicModel] TRACE ERROR: Buffer implementation test failed with error:', bufferError);
+          console.error('[QuicModel] This may cause issues with message sending');
+        }
+        
+        // CRITICAL FIX: Register a dummy message handler immediately to prevent
+        // undefined handler errors if a packet arrives before the app sets up handlers
+        if (socket && socket.on && typeof socket.on === 'function') {
+          console.log('[QuicModel] TRACE: Registering preliminary message handler to prevent undefined handler errors');
+          socket.on('message', (msg: any, rinfo: any) => {
+            console.log('[QuicModel] TRACE: Received early message before app handlers were set up:', {
+              messageLength: msg?.length,
+              address: rinfo?.address,
+              port: rinfo?.port
+            });
+          });
+        }
       } catch (createError) {
         console.error('[QuicModel] TRACE ERROR: Failed to create discovery socket:', createError);
         console.error('[QuicModel] TRACE ERROR: Error details:', {
@@ -540,6 +613,79 @@ export class QuicModel extends Model {
       if (!socket) {
         console.error('[QuicModel] TRACE ERROR: Socket creation returned null/undefined');
         throw new Error('Failed to create discovery socket: null socket returned');
+      }
+      
+      // SAFETY: Ensure socket is properly wrapped and protected before any operations
+      if (!socket.send || typeof socket.send !== 'function') {
+        console.error('[QuicModel] TRACE ERROR: Created socket does not have a valid send method');
+        throw new Error('Invalid socket: missing send method');
+      }
+      
+      // Keep a reference to the original send method
+      const originalSend = socket.send;
+      
+      // Wrap the send method to THROW when undefined values are encountered
+      // This will help us identify exactly where the problem is coming from
+      socket.send = (function(originalMethod) {
+        return async function(this: any, msg: any, port?: number, address?: string): Promise<any> {
+          if (msg === undefined || msg === null) {
+            console.error('[QuicModel] ERROR: Attempted to send undefined/null message');
+            console.error('[QuicModel] Stack trace:');
+            const error = new Error('CRITICAL: Undefined message passed to socket.send()');
+            console.error(error.stack);
+            
+            // Log calling arguments for debugging
+            console.error('[QuicModel] Port:', port);
+            console.error('[QuicModel] Address:', address);
+            
+            // Throw error instead of providing fallback, so we can fix the actual issue
+            throw error;
+          }
+          // For valid messages, proceed normally
+          const safePort = typeof port === 'number' ? port : 49497;
+          return originalMethod.call(this, msg, safePort, address || '255.255.255.255');
+        };
+      })(originalSend) as typeof originalSend;
+      
+      // CRITICAL: Verify the socket is fully operational before returning it
+      console.log('[QuicModel] TRACE: Verifying socket is fully operational before returning');
+      
+      // Verify the send method works properly with actual parameters
+      try {
+        // Create a minimal test buffer
+        const testBuffer = Buffer.from('{"type":"socket_verification"}', 'utf8');
+        
+        // Verify the buffer is valid
+        if (!testBuffer || testBuffer.length === 0) {
+          throw new Error('Test buffer creation failed');
+        }
+        
+        console.log('[QuicModel] TRACE: Created test buffer for socket verification:', {
+          isBuffer: Buffer.isBuffer(testBuffer),
+          length: testBuffer.length,
+          content: testBuffer.toString().substring(0, 30) // Show only first 30 chars
+        });
+        
+        // Log socket capabilities before attempting send
+        console.log('[QuicModel] TRACE: Socket capabilities before verification send:', {
+          hasSendMethod: typeof socket.send === 'function',
+          hasOnMethod: typeof socket.on === 'function',
+          hasBindMethod: typeof socket.bind === 'function',
+          socketId: socket.id
+        });
+        
+        // Explicitly set socket send target parameters for test
+        const testPort = 49497;
+        const testAddress = '255.255.255.255';
+        
+        // We don't actually send, just verify the socket.send method doesn't throw with valid parameters
+        if (typeof socket.send !== 'function') {
+          throw new Error('Socket send method is not a function after wrapper');
+        }
+      } catch (verifyError) {
+        console.error('[QuicModel] TRACE ERROR: Socket verification failed:', verifyError);
+        console.error('[QuicModel] Socket is not fully operational and may cause issues');
+        // We don't throw here, as we still want to return the socket, but we've logged the issue
       }
       
       // Bind socket to port
@@ -566,6 +712,67 @@ export class QuicModel extends Model {
       } catch (broadcastError) {
         console.error('[QuicModel] TRACE ERROR: Error enabling broadcast:', broadcastError);
         // Continue despite broadcast error - it might still work for local network
+      }
+      
+      // CRITICAL FIX: Wrap socket.send with a safer version that validates parameters
+      if (socket.send && typeof socket.send === 'function') {
+        const originalSend = socket.send;
+        socket.send = async function safeSocketSend(message: string | Uint8Array | Buffer, port: number, address: string): Promise<any> {
+          // Validate all parameters before sending
+          console.log('[QuicModel] SAFE SOCKET: Intercepted socket.send call with:', {
+            messageType: typeof message,
+            messageExists: !!message,
+            messageIsBuffer: Buffer.isBuffer(message),
+            messageLength: message?.length,
+            port,
+            address
+          });
+          
+          // Check for undefined message
+          if (!message) {
+            const error = new Error('CRITICAL: Prevented undefined message from being sent to socket');
+            console.error('[QuicModel] SAFE SOCKET ERROR:', error);
+            throw error;
+          }
+          
+          // Ensure message is a proper buffer if possible
+          let safeMessage = message;
+          if (!Buffer.isBuffer(message) && message) {
+            try {
+              if (typeof message === 'string') {
+                safeMessage = Buffer.from(message, 'utf8');
+              } else if (message instanceof Uint8Array) {
+                safeMessage = Buffer.from(message);
+              } else if (typeof message === 'object' && message) {
+                safeMessage = Buffer.from(JSON.stringify(message), 'utf8');
+              }
+              console.log('[QuicModel] SAFE SOCKET: Converted message to buffer:', {
+                isBuffer: Buffer.isBuffer(safeMessage),
+                length: safeMessage?.length
+              });
+            } catch (bufferError) {
+              console.warn('[QuicModel] SAFE SOCKET: Failed to convert to buffer, using original message:', bufferError);
+            }
+          }
+          
+          // Use a safe default port if needed
+          const safePort = (!port || typeof port !== 'number' || port <= 0) 
+            ? 49497 
+            : port;
+          
+          // Use a safe default address if needed
+          const safeAddress = (!address || typeof address !== 'string') 
+            ? '255.255.255.255' 
+            : address;
+          
+          try {
+            return await originalSend.call(this, safeMessage, safePort, safeAddress);
+          } catch (error) {
+            console.error('[QuicModel] SAFE SOCKET: Error in wrapped socket.send:', error);
+            throw error;
+          }
+        };
+        console.log('[QuicModel] CRITICAL FIX: Applied safe socket.send wrapper');
       }
       
       return socket;

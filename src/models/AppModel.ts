@@ -271,17 +271,27 @@ export class AppModel extends Model {
                 // Ensure QuicModel is initialized first
                 await QuicModel.ensureInitialized();
                 
-                // Now initialize DeviceDiscoveryModel
-                await ensureDeviceDiscoveryInitialized({
+                // Define discovery configuration once and reuse
+                const discoveryConfig = {
                     discoveryPort: 49497,
                     host: '0.0.0.0',
-                    discoveryInterval: 5000
-                });
+                    discoveryInterval: 5000,
+                    deviceId: `device_${Date.now()}`,
+                    deviceName: 'Lama Device',
+                    deviceType: 'mobile',
+                    capabilities: { basicTransfer: true },
+                    version: '1.0.0'
+                };
                 
-                // Start discovery
+                // Now initialize DeviceDiscoveryModel with complete config
+                console.log('[AppModel] Initializing DeviceDiscoveryModel with config:', discoveryConfig);
+                await ensureDeviceDiscoveryInitialized(discoveryConfig);
+                
+                // Start discovery with the SAME config to ensure consistency
+                console.log('[AppModel] Starting device discovery with same config');
                 const deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
-                await deviceDiscoveryModel.startDiscovery();
-                console.log('[AppModel] Device discovery started');
+                await deviceDiscoveryModel.startDiscovery(discoveryConfig);
+                console.log('[AppModel] Device discovery started successfully');
             } catch (deviceError) {
                 console.error('[AppModel] Error setting up device discovery:', deviceError);
             }

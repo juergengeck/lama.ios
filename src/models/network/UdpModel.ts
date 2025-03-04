@@ -262,22 +262,149 @@ export class UdpModel extends Model {
     
     // Handle data events from all sockets
     this._eventEmitter.addListener('udp-data', (event) => {
-      const socketId = String(event.socketId);
-      debug('Received udp-data event for socket %s', socketId);
-      
-      // Create a Buffer from the base64 data
-      const data = Buffer.from(event.data, 'base64');
-      
-      // Create remote info
-      const rinfo: UdpRemoteInfo = {
-        address: event.address,
-        port: event.port,
-        family: event.family || 'IPv4',
-        size: data.length
-      };
-      
-      // Route the event to the appropriate socket
-      this.routeEventToSocket(socketId, 'message', data, rinfo);
+      try {
+        // Enhanced diagnostic logging for event structure
+        debug('UDP data event received: %o', event);
+        
+        // Check if event is defined at all
+        if (!event) {
+          console.error('[UdpModel] ERROR: Received completely undefined udp-data event');
+          return;
+        }
+        
+        // CRITICAL FIX: The native module might not be including socketId in the event
+        // If socketId is missing, try to extract it from other properties or use a default
+        let socketId: string;
+        if (event.socketId !== undefined) {
+          socketId = String(event.socketId);
+        } else if (event.socket !== undefined) {
+          socketId = String(event.socket);
+        } else {
+          // Default to socket ID 1 if none is provided
+          console.warn('[UdpModel] No socketId in event, defaulting to socket 1');
+          socketId = '1';
+        }
+        
+        debug('Received udp-data event for socket %s', socketId);
+        
+        // CRITICAL FIX: Verify event.data exists before trying to create a Buffer
+        if (!event.data) {
+          console.error('[UdpModel] ERROR: Received udp-data event with undefined data for socket', socketId);
+          debug('ERROR: Received udp-data event with undefined data');
+          
+          // Enhanced diagnostic logging
+          console.log('[UdpModel] Event structure diagnostic:', {
+            eventType: typeof event,
+            hasSocketId: 'socketId' in event,
+            hasAddress: 'address' in event,
+            hasPort: 'port' in event,
+            socketIdValue: event.socketId,
+            keysInEvent: Object.keys(event || {}).join(',')
+          });
+          
+          // If this is a test event, we might want to handle it differently
+          if (event.isTestEvent) {
+            console.log('[UdpModel] This appears to be a test event, creating empty buffer');
+            const emptyData = Buffer.from('');
+            const rinfo: UdpRemoteInfo = {
+              address: event.address || '127.0.0.1',
+              port: event.port || 0,
+              family: event.family || 'IPv4',
+              size: 0
+            };
+            this.routeEventToSocket(socketId, 'message', emptyData, rinfo);
+          }
+          
+          return; // Skip this event
+        }
+        
+        // BASE64 DIAGNOSTIC: Check if the data is valid base64
+        const isBase64 = (str: string): boolean => {
+          try {
+            // A valid base64 string should only contain these characters
+            return /^[A-Za-z0-9+/]*={0,2}$/.test(str);
+          } catch (e) {
+            return false;
+          }
+        };
+        
+        // Log base64 diagnostic info
+        console.log('[UdpModel] BASE64 DIAGNOSTIC:', {
+          dataType: typeof event.data,
+          isString: typeof event.data === 'string',
+          length: typeof event.data === 'string' ? event.data.length : 'not a string',
+          isBase64: typeof event.data === 'string' ? isBase64(event.data) : false,
+          sample: typeof event.data === 'string' ? event.data.substring(0, 30) + '...' : 'not a string'
+        });
+        
+        // Try to create a Buffer from the base64 data with more robust error handling
+        let data;
+        try {
+          // Try different approaches to handle the data
+          if (typeof event.data === 'string') {
+            if (isBase64(event.data)) {
+              // Standard approach - data is valid base64
+              data = Buffer.from(event.data, 'base64');
+            } else {
+              // Try as UTF-8 string if not valid base64
+              console.log('[UdpModel] Data doesn\'t appear to be valid base64, trying as UTF-8');
+              data = Buffer.from(event.data, 'utf8');
+            }
+          } else if (event.data instanceof Uint8Array) {
+            // Handle if data is already a Uint8Array
+            data = Buffer.from(event.data);
+          } else if (typeof event.data === 'object') {
+            // Try to stringify if it's an object
+            console.log('[UdpModel] Data is an object, stringifying first');
+            data = Buffer.from(JSON.stringify(event.data), 'utf8');
+          } else {
+            // Last resort - convert to string
+            console.log('[UdpModel] Using fallback string conversion for data');
+            data = Buffer.from(String(event.data), 'utf8');
+          }
+          
+          // Verify we got a valid buffer
+          if (!Buffer.isBuffer(data)) {
+            throw new Error('Failed to create a valid buffer');
+          }
+          
+          console.log('[UdpModel] Successfully created buffer:', {
+            length: data.length,
+            isBuffer: Buffer.isBuffer(data)
+          });
+        } catch (bufferError) {
+          console.error('[UdpModel] ERROR: Failed to create buffer from event data:', bufferError);
+          console.log('[UdpModel] Data that failed conversion:', {
+            dataType: typeof event.data,
+            dataLength: event.data?.length,
+            dataPreview: typeof event.data === 'string' ? event.data.substring(0, 50) : 'not a string'
+          });
+          
+          // Create an empty buffer as a fallback
+          console.log('[UdpModel] Creating empty buffer as fallback');
+          data = Buffer.from('');
+        }
+        
+        // Create remote info with fallbacks for all fields
+        const rinfo: UdpRemoteInfo = {
+          address: event.address || '0.0.0.0',
+          port: event.port || 0,
+          family: event.family || 'IPv4',
+          size: data.length
+        };
+        
+        // Check if the socket exists before routing
+        const socketExists = this._sockets.has(socketId);
+        if (!socketExists) {
+          console.warn(`[UdpModel] Socket ${socketId} not found, event will be dropped`);
+          return;
+        }
+        
+        // Route the event to the appropriate socket
+        this.routeEventToSocket(socketId, 'message', data, rinfo);
+      } catch (eventError) {
+        console.error('[UdpModel] Uncaught error processing udp-data event:', eventError);
+      }
     });
     
     // Handle error events from all sockets

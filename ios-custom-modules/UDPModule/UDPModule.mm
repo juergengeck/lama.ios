@@ -309,6 +309,19 @@ public:
   }
   
   bool send(const std::string& data, uint16_t port, const std::string& address) {
+    // TRACE: Log parameters
+    NSLog(@"🔍 UDPSocket[%d]: send() called with parameters:", _id);
+    NSLog(@"🔍 UDPSocket[%d]: - data length: %lu bytes", _id, data.length());
+    NSLog(@"🔍 UDPSocket[%d]: - port: %d", _id, port);
+    NSLog(@"🔍 UDPSocket[%d]: - address: %s", _id, address.c_str());
+    NSLog(@"🔍 UDPSocket[%d]: - broadcast enabled: %d", _id, _broadcastEnabled);
+    
+    // Check for empty data
+    if (data.empty()) {
+      NSLog(@"⚠️ UDPSocket[%d]: ERROR - Attempted to send empty data", _id);
+      return false;
+    }
+    
     // Create UDP options with broadcast support if needed
     nw_parameters_t parameters = nw_parameters_create();
     nw_protocol_stack_t stack = nw_parameters_copy_default_protocol_stack(parameters);
@@ -323,7 +336,7 @@ public:
       bool isBroadcast = (address == "255.255.255.255");
       
       if (isBroadcast && _debug) {
-        NSLog(@"UDPSocket: Sending to broadcast address with broadcast enabled");
+        NSLog(@"UDPSocket[%d]: Sending to broadcast address with broadcast enabled", _id);
       }
     }
     
@@ -335,12 +348,15 @@ public:
     if (_broadcastEnabled && (address == "255.255.255.255" || address == "0.0.0.0")) {
       // Use broadcast endpoint
       endpoint = nw_endpoint_create_host("255.255.255.255", portCString);
+      NSLog(@"🌐 UDPSocket[%d]: Created broadcast endpoint 255.255.255.255:%d", _id, port);
     } else {
       endpoint = nw_endpoint_create_host(address.c_str(), portCString);
+      NSLog(@"🌐 UDPSocket[%d]: Created endpoint %s:%d", _id, address.c_str(), port);
     }
     
     // Create connection
     nw_connection_t connection = nw_connection_create(endpoint, parameters);
+    NSLog(@"🔌 UDPSocket[%d]: Created connection to endpoint", _id);
     
     // Add to active connections
     _activeConnections.push_back(connection);
@@ -350,6 +366,7 @@ public:
     
     // Convert string data to NSData
     NSData *nsData = [NSData dataWithBytes:data.c_str() length:data.length()];
+    NSLog(@"📦 UDPSocket[%d]: Prepared %lu bytes of data to send", _id, (unsigned long)nsData.length);
     
     __block bool success = false;
     __block bool completed = false;
@@ -358,15 +375,14 @@ public:
     // Set up state handler
     nw_connection_set_state_changed_handler(connection, ^(nw_connection_state_t state, nw_error_t error) {
       if (state == nw_connection_state_ready) {
+        NSLog(@"✅ UDPSocket[%d]: Connection ready, sending data", this->_id);
         // Send the data
         nw_connection_send(connection, dispatch_data_create(data.c_str(), data.length(), dispatch_get_main_queue(), ^{
           // Cleanup
         }), NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t sendError) {
           if (sendError) {
             NSString *errorDesc = [NSString stringWithFormat:@"Send error: %@", sendError];
-            if (this->_debug) {
-              NSLog(@"UDPSocket: %@", errorDesc);
-            }
+            NSLog(@"❌ UDPSocket[%d]: %@", this->_id, errorDesc);
             
             // Emit error event
             if (this->_onError) {
@@ -374,9 +390,8 @@ public:
             }
           } else {
             success = true;
-            if (this->_debug) {
-              NSLog(@"UDPSocket: Sent %lu bytes to %s:%d", (unsigned long)nsData.length, address.c_str(), port);
-            }
+            NSLog(@"✅ UDPSocket[%d]: Successfully sent %lu bytes to %s:%d", 
+                  this->_id, (unsigned long)nsData.length, address.c_str(), port);
           }
           
           // Close the connection
@@ -384,9 +399,7 @@ public:
         });
       } else if (state == nw_connection_state_failed) {
         NSString *errorDesc = error ? [NSString stringWithFormat:@"Connection error: %@", error] : @"Unknown connection error";
-        if (this->_debug) {
-          NSLog(@"UDPSocket: Connection failed: %@", errorDesc);
-        }
+        NSLog(@"❌ UDPSocket[%d]: Connection failed: %@", this->_id, errorDesc);
         
         // Emit error event
         if (this->_onError) {
@@ -398,6 +411,7 @@ public:
           dispatch_semaphore_signal(semaphore);
         }
       } else if (state == nw_connection_state_cancelled) {
+        NSLog(@"🔄 UDPSocket[%d]: Connection cancelled", this->_id);
         if (!completed) {
           completed = true;
           dispatch_semaphore_signal(semaphore);
@@ -405,12 +419,15 @@ public:
       }
     });
     
+    NSLog(@"🔄 UDPSocket[%d]: Starting connection", _id);
     nw_connection_start(connection);
     
     // Wait for completion with a timeout
     dispatch_time_t timeout = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC));
+    NSLog(@"⏱️ UDPSocket[%d]: Waiting for send completion (timeout: 5s)", _id);
     dispatch_semaphore_wait(semaphore, timeout);
     
+    NSLog(@"🏁 UDPSocket[%d]: Send operation %s", _id, success ? "succeeded" : "failed");
     return success;
   }
   
@@ -627,15 +644,48 @@ public:
   }
   
   facebook::jsi::Value send(facebook::jsi::Runtime& runtime, int socketID, const std::string& data, int port, const std::string& address) {
-    auto socket = getSocket(runtime, socketID);
+    NSLog(@"📣 UDPModule: send() called with parameters:");
+    NSLog(@"📣 UDPModule: - socketID: %d", socketID);
+    NSLog(@"📣 UDPModule: - data length: %lu bytes", data.length());
+    NSLog(@"📣 UDPModule: - port: %d", port);
+    NSLog(@"📣 UDPModule: - address: %s", address.c_str());
     
-    bool success = socket->send(data, (uint16_t)port, address);
-    
-    if (!success) {
-      throw facebook::jsi::JSError(runtime, "Failed to send data");
+    // Validate parameters
+    if (data.empty()) {
+      NSLog(@"⚠️ UDPModule: ERROR - Attempted to send empty data");
+      throw facebook::jsi::JSError(runtime, "Cannot send empty data");
     }
     
-    return facebook::jsi::Value(true);
+    if (port <= 0 || port > 65535) {
+      NSLog(@"⚠️ UDPModule: ERROR - Invalid port number: %d", port);
+      throw facebook::jsi::JSError(runtime, "Invalid port number");
+    }
+    
+    if (address.empty()) {
+      NSLog(@"⚠️ UDPModule: ERROR - Empty address");
+      throw facebook::jsi::JSError(runtime, "Empty address");
+    }
+    
+    try {
+      auto socket = getSocket(runtime, socketID);
+      NSLog(@"📣 UDPModule: Retrieved socket with ID %d", socketID);
+      
+      bool success = socket->send(data, (uint16_t)port, address);
+      
+      if (!success) {
+        NSLog(@"❌ UDPModule: Failed to send data");
+        throw facebook::jsi::JSError(runtime, "Failed to send data");
+      }
+      
+      NSLog(@"✅ UDPModule: Successfully sent data");
+      return facebook::jsi::Value(true);
+    } catch (const std::exception& e) {
+      NSLog(@"❌ UDPModule: Exception in send: %s", e.what());
+      throw facebook::jsi::JSError(runtime, e.what());
+    } catch (...) {
+      NSLog(@"❌ UDPModule: Unknown exception in send");
+      throw facebook::jsi::JSError(runtime, "Unknown error in send");
+    }
   }
   
   facebook::jsi::Value close(facebook::jsi::Runtime& runtime, int socketID) {
