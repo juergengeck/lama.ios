@@ -1,5 +1,25 @@
-// SharedBufferHostObject.cpp
-// Implementation of the SharedBufferHostObject methods
+/**
+ * ========================================================================
+ * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
+ * ========================================================================
+ * 
+ * This file is part of the ios-custom-modules directory which serves as a 
+ * STAGING AREA for Expo prebuild process. 
+ * 
+ * During the Expo prebuild process, files from this directory will be copied 
+ * into the generated iOS project. This allows us to maintain custom native 
+ * modules separately from the auto-generated iOS code.
+ * 
+ * DO NOT modify files directly in the generated iOS project as those changes
+ * will be overwritten on subsequent prebuilds. Instead, make changes here
+ * and then run the prebuild process again.
+ * 
+ * ========================================================================
+ * 
+ * SharedBufferHostObject.mm - Implementation of the SharedBuffer JSI host object
+ * This file implements a JavaScript Interface (JSI) host object that provides
+ * direct access to native memory buffers for high-performance data transfer.
+ */
 
 #include "SharedBufferHostObject.h"
 #include <jsi/jsi.h>
@@ -42,8 +62,8 @@ SharedBufferHostObject::~SharedBufferHostObject() {
     RCTLogInfo(@"SharedBufferHostObject: Buffer being destroyed without explicit release");
   }
   
-  // Free external memory if we own it
-  if (!ownsMemory_ && externalData_ != nullptr) {
+  // Free external memory if we need to explicitly manage it
+  if (ownsMemory_ && externalData_ != nullptr) {
     free(externalData_);
     externalData_ = nullptr;
     RCTLogInfo(@"SharedBufferHostObject: Freed external memory in destructor");

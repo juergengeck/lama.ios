@@ -16,7 +16,7 @@ interface UDPModuleInterface {
   // Core socket operations
   createSocket(options: any): Promise<number>;
   bind(socketId: number, port: number, address: string): Promise<void>;
-  send(socketId: number, message: string, port: number, address: string): Promise<void>;
+  send(socketId: number, message: string, port: number, address: string, options?: any): Promise<void>;
   close(socketId: number): Promise<void>;
   
   // Multicast operations
@@ -106,14 +106,39 @@ export function createSocket(options: any = {}): Promise<UDPSocket> {
         send: (message, host, port) => {
           // Convert message to base64 string
           let data: string;
-          if (Buffer.isBuffer(message)) {
-            data = message.toString('base64');
-          } else if (message instanceof Uint8Array) {
-            data = Buffer.from(message).toString('base64');
-          } else {
-            data = Buffer.from(String(message)).toString('base64');
+          
+          // Ensure message is not null or undefined
+          if (message === null || message === undefined) {
+            console.error('[UDP] Cannot send null or undefined message');
+            return Promise.reject(new Error('Message cannot be null or undefined'));
           }
-          return UDPModule.send(socketId, data, port, host);
+          
+          try {
+            if (Buffer.isBuffer(message)) {
+              data = message.toString('base64');
+            } else if (message instanceof Uint8Array) {
+              data = Buffer.from(message).toString('base64');
+            } else {
+              data = Buffer.from(String(message)).toString('base64');
+            }
+            
+            // Validate the parameters before sending
+            if (!data) {
+              return Promise.reject(new Error('Failed to encode message to base64'));
+            }
+            
+            if (!host) {
+              return Promise.reject(new Error('Destination host is required'));
+            }
+            
+            if (!port || port <= 0 || port > 65535) {
+              return Promise.reject(new Error(`Invalid port: ${port}`));
+            }
+            
+            return UDPModule.send(socketId, data, port, host, {});
+          } catch (error) {
+            return Promise.reject(error);
+          }
         },
         close: () => {
           // Clean up all subscriptions when socket is closed

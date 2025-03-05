@@ -136,14 +136,61 @@ export async function testUDPLoopback(): Promise<any> {
     const model = await ensureUdpInitialized();
     
     // Create a socket for listening
-    const receiverSocket = await model.createSocket({ type: 'udp4' });
+    let receiverSocket = await model.createSocket({ type: 'udp4' });
     await receiverSocket.bind(0); // Bind to any available port
     
-    // Get the port that was assigned
-    const port = (receiverSocket as any)._socket?.address().port || 0;
-    if (!port) {
-      throw new Error('Failed to get bound port');
+    let port = 0;
+    try {
+      // First try using standard address() method
+      console.log('[UDPSingleton] Getting socket address...');
+      const addressInfo = receiverSocket.address();
+      console.log('[UDPSingleton] Socket address info:', addressInfo);
+      
+      if (typeof addressInfo === 'object' && 'port' in addressInfo) {
+        port = addressInfo.port;
+        console.log('[UDPSingleton] Got port from address():', port);
+      } else {
+        console.error('[UDPSingleton] Address info does not contain port', addressInfo);
+      }
+    } catch (addressError) {
+      console.error('[UDPSingleton] Error getting address info:', addressError);
+      
+      // Fallback: try accessing internal socket property
+      try {
+        const boundInfo = (receiverSocket as any)._boundInfo;
+        console.log('[UDPSingleton] Socket _boundInfo:', boundInfo);
+        
+        if (boundInfo && typeof boundInfo.port === 'number') {
+          port = boundInfo.port;
+          console.log('[UDPSingleton] Got port from _boundInfo:', port);
+        } else {
+          console.error('[UDPSingleton] No valid port in _boundInfo');
+        }
+      } catch (fallbackError) {
+        console.error('[UDPSingleton] Error getting port from fallback method:', fallbackError);
+      }
     }
+    
+    // Last resort: try binding with a specific port if we couldn't get one
+    if (!port) {
+      console.log('[UDPSingleton] Failed to get bound port, closing socket and trying with specific port');
+      try {
+        await receiverSocket.close();
+      } catch (closeError) {
+        console.error('[UDPSingleton] Error closing socket:', closeError);
+      }
+      
+      // Create a new socket and bind to a specific port
+      const newSocket = await model.createSocket({ type: 'udp4' });
+      const specificPort = 49152 + Math.floor(Math.random() * 16383); // Use a port in the dynamic range (49152-65535)
+      await newSocket.bind(specificPort);
+      console.log('[UDPSingleton] Bound to specific port:', specificPort);
+      
+      receiverSocket = newSocket;
+      port = specificPort;
+    }
+    
+    console.log('[UDPSingleton] Using port for UDP loopback test:', port);
     
     // Set up a promise that resolves when we receive the message or timeout
     const testPromise = new Promise<any>((resolve) => {

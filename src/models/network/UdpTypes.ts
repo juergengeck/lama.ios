@@ -45,7 +45,10 @@ export interface UdpSocket {
   _events: Record<string, any>;
   
   bind(port?: number, address?: string): Promise<void>;
+  
+  // Standardize on the simplified 3-parameter pattern only
   send(msg: Buffer | string | Uint8Array, port: number, address: string): Promise<void>;
+  
   close(): Promise<void>;
   addMembership(multicastAddress: string, interfaceAddress?: string): Promise<void>;
   dropMembership(multicastAddress: string, interfaceAddress?: string): Promise<void>;

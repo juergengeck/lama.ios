@@ -157,7 +157,7 @@ export async function runUDPDiagnostic(options: UDPDiagnosticOptions = {}): Prom
       });
       
       try {
-        await socket.send(discoveryPacket, '255.255.255.255', port);
+        await socket.send(discoveryPacket, '255.255.255.255', Number(port));
         console.log(`Broadcast sent`);
       } catch (err: any) {
         console.error(`Failed to send broadcast:`, err);

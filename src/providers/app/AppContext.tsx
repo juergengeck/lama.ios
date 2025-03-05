@@ -30,39 +30,8 @@ export function AppProvider({ children }: AppProviderProps) {
     isReady: true
   });
 
-  // Initialize QuicModel
-  useEffect(() => {
-    const initQuicModel = async () => {
-      try {
-        console.log('[AppProvider] Initializing QuicModel');
-        
-        // Use ensureInitialized instead of direct init to prevent double initialization
-        const quicModel = await QuicModel.ensureInitialized();
-        
-        console.log('[AppProvider] QuicModel initialization complete');
-        
-        // Update state with the initialized QuicModel
-        setState(prevState => ({
-          ...prevState,
-          quicModel
-        }));
-      } catch (error) {
-        console.error('[AppProvider] Error initializing QuicModel:', error);
-      }
-    };
-    
-    initQuicModel();
-    
-    // Cleanup function
-    return () => {
-      if (state.quicModel) {
-        console.log('[AppProvider] Shutting down QuicModel');
-        state.quicModel.shutdown().catch(error => {
-          console.error('[AppProvider] Error shutting down QuicModel:', error);
-        });
-      }
-    };
-  }, []);
+  // Remove QuicModel initialization from here - this will be handled by AppModel
+  // The state will be updated later when AppModel is fully initialized
 
   return (
     <AppContext.Provider value={state}>

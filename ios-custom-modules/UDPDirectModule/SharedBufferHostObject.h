@@ -1,3 +1,26 @@
+/**
+ * ========================================================================
+ * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
+ * ========================================================================
+ * 
+ * This file is part of the ios-custom-modules directory which serves as a 
+ * STAGING AREA for Expo prebuild process. 
+ * 
+ * During the Expo prebuild process, files from this directory will be copied 
+ * into the generated iOS project. This allows us to maintain custom native 
+ * modules separately from the auto-generated iOS code.
+ * 
+ * DO NOT modify files directly in the generated iOS project as those changes
+ * will be overwritten on subsequent prebuilds. Instead, make changes here
+ * and then run the prebuild process again.
+ * 
+ * ========================================================================
+ * 
+ * SharedBufferHostObject.h - Header for the SharedBuffer JSI host object
+ * This file defines a JavaScript Interface (JSI) host object that provides
+ * direct access to native memory buffers for high-performance data transfer.
+ */
+
 // SharedBufferHostObject.h
 // Implementation of a JSI HostObject for shared memory buffers
 // that provides zero-copy access to binary data between native and JavaScript

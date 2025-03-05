@@ -78,9 +78,8 @@ interface DiscoveryData {
 
 /**
  * DeviceDiscoveryModel - Manages device discovery
- * 
- * This model centralizes device discovery functionality,
- * depending on QuicModel for network communication.
+ * Uses QuicModel for transport and manages discovery of devices on the network
+ * Generates and handles discovery messages, maintains a list of available devices
  */
 export class DeviceDiscoveryModel extends Model {
   // Private properties
@@ -105,6 +104,9 @@ export class DeviceDiscoveryModel extends Model {
   
   // Singleton instance
   private static _instance: DeviceDiscoveryModel | null = null;
+  
+  // Add constant for socket user ID
+  private static readonly SOCKET_USER_ID = 'DeviceDiscoveryModel';
   
   /**
    * Private constructor to enforce singleton pattern.
@@ -140,6 +142,39 @@ export class DeviceDiscoveryModel extends Model {
   }
   
   /**
+   * Sets the QuicModel instance used for socket management.
+   * This must be called before init() to avoid errors.
+   * 
+   * @param quicModel The QuicModel instance to use
+   */
+  public setQuicModel(quicModel: QuicModel | null): void {
+    if (!quicModel) {
+      console.warn('DeviceDiscoveryModel: Null QuicModel provided to setQuicModel');
+      this._quicModel = null;
+      return;
+    }
+    
+    this._quicModel = quicModel;
+    
+    // Register for socket state change events
+    this._quicModel.onSocketStateChanged.listen((status: 'created' | 'closed' | 'error', socketId?: string) => {
+      if (status === 'created') {
+        // When socket is created, start discovery if it was previously active
+        if (this._discovering) {
+          this.startDiscovery();
+        }
+      } else if (status === 'closed' || status === 'error') {
+        // When socket is closed or has error, pause discovery
+        if (this._discovering) {
+          this._stopDiscoveryInternal(false); // Stop without changing active state
+        }
+      }
+    });
+    
+    console.log('DeviceDiscoveryModel: QuicModel set successfully');
+  }
+  
+  /**
    * Update discovery configuration
    */
   public updateConfig(config: Partial<DeviceDiscoveryConfig>): void {
@@ -151,137 +186,65 @@ export class DeviceDiscoveryModel extends Model {
   }
   
   /**
-   * Initialize the discovery model
+   * Initialize the model
+   * Sets up required dependencies and configurations
    */
   public async init(): Promise<void> {
     debug('Initializing DeviceDiscoveryModel');
+    console.log('[DeviceDiscoveryModel] Initializing DeviceDiscoveryModel');
     
-    if (this._initializing || this._initialized) {
-      debug('Already initializing or initialized, skipping');
+    if (this._initialized) {
+      debug('Already initialized');
+      console.log('[DeviceDiscoveryModel] Already initialized');
+      return;
+    }
+    
+    if (this._initializing) {
+      debug('Initialization already in progress');
+      console.log('[DeviceDiscoveryModel] Initialization already in progress');
       return;
     }
     
     this._initializing = true;
     
     try {
-      // Get QuicModel instance
+      // STEP 1: Validate QuicModel is available
       if (!this._quicModel) {
-        this._quicModel = QuicModel.getInstance();
-        
-        // Throw error if QuicModel is not available instead of trying to initialize it
-        if (!this._quicModel) {
-          throw new Error('QuicModel is not available. Please ensure it is properly initialized before using DeviceDiscoveryModel.');
-        }
+        throw new Error('QuicModel is not available. Please ensure it is properly initialized before using DeviceDiscoveryModel.');
       }
       
-      // Initialize QuicModel if needed - handle potential initialization errors
-      if (!this._quicModel.isInitialized()) {
-        debug('Initializing QUIC Model first');
-        try {
-          await this._quicModel.init();
-          debug('QUIC Model initialized');
-        } catch (error) {
-          // Instead of continuing with limited functionality, throw an error
-          debug('QUIC Model initialization failed');
-          throw error instanceof Error ? error : new Error(`Failed to initialize QuicModel: ${String(error)}`);
-        }
-      }
-      
-      // Mark as initialized
-      this._initialized = true;
-      this._initializing = false;
-      
-      debug('DeviceDiscoveryModel initialized successfully');
-    } catch (error) {
-      this._initializing = false;
-      debug('Error initializing DeviceDiscoveryModel', error);
-      const err = error instanceof Error ? error : new Error(String(error));
-      this.onError.emit(err);
-      throw err;
-    }
-  }
-  
-  /**
-   * Check if device discovery is initialized
-   */
-  public isInitialized(): boolean {
-    return this._initialized;
-  }
-  
-  /**
-   * Check if device discovery is active
-   */
-  public isDiscovering(): boolean {
-    return this._discovering;
-  }
-  
-  /**
-   * Start device discovery
-   * @param config Optional configuration for discovery
-   */
-  async startDiscovery(config?: Partial<DeviceDiscoveryConfig>): Promise<void> {
-    try {
-      // Prevent concurrent discovery starts
-      if (this._discovering) {
-        console.log('[DeviceDiscoveryModel] Discovery already in progress, ignoring request');
-        return;
-      }
-      
-      debug('Starting discovery with config: %o', config);
-      console.log('[DeviceDiscoveryModel] Starting discovery with config:', {
-        hasConfig: config !== null && config !== undefined,
-        providedConfig: config ? JSON.stringify(config) : 'undefined/null',
-        currentConfig: this._config ? {
-          discoveryPort: this._config.discoveryPort,
-          discoveryInterval: this._config.discoveryInterval,
-          maxAge: this._config.maxAge,
-          deviceId: this._config.deviceId || '(not set)'
-        } : 'null'
-      });
-      
-      // CRITICAL FIX: ALWAYS ensure config exists before proceeding
-      // STEP 1: Initialize configuration if missing
+      // STEP 2: Initialize the config with reasonable defaults if not provided
       if (!this._config) {
-        console.log('[DeviceDiscoveryModel] No configuration found! Creating default configuration');
         this._config = {
           discoveryPort: 49497,
           discoveryInterval: 5000,
-          maxAge: 30000,
-          deviceId: `device_${Date.now()}`,
-          deviceName: 'Unnamed Device',
-          deviceType: 'unknown',
-          capabilities: {},
-          version: '1.0.0'
+          maxAge: 30000
         };
-        console.log('[DeviceDiscoveryModel] Created default config');
       }
       
-      // Apply provided config if any
-      if (config) {
-        this._config = { ...this._config, ...config };
-        console.log('[DeviceDiscoveryModel] Applied provided config');
-      }
-      
-      // STEP 2: Ensure required config values with defaults
-      // Network settings
-      if (!this._config.discoveryPort || 
-          typeof this._config.discoveryPort !== 'number' || 
-          this._config.discoveryPort <= 0 || 
-          this._config.discoveryPort > 65535) {
+      // Set default values if not provided
+      if (!this._config.discoveryPort) {
         this._config.discoveryPort = 49497;
       }
       
-      if (!this._config.discoveryInterval || this._config.discoveryInterval < 1000) {
+      if (!this._config.discoveryInterval) {
         this._config.discoveryInterval = 5000;
       }
       
-      if (!this._config.maxAge || this._config.maxAge < 1000) {
+      if (!this._config.maxAge) {
         this._config.maxAge = 30000;
       }
       
-      // Device identification (required for discovery messages)
+      if (!this._config.host) {
+        this._config.host = '255.255.255.255';
+      }
+      
+      if (!this._config.maxDatagramSize) {
+        this._config.maxDatagramSize = 1400;
+      }
+      
       if (!this._config.deviceId) {
-        this._config.deviceId = `device_${Date.now()}`;
+        this._config.deviceId = `device-${Math.random().toString(36).substr(2, 9)}`;
       }
       
       if (!this._config.deviceName) {
@@ -300,18 +263,97 @@ export class DeviceDiscoveryModel extends Model {
         this._config.version = '1.0.0';
       }
       
-      console.log('[DeviceDiscoveryModel] Final config:', this._config);
+      console.log('[DeviceDiscoveryModel] Initialized with config:', this._config);
       
-      // STEP 3: Get the discovery socket from QuicModel (transport layer)
-      if (!this._quicModel) {
-        throw new Error('QuicModel is required for discovery');
+      // Set initialized state
+      this._initialized = true;
+      this._initializing = false;
+      
+      debug('DeviceDiscoveryModel initialized successfully');
+      console.log('[DeviceDiscoveryModel] DeviceDiscoveryModel initialized successfully');
+    } catch (error) {
+      this._initializing = false;
+      debug('Error initializing DeviceDiscoveryModel', error);
+      console.error('[DeviceDiscoveryModel] Error initializing DeviceDiscoveryModel', error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Start the discovery process
+   * @param config Optional configuration
+   */
+  async startDiscovery(config?: Partial<DeviceDiscoveryConfig>): Promise<void> {
+    try {
+      // If already discovering, just return - shouldn't try to start again
+      if (this._discovering) {
+        console.log('[DeviceDiscoveryModel] Discovery already in progress, ignoring request');
+        return;
       }
       
-      console.log('[DeviceDiscoveryModel] Getting discovery socket from QuicModel');
-      const socket = await this._quicModel.getDiscoverySocket(this._config.discoveryPort);
+      // Ensure the model is initialized
+      if (!this._initialized) {
+        await this.init();
+      }
+      
+      // Update config if provided
+      if (config) {
+        this.updateConfig(config);
+      }
+      
+      console.log('[DeviceDiscoveryModel] Starting discovery with config:', {
+        port: this._config.discoveryPort,
+        interval: this._config.discoveryInterval,
+        maxAge: this._config.maxAge,
+        host: this._config.host
+      });
+      
+      // CRITICAL FIX: Check for valid QuicModel before proceeding
+      if (!this._quicModel) {
+        throw new Error('Cannot start discovery: QuicModel not available');
+      }
+      
+      // Reset discovery start time
+      this._discoveryStartTime = Date.now();
+      
+      // CRITICAL FIX: ALWAYS ensure config exists before proceeding
+      if (!this._config) {
+        console.log('[DeviceDiscoveryModel] No configuration found! Creating default configuration');
+        this._config = {
+          discoveryPort: 49497,
+          discoveryInterval: 5000,
+          maxAge: 30000
+        };
+      }
+      
+      // STEP 1: Fill in any missing config values with defaults
+      if (!this._config.discoveryInterval) {
+        this._config.discoveryInterval = 5000;
+      }
+      
+      if (!this._config.discoveryPort) {
+        this._config.discoveryPort = 49497;
+      }
+      
+      if (!this._config.maxAge) {
+        this._config.maxAge = 30000;
+      }
+      
+      // Apply provided config
+      if (config) {
+        Object.assign(this._config, config);
+        console.log('[DeviceDiscoveryModel] Applied provided config');
+      }
+      
+      // STEP 3: Acquire the discovery socket from QuicModel
+      console.log('[DeviceDiscoveryModel] Acquiring discovery socket from QuicModel');
+      const socket = await this._quicModel.acquireDiscoverySocket(
+        DeviceDiscoveryModel.SOCKET_USER_ID,
+        this._config.discoveryPort
+      );
       
       if (!socket) {
-        throw new Error('Failed to get discovery socket from QuicModel');
+        throw new Error('Failed to acquire discovery socket from QuicModel');
       }
       
       // Store the socket for use during discovery
@@ -328,22 +370,7 @@ export class DeviceDiscoveryModel extends Model {
       }
       
       // CRITICAL FIX: Register message handler BEFORE any other socket operations
-      // to prevent undefined handler errors in the native layer
       const messageHandler = (data: Buffer, rinfo: UdpRemoteInfo) => {
-        if (!data || !rinfo) {
-          console.warn('[DeviceDiscoveryModel] Received invalid discovery message:', { 
-            hasData: !!data, 
-            hasRinfo: !!rinfo 
-          });
-          return;
-        }
-        
-        console.log('[DeviceDiscoveryModel] Received discovery message from:', {
-          address: rinfo.address,
-          port: rinfo.port,
-          dataLength: data?.length
-        });
-        
         this.handleDiscoveryResponse(data, rinfo);
       };
       
@@ -379,7 +406,7 @@ export class DeviceDiscoveryModel extends Model {
       
       console.log('[DeviceDiscoveryModel] Set up discovery interval:', this._config.discoveryInterval);
       
-      // STEP 7: Set up pruning interval to remove stale devices
+      // STEP 7: Set up device pruning interval - remove devices that haven't been seen in a while
       if (this._pruneInterval) {
         clearInterval(this._pruneInterval);
         this._pruneInterval = null;
@@ -391,13 +418,12 @@ export class DeviceDiscoveryModel extends Model {
       
       console.log('[DeviceDiscoveryModel] Set up prune interval:', this._config.maxAge / 2);
       
-      // STEP 8: Update model state and notify listeners
+      // Update state
       this._discovering = true;
-      this._discoveryStartTime = Date.now();
+      
+      // Emit event
       this.onDiscoveryStarted.emit();
-      
       console.log('[DeviceDiscoveryModel] Discovery started successfully');
-      
     } catch (error) {
       console.error('[DeviceDiscoveryModel] Error in startDiscovery:', error);
       throw error;
@@ -405,43 +431,52 @@ export class DeviceDiscoveryModel extends Model {
   }
   
   /**
-   * Stop device discovery
+   * Internal method to stop discovery without necessarily releasing the socket
+   * Used when handling socket closure events
+   */
+  private _stopDiscoveryInternal(releaseSocket: boolean = true): void {
+    // Clear discovery interval
+    if (this._discoveryInterval) {
+      clearInterval(this._discoveryInterval);
+      this._discoveryInterval = null;
+      console.log('[DeviceDiscoveryModel] Cleared discovery interval');
+    }
+    
+    // Clear prune interval
+    if (this._pruneInterval) {
+      clearInterval(this._pruneInterval);
+      this._pruneInterval = null;
+      console.log('[DeviceDiscoveryModel] Cleared prune interval');
+    }
+    
+    // Clear socket reference (don't close it here - QuicModel manages that)
+    this._discoverySocket = null;
+    
+    // Update state
+    this._discovering = false;
+    
+    // Emit event
+    this.onDiscoveryStopped.emit();
+    
+    // Optionally release the socket
+    if (releaseSocket && this._quicModel) {
+      // This is handled asynchronously but we don't need to wait for it
+      this._quicModel.releaseDiscoverySocket(DeviceDiscoveryModel.SOCKET_USER_ID)
+        .catch(error => {
+          console.error('[DeviceDiscoveryModel] Error releasing discovery socket:', error);
+        });
+    }
+  }
+
+  /**
+   * Stop the discovery process
    */
   public async stopDiscovery(): Promise<void> {
     debug('Stopping discovery');
     console.log('[DeviceDiscoveryModel] Stopping discovery');
     
     try {
-      // Clear discovery interval
-      if (this._discoveryInterval) {
-        clearInterval(this._discoveryInterval);
-        this._discoveryInterval = null;
-        console.log('[DeviceDiscoveryModel] Cleared discovery interval');
-      }
-      
-      // Clear prune interval
-      if (this._pruneInterval) {
-        clearInterval(this._pruneInterval);
-        this._pruneInterval = null;
-        console.log('[DeviceDiscoveryModel] Cleared prune interval');
-      }
-      
-      // Remove message handler if socket exists
-      if (this._discoverySocket) {
-        try {
-          // Clean up socket reference - QuicModel manages the actual socket lifecycle
-          this._discoverySocket = null;
-          console.log('[DeviceDiscoveryModel] Released discovery socket reference');
-        } catch (error) {
-          console.error('[DeviceDiscoveryModel] Error cleaning up discovery socket:', error);
-        }
-      }
-      
-      // Update state
-      this._discovering = false;
-      
-      // Emit event
-      this.onDiscoveryStopped.emit();
+      this._stopDiscoveryInternal(true);
       console.log('[DeviceDiscoveryModel] Discovery stopped successfully');
     } catch (error) {
       console.error('[DeviceDiscoveryModel] Error stopping discovery:', error);
@@ -450,57 +485,155 @@ export class DeviceDiscoveryModel extends Model {
   }
   
   /**
+   * Shutdown the model
+   * Cleans up resources and releases references
+   */
+  public async shutdown(): Promise<void> {
+    if (!this._initialized) {
+      debug('Not initialized, nothing to shut down');
+      return;
+    }
+    
+    debug('Shutting down device discovery');
+    
+    try {
+      // Stop discovery if active
+      if (this._discovering) {
+        await this.stopDiscovery();
+      }
+      
+      // Release socket if QuicModel is available (it will handle closing)
+      if (this._quicModel) {
+        try {
+          await this._quicModel.releaseDiscoverySocket(DeviceDiscoveryModel.SOCKET_USER_ID);
+        } catch (error) {
+          debug('Error releasing discovery socket: %o', error);
+          const err = error instanceof Error ? error : new Error(`Failed to release discovery socket: ${String(error)}`);
+          this.onError.emit(err);
+          // Don't throw here to allow continued cleanup
+        }
+      }
+      
+      // Clear model references
+      this._quicModel = null;
+      this._discoverySocket = null;
+      
+      // Clear device list
+      this._devices.clear();
+      
+      // Mark as not initialized
+      this._initialized = false;
+      
+      debug('Device discovery shut down successfully');
+    } catch (error) {
+      debug('Error during shutdown: %o', error);
+      const err = error instanceof Error ? error : new Error(`Failed to shut down device discovery: ${String(error)}`);
+      this.onError.emit(err);
+      throw err;
+    }
+  }
+  
+  /**
    * Handle a discovery response
    */
   private handleDiscoveryResponse(data: Buffer, rinfo: UdpRemoteInfo): void {
-    debug('Received discovery response from %s:%d', rinfo.address, rinfo.port);
+    // Enhanced logging to show all incoming packets
+    const dataStr = data.toString('utf8').substring(0, 100); // First 100 chars for logging
+    debug('Received UDP packet from %s:%d - Size: %d bytes, Content: %s%s', 
+      rinfo.address, rinfo.port, data.length, 
+      dataStr, dataStr.length >= 100 ? '...' : '');
+    
+    // Basic packet inspection
+    let isJson = false;
+    let parsedMessage = null;
     
     try {
-      // Parse the message
-      const message = JSON.parse(data.toString());
+      // Try to parse as JSON
+      parsedMessage = JSON.parse(data.toString());
+      isJson = true;
+      debug('Successfully parsed packet as JSON: %o', parsedMessage);
+    } catch (jsonError) {
+      // Not valid JSON, check if it's a binary format packet
+      debug('Packet is not valid JSON: %s', (jsonError as Error).message);
       
-      // Check if this is a valid device response
-      if (!message.deviceId) {
-        debug('Ignoring message without deviceId');
-        return;
+      // Check if it might be a binary format ESP32 discovery packet
+      if (data.length > 16 && data.toString('utf8', 0, 16) === 'ONECORE_DISCOVERY') {
+        debug('Detected binary ESP32 discovery packet');
+        
+        // Extract ESP32 data from the binary format
+        // Format per src/platform/discovery.ts: "ONECORE_DISCOVERY" + version byte (1) + MAC address (6 bytes)
+        try {
+          const version = data[16]; // Version byte after header
+          const macBytes = data.slice(17, 23); // Next 6 bytes are MAC
+          const macAddress = Array.from(macBytes).map(b => b.toString(16).padStart(2, '0')).join(':');
+          
+          // Create a synthetic deviceId from the MAC address
+          parsedMessage = {
+            deviceId: `esp32_${macAddress.replace(/:/g, '')}`,
+            deviceType: 'esp32',
+            name: `ESP32-${macAddress.slice(-8).replace(':', '')}`,
+            capabilities: 1 // Basic transfer capability
+          };
+          
+          debug('Parsed binary ESP32 packet: %o', parsedMessage);
+        } catch (binaryError) {
+          debug('Failed to parse binary ESP32 packet: %s', (binaryError as Error).message);
+        }
       }
-      
-      // Create or update device
-      const device: Device = {
-        id: message.deviceId,
-        name: message.name || `Device-${message.deviceId.slice(0, 8)}`,
-        type: message.type || 'unknown',
-        capabilities: this.decodeCapabilities(message.capabilities || 0),
-        address: rinfo.address,
-        port: rinfo.port,
-        hasValidCredential: message.hasValidCredential || false,
-        hasValidFirmware: message.hasValidFirmware || false,
-        lastSeen: Date.now()
-      };
-      
-      // Check if this is a new device
-      const isNewDevice = !this._devices.has(device.id);
-      
-      // Store the device
-      this._devices.set(device.id, device);
-      
-      // Emit appropriate event
-      if (isNewDevice) {
-        debug('Discovered new device: %s (%s) at %s:%d', device.id, device.name, device.address, device.port);
-        this.onDeviceDiscovered.emit(device);
-      } else {
-        debug('Updated existing device: %s', device.id);
-        this.onDeviceUpdated.emit(device);
-      }
-    } catch (error) {
-      debug('Error handling discovery response: %o', error);
-      
-      // Emit error event using OEvent
-      const err = error instanceof Error ? error : new Error(`Error handling discovery response: ${String(error)}`);
-      this.onError.emit(err);
-      
-      // We don't throw here because we want to continue listening for other responses
     }
+    
+    // Stop processing if we couldn't parse the message
+    if (!parsedMessage) {
+      return;
+    }
+    
+    // Check if this is a valid device response
+    if (!parsedMessage.deviceId) {
+      debug('Ignoring message without deviceId');
+      return;
+    }
+    
+    // Filter out our own discovery packets
+    if (parsedMessage.deviceId === this._config.deviceId) {
+      debug('Ignoring our own discovery packet from deviceId: %s', parsedMessage.deviceId);
+      return;
+    }
+    
+    // Create or update device
+    const device: Device = {
+      id: parsedMessage.deviceId,
+      name: parsedMessage.name || `Device-${parsedMessage.deviceId.slice(0, 8)}`,
+      type: parsedMessage.type || parsedMessage.deviceType || 'unknown',
+      capabilities: this.decodeCapabilities(parsedMessage.capabilities || 0),
+      address: rinfo.address,
+      port: rinfo.port,
+      hasValidCredential: parsedMessage.hasValidCredential || false,
+      hasValidFirmware: parsedMessage.hasValidFirmware || false,
+      lastSeen: Date.now()
+    };
+    
+    // Check if this is a new device
+    const isNewDevice = !this._devices.has(device.id);
+    
+    // Store the device
+    this._devices.set(device.id, device);
+    
+    // Emit appropriate event
+    if (isNewDevice) {
+      debug('Discovered new device: %s (%s) at %s:%d', device.id, device.name, device.address, device.port);
+      this.onDeviceDiscovered.emit(device);
+    } else {
+      debug('Updated existing device: %s', device.id);
+      this.onDeviceUpdated.emit(device);
+    }
+  } catch (error: unknown) {
+    debug('Error handling discovery response: %o', error);
+    
+    // Emit error event using OEvent
+    const err = error instanceof Error ? error : new Error(`Error handling discovery response: ${String(error)}`);
+    this.onError.emit(err);
+    
+    // We don't throw here because we want to continue listening for other responses
   }
   
   /**
@@ -578,33 +711,28 @@ export class DeviceDiscoveryModel extends Model {
    * Send a discovery request to the broadcast address
    */
   private async sendDiscoveryRequest(): Promise<void> {
-    debug('Sending discovery request');
-    
     try {
-      // Check if the socket is available
-      const socket = this._discoverySocket;
-      if (!socket) {
-        throw new Error('Discovery socket not available');
+      if (!this._discoverySocket) {
+        console.error('[DeviceDiscoveryModel] Error: Cannot send discovery request - socket is not available');
+        return;
       }
+
+      // Create discovery data
+      const discoveryData = this.createDiscoveryData();
       
-      // Check if we have valid discovery port configuration
-      const discoveryPort = this._config.discoveryPort;
-      if (!discoveryPort || typeof discoveryPort !== 'number' || discoveryPort <= 0 || discoveryPort > 65535) {
-        throw new Error(`Invalid discovery port: ${discoveryPort}`);
-      }
+      // Convert to JSON string
+      const jsonData = JSON.stringify(discoveryData);
       
-      // Create discovery message
-      const message = this.createDiscoveryData();
-      const jsonString = JSON.stringify(message);
-      const messageBuffer = Buffer.from(jsonString, 'utf8');
+      // Create buffer from JSON string
+      const buffer = Buffer.from(jsonData);
       
-      console.log('[DeviceDiscoveryModel] Created discovery message:', { 
-        length: messageBuffer.length,
-        type: message.type
-      });
+      // Send to broadcast address using 3-parameter pattern
+      await this._discoverySocket.send(
+        buffer,
+        this._config.discoveryPort,
+        '255.255.255.255'  // Always use broadcast address
+      );
       
-      // Send using socket (standard port and broadcast address)
-      await socket.send(messageBuffer, discoveryPort, '255.255.255.255');
       console.log('[DeviceDiscoveryModel] Discovery request sent successfully');
     } catch (error) {
       console.error('[DeviceDiscoveryModel] Error sending discovery request:', error);
@@ -653,56 +781,6 @@ export class DeviceDiscoveryModel extends Model {
    */
   public getDevice(deviceId: string): Device | undefined {
     return this._devices.get(deviceId);
-  }
-  
-  /**
-   * Shut down device discovery
-   * 
-   * This method stops discovery and cleans up resources.
-   */
-  public async shutdown(): Promise<void> {
-    if (!this._initialized) {
-      debug('Not initialized, nothing to shut down');
-      return;
-    }
-    
-    debug('Shutting down device discovery');
-    
-    try {
-      // Stop discovery if active
-      if (this._discovering) {
-        await this.stopDiscovery();
-      }
-      
-      // Close the discovery socket if it exists
-      if (this._discoverySocket) {
-        try {
-          await this._discoverySocket.close();
-        } catch (error) {
-          debug('Error closing discovery socket: %o', error);
-          const err = error instanceof Error ? error : new Error(`Failed to close discovery socket: ${String(error)}`);
-          this.onError.emit(err);
-          // Don't throw here to allow continued cleanup
-        }
-        this._discoverySocket = null;
-      }
-      
-      // Clear model references
-      this._quicModel = null;
-      
-      // Clear device map
-      this._devices.clear();
-      
-      // Mark as not initialized
-      this._initialized = false;
-      
-      debug('Device discovery shut down successfully');
-    } catch (error) {
-      debug('Error during shutdown: %o', error);
-      const err = error instanceof Error ? error : new Error(`Failed to shut down device discovery: ${String(error)}`);
-      this.onError.emit(err);
-      throw err;
-    }
   }
   
   /**

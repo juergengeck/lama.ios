@@ -1,3 +1,26 @@
+/**
+ * ========================================================================
+ * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
+ * ========================================================================
+ * 
+ * This file is part of the ios-custom-modules directory which serves as a 
+ * STAGING AREA for Expo prebuild process. 
+ * 
+ * During the Expo prebuild process, files from this directory will be copied 
+ * into the generated iOS project. This allows us to maintain custom native 
+ * modules separately from the auto-generated iOS code.
+ * 
+ * DO NOT modify files directly in the generated iOS project as those changes
+ * will be overwritten on subsequent prebuilds. Instead, make changes here
+ * and then run the prebuild process again.
+ * 
+ * ========================================================================
+ * 
+ * UDPDirectModule.h - Header for the UDPDirect native module
+ * This file defines the interface for the UDPDirectModule class that provides
+ * direct access to UDP sockets with minimal overhead.
+ */
+
 #pragma once
 
 // For C++ IntelliSense

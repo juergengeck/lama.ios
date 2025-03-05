@@ -1,4 +1,21 @@
 /**
+ * ========================================================================
+ * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
+ * ========================================================================
+ * 
+ * This file is part of the ios-custom-modules directory which serves as a 
+ * STAGING AREA for Expo prebuild process. 
+ * 
+ * During the Expo prebuild process, files from this directory will be copied 
+ * into the generated iOS project. This allows us to maintain custom native 
+ * modules separately from the auto-generated iOS code.
+ * 
+ * DO NOT modify files directly in the generated iOS project as those changes
+ * will be overwritten on subsequent prebuilds. Instead, make changes here
+ * and then run the prebuild process again.
+ * 
+ * ========================================================================
+ * 
  * This file registers the UDPModule with the React Native runtime.
  * It uses the TurboModule system in React Native 0.76.
  * This implementation requires iOS 15 or later.
@@ -15,6 +32,16 @@
 #include "UDPModuleSpecJSI.h"
 #endif
 
+// Required system headers for socket operations
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/types.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netdb.h>
+#include <unistd.h>
+
 // Module imports
 #import <React/RCTBridgeModule.h>
 #import <React/RCTUtils.h>
@@ -29,20 +56,6 @@
 #import <ReactCommon/CallInvoker.h>
 #import <ReactCommon/TurboModuleUtils.h>
 #import <jsi/jsi.h>
-
-// Verify iOS version is at least 15.0
-#ifndef __IPHONE_15_0
-#error "This module requires iOS 15.0 or later"
-#endif
-
-// Network related headers
-#import <netinet/in.h>
-#import <net/if.h>
-#import <ifaddrs.h>
-#import <netdb.h>
-#import <sys/socket.h>
-#import <arpa/inet.h>
-#import <Network/Network.h>
 
 // For New Architecture - conditionally include headers based on architecture
 #if RCT_NEW_ARCH_ENABLED
@@ -60,7 +73,7 @@ RCT_EXTERN_METHOD(bind:(nonnull NSNumber *)socketId
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(send:(nonnull NSNumber *)socketId
-                  data:(NSString *)data
+                  data:(NSString *)base64Data
                   port:(nonnull NSNumber *)port
                   address:(NSString *)address
                   resolver:(RCTPromiseResolveBlock)resolve
@@ -69,7 +82,7 @@ RCT_EXTERN_METHOD(close:(nonnull NSNumber *)socketId
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(setBroadcast:(nonnull NSNumber *)socketId
-                  flag:(nonnull NSNumber *)flag
+                  enabled:(BOOL)broadcastEnabled
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(setDataEventHandler:(nonnull NSNumber *)socketId
@@ -120,7 +133,13 @@ RCT_EXTERN_METHOD(diagnosticTest:(RCTPromiseResolveBlock)resolve
   BOOL _receiveThreadRunning;
   NSThread *_receiveThread;
   dispatch_queue_t _receiveQueue;
+  
+  // Add socket map property for caching socket binding information
+  NSMutableDictionary *_sockets;
 }
+
+// Remove any explicit @synthesize of RCTCallableJSModules to fix warning
+// RCTEventEmitter already provides this property
 
 // Initialize with notification observer
 - (instancetype)init
@@ -132,6 +151,9 @@ RCT_EXTERN_METHOD(diagnosticTest:(RCTPromiseResolveBlock)resolve
     _receiveThreadRunning = NO;
     _receiveThread = nil;
     _receiveQueue = dispatch_queue_create("com.lama.udp.receive", DISPATCH_QUEUE_SERIAL);
+    
+    // Initialize socket map for caching binding information
+    _sockets = [NSMutableDictionary new];
     
     UDPModuleLog("UDPModule initialized");
     
@@ -149,6 +171,14 @@ RCT_EXTERN_METHOD(diagnosticTest:(RCTPromiseResolveBlock)resolve
                                                object:nil];
   }
   return self;
+}
+
+// Add accessor for _sockets
+- (NSMutableDictionary *)sockets {
+  if (!_sockets) {
+    _sockets = [NSMutableDictionary dictionary];
+  }
+  return _sockets;
 }
 
 // Utility function for highly visible logging
@@ -181,71 +211,64 @@ void UDPModuleLogSection(const char* sectionName, BOOL isStart) {
 
 // Helper method for emitting UDP events
 - (void)emitUDPEvent:(NSString *)eventName withPayload:(NSDictionary *)payload {
-  // IMPROVEMENT: Ensure the payload is never nil, use empty dictionary instead
+  // Ensure the payload is never nil, use empty dictionary instead
   NSDictionary *safePayload = payload ?: @{};
   
   UDPModuleLog("EMITTING EVENT '%s' TO JS BRIDGE", [eventName UTF8String]);
   UDPModuleLog("PAYLOAD: %@", safePayload);
   
-  // IMPROVEMENT: Ensure all required fields exist in the payload to prevent field size mismatches
-  NSMutableDictionary *enhancedPayload = [NSMutableDictionary dictionaryWithDictionary:safePayload];
+  // Standardize required fields for events
+  NSMutableDictionary *standardizedPayload = [NSMutableDictionary dictionaryWithDictionary:safePayload];
   
   // Always include socketId
-  if (![enhancedPayload objectForKey:@"socketId"]) {
-    [enhancedPayload setObject:@1 forKey:@"socketId"];
+  if (![standardizedPayload objectForKey:@"socketId"]) {
+    [standardizedPayload setObject:@1 forKey:@"socketId"];
   }
   
   // Always include these essential fields for consistency
-  if (![enhancedPayload objectForKey:@"address"]) {
-    [enhancedPayload setObject:@"127.0.0.1" forKey:@"address"];
+  if (![standardizedPayload objectForKey:@"address"]) {
+    [standardizedPayload setObject:@"127.0.0.1" forKey:@"address"];
   }
   
-  if (![enhancedPayload objectForKey:@"port"]) {
-    [enhancedPayload setObject:@0 forKey:@"port"];
+  if (![standardizedPayload objectForKey:@"port"]) {
+    [standardizedPayload setObject:@0 forKey:@"port"];
   }
   
-  if (![enhancedPayload objectForKey:@"family"]) {
-    [enhancedPayload setObject:@"IPv4" forKey:@"family"];
+  if (![standardizedPayload objectForKey:@"family"]) {
+    [standardizedPayload setObject:@"IPv4" forKey:@"family"];
   }
   
-  // CRITICAL: Always include data field to prevent field size mismatches
-  if (![enhancedPayload objectForKey:@"data"]) {
+  // Always include data field to prevent field size mismatches
+  if (![standardizedPayload objectForKey:@"data"]) {
     // Empty base64 string for data
-    [enhancedPayload setObject:@"" forKey:@"data"];
+    [standardizedPayload setObject:@"" forKey:@"data"];
   }
   
-  if (![enhancedPayload objectForKey:@"timestamp"]) {
-    [enhancedPayload setObject:@([[NSDate date] timeIntervalSince1970] * 1000) forKey:@"timestamp"];
+  if (![standardizedPayload objectForKey:@"timestamp"]) {
+    [standardizedPayload setObject:@([[NSDate date] timeIntervalSince1970] * 1000) forKey:@"timestamp"];
   }
   
   // Log the final event structure for debugging
-  UDPModuleLog("FINAL EVENT STRUCTURE: %@", enhancedPayload);
-  UDPModuleLog("FIELD COUNT: %lu", (unsigned long)[enhancedPayload count]);
+  UDPModuleLog("FINAL EVENT STRUCTURE: %@", standardizedPayload);
+  UDPModuleLog("FIELD COUNT: %lu", (unsigned long)[standardizedPayload count]);
   
-  // Emit with the old event name format for backward compatibility
-  [self sendEventWithName:eventName body:enhancedPayload];
-  
-  // Convert old event names to new format with socketId
-  NSString *newEventName = nil;
-  NSNumber *socketId = enhancedPayload[@"socketId"];
+  // Map legacy event names to standard event names
+  NSString *standardEventName = eventName;
   
   if ([eventName isEqualToString:@"udp-data"]) {
-    newEventName = [NSString stringWithFormat:@"message-%@", socketId];
+    standardEventName = @"message";
   } else if ([eventName isEqualToString:@"udp-error"]) {
-    newEventName = [NSString stringWithFormat:@"error-%@", socketId];
+    standardEventName = @"error";
   } else if ([eventName isEqualToString:@"udp-listening"]) {
-    newEventName = [NSString stringWithFormat:@"listening-%@", socketId];
+    standardEventName = @"listening";
   } else if ([eventName isEqualToString:@"udp-close"]) {
-    newEventName = [NSString stringWithFormat:@"close-%@", socketId];
+    standardEventName = @"close";
   }
   
-  // Emit with the new event name format if applicable
-  if (newEventName) {
-    UDPModuleLog("ALSO EMITTING AS '%s'", [newEventName UTF8String]);
-    [self sendEventWithName:newEventName body:enhancedPayload];
-  }
+  // Emit with standard event name
+  [self sendEventWithName:standardEventName body:standardizedPayload];
   
-  UDPModuleLog("EVENT '%s' SENT TO JS BRIDGE", [eventName UTF8String]);
+  UDPModuleLog("EVENT '%s' SENT TO JS BRIDGE", [standardEventName UTF8String]);
 }
 
 // Helper method for executing module methods with consistent error handling
@@ -313,8 +336,29 @@ void UDPModuleLogSection(const char* sectionName, BOOL isStart) {
   NSDictionary *payload = notification.userInfo;
   if (payload) {
     UDPModuleLog("📩 Received UDP data notification: %@", payload);
-    [self emitUDPEvent:@"udp-data" withPayload:payload];
+    
+    // Ensure notification has a name field to identify event type
+    NSMutableDictionary *enhancedPayload = [NSMutableDictionary dictionaryWithDictionary:payload];
+    NSString *eventName;
+    
+    if ([enhancedPayload objectForKey:@"name"]) {
+      NSString *eventType = enhancedPayload[@"name"];
+      if ([eventType isEqualToString:@"listening"]) {
+        eventName = @"udp-listening";
+      } else if ([eventType isEqualToString:@"error"]) {
+        eventName = @"udp-error";
+      } else if ([eventType isEqualToString:@"close"]) {
+        eventName = @"udp-close";
+      } else {
+        eventName = @"udp-data";
+      }
     } else {
+      // Default to data event if no name is provided
+      eventName = @"udp-data";
+    }
+    
+    [self emitUDPEvent:eventName withPayload:enhancedPayload];
+  } else {
     UDPModuleLog("⚠️ Received empty UDP data notification");
   }
 }
@@ -375,7 +419,16 @@ RCT_EXPORT_METHOD(createSocket:(NSDictionary *)options
   }
   
   // Always wrap in executeModuleMethod for consistent error handling
+  __weak __typeof__(self) weakSelf = self;
+  
   [self executeModuleMethod:@"createSocket" withBlock:^(RCTPromiseResolveBlock innerResolve) {
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
+    
     // Ensure options are standardized to prevent field size mismatches
     NSMutableDictionary *standardizedOptions = [NSMutableDictionary dictionaryWithDictionary:options];
     
@@ -401,10 +454,10 @@ RCT_EXPORT_METHOD(createSocket:(NSDictionary *)options
     int family = isIPv6 ? AF_INET6 : AF_INET;
     
     // Create the socket
-    _socketFd = socket(family, SOCK_DGRAM, IPPROTO_UDP);
-    if (_socketFd < 0) {
+    strongSelf->_socketFd = socket(family, SOCK_DGRAM, IPPROTO_UDP);
+    if (strongSelf->_socketFd < 0) {
       NSString *errorMsg = [NSString stringWithFormat:@"Failed to create socket: %s", strerror(errno)];
-      UDPModuleLog("❌ %@", errorMsg);
+      UDPModuleLog("❌ %s", [errorMsg UTF8String]);
       reject(@"SOCKET_ERROR", errorMsg, nil);
       return;
     }
@@ -412,22 +465,19 @@ RCT_EXPORT_METHOD(createSocket:(NSDictionary *)options
     // Set socket options
     // Allow address reuse
     int reuseAddr = [standardizedOptions[@"reuseAddr"] boolValue] ? 1 : 0;
-    if (setsockopt(_socketFd, SOL_SOCKET, SO_REUSEADDR, &reuseAddr, sizeof(reuseAddr)) < 0) {
+    if (setsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_REUSEADDR, &reuseAddr, sizeof(reuseAddr)) < 0) {
       NSString *errorMsg = [NSString stringWithFormat:@"Failed to set SO_REUSEADDR: %s", strerror(errno)];
-      UDPModuleLog("⚠️ %@", errorMsg);
+      UDPModuleLog("⚠️ %s", [errorMsg UTF8String]);
       // Non-critical, continue
     }
     
-    // Enable broadcast if requested
-    BOOL broadcast = [standardizedOptions[@"broadcast"] boolValue];
-    if (broadcast) {
+    // Set broadcast option if enabled
+    if ([standardizedOptions[@"broadcast"] boolValue]) {
       int broadcastOption = 1;
-      if (setsockopt(_socketFd, SOL_SOCKET, SO_BROADCAST, &broadcastOption, sizeof(broadcastOption)) < 0) {
+      if (setsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_BROADCAST, &broadcastOption, sizeof(broadcastOption)) < 0) {
         NSString *errorMsg = [NSString stringWithFormat:@"Failed to set SO_BROADCAST: %s", strerror(errno)];
-        UDPModuleLog("⚠️ %@", errorMsg);
+        UDPModuleLog("⚠️ %s", [errorMsg UTF8String]);
         // Non-critical, continue
-      } else {
-        UDPModuleLog("✅ Broadcast enabled");
       }
     }
     
@@ -438,7 +488,7 @@ RCT_EXPORT_METHOD(createSocket:(NSDictionary *)options
     // Start a receive thread if auto-receive is enabled
     BOOL autoReceive = [standardizedOptions[@"autoReceive"] boolValue];
     if (autoReceive) {
-      [self startSocketReceiveThread:_socketFd withSocketId:socketId];
+      [self startSocketReceiveThread:strongSelf->_socketFd withSocketId:socketId];
     }
     
     innerResolve(socketId);
@@ -567,64 +617,60 @@ RCT_EXPORT_METHOD(createSocket:(NSDictionary *)options
 
 RCT_EXPORT_METHOD(bind:(nonnull NSNumber *)socketId
                   port:(nonnull NSNumber *)port
-                  address:(NSString *)address
+                  address:(NSString *)bindAddress
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"bind" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    UDPModuleLog("Binding socket %@ to %@:%@", socketId, address ?: @"0.0.0.0", port);
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(self) strongSelf = self;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
     
     // Check if the socket is valid
-    if (_socketFd < 0) {
+    if (strongSelf->_socketFd < 0) {
       NSString *errorMsg = @"Invalid socket: Socket not created or already closed";
-      UDPModuleLog("❌ %@", errorMsg);
+      UDPModuleLog("❌ %s", [errorMsg UTF8String]);
       reject(@"INVALID_SOCKET", errorMsg, nil);
       return;
     }
     
-    // Determine if we're using IPv4 or IPv6
+    // Get the socket ID
+    NSNumber *socketIdObj = socketId;
+    
+    // Create sockaddr structure for binding
     struct sockaddr_storage bindAddr;
-    socklen_t bindAddrLen;
+    socklen_t bindAddrLen = 0;
     
-    // Use INADDR_ANY (0.0.0.0) for receiving broadcasts if address is empty
-    NSString *bindAddress = address;
-    if (!bindAddress || [bindAddress length] == 0 || [bindAddress isEqualToString:@"0.0.0.0"]) {
-      UDPModuleLog("Using 0.0.0.0 (INADDR_ANY) for binding");
-      bindAddress = @"0.0.0.0";
-    }
-    
-    // Set up the sockaddr structure
+    // Setup bind address with the provided address/port or defaults
     if ([self setupBindAddress:&bindAddr bindAddrLen:&bindAddrLen withAddress:bindAddress port:[port unsignedShortValue]]) {
       // Bind the socket
-      if (::bind(_socketFd, (struct sockaddr*)&bindAddr, bindAddrLen) < 0) {
+      if (::bind(strongSelf->_socketFd, (struct sockaddr*)&bindAddr, bindAddrLen) < 0) {
         NSString *errorMsg = [NSString stringWithFormat:@"Failed to bind socket: %s", strerror(errno)];
-        UDPModuleLog("❌ %@", errorMsg);
+        UDPModuleLog("❌ %s", [errorMsg UTF8String]);
         reject(@"BIND_ERROR", errorMsg, nil);
         return;
       }
       
-      UDPModuleLog("✅ Socket bound to %@:%@", bindAddress, port);
+      UDPModuleLog("✅ Socket bound to %s:%d", [bindAddress UTF8String], [port intValue]);
       
       // Start the receive thread if not already started
-      [self startSocketReceiveThread:_socketFd withSocketId:socketId];
+      [self startSocketReceiveThread:strongSelf->_socketFd withSocketId:socketId];
       
       // Emit the listening event
       NSDictionary *eventData = @{
         @"socketId": socketId,
-        @"address": bindAddress,
-        @"port": port
+        @"localAddress": bindAddress ?: @"0.0.0.0",
+        @"localPort": port
       };
       
-      // Post a notification for the event
-      dispatch_async(dispatch_get_main_queue(), ^{
-        [self emitUDPEvent:@"udp-listening" withPayload:eventData];
-      });
-      
-    innerResolve(nil);
+      innerResolve(eventData);
     } else {
-      NSString *errorMsg = [NSString stringWithFormat:@"Failed to setup bind address: %@", bindAddress];
-      UDPModuleLog("❌ %@", errorMsg);
-      reject(@"ADDRESS_ERROR", errorMsg, nil);
+      NSString *errorMsg = @"Failed to setup bind address";
+      UDPModuleLog("❌ %s", [errorMsg UTF8String]);
+      reject(@"ADDRESS_SETUP_ERROR", errorMsg, nil);
     }
   } resolver:resolve rejecter:reject];
 }
@@ -690,39 +736,66 @@ RCT_EXPORT_METHOD(bind:(nonnull NSNumber *)socketId
 }
 
 RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
-                  data:(NSString *)data
+                  data:(NSString *)base64Data
                   port:(nonnull NSNumber *)port
                   address:(NSString *)address
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"send" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    UDPModuleLog("Sending data to %@:%@ from socket %@", address, port, socketId);
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(self) strongSelf = self;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
+    
+    // Validate input parameters with clear, specific error messages
+    if (!socketId) {
+      reject(@"INVALID_SOCKET_ID", @"Socket ID cannot be null", nil);
+      return;
+    }
+
+    if (!base64Data) {
+      // Return a clear error rather than crashing when base64Data is null
+      reject(@"INVALID_DATA", @"Data argument cannot be null or undefined", nil);
+      return;
+    }
+    
+    if (!port) {
+      reject(@"INVALID_PORT", @"Port cannot be null", nil);
+      return;
+    }
+    
+    if (!address) {
+      reject(@"INVALID_ADDRESS", @"Address cannot be null", nil);
+      return;
+    }
     
     // Check if the socket is valid
-    if (_socketFd < 0) {
+    if (strongSelf->_socketFd < 0) {
       NSString *errorMsg = @"Invalid socket: Socket not created or already closed";
       UDPModuleLog("❌ %@", errorMsg);
       reject(@"INVALID_SOCKET", errorMsg, nil);
       return;
     }
     
-    // Decode the base64 encoded data
-    NSData *decodedData = [[NSData alloc] initWithBase64EncodedString:data options:0];
+    // Decode data from base64
+    NSData *decodedData = [[NSData alloc] initWithBase64EncodedString:base64Data options:0];
     if (!decodedData) {
-      NSString *errorMsg = @"Failed to decode base64 data";
+      NSString *errorMsg = @"Invalid data: Data could not be decoded from base64";
       UDPModuleLog("❌ %@", errorMsg);
-      reject(@"DECODE_ERROR", errorMsg, nil);
+      reject(@"INVALID_DATA", errorMsg, nil);
       return;
     }
     
-    // Check if the address is a broadcast address
+    // Check if we're sending a broadcast
     BOOL isBroadcast = [address isEqualToString:@"255.255.255.255"];
+    
     if (isBroadcast) {
-      UDPModuleLog("⚠️ Sending to broadcast address 255.255.255.255");
       // Make sure broadcast is enabled for the socket
       int broadcastEnable = 1;
-      if (setsockopt(_socketFd, SOL_SOCKET, SO_BROADCAST, &broadcastEnable, sizeof(broadcastEnable)) < 0) {
+      if (setsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_BROADCAST, &broadcastEnable, sizeof(broadcastEnable)) < 0) {
         NSString *errorMsg = [NSString stringWithFormat:@"Failed to enable broadcast: %s", strerror(errno)];
         UDPModuleLog("❌ %@", errorMsg);
         reject(@"SOCKET_OPTION_ERROR", errorMsg, nil);
@@ -730,13 +803,13 @@ RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
       }
     }
     
-    // Set up the sockaddr structure
+    // Setup destination address
     struct sockaddr_storage destAddr;
-    socklen_t destAddrLen;
+    socklen_t destAddrLen = 0;
     
     if ([self setupBindAddress:&destAddr bindAddrLen:&destAddrLen withAddress:address port:[port unsignedShortValue]]) {
       // Send the data
-      ssize_t sent = sendto(_socketFd, [decodedData bytes], [decodedData length], 0, 
+      ssize_t sent = sendto(strongSelf->_socketFd, [decodedData bytes], [decodedData length], 0, 
                            (struct sockaddr*)&destAddr, destAddrLen);
       
       if (sent < 0) {
@@ -746,12 +819,12 @@ RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
         return;
       }
       
-      UDPModuleLog("✅ Successfully sent %zd bytes to %@:%@", sent, address, port);
-      resolve(@{@"bytesWritten": @(sent)});
+      UDPModuleLog("✅ Sent %zd bytes to %s:%d", sent, [address UTF8String], [port intValue]);
+      innerResolve(@{@"bytesWritten": @(sent)});
     } else {
-      NSString *errorMsg = [NSString stringWithFormat:@"Invalid destination address: %@", address];
+      NSString *errorMsg = @"Failed to setup destination address";
       UDPModuleLog("❌ %@", errorMsg);
-      reject(@"ADDRESS_ERROR", errorMsg, nil);
+      reject(@"ADDRESS_SETUP_ERROR", errorMsg, nil);
     }
   } resolver:resolve rejecter:reject];
 }
@@ -761,21 +834,26 @@ RCT_EXPORT_METHOD(close:(nonnull NSNumber *)socketId
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"close" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    UDPModuleLog("Closing socket %@", socketId);
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(self) strongSelf = self;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
     
     // Check if the socket is valid
-    if (_socketFd < 0) {
+    if (strongSelf->_socketFd < 0) {
       NSString *errorMsg = @"Invalid socket: Socket not created or already closed";
       UDPModuleLog("❌ %@", errorMsg);
       reject(@"INVALID_SOCKET", errorMsg, nil);
       return;
     }
     
-    // Stop the receive thread
+    // Signal the receive thread to stop if running
     [self stopSocketReceiveThread];
     
     // Close the socket
-    if (close(_socketFd) < 0) {
+    if (close(strongSelf->_socketFd) < 0) {
       NSString *errorMsg = [NSString stringWithFormat:@"Failed to close socket: %s", strerror(errno)];
       UDPModuleLog("❌ %@", errorMsg);
       reject(@"CLOSE_ERROR", errorMsg, nil);
@@ -783,32 +861,29 @@ RCT_EXPORT_METHOD(close:(nonnull NSNumber *)socketId
     }
     
     // Reset the socket file descriptor
-    _socketFd = -1;
+    strongSelf->_socketFd = -1;
     
-    UDPModuleLog("✅ Socket %@ closed successfully", socketId);
-    
-    // Emit the close event
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [self emitUDPEvent:@"udp-close" withPayload:@{
-        @"socketId": socketId
-      }];
-    });
-    
-    innerResolve(nil);
+    UDPModuleLog("✅ Socket closed successfully");
+    innerResolve(@{@"socketId": socketId});
   } resolver:resolve rejecter:reject];
 }
 
 RCT_EXPORT_METHOD(setBroadcast:(nonnull NSNumber *)socketId
-                  flag:(nonnull NSNumber *)flag
+                  enabled:(BOOL)broadcastEnabled
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"setBroadcast" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    BOOL broadcastEnabled = [flag boolValue];
-    UDPModuleLog("%@ broadcast for socket %@", broadcastEnabled ? @"Enabling" : @"Disabling", socketId);
+    __weak __typeof__(self) weakSelf = self;
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
     
     // Check if the socket is valid
-    if (_socketFd < 0) {
+    if (strongSelf->_socketFd < 0) {
       NSString *errorMsg = @"Invalid socket: Socket not created or already closed";
       UDPModuleLog("❌ %@", errorMsg);
       reject(@"INVALID_SOCKET", errorMsg, nil);
@@ -817,15 +892,15 @@ RCT_EXPORT_METHOD(setBroadcast:(nonnull NSNumber *)socketId
     
     // Set the broadcast option
     int broadcastOption = broadcastEnabled ? 1 : 0;
-    if (setsockopt(_socketFd, SOL_SOCKET, SO_BROADCAST, &broadcastOption, sizeof(broadcastOption)) < 0) {
+    if (setsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_BROADCAST, &broadcastOption, sizeof(broadcastOption)) < 0) {
       NSString *errorMsg = [NSString stringWithFormat:@"Failed to set broadcast option: %s", strerror(errno)];
       UDPModuleLog("❌ %@", errorMsg);
       reject(@"SOCKET_OPTION_ERROR", errorMsg, nil);
       return;
     }
     
-    UDPModuleLog("✅ Broadcast %@ for socket %@", broadcastEnabled ? @"enabled" : @"disabled", socketId);
-    innerResolve(nil);
+    UDPModuleLog("✅ Broadcast %s for socket %@", broadcastEnabled ? "enabled" : "disabled", socketId);
+    innerResolve(@{@"socketId": socketId, @"broadcastEnabled": @(broadcastEnabled)});
   } resolver:resolve rejecter:reject];
 }
 
@@ -846,7 +921,15 @@ RCT_EXPORT_METHOD(addMembership:(nonnull NSNumber *)socketId
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"addMembership" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    // Forward to the C++ implementation
+    __weak __typeof__(self) weakSelf = self;
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
+    
+    // Implementation goes here
     innerResolve(nil);
   } resolver:resolve rejecter:reject];
 }
@@ -858,7 +941,15 @@ RCT_EXPORT_METHOD(dropMembership:(nonnull NSNumber *)socketId
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"dropMembership" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    // Forward to the C++ implementation
+    __weak __typeof__(self) weakSelf = self;
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
+    
+    // Implementation goes here
     innerResolve(nil);
   } resolver:resolve rejecter:reject];
 }
@@ -868,8 +959,82 @@ RCT_EXPORT_METHOD(getAddress:(nonnull NSNumber *)socketId
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"getAddress" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    // Forward to the C++ implementation
-    innerResolve(@{@"address": @"0.0.0.0", @"port": @0, @"family": @"IPv4"});
+    UDPModuleLog("Getting address for socket %@", socketId);
+    
+    // Get the socket from the map
+    NSNumber *socketIdObj = socketId;
+    int socketFd = [socketIdObj intValue];
+    
+    if (socketFd <= 0) {
+      UDPModuleLog("❌ Invalid socket ID: %d", [socketId intValue]);
+      innerResolve(@{@"address": @"0.0.0.0", @"port": @0, @"family": @"IPv4"});
+      return;
+    }
+    
+    // Get socket info from our socket map
+    NSDictionary *socketInfo = self.sockets[@(socketFd)];
+    if (socketInfo && socketInfo[@"port"] && socketInfo[@"address"]) {
+      UDPModuleLog("✅ Retrieved socket address from cache: %s:%d", 
+        [socketInfo[@"address"] UTF8String], [socketInfo[@"port"] intValue]);
+      innerResolve(@{
+        @"address": socketInfo[@"address"] ?: @"0.0.0.0",
+        @"port": socketInfo[@"port"] ?: @0,
+        @"family": socketInfo[@"family"] ?: @"IPv4"
+      });
+      return;
+    }
+    
+    // If we get here, try to get from the actual socket
+    struct sockaddr_storage addr;
+    socklen_t addrLen = sizeof(addr);
+    
+    if (getsockname(socketFd, (struct sockaddr *)&addr, &addrLen) == 0) {
+      char ipStr[INET6_ADDRSTRLEN] = {0};
+      uint16_t port = 0;
+      
+      if (addr.ss_family == AF_INET) {
+        // IPv4
+        struct sockaddr_in *addr4 = (struct sockaddr_in *)&addr;
+        inet_ntop(AF_INET, &(addr4->sin_addr), ipStr, INET_ADDRSTRLEN);
+        port = ntohs(addr4->sin_port);
+      } else if (addr.ss_family == AF_INET6) {
+        // IPv6
+        struct sockaddr_in6 *addr6 = (struct sockaddr_in6 *)&addr;
+        inet_ntop(AF_INET6, &(addr6->sin6_addr), ipStr, INET6_ADDRSTRLEN);
+        port = ntohs(addr6->sin6_port);
+      }
+      
+      NSString *address = [NSString stringWithUTF8String:ipStr];
+      NSString *family = (addr.ss_family == AF_INET6) ? @"IPv6" : @"IPv4";
+      
+      UDPModuleLog("✅ Retrieved socket address: %s:%d (%s)", [address UTF8String], port, [family UTF8String]);
+      
+      // Cache this info for future calls
+      if (!socketInfo) {
+        socketInfo = [NSMutableDictionary dictionary];
+        self.sockets[@(socketFd)] = socketInfo;
+      }
+      
+      NSMutableDictionary *mutableSocketInfo = [socketInfo mutableCopy];
+      mutableSocketInfo[@"address"] = address;
+      mutableSocketInfo[@"port"] = @(port);
+      mutableSocketInfo[@"family"] = family;
+      self.sockets[@(socketFd)] = mutableSocketInfo;
+      
+      innerResolve(@{
+        @"address": address,
+        @"port": @(port),
+        @"family": family
+      });
+    } else {
+      // Failed to get socket name
+      int errCode = errno;
+      NSString *errMsg = [NSString stringWithUTF8String:strerror(errCode)];
+      UDPModuleLog("❌ Failed to get socket name: %@", errMsg);
+      
+      // Return default values
+      innerResolve(@{@"address": @"0.0.0.0", @"port": @0, @"family": @"IPv4"});
+    }
   } resolver:resolve rejecter:reject];
 }
 
@@ -879,7 +1044,15 @@ RCT_EXPORT_METHOD(setTTL:(nonnull NSNumber *)socketId
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"setTTL" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    // Forward to the C++ implementation
+    __weak __typeof__(self) weakSelf = self;
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
+    
+    // Implementation goes here
     innerResolve(nil);
   } resolver:resolve rejecter:reject];
 }
@@ -890,7 +1063,15 @@ RCT_EXPORT_METHOD(setMulticastTTL:(nonnull NSNumber *)socketId
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"setMulticastTTL" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    // Forward to the C++ implementation
+    __weak __typeof__(self) weakSelf = self;
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
+    
+    // Implementation goes here
     innerResolve(nil);
   } resolver:resolve rejecter:reject];
 }
@@ -901,7 +1082,15 @@ RCT_EXPORT_METHOD(setMulticastLoopback:(nonnull NSNumber *)socketId
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"setMulticastLoopback" withBlock:^(RCTPromiseResolveBlock innerResolve) {
-    // Forward to the C++ implementation
+    __weak __typeof__(self) weakSelf = self;
+    // Capture weakSelf strongly at the beginning of the block
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      reject(@"SOCKET_ERROR", @"Module instance is nil", nil);
+      return;
+    }
+    
+    // Implementation goes here
     innerResolve(nil);
   } resolver:resolve rejecter:reject];
 }
@@ -1141,7 +1330,7 @@ RCT_EXPORT_METHOD(testEventEmission:(RCTPromiseResolveBlock)resolve
     UDPModuleLog("📦 Test event: %@", testEvent);
     
     // Emit the test event
-  [self emitUDPEvent:@"udp-data" withPayload:testEvent];
+    [self emitUDPEvent:@"udp-data" withPayload:testEvent];
     UDPModuleLog("✅ Test event emitted successfully");
     
     // Schedule another test event after a short delay
@@ -1157,13 +1346,13 @@ RCT_EXPORT_METHOD(testEventEmission:(RCTPromiseResolveBlock)resolve
         @"port": @49497,
         @"family": @"IPv4",
         @"data": base64Data,
-    @"timestamp": @([[NSDate date] timeIntervalSince1970] * 1000)
+        @"timestamp": @([[NSDate date] timeIntervalSince1970] * 1000)
       };
       
       UDPModuleLog("📦 Simulating ESP32 broadcast packet: %@", esp32Event);
       [self emitUDPEvent:@"udp-data" withPayload:esp32Event];
       UDPModuleLog("✅ ESP32 simulation event emitted successfully");
-  });
+    });
     
     innerResolve(@{@"success": @YES, @"eventsEmitted": @2});
   } resolver:resolve rejecter:reject];
@@ -1455,31 +1644,19 @@ RCT_EXPORT_METHOD(diagnosticTest:(RCTPromiseResolveBlock)resolve
 
 // Override this method to let React Native know which events this module can emit
 - (NSArray<NSString *> *)supportedEvents {
-  // Include all possible event names to ensure React Native is aware of them
+  // Include standard event names
   return @[
-    // Standard events
-    @"udp-data",
-    @"udp-error",
-    @"udp-listening",
-    @"udp-close",
-    
-    // Dynamic events for specific sockets
-    @"message-1",
-    @"error-1",
-    @"listening-1",
-    @"close-1",
-    
-    // Direct message events
-    @"directMessage",
-    @"directMessage-1",
+    // Standard socket events
+    @"message",
+    @"error",
+    @"listening",
+    @"close",
     
     // Debug events
     @"debug",
-    @"debug-1",
     
     // Test events
-    @"test",
-    @"test-1"
+    @"test"
   ];
 }
 

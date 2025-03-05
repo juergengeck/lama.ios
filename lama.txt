@@ -31,6 +31,30 @@ Platform Implementation
   * Provides event-based communication using OEvents
   * Proper lifecycle management with shutdown capabilities
   * Clear separation of concerns with model-based architecture
+  * Socket reference counting system to manage socket lifecycles:
+    - Added methods acquireDiscoverySocket and releaseDiscoverySocket to track socket users
+    - Implemented _socketUsers Map to manage active users 
+    - Socket only closed when all users have released it
+    - Improved error handling for socket state management
+    - Added onSocketStateChanged event to notify consumers of socket state changes
+
+- Device Discovery:
+  * DeviceDiscoveryModel now properly integrated with QuicModel:
+    - Implemented setQuicModel method for proper dependency injection
+    - Fixed initialization sequence to ensure QuicModel is set before init() is called
+    - Added socket state change event handler to manage discovery based on socket status
+    - Improved error handling for socket operations
+    - Centralized initialization in AppModel to prevent duplicate initialization
+  * Initialization Sequence:
+    - QuicModel initialized first via AppModel.initQuicModel()
+    - DeviceDiscoveryModel gets QuicModel reference via setQuicModel()
+    - DeviceDiscoveryModel.init() called only after QuicModel is available
+    - Clear ownership of the socket lifecycle with reference counting
+    - Proper cleanup on application shutdown
+  * UDPDiagnostic component updated for improved socket management
+    - Acquires and releases discovery socket properly
+    - Shows socket state information to user
+    - Handles errors gracefully
 
 - UDP Module: Architecture follows clean integration with one.core
   * Native implementation:
@@ -1782,3 +1806,24 @@ UDPDirectModule Implementation
   * Requires prebuild step to copy native files to platform directories
 
 This implementation allows for efficient UDP networking with direct buffer access, significantly improving performance for networking-intensive applications by reducing memory copies and garbage collection overhead.
+
+Critical Bugfixes - UDP Socket Management
+-------------------------
+1. Empty Event Handling Fix:
+   - Issue: Native iOS UDP module sends empty data events as binding success signals, causing "Invalid socket" errors in JavaScript layer
+   - Root cause: When the POSIX socket successfully binds, it posts a notification without a 'name' property, which gets logged as an "unknown" event type
+   - Fix implemented:
+     * Fixed in the native iOS code by properly including 'name': 'listening' property in binding notifications
+     * Standardized event naming and handling throughout the codebase
+     * Removed dual event emissions and legacy naming conventions
+     * Simplified payload standardization for consistency
+     * Enhanced logging for socket lifecycle events
+
+2. Socket Code Cleanup:
+   - Removed legacy/duplicate event emission patterns
+   - Standardized on modern event naming format with socket ID (e.g., "message-1" vs "udp-data")
+   - Simplified notification handling to consistently include event type information
+   - Removed backward compatibility layers for older implementations
+   - Improved reliability by ensuring consistent event structures
+
+This modernization ensures more maintainable code and eliminates the "Invalid socket" errors by providing consistent event naming between native and JavaScript layers.

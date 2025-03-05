@@ -283,13 +283,16 @@ export class AppModel extends Model {
                     version: '1.0.0'
                 };
                 
+                // Set QuicModel in DeviceDiscoveryModel before initialization
+                const deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
+                deviceDiscoveryModel.setQuicModel(this.quicModel);
+                
                 // Now initialize DeviceDiscoveryModel with complete config
                 console.log('[AppModel] Initializing DeviceDiscoveryModel with config:', discoveryConfig);
-                await ensureDeviceDiscoveryInitialized(discoveryConfig);
+                await deviceDiscoveryModel.init();
                 
                 // Start discovery with the SAME config to ensure consistency
                 console.log('[AppModel] Starting device discovery with same config');
-                const deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
                 await deviceDiscoveryModel.startDiscovery(discoveryConfig);
                 console.log('[AppModel] Device discovery started successfully');
             } catch (deviceError) {

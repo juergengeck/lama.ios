@@ -5,7 +5,8 @@
  * It can be used to verify if the UDP socket is receiving packets.
  */
 
-import { createSocket } from 'dgram';
+// Use platform UDP abstraction instead of direct dgram import
+import { createSocket } from './udp';
 import { Buffer } from 'buffer';
 
 // Configuration
@@ -30,12 +31,12 @@ async function sendUdpPacket(
   port: number = DEFAULT_PORT,
   address: string = DEFAULT_ADDRESS
 ): Promise<void> {
-  return new Promise((resolve, reject) => {
-    // Create a UDP socket
-    const socket = createSocket('udp4');
-    
+  // Create a UDP socket using the platform abstraction
+  const socket = await createSocket({ type: 'udp4' });
+  
+  try {
     // Enable broadcast
-    socket.setBroadcast(true);
+    await socket.setBroadcast(true);
     
     // Create message buffer
     const messageWithTimestamp = `${message}_${Date.now()}`;
@@ -43,20 +44,16 @@ async function sendUdpPacket(
     
     log(`Sending UDP packet to ${address}:${port}: ${messageWithTimestamp}`);
     
-    // Send the message
-    socket.send(buffer, 0, buffer.length, port, address, (err) => {
-      if (err) {
-        log(`Error sending UDP packet: ${err.message}`);
-        socket.close();
-        reject(err);
-        return;
-      }
-      
-      log('UDP packet sent successfully');
-      socket.close();
-      resolve();
-    });
-  });
+    // Send the message using the correct parameter order (message, host, port)
+    await socket.send(buffer, address, port);
+    log('UDP packet sent successfully');
+  } catch (err: any) {
+    log(`Error sending UDP packet: ${err.message}`);
+    throw err;
+  } finally {
+    // Always close the socket
+    await socket.close();
+  }
 }
 
 /**

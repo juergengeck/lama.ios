@@ -359,19 +359,19 @@ export class ESP32DiscoveryListener extends EventEmitter {
     // Combine the buffers
     const packet = Buffer.concat([header, version, mac]);
     
-    // Send the packet
+    // Send the packet with correct parameter order: (message, host, port)
     return new Promise<void>((resolve, reject) => {
-      this.socket.send(packet, port, address, (err?: Error) => {
-        if (err) {
-          console.error(`ESP32DiscoveryListener: Failed to send discovery packet:`, err);
-          reject(err);
-        } else {
+      this.socket.send(packet, address, port)
+        .then(() => {
           if (this.debug) {
             console.log(`ESP32DiscoveryListener: Discovery packet sent to ${address}:${port}`);
           }
           resolve();
-        }
-      });
+        })
+        .catch((err: Error) => {
+          console.error(`ESP32DiscoveryListener: Failed to send discovery packet:`, err);
+          reject(err);
+        });
     });
   }
   
@@ -402,19 +402,19 @@ export class ESP32DiscoveryListener extends EventEmitter {
       timestamp: Date.now()
     });
     
-    // Send the packet
+    // Send the packet with correct parameter order: (message, host, port)
     return new Promise<void>((resolve, reject) => {
-      this.socket.send(packet, port, address, (err?: Error) => {
-        if (err) {
-          console.error(`ESP32DiscoveryListener: Failed to send JSON discovery packet:`, err);
-          reject(err);
-        } else {
+      this.socket.send(packet, address, port)
+        .then(() => {
           if (this.debug) {
             console.log(`ESP32DiscoveryListener: JSON discovery packet sent to ${address}:${port}`);
           }
           resolve();
-        }
-      });
+        })
+        .catch((err: Error) => {
+          console.error(`ESP32DiscoveryListener: Failed to send JSON discovery packet:`, err);
+          reject(err);
+        });
     });
   }
 }

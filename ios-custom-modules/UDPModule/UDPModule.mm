@@ -1,3 +1,25 @@
+/**
+ * ========================================================================
+ * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
+ * ========================================================================
+ * 
+ * This file is part of the ios-custom-modules directory which serves as a 
+ * STAGING AREA for Expo prebuild process. 
+ * 
+ * During the Expo prebuild process, files from this directory will be copied 
+ * into the generated iOS project. This allows us to maintain custom native 
+ * modules separately from the auto-generated iOS code.
+ * 
+ * DO NOT modify files directly in the generated iOS project as those changes
+ * will be overwritten on subsequent prebuilds. Instead, make changes here
+ * and then run the prebuild process again.
+ * 
+ * ========================================================================
+ * 
+ * UDPModule.mm - Core implementation file for the UDP native module
+ * This file contains the C++ implementation of UDP socket handling.
+ */
+
 #include "UDPModuleSpec.h"
 #include <React/RCTUtils.h>
 #include <memory>
@@ -232,8 +254,15 @@ public:
     bindAddr.sin_family = AF_INET;
     bindAddr.sin_port = htons(port);
     
-    // Use INADDR_ANY (0.0.0.0) for binding to receive broadcasts
-    bindAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+    // Parse the IP address if provided, otherwise use INADDR_ANY
+    if (!address.empty() && address != "0.0.0.0") {
+      inet_pton(AF_INET, address.c_str(), &(bindAddr.sin_addr));
+      UDPModuleLog(@"Binding POSIX socket to specific address: %s", address.c_str());
+    } else {
+      // Use INADDR_ANY (0.0.0.0) for binding to receive broadcasts
+      bindAddr.sin_addr.s_addr = htonl(INADDR_ANY);
+      UDPModuleLog(@"Binding POSIX socket to INADDR_ANY (0.0.0.0)");
+    }
     
     // Bind the socket
     if (::bind(socketFd, (struct sockaddr*)&bindAddr, sizeof(bindAddr)) < 0) {
