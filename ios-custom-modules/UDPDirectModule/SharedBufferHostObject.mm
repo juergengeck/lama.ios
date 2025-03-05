@@ -60,16 +60,16 @@ Value SharedBufferHostObject::get(Runtime& runtime, const PropNameID& name) {
           throw JSError(runtime, "Buffer has been released");
         }
         
-        // Create ArrayBuffer directly from our memory
-        auto arrayBuffer = runtime.global().getPropertyAsObject(runtime, "ArrayBuffer");
-        auto constructor = arrayBuffer.getPropertyAsFunction(runtime, "constructor");
+        // Create an ArrayBuffer using proper JSI API
+        auto arrayBufferCtor = runtime.global().getPropertyAsFunction(runtime, "ArrayBuffer");
+        auto arrayBuffer = arrayBufferCtor.callAsConstructor(runtime, (int)buffer_.size()).getObject(runtime);
         
-        // Use ArrayBuffer.wrap in environments that support it, otherwise create new ArrayBuffer
-        auto buffer = ArrayBuffer(runtime, buffer_.size());
-        uint8_t* data = buffer.data(runtime);
+        // Get the underlying buffer and copy our data into it
+        auto arrayBufferRef = arrayBuffer.getArrayBuffer(runtime);
+        uint8_t* data = arrayBufferRef.data(runtime);
         memcpy(data, buffer_.data(), buffer_.size());
         
-        return buffer;
+        return arrayBuffer;
       });
   } 
   else if (nameStr == "getLength") {

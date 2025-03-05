@@ -35,23 +35,25 @@ public:
     // Define methods here to match the JavaScript interface with promises
     // For each method, the first parameter is the number of arguments
     // and the second parameter is an object with method metadata
-    methodMap_["createSocket"] = MethodMetadata{3, {}}; // Options, resolver, rejecter
-    methodMap_["create"] = MethodMetadata{3, {}}; // Options, resolver, rejecter (alias for createSocket)
-    methodMap_["bind"] = MethodMetadata{5, {}}; // socketId, port, address, resolver, rejecter
-    methodMap_["send"] = MethodMetadata{6, {}}; // socketId, data, port, address, resolver, rejecter
-    methodMap_["close"] = MethodMetadata{3, {}}; // socketId, resolver, rejecter
-    methodMap_["setBroadcast"] = MethodMetadata{4, {}}; // socketId, flag, resolver, rejecter
-    methodMap_["setDataEventHandler"] = MethodMetadata{3, {}}; // socketId, resolver, rejecter
-    methodMap_["addMembership"] = MethodMetadata{5, {}}; // socketId, multicastAddress, interfaceAddress, resolver, rejecter
-    methodMap_["dropMembership"] = MethodMetadata{5, {}}; // socketId, multicastAddress, interfaceAddress, resolver, rejecter
-    methodMap_["getAddress"] = MethodMetadata{3, {}}; // socketId, resolver, rejecter
-    methodMap_["setTTL"] = MethodMetadata{4, {}}; // socketId, ttl, resolver, rejecter
-    methodMap_["setMulticastTTL"] = MethodMetadata{4, {}}; // socketId, ttl, resolver, rejecter
-    methodMap_["setMulticastLoopback"] = MethodMetadata{4, {}}; // socketId, flag, resolver, rejecter
-    methodMap_["getNetworkInterfaces"] = MethodMetadata{2, {}}; // resolver, rejecter
-    methodMap_["checkNetworkPermissions"] = MethodMetadata{2, {}}; // resolver, rejecter
-    methodMap_["testEventEmission"] = MethodMetadata{2, {}}; // resolver, rejecter
-    methodMap_["diagnosticTest"] = MethodMetadata{2, {}}; // resolver, rejecter
+    // For promise-based methods, we have: (required params + 1) arguments
+    // where the +1 is for the resolver
+    methodMap_["createSocket"] = MethodMetadata{2, {}}; // Options, resolver
+    methodMap_["create"] = MethodMetadata{2, {}}; // Options, resolver (alias for createSocket)
+    methodMap_["bind"] = MethodMetadata{4, {}}; // socketId, port, address, resolver
+    methodMap_["send"] = MethodMetadata{5, {}}; // socketId, data, port, address, resolver
+    methodMap_["close"] = MethodMetadata{2, {}}; // socketId, resolver
+    methodMap_["setBroadcast"] = MethodMetadata{3, {}}; // socketId, flag, resolver
+    methodMap_["setDataEventHandler"] = MethodMetadata{2, {}}; // socketId, resolver
+    methodMap_["addMembership"] = MethodMetadata{4, {}}; // socketId, multicastAddress, interfaceAddress, resolver
+    methodMap_["dropMembership"] = MethodMetadata{4, {}}; // socketId, multicastAddress, interfaceAddress, resolver
+    methodMap_["getAddress"] = MethodMetadata{2, {}}; // socketId, resolver
+    methodMap_["setTTL"] = MethodMetadata{3, {}}; // socketId, ttl, resolver
+    methodMap_["setMulticastTTL"] = MethodMetadata{3, {}}; // socketId, ttl, resolver
+    methodMap_["setMulticastLoopback"] = MethodMetadata{3, {}}; // socketId, flag, resolver
+    methodMap_["getNetworkInterfaces"] = MethodMetadata{1, {}}; // resolver
+    methodMap_["checkNetworkPermissions"] = MethodMetadata{1, {}}; // resolver
+    methodMap_["testEventEmission"] = MethodMetadata{1, {}}; // resolver
+    methodMap_["diagnosticTest"] = MethodMetadata{1, {}}; // resolver
     
     // RCTEventEmitter methods
     methodMap_["addListener"] = MethodMetadata{1, {}};

@@ -256,7 +256,9 @@ export class DirectBufferPool {
   public async releaseAll(): Promise<void> {
     const releasePromises: Promise<boolean>[] = [];
     
-    for (const buffer of this.buffers.values()) {
+    // Convert Map values to array first to avoid iterator issues
+    const bufferValues = Array.from(this.buffers.values());
+    for (const buffer of bufferValues) {
       if (!buffer.isReleased()) {
         releasePromises.push(buffer.release());
       }

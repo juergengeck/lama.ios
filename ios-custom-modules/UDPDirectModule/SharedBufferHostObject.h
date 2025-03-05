@@ -9,9 +9,18 @@
 #include <vector>
 #include <memory>
 
-using namespace facebook::jsi;
+// Use explicit namespace references instead of 'using namespace'
+// to avoid IntelliSense errors and potential naming conflicts
+namespace facebook {
+namespace jsi {
+class Runtime;
+class PropNameID;
+class Value;
+class HostObject;
+}  // namespace jsi
+}  // namespace facebook
 
-class SharedBufferHostObject : public HostObject {
+class SharedBufferHostObject : public facebook::jsi::HostObject {
 public:
   // Constructor for creating a new buffer with a specific size
   SharedBufferHostObject(size_t size);
@@ -21,8 +30,8 @@ public:
   
   ~SharedBufferHostObject();
   
-  Value get(Runtime& runtime, const PropNameID& name) override;
-  void set(Runtime& runtime, const PropNameID& name, const Value& value) override;
+  facebook::jsi::Value get(facebook::jsi::Runtime& runtime, const facebook::jsi::PropNameID& name) override;
+  void set(facebook::jsi::Runtime& runtime, const facebook::jsi::PropNameID& name, const facebook::jsi::Value& value) override;
   
   uint8_t* data() { return buffer_.data(); }
   size_t size() const { return buffer_.size(); }

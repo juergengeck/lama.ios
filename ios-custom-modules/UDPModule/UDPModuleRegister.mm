@@ -63,7 +63,8 @@ RCT_EXTERN_METHOD(send:(nonnull NSNumber *)socketId
                   data:(NSString *)data
                   port:(nonnull NSNumber *)port
                   address:(NSString *)address
-                  callback:(RCTResponseSenderBlock)callback)
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(close:(nonnull NSNumber *)socketId
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
@@ -692,7 +693,8 @@ RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
                   data:(NSString *)data
                   port:(nonnull NSNumber *)port
                   address:(NSString *)address
-                  callback:(RCTResponseSenderBlock)callback)
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 {
   [self executeModuleMethod:@"send" withBlock:^(RCTPromiseResolveBlock innerResolve) {
     UDPModuleLog("Sending data to %@:%@ from socket %@", address, port, socketId);
@@ -701,7 +703,7 @@ RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
     if (_socketFd < 0) {
       NSString *errorMsg = @"Invalid socket: Socket not created or already closed";
       UDPModuleLog("❌ %@", errorMsg);
-      callback(@[@{@"error": errorMsg}]);
+      reject(@"INVALID_SOCKET", errorMsg, nil);
       return;
     }
     
@@ -710,7 +712,7 @@ RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
     if (!decodedData) {
       NSString *errorMsg = @"Failed to decode base64 data";
       UDPModuleLog("❌ %@", errorMsg);
-      callback(@[@{@"error": errorMsg}]);
+      reject(@"DECODE_ERROR", errorMsg, nil);
       return;
     }
     
@@ -723,7 +725,7 @@ RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
       if (setsockopt(_socketFd, SOL_SOCKET, SO_BROADCAST, &broadcastEnable, sizeof(broadcastEnable)) < 0) {
         NSString *errorMsg = [NSString stringWithFormat:@"Failed to enable broadcast: %s", strerror(errno)];
         UDPModuleLog("❌ %@", errorMsg);
-        callback(@[@{@"error": errorMsg}]);
+        reject(@"SOCKET_OPTION_ERROR", errorMsg, nil);
         return;
       }
     }
@@ -740,18 +742,18 @@ RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
       if (sent < 0) {
         NSString *errorMsg = [NSString stringWithFormat:@"Failed to send data: %s", strerror(errno)];
         UDPModuleLog("❌ %@", errorMsg);
-        callback(@[@{@"error": errorMsg}]);
+        reject(@"SEND_ERROR", errorMsg, nil);
         return;
       }
       
       UDPModuleLog("✅ Successfully sent %zd bytes to %@:%@", sent, address, port);
-      callback(@[@{@"bytesWritten": @(sent)}]);
+      resolve(@{@"bytesWritten": @(sent)});
     } else {
       NSString *errorMsg = [NSString stringWithFormat:@"Invalid destination address: %@", address];
       UDPModuleLog("❌ %@", errorMsg);
-      callback(@[@{@"error": errorMsg}]);
+      reject(@"ADDRESS_ERROR", errorMsg, nil);
     }
-  } resolver:nil rejecter:nil];
+  } resolver:resolve rejecter:reject];
 }
 
 RCT_EXPORT_METHOD(close:(nonnull NSNumber *)socketId

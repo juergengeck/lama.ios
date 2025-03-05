@@ -3,6 +3,16 @@
 #import <React/RCTLog.h>
 #import <React/RCTBridge.h>
 #import <React/RCTUtils.h>
+#import <Network/Network.h>
+
+// Add these JSI-related includes
+#import <jsi/jsi.h>
+#import <ReactCommon/RCTTurboModule.h>
+
+// Ensure the C++ function is properly exposed for the linker
+extern "C" {
+  void installUDPDirectModule(facebook::jsi::Runtime& rt);
+}
 
 // Simple buffer management without BufferPoolManager
 @interface UDPDirectModule()
@@ -249,7 +259,7 @@ RCT_EXPORT_METHOD(unregisterDirectMessages:(nonnull NSNumber *)socketId
 #pragma mark - C++ Implementation
 
 // C++ implementation of UDPDirectModuleImpl
-UDPDirectModuleImpl::UDPDirectModuleImpl(Runtime& rt) : runtime_(rt) {
+UDPDirectModuleImpl::UDPDirectModuleImpl(facebook::jsi::Runtime& rt) : runtime_(rt) {
   RCTLogInfo(@"UDPDirectModuleImpl initialized");
 }
 
@@ -287,8 +297,8 @@ void UDPDirectModuleImpl::sendDirect(int socketId, std::shared_ptr<SharedBufferH
              socketId, address.c_str(), port);
   
   // Check if socket is registered
-  auto it = direct_sockets_.find(socketId);
-  if (it == direct_sockets_.end()) {
+  auto it = directSockets_.find(socketId);
+  if (it == directSockets_.end()) {
     RCTLogError(@"Socket %d is not registered for direct messages", socketId);
     return;
   }
@@ -298,68 +308,68 @@ void UDPDirectModuleImpl::sendDirect(int socketId, std::shared_ptr<SharedBufferH
 
 void UDPDirectModuleImpl::registerDirectSocket(int socketId) {
   RCTLogInfo(@"UDPDirectModuleImpl::registerDirectSocket called with socketId %d", socketId);
-  direct_sockets_[socketId] = true;
+  directSockets_[socketId] = true;
 }
 
 void UDPDirectModuleImpl::unregisterDirectSocket(int socketId) {
   RCTLogInfo(@"UDPDirectModuleImpl::unregisterDirectSocket called with socketId %d", socketId);
-  direct_sockets_.erase(socketId);
+  directSockets_.erase(socketId);
 }
 
 #pragma mark - JSI Installation
 
-void installUDPDirectModule(Runtime& rt) {
+extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
   auto udpDirectModule = std::make_shared<UDPDirectModuleImpl>(rt);
   
-  auto createBufferFunc = Function::createFromHostFunction(
+  auto createBufferFunc = facebook::jsi::Function::createFromHostFunction(
     rt,
-    PropNameID::forAscii(rt, "createBuffer"),
+    facebook::jsi::PropNameID::forAscii(rt, "createBuffer"),
     1,  // size
-    [udpDirectModule](Runtime& rt, const Value& thisVal, const Value* args, size_t count) -> Value {
+    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 1 || !args[0].isNumber()) {
-        throw JSError(rt, "createBuffer requires a size parameter");
+        throw facebook::jsi::JSError(rt, "createBuffer requires a size parameter");
       }
       
       size_t size = static_cast<size_t>(args[0].asNumber());
       auto buffer = udpDirectModule->createBuffer(size);
       
       if (!buffer) {
-        throw JSError(rt, "Failed to create buffer");
+        throw facebook::jsi::JSError(rt, "Failed to create buffer");
       }
       
-      return Object::createFromHostObject(rt, buffer);
+      return facebook::jsi::Object::createFromHostObject(rt, buffer);
     }
   );
   
-  auto releaseBufferFunc = Function::createFromHostFunction(
+  auto releaseBufferFunc = facebook::jsi::Function::createFromHostFunction(
     rt,
-    PropNameID::forAscii(rt, "releaseBuffer"),
+    facebook::jsi::PropNameID::forAscii(rt, "releaseBuffer"),
     1,  // buffer
-    [udpDirectModule](Runtime& rt, const Value& thisVal, const Value* args, size_t count) -> Value {
+    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 1 || !args[0].isObject()) {
-        throw JSError(rt, "releaseBuffer requires a buffer parameter");
+        throw facebook::jsi::JSError(rt, "releaseBuffer requires a buffer parameter");
       }
       
       auto bufferObj = args[0].asObject(rt);
       auto buffer = bufferObj.getHostObject<SharedBufferHostObject>(rt);
       
       if (!buffer) {
-        throw JSError(rt, "Invalid buffer object");
+        throw facebook::jsi::JSError(rt, "Invalid buffer object");
       }
       
       udpDirectModule->releaseBuffer(buffer);
-      return Value(true);
+      return facebook::jsi::Value(true);
     }
   );
   
-  auto sendDirectFunc = Function::createFromHostFunction(
+  auto sendDirectFunc = facebook::jsi::Function::createFromHostFunction(
     rt,
-    PropNameID::forAscii(rt, "sendDirect"),
+    facebook::jsi::PropNameID::forAscii(rt, "sendDirect"),
     4,  // socketId, buffer, address, port
-    [udpDirectModule](Runtime& rt, const Value& thisVal, const Value* args, size_t count) -> Value {
+    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 4 || !args[0].isNumber() || !args[1].isObject() || 
           !args[2].isString() || !args[3].isNumber()) {
-        throw JSError(rt, "sendDirect requires socketId, buffer, address, and port parameters");
+        throw facebook::jsi::JSError(rt, "sendDirect requires socketId, buffer, address, and port parameters");
       }
       
       int socketId = static_cast<int>(args[0].asNumber());
@@ -369,46 +379,46 @@ void installUDPDirectModule(Runtime& rt) {
       int port = static_cast<int>(args[3].asNumber());
       
       if (!buffer) {
-        throw JSError(rt, "Invalid buffer object");
+        throw facebook::jsi::JSError(rt, "Invalid buffer object");
       }
       
       udpDirectModule->sendDirect(socketId, buffer, address, port);
-      return Value(true);
+      return facebook::jsi::Value(true);
     }
   );
   
-  auto registerDirectSocketFunc = Function::createFromHostFunction(
+  auto registerDirectSocketFunc = facebook::jsi::Function::createFromHostFunction(
     rt,
-    PropNameID::forAscii(rt, "registerDirectSocket"),
+    facebook::jsi::PropNameID::forAscii(rt, "registerDirectSocket"),
     1,  // socketId
-    [udpDirectModule](Runtime& rt, const Value& thisVal, const Value* args, size_t count) -> Value {
+    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 1 || !args[0].isNumber()) {
-        throw JSError(rt, "registerDirectSocket requires a socketId parameter");
+        throw facebook::jsi::JSError(rt, "registerDirectSocket requires a socketId parameter");
       }
       
       int socketId = static_cast<int>(args[0].asNumber());
       udpDirectModule->registerDirectSocket(socketId);
-      return Value(true);
+      return facebook::jsi::Value(true);
     }
   );
   
-  auto unregisterDirectSocketFunc = Function::createFromHostFunction(
+  auto unregisterDirectSocketFunc = facebook::jsi::Function::createFromHostFunction(
     rt,
-    PropNameID::forAscii(rt, "unregisterDirectSocket"),
+    facebook::jsi::PropNameID::forAscii(rt, "unregisterDirectSocket"),
     1,  // socketId
-    [udpDirectModule](Runtime& rt, const Value& thisVal, const Value* args, size_t count) -> Value {
+    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 1 || !args[0].isNumber()) {
-        throw JSError(rt, "unregisterDirectSocket requires a socketId parameter");
+        throw facebook::jsi::JSError(rt, "unregisterDirectSocket requires a socketId parameter");
       }
       
       int socketId = static_cast<int>(args[0].asNumber());
       udpDirectModule->unregisterDirectSocket(socketId);
-      return Value(true);
+      return facebook::jsi::Value(true);
     }
   );
   
   // Create global object
-  auto udpDirectObj = Object(rt);
+  auto udpDirectObj = facebook::jsi::Object(rt);
   udpDirectObj.setProperty(rt, "createBuffer", createBufferFunc);
   udpDirectObj.setProperty(rt, "releaseBuffer", releaseBufferFunc);
   udpDirectObj.setProperty(rt, "sendDirect", sendDirectFunc);

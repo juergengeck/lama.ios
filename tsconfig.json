@@ -4,6 +4,8 @@
     "strict": true,
     "baseUrl": ".",
     "jsx": "react-native",
+    "downlevelIteration": true,
+    "target": "es2015",
     "paths": {
       "@app/*": [
         "app/*"

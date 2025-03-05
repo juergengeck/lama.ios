@@ -104,6 +104,8 @@ function copyDirectory(source, destination) {
   // Get all files in the source directory
   const files = fs.readdirSync(source);
   
+  console.log(`Copying files from ${source} to ${destination}`);
+  
   // Copy each file to the destination
   for (const file of files) {
     const sourcePath = path.join(source, file);
@@ -114,6 +116,7 @@ function copyDirectory(source, destination) {
       copyDirectory(sourcePath, destPath);
     } else {
       // Otherwise, copy the file
+      console.log(`Copying file: ${sourcePath} -> ${destPath}`);
       fs.copyFileSync(sourcePath, destPath);
     }
   }

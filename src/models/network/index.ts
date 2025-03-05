@@ -17,9 +17,13 @@ import {
 } from './UDPSingleton';
 import { initializeQuicTransport } from './setup';
 import { DirectBuffer, DirectBufferPool, getDirectBufferPool as _getDirectBufferPool, isDirectBufferSupported } from './DirectBuffer';
+import { UdpSocketEventType } from './UdpTypes';
 
 // Export UdpModel and its types
 export { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo, DirectUdpSocket };
+
+// Export UdpTypes
+export { UdpSocketEventType };
 
 // Export DirectBuffer and its types
 export { DirectBuffer, DirectBufferPool, isDirectBufferSupported };

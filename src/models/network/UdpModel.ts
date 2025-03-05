@@ -15,6 +15,13 @@ import Debug from 'debug';
 import { createTrackingPromise } from '@refinio/one.core/lib/util/promise';
 import { createError } from '@refinio/one.core/lib/errors.js';
 import { DirectBuffer, isDirectBufferSupported } from './DirectBuffer';
+// Define types directly in this file to avoid circular references
+export interface UdpRemoteInfo {
+  address: string;
+  port: number;
+  family: string;
+  size: number;
+}
 
 // Enable debug logging for UDP
 Debug.enable('one:udp:*');
@@ -49,16 +56,6 @@ export interface UdpSocketOptions {
   debug?: boolean;
   debugLabel?: string;
   direct?: boolean; // Whether to use direct buffer mode
-}
-
-/**
- * UDP remote info (address info of sender/recipient)
- */
-export interface UdpRemoteInfo {
-  address: string;
-  port: number;
-  family: string;
-  size: number;
 }
 
 /**
@@ -129,6 +126,7 @@ export class UdpModel extends Model {
   private _sockets: Map<string, UdpSocket> = new Map();
   private _socketEventHandlers: Map<string, Array<[string, (...args: any[]) => void]>> = new Map();
   private _directMessageListener: ((event: any) => void) | null = null;
+  private _debug: any; // Debug logger instance
   
   // Events
   public readonly onUdpReady = new OEvent<() => void>();
@@ -143,8 +141,13 @@ export class UdpModel extends Model {
    */
   private constructor() {
     super();
-    debug('Created UdpModel singleton instance');
-    console.log('[UdpModel] Created singleton instance');
+    this._nativeModule = NativeModules.UDPModule;
+    this._sockets = new Map();
+    this._eventEmitter = new NativeEventEmitter(NativeModules.UDPModule);
+    this._debug = require('debug')('lama:udp');
+    
+    // Subscribe to UDP events
+    this._setupNativeEventListeners();
   }
   
   /**
@@ -290,10 +293,11 @@ export class UdpModel extends Model {
     
     // Define the expected field structure for UDP events to detect mismatches
     const expectedFieldStructure: Record<string, string[]> = {
-      'udp-data': ['socketId', 'address', 'port', 'family', 'data', 'timestamp', 'size'],
-      'udp-error': ['socketId', 'error', 'timestamp'],
-      'udp-close': ['socketId', 'timestamp'],
-      'udp-listening': ['socketId', 'port', 'address', 'timestamp']
+      // Update to only include fields we know will be present in promise-based approach
+      'udp-data': ['socketId', 'address', 'port', 'data'],
+      'udp-error': ['socketId', 'error'],
+      'udp-close': ['socketId'],
+      'udp-listening': ['socketId', 'port', 'address']
     };
     
     // Create a helper function to validate and standardize event structures
@@ -303,21 +307,27 @@ export class UdpModel extends Model {
         return null;
       }
       
-      const expectedFields = expectedFieldStructure[eventName] || [];
+      // Always ensure we have a complete event object with basic fields
       const enhancedEvent = { ...event };
-      const missingFields = expectedFields.filter((field: string) => event[field] === undefined);
       
-      if (missingFields.length > 0) {
-        console.warn(`[UdpModel] Event ${eventName} missing fields:`, missingFields);
+      // Only ensure critical fields have defaults
+      if (!enhancedEvent.socketId) enhancedEvent.socketId = 1;
+      if (!enhancedEvent.timestamp) enhancedEvent.timestamp = Date.now();
+      
+      // For data events, if size is needed calculate it from data
+      if (eventName === 'udp-data') {
+        if (!enhancedEvent.data) enhancedEvent.data = '';
         
-        // Add default values for missing fields
-        if (!enhancedEvent.socketId) enhancedEvent.socketId = 1;
-        if (!enhancedEvent.address && eventName !== 'udp-error') enhancedEvent.address = '127.0.0.1';
-        if (!enhancedEvent.port && eventName !== 'udp-error') enhancedEvent.port = 0;
-        if (!enhancedEvent.family && eventName !== 'udp-error' && eventName !== 'udp-close') enhancedEvent.family = 'IPv4';
-        if (!enhancedEvent.data && eventName === 'udp-data') enhancedEvent.data = '';
-        if (!enhancedEvent.timestamp) enhancedEvent.timestamp = Date.now();
-        if (!enhancedEvent.size && eventName === 'udp-data') enhancedEvent.size = 0;
+        // Calculate size from data if needed
+        if (enhancedEvent.size === undefined) {
+          if (Buffer.isBuffer(enhancedEvent.data)) {
+            enhancedEvent.size = enhancedEvent.data.length;
+          } else if (typeof enhancedEvent.data === 'string') {
+            enhancedEvent.size = Buffer.from(enhancedEvent.data).length;
+          } else {
+            enhancedEvent.size = 0;
+          }
+        }
       }
       
       return enhancedEvent;
@@ -519,150 +529,105 @@ export class UdpModel extends Model {
       direct: normalizedOptions.direct
     };
     
+    const CREATE_SOCKET_TIMEOUT = 10000; // 10 seconds
+    const timeoutPromise = new Promise<number>((_, reject) => {
+      setTimeout(() => {
+        reject(new Error('Socket creation timed out after ' + CREATE_SOCKET_TIMEOUT + 'ms'));
+      }, CREATE_SOCKET_TIMEOUT);
+    });
+    
+    // Always use promise pattern
+    console.log('[UdpModel] Using promise pattern for createSocket with options:', simplifiedOptions);
+    
+    let socketId: number;
     try {
-      // Add timeout to prevent hanging if native module doesn't respond
-      const CREATE_SOCKET_TIMEOUT = 10000; // 10 seconds timeout
-      
-      // Create a promise that will be rejected after the timeout
-      const timeoutPromise = new Promise<number>((_, reject) => {
-        setTimeout(() => {
-          reject(new Error(`Create socket operation timed out after ${CREATE_SOCKET_TIMEOUT}ms`));
-        }, CREATE_SOCKET_TIMEOUT);
-      });
-      
-      // Check if the native module's createSocket method expects callbacks
-      const createSocketMethodLength = typeof this._nativeModule.createSocket.length === 'number' ? this._nativeModule.createSocket.length : 0;
-      const createSocketExpectsCallbacks = createSocketMethodLength >= 3 || createSocketMethodLength === 0; // Some native modules don't report arg count correctly
-      
-      console.log('[UdpModel] Native createSocket method info:', {
-        createSocketMethodLength,
-        expectedCallbackLength: 3,
-        expectedPromiseLength: 1,
-        expectsCallbacks: createSocketExpectsCallbacks,
-        usingCallbackPattern: createSocketExpectsCallbacks ? 'yes' : 'no',
-        isZeroLength: createSocketMethodLength === 0 ? 'yes (will use callbacks)' : 'no',
-        methodType: typeof this._nativeModule.createSocket
-      });
-      
-      let socketId: number;
-      
-      if (createSocketExpectsCallbacks) {
-        // Use callback pattern
-        socketId = await Promise.race([
-          new Promise<number>((resolve, reject) => {
-            try {
-              console.log('[UdpModel] Using callback pattern for createSocket with options:', simplifiedOptions);
-              
-              this._nativeModule.createSocket(
-                simplifiedOptions,
-                (id: number) => {
-                  console.log('[UdpModel] Native createSocket operation completed successfully via callback with ID:', id);
-                  resolve(id);
-                },
-                (error: string) => {
-                  console.error('[UdpModel] Native createSocket operation failed via callback:', error);
-                  reject(new Error(error));
-                }
-              );
-            } catch (e) {
-              reject(e instanceof Error ? e : new Error(String(e)));
-            }
+      socketId = await Promise.race([
+        this._nativeModule.createSocket(simplifiedOptions)
+          .then((id: number) => {
+            console.log('[UdpModel] Native createSocket operation completed successfully via promise with ID:', id);
+            return id;
+          })
+          .catch((error: any) => {
+            console.error('[UdpModel] Native createSocket operation failed via promise:', error);
+            throw error;
           }),
-          timeoutPromise
-        ]);
-      } else {
-        // Use promise pattern
-        console.log('[UdpModel] Using promise pattern for createSocket with options:', simplifiedOptions);
-        
-        socketId = await Promise.race([
-          this._nativeModule.createSocket(simplifiedOptions)
-            .then((id: number) => {
-              console.log('[UdpModel] Native createSocket operation completed successfully via promise with ID:', id);
-              return id;
-            })
-            .catch((error: any) => {
-              console.error('[UdpModel] Native createSocket operation failed via promise:', error);
-              throw error;
-            }),
-          timeoutPromise
-        ]);
-      }
-      
-      // Convert to string for consistent handling
-      const socketIdStr = String(socketId);
-      
-      // Create socket object
-      const socket: UdpSocket = {
-        id: parseInt(socketIdStr, 10),
-        options: normalizedOptions,
-        _events: {},
-        
-        bind: async (port?: number, address?: string): Promise<void> => {
-          return this.bind(socketIdStr, port, address);
-        },
-        
-        send: async (data: Buffer | string | Uint8Array, port: number, address: string): Promise<void> => {
-          return this.send(socketIdStr, data, port, address);
-        },
-        
-        close: async (): Promise<void> => {
-          return this.close(socketIdStr);
-        },
-        
-        addMembership: async (multicastAddress: string, interfaceAddress?: string): Promise<void> => {
-          throw new Error('addMembership not implemented');
-        },
-        
-        dropMembership: async (multicastAddress: string, interfaceAddress?: string): Promise<void> => {
-          throw new Error('dropMembership not implemented');
-        },
-        
-        setBroadcast: async (flag: boolean): Promise<void> => {
-          return this.setBroadcast(socketIdStr, flag);
-        },
-        
-        address: (): string | { address: string; port: number; family: string } => {
-          throw new Error('address not implemented');
-        },
-        
-        on: (event: string, listener: (...args: any[]) => void): UdpSocket => {
-          return this.addSocketListener(socketIdStr, event, listener, false);
-        },
-        
-        once: (event: string, listener: (...args: any[]) => void): UdpSocket => {
-          return this.addSocketListener(socketIdStr, event, listener, true);
-        },
-        
-        addListener: (event: string, listener: (...args: any[]) => void): UdpSocket => {
-          return this.addSocketListener(socketIdStr, event, listener, false);
-        },
-        
-        removeListener: (event: string, listener: (...args: any[]) => void): UdpSocket => {
-          return this.removeSocketListener(socketIdStr, event, listener);
-        },
-        
-        emit: (event: string, ...args: any[]): boolean => {
-          return this.emitSocketEvent(socketIdStr, event, ...args);
-        }
-      };
-      
-      // Store socket in our map
-      this._sockets.set(socketIdStr, socket);
-      
-      // Initialize event handlers array for this socket
-      if (!this._socketEventHandlers.has(socketIdStr)) {
-        this._socketEventHandlers.set(socketIdStr, []);
-      }
-      
-      debug('Socket created with ID: %s', socketIdStr);
-      console.log('[UdpModel] Socket created with ID:', socketIdStr);
-      
-      return socket;
+        timeoutPromise
+      ]);
     } catch (error) {
-      debug('Error creating socket: %o', error);
-      console.error('[UdpModel] Error creating socket:', error);
-      throw error;
+      console.error('[UdpModel] Socket creation failed:', error);
+      throw error instanceof Error ? error : new Error(String(error));
     }
+    
+    // Convert to string for consistent handling
+    const socketIdStr = String(socketId);
+    
+    // Create socket object
+    const socket: UdpSocket = {
+      id: parseInt(socketIdStr, 10),
+      options: normalizedOptions,
+      _events: {},
+      
+      bind: async (port?: number, address?: string): Promise<void> => {
+        return this.bind(socketIdStr, port, address);
+      },
+      
+      send: async (data: Buffer | string | Uint8Array, port: number, address: string): Promise<void> => {
+        return this.send(socketIdStr, data, port, address);
+      },
+      
+      close: async (): Promise<void> => {
+        return this.close(socketIdStr);
+      },
+      
+      addMembership: async (multicastAddress: string, interfaceAddress?: string): Promise<void> => {
+        throw new Error('addMembership not implemented');
+      },
+      
+      dropMembership: async (multicastAddress: string, interfaceAddress?: string): Promise<void> => {
+        throw new Error('dropMembership not implemented');
+      },
+      
+      setBroadcast: async (flag: boolean): Promise<void> => {
+        return this.setBroadcast(socketIdStr, flag);
+      },
+      
+      address: (): string | { address: string; port: number; family: string } => {
+        throw new Error('address not implemented');
+      },
+      
+      on: (event: string, listener: (...args: any[]) => void): UdpSocket => {
+        return this.addSocketListener(socketIdStr, event, listener, false);
+      },
+      
+      once: (event: string, listener: (...args: any[]) => void): UdpSocket => {
+        return this.addSocketListener(socketIdStr, event, listener, true);
+      },
+      
+      addListener: (event: string, listener: (...args: any[]) => void): UdpSocket => {
+        return this.addSocketListener(socketIdStr, event, listener, false);
+      },
+      
+      removeListener: (event: string, listener: (...args: any[]) => void): UdpSocket => {
+        return this.removeSocketListener(socketIdStr, event, listener);
+      },
+      
+      emit: (event: string, ...args: any[]): boolean => {
+        return this.emitSocketEvent(socketIdStr, event, ...args);
+      }
+    };
+    
+    // Store socket in our map
+    this._sockets.set(socketIdStr, socket);
+    
+    // Initialize event handlers array for this socket
+    if (!this._socketEventHandlers.has(socketIdStr)) {
+      this._socketEventHandlers.set(socketIdStr, []);
+    }
+    
+    debug('Socket created with ID: %s', socketIdStr);
+    console.log('[UdpModel] Socket created with ID:', socketIdStr);
+    
+    return socket;
   }
   
   /**
@@ -723,71 +688,24 @@ export class UdpModel extends Model {
       }, BIND_TIMEOUT);
     });
     
-    // Check if the native module's bind method expects callbacks (5 arguments)
-    const bindMethodLength = typeof this._nativeModule.bind.length === 'number' ? this._nativeModule.bind.length : 0;
-    const bindMethodExpectsCallbacks = bindMethodLength === 5 || bindMethodLength === 0; // Some native modules don't report arg count correctly
-    
-    console.log('[UdpModel] Native bind method info:', {
-      bindMethodLength,
-      expectedCallbackLength: 5,
-      expectedPromiseLength: 3,
-      expectsCallbacks: bindMethodExpectsCallbacks,
-      usingCallbackPattern: bindMethodExpectsCallbacks ? 'yes' : 'no',
-      isZeroLength: bindMethodLength === 0 ? 'yes (will use callbacks)' : 'no',
-      methodType: typeof this._nativeModule.bind
+    // Always use promise pattern
+    console.log('[UdpModel] Using promise pattern for bind with params:', {
+      socketIdNum,
+      port,
+      bindAddress
     });
     
-    if (bindMethodExpectsCallbacks) {
-      // Use callback pattern
-      await Promise.race([
-        new Promise<void>((resolve, reject) => {
-          try {
-            console.log('[UdpModel] Using callback pattern for bind with params:', {
-              socketIdNum,
-              port,
-              bindAddress
-            });
-            
-            // Ensure parameters are in the correct order: socketId, port, address
-            this._nativeModule.bind(
-              socketIdNum,
-              port,
-              bindAddress,
-              () => {
-                console.log('[UdpModel] Native bind operation completed successfully via callback');
-                resolve();
-              },
-              (error: string) => {
-                console.error('[UdpModel] Native bind operation failed via callback:', error);
-                reject(new Error(error));
-              }
-            );
-          } catch (e) {
-            reject(e instanceof Error ? e : new Error(String(e)));
-          }
+    await Promise.race([
+      this._nativeModule.bind(socketIdNum, port, bindAddress)
+        .then(() => {
+          console.log('[UdpModel] Native bind operation completed successfully via promise');
+        })
+        .catch((error: any) => {
+          console.error('[UdpModel] Native bind operation failed via promise:', error);
+          throw error;
         }),
-        timeoutPromise
-      ]);
-    } else {
-      // Use promise pattern
-      console.log('[UdpModel] Using promise pattern for bind with params:', {
-        socketIdNum,
-        port,
-        bindAddress
-      });
-      
-      await Promise.race([
-        this._nativeModule.bind(socketIdNum, port, bindAddress)
-          .then(() => {
-            console.log('[UdpModel] Native bind operation completed successfully via promise');
-          })
-          .catch((error: any) => {
-            console.error('[UdpModel] Native bind operation failed via promise:', error);
-            throw error;
-          }),
-        timeoutPromise
-      ]);
-    }
+      timeoutPromise
+    ]);
     
     debug('Bind operation completed successfully');
     console.log('[UdpModel] Bind operation completed successfully for socket %s on port %d with address %s', 
@@ -795,237 +713,75 @@ export class UdpModel extends Model {
   }
   
   /**
-   * Send data over a socket
+   * Send a message to a specific port and address.
+   * @param socketId The socket ID to use for sending
+   * @param msg The message to send (string, Buffer, or Uint8Array)
+   * @param port The port to send to
+   * @param address The address to send to
+   * @returns A promise that resolves when the message is sent
    */
-  private async send(socketId: string, msg: Buffer | string | Uint8Array, port: number, address: string): Promise<void> {
+  private async send(socketId: string, msg: string | Buffer | Uint8Array, port: number, address: string): Promise<void> {
+    const debug = this._debug.extend('send');
+    debug(`Sending message to ${address}:${port} via socket ${socketId}`);
+    console.log(`[UdpModel] Sending message to ${address}:${port} via socket ${socketId}`);
+    
     try {
-      debug('Sending message to %s:%d from socket %s', address, port, socketId);
-      console.log('[UdpModel] TRACE: Sending message details:', {
-        socketId,
-        socketIdType: typeof socketId,
-        messageType: typeof msg,
-        messageInstanceOf: msg instanceof Buffer ? 'Buffer' : 
-                          msg instanceof Uint8Array ? 'Uint8Array' : 
-                          'neither Buffer nor Uint8Array',
-        messageLength: (() => {
-          if (msg === null || msg === undefined) return 'undefined/null';
-          if (typeof msg === 'string') return msg.length;
-          if (msg instanceof Buffer) return msg.length;
-          if (msg instanceof Uint8Array) return msg.byteLength;
-          return 'unknown';
-        })(),
-        port,
-        portType: typeof port,
-        address,
-        addressType: typeof address,
-        addressEmpty: !address || address.trim() === '',
-      });
-      
-      // Diagnostic checks
-      if (msg === undefined || msg === null) {
-        const errorMsg = `Cannot send undefined or null message on socket ${socketId}`;
-        console.error('[UdpModel] CRITICAL ERROR:', errorMsg);
-        throw new Error(errorMsg);
+      // Validate socketId
+      if (!socketId) {
+        const error = new Error('Missing socketId for send operation');
+        console.error('[UdpModel] ERROR:', error.message);
+        throw error;
       }
       
-      // Validate port
-      if (typeof port !== 'number' || port < 0 || port > 65535) {
-        const errorMsg = `Invalid port for send: ${port} (must be a number between 0 and 65535)`;
-        console.error('[UdpModel] Error:', errorMsg);
-        throw new Error(errorMsg);
-      }
-      
-      // Validate address - ensure it's never undefined
-      if (!address || typeof address !== 'string' || address.trim() === '') {
-        const errorMsg = `Invalid address for send: ${address} (must be a non-empty string)`;
-        console.error('[UdpModel] Error:', errorMsg);
-        // Default to localhost if address is invalid
-        address = '127.0.0.1';
-        console.log('[UdpModel] Using default address:', address);
-      }
-      
-      // Validate socket ID
-      console.log('[UdpModel] TRACE: Before socket validation, socketId:', socketId);
-      const validSocketId = this.validateSocketId(socketId);
-      console.log('[UdpModel] TRACE: After socket validation, validSocketId:', validSocketId);
-      
-      // Check if native module is available
+      // Ensure native module and required method are available
       if (!this._nativeModule || !this._nativeModule.send) {
-        console.error('[UdpModel] TRACE ERROR: Native module or send method missing:', {
-          hasNativeModule: !!this._nativeModule,
-          hasSendMethod: this._nativeModule && !!this._nativeModule.send,
-          nativeModuleType: typeof this._nativeModule,
-          sendMethodType: this._nativeModule ? typeof this._nativeModule.send : 'N/A'
-        });
-        throw new Error('Native UDP module or send method not available');
+        const error = new Error('Native UDP module or send method not available');
+        console.error('[UdpModel] ERROR:', error.message);
+        throw error;
       }
-      
-      // Convert message to base64 string if it's a Buffer, string, or Uint8Array
-      let base64Data: string;
-      
-      if (Buffer.isBuffer(msg)) {
-        base64Data = msg.toString('base64');
-        debug('Converted Buffer message to base64 string (length: %d)', base64Data.length);
-        console.log('[UdpModel] TRACE: Converted Buffer message to base64 string (length: %d)', base64Data.length);
+
+      // Convert message to base64 string as required by the native module
+      let base64String: string;
+      if (msg instanceof Buffer) {
+        base64String = msg.toString('base64');
       } else if (typeof msg === 'string') {
-        const buffer = Buffer.from(msg, 'utf8');
-        base64Data = buffer.toString('base64');
-        debug('Converted string message to base64 string (length: %d)', base64Data.length);
-        console.log('[UdpModel] TRACE: Converted string message to base64 string (length: %d)', base64Data.length);
+        base64String = Buffer.from(msg).toString('base64');
       } else if (msg instanceof Uint8Array) {
-        const buffer = Buffer.from(msg);
-        base64Data = buffer.toString('base64');
-        debug('Converted Uint8Array message to base64 string (length: %d)', base64Data.length);
-        console.log('[UdpModel] TRACE: Converted Uint8Array message to base64 string (length: %d)', base64Data.length);
+        base64String = Buffer.from(msg).toString('base64');
       } else {
-        const errorMsg = `Unsupported message type: ${typeof msg}`;
-        console.error('[UdpModel] Error:', errorMsg);
-        throw new Error(errorMsg);
+        const error = new Error(`Unsupported message type: ${typeof msg}`);
+        console.error('[UdpModel] ERROR:', error.message);
+        throw error;
       }
       
-      // CRITICAL FIX: Ensure socketId is a number, not a string
-      // The native interface expects a double for socketId
-      console.log('[UdpModel] TRACE: Converting socketId to number. Original:', validSocketId);
-      const socketIdNum = Number(validSocketId);
-      console.log('[UdpModel] TRACE: Converted socketId to number. Result:', {
-        socketIdNum,
-        isNaN: isNaN(socketIdNum),
-        type: typeof socketIdNum,
-        isInteger: Number.isInteger(socketIdNum)
-      });
+      // Convert socketId to number as required by the native module
+      const socketIdStr = String(socketId);
+      const socketIdNum = parseInt(socketIdStr, 10);
       
       if (isNaN(socketIdNum)) {
-        console.error('[UdpModel] TRACE ERROR: Failed to convert socketId to number:', {
-          validSocketId,
-          validSocketIdType: typeof validSocketId,
-          socketIdNum,
-          conversion: `Number("${validSocketId}") = ${socketIdNum}`
-        });
-        throw new Error(`Invalid socketId for native send: ${validSocketId} (cannot be converted to a number)`);
+        const error = new Error(`Invalid socketId for native send: ${socketIdStr} (cannot be parsed to a number)`);
+        console.error('[UdpModel] ERROR:', error.message);
+        throw error;
       }
       
-      console.log('[UdpModel] TRACE: Calling native send with exact params:', {
+      console.log('[UdpModel] Using promise pattern for send with exact params:', {
         socketIdNum,
         socketIdNumType: typeof socketIdNum,
-        base64DataLength: base64Data.length,
-        base64DataSample: base64Data.length > 20 ? base64Data.substring(0, 20) + '...' : base64Data,
+        base64DataLength: base64String.length,
         port,
         portType: typeof port,
         address,
         addressType: typeof address
       });
       
-      // Add timeout to prevent hanging if native module doesn't respond
-      const SEND_TIMEOUT = 5000; // 5 seconds timeout
-      
-      // Create a promise that will be rejected after the timeout
-      const timeoutPromise = new Promise<void>((_, reject) => {
-        setTimeout(() => {
-          reject(new Error(`Send operation timed out after ${SEND_TIMEOUT}ms`));
-        }, SEND_TIMEOUT);
-      });
-      
-      // Check if the native module's send method expects callbacks (5 arguments)
-      const sendMethodLength = typeof this._nativeModule.send.length === 'number' ? this._nativeModule.send.length : 0;
-      const sendMethodExpectsCallbacks = sendMethodLength === 6 || sendMethodLength === 0; // Native module expects 6 params
-      
-      console.log('[UdpModel] TRACE: Native send method analysis:', {
-        sendMethodLength,
-        expectedCallbackLength: 6, // FIXED: Native expects 6 params
-        expectedPromiseLength: 4,
-        expectsCallbacks: sendMethodExpectsCallbacks,
-        usingCallbackPattern: sendMethodExpectsCallbacks ? 'yes' : 'no',
-        isZeroLength: sendMethodLength === 0 ? 'yes (will use callbacks)' : 'no',
-        methodType: typeof this._nativeModule.send,
-        sendMethodStr: this._nativeModule.send.toString().substring(0, 100) + '...',
-        paramTypes: {
-          socketIdNum: typeof socketIdNum,
-          base64Data: typeof base64Data,
-          port: typeof port,
-          address: typeof address
-        }
-      });
-      
-      if (sendMethodExpectsCallbacks) {
-        // Use callback pattern
-        await Promise.race([
-          new Promise<void>((resolve, reject) => {
-            try {
-              console.log('[UdpModel] TRACE: Using callback pattern for send with params:', {
-                socketIdNum,
-                socketIdNumType: typeof socketIdNum,
-                dataLength: base64Data.length,
-                port,
-                portType: typeof port,
-                address,
-                addressType: typeof address
-              });
-              
-              // CRITICAL FIX: Ensure parameters match the native interface exactly
-              // The native interface expects: (socketId, data, port, address, resolve, reject)
-              console.log('[UdpModel] TRACE: Invoking native send with callback pattern now...');
-              this._nativeModule.send(
-                socketIdNum,
-                base64Data,
-                port,
-                address,
-                () => {
-                  console.log('[UdpModel] TRACE: Native send operation completed successfully via callback');
-                  resolve();
-                },
-                (error: string) => {
-                  console.error('[UdpModel] TRACE ERROR: Native send operation failed via callback:', error);
-                  reject(new Error(error));
-                }
-              );
-              console.log('[UdpModel] TRACE: Native send invocation completed (callbacks registered)');
-            } catch (e) {
-              console.error('[UdpModel] TRACE ERROR: Exception during send callback pattern:', e);
-              console.error('[UdpModel] TRACE ERROR: Error details:', {
-                name: e instanceof Error ? e.name : 'Unknown',
-                message: e instanceof Error ? e.message : String(e),
-                stack: e instanceof Error ? e.stack : 'No stack available'
-              });
-              reject(e instanceof Error ? e : new Error(String(e)));
-            }
-          }),
-          timeoutPromise
-        ]);
-      } else {
-        // Use promise pattern
-        console.log('[UdpModel] TRACE: Using promise pattern for send with exact params:', {
-          socketIdNum,
-          socketIdNumType: typeof socketIdNum,
-          base64DataLength: base64Data.length,
-          port,
-          portType: typeof port,
-          address,
-          addressType: typeof address
-        });
-        
-        await Promise.race([
-          this._nativeModule.send(socketIdNum, base64Data, port, address)
-            .then(() => {
-              console.log('[UdpModel] TRACE: Native send operation completed successfully via promise');
-            })
-            .catch((error: any) => {
-              console.error('[UdpModel] TRACE ERROR: Native send operation failed via promise:', error);
-              console.error('[UdpModel] TRACE ERROR: Error details:', {
-                errorType: typeof error,
-                errorStr: String(error),
-                errorObj: error instanceof Object ? JSON.stringify(error) : 'not an object'
-              });
-              throw error;
-            }),
-          timeoutPromise
-        ]);
-      }
+      // Always use promise pattern
+      await this._nativeModule.send(socketIdNum, base64String, port, address);
       
       debug('Message sent successfully');
-      console.log('[UdpModel] TRACE: Message sent successfully');
+      console.log('[UdpModel] Message sent successfully');
     } catch (error) {
-      console.error('[UdpModel] TRACE ERROR: Exception in send method:', error);
-      console.error('[UdpModel] TRACE ERROR: Error details:', {
+      console.error('[UdpModel] Exception in send method:', error);
+      console.error('[UdpModel] Error details:', {
         name: error instanceof Error ? error.name : 'Unknown',
         message: error instanceof Error ? error.message : String(error),
         stack: error instanceof Error ? error.stack : 'No stack available',
@@ -1033,92 +789,65 @@ export class UdpModel extends Model {
         port,
         address
       });
-      debug('Error sending message: %s', error instanceof Error ? error.message : String(error));
       throw error;
     }
   }
   
   /**
-   * Close a socket
+   * Close a socket.
+   * @param socketId The socket ID to close
+   * @returns A promise that resolves when the socket is closed
    */
   private async close(socketId: string): Promise<void> {
-    debug('Closing socket %s', socketId);
-    console.log('[UdpModel] Closing socket:', socketId);
+    const debug = this._debug.extend('close');
+    debug(`Closing socket ${socketId}`);
+    console.log(`[UdpModel] Closing socket ${socketId}`);
     
-    // Validate socket ID
-    const socketIdStr = this.validateSocketId(socketId);
-    
-    // Ensure the native module is available
-    if (!this._nativeModule || typeof this._nativeModule.close !== 'function') {
-      const error = new Error('Native UDP module or close method not available');
-      console.error('[UdpModel] ERROR: Native module not available for close operation');
-      throw error;
-    }
-    
-    // Convert socketId to number as required by the native module
-    const socketIdNum = parseInt(socketIdStr, 10);
-    
-    if (isNaN(socketIdNum)) {
-      throw new Error(`Invalid socketId for native close: ${socketIdStr} (cannot be parsed to a number)`);
-    }
-    
-    // Check if the native module's close method expects callbacks (3 arguments)
-    const closeMethodLength = typeof this._nativeModule.close.length === 'number' ? this._nativeModule.close.length : 0;
-    const closeMethodExpectsCallbacks = closeMethodLength === 3 || closeMethodLength === 0; // Some native modules don't report arg count correctly
-    
-    console.log('[UdpModel] Native close method info:', {
-      closeMethodLength,
-      expectedCallbackLength: 3,
-      expectedPromiseLength: 1,
-      expectsCallbacks: closeMethodExpectsCallbacks,
-      usingCallbackPattern: closeMethodExpectsCallbacks ? 'yes' : 'no',
-      isZeroLength: closeMethodLength === 0 ? 'yes (will use callbacks)' : 'no',
-      methodType: typeof this._nativeModule.close
-    });
-    
-    if (closeMethodExpectsCallbacks) {
-      // Use callback pattern
-      await new Promise<void>((resolve, reject) => {
-        try {
-          console.log('[UdpModel] Using callback pattern for close with socketId:', socketIdNum);
-          
-          this._nativeModule.close(
-            socketIdNum,
-            () => {
-              console.log('[UdpModel] Native close operation completed successfully via callback');
-              resolve();
-            },
-            (error: string) => {
-              console.error('[UdpModel] Native close operation failed via callback:', error);
-              reject(new Error(error));
-            }
-          );
-        } catch (e) {
-          reject(e instanceof Error ? e : new Error(String(e)));
-        }
-      });
-    } else {
-      // Use promise pattern
+    try {
+      // Validate socketId
+      if (!socketId) {
+        const error = new Error('Missing socketId for close operation');
+        console.error('[UdpModel] ERROR:', error.message);
+        throw error;
+      }
+      
+      // Ensure native module is available
+      if (!this._nativeModule || !this._nativeModule.close) {
+        const error = new Error('Native UDP module or close method not available');
+        console.error('[UdpModel] ERROR:', error.message);
+        throw error;
+      }
+      
+      // Convert socketId to number as required by the native module
+      const socketIdStr = String(socketId);
+      const socketIdNum = parseInt(socketIdStr, 10);
+      
+      if (isNaN(socketIdNum)) {
+        const error = new Error(`Invalid socketId for native close: ${socketIdStr} (cannot be parsed to a number)`);
+        console.error('[UdpModel] ERROR:', error.message);
+        throw error;
+      }
+      
       console.log('[UdpModel] Using promise pattern for close with socketId:', socketIdNum);
       
-      await this._nativeModule.close(socketIdNum)
-        .then(() => {
-          console.log('[UdpModel] Native close operation completed successfully via promise');
-        })
-        .catch((error: any) => {
-          console.error('[UdpModel] Native close operation failed via promise:', error);
-          throw error;
-        });
+      // Always use promise pattern
+      await this._nativeModule.close(socketIdNum);
+      
+      // Remove socket from our map
+      this._sockets.delete(socketIdStr);
+      
+      debug('Socket closed successfully');
+      console.log('[UdpModel] Socket closed successfully');
+    } catch (error) {
+      console.error('[UdpModel] Exception in close method:', error);
+      console.error('[UdpModel] Error details:', {
+        name: error instanceof Error ? error.name : 'Unknown',
+        message: error instanceof Error ? error.message : String(error),
+        stack: error instanceof Error ? error.stack : 'No stack available',
+        socketId
+      });
+      throw error;
     }
-    
-    // Remove socket from our map
-    this._sockets.delete(socketIdStr);
-    
-    // Remove any event handlers for this socket
-    this._socketEventHandlers.delete(socketIdStr);
-    
-    debug('Socket %s closed successfully', socketId);
-    console.log('[UdpModel] Socket %s closed successfully', socketId);
   }
   
   /**
@@ -1148,61 +877,20 @@ export class UdpModel extends Model {
       throw new Error(`Invalid socketId for native setBroadcast: ${socketIdStr} (cannot be parsed to a number)`);
     }
     
-    // Check if the native module's setBroadcast method expects callbacks (4 arguments)
-    const setBroadcastMethodLength = typeof this._nativeModule.setBroadcast.length === 'number' ? this._nativeModule.setBroadcast.length : 0;
-    const setBroadcastMethodExpectsCallbacks = setBroadcastMethodLength === 4 || setBroadcastMethodLength === 0; // Some native modules don't report arg count correctly
-    
-    console.log('[UdpModel] Native setBroadcast method info:', {
-      setBroadcastMethodLength,
-      expectedCallbackLength: 4,
-      expectedPromiseLength: 2,
-      expectsCallbacks: setBroadcastMethodExpectsCallbacks,
-      usingCallbackPattern: setBroadcastMethodExpectsCallbacks ? 'yes' : 'no',
-      isZeroLength: setBroadcastMethodLength === 0 ? 'yes (will use callbacks)' : 'no',
-      methodType: typeof this._nativeModule.setBroadcast
+    // Always use promise pattern
+    console.log('[UdpModel] Using promise pattern for setBroadcast with params:', {
+      socketIdNum,
+      flag
     });
     
-    if (setBroadcastMethodExpectsCallbacks) {
-      // Use callback pattern
-      await new Promise<void>((resolve, reject) => {
-        try {
-          console.log('[UdpModel] Using callback pattern for setBroadcast with params:', {
-            socketIdNum,
-            flag
-          });
-          
-          this._nativeModule.setBroadcast(
-            socketIdNum,
-            flag,
-            () => {
-              console.log('[UdpModel] Native setBroadcast operation completed successfully via callback');
-              resolve();
-            },
-            (error: string) => {
-              console.error('[UdpModel] Native setBroadcast operation failed via callback:', error);
-              reject(new Error(error));
-            }
-          );
-        } catch (e) {
-          reject(e instanceof Error ? e : new Error(String(e)));
-        }
+    await this._nativeModule.setBroadcast(socketIdNum, flag)
+      .then(() => {
+        console.log('[UdpModel] Native setBroadcast operation completed successfully via promise');
+      })
+      .catch((error: any) => {
+        console.error('[UdpModel] Native setBroadcast operation failed via promise:', error);
+        throw error;
       });
-    } else {
-      // Use promise pattern
-      console.log('[UdpModel] Using promise pattern for setBroadcast with params:', {
-        socketIdNum,
-        flag
-      });
-      
-      await this._nativeModule.setBroadcast(socketIdNum, flag)
-        .then(() => {
-          console.log('[UdpModel] Native setBroadcast operation completed successfully via promise');
-        })
-        .catch((error: any) => {
-          console.error('[UdpModel] Native setBroadcast operation failed via promise:', error);
-          throw error;
-        });
-    }
     
     debug('setBroadcast operation completed successfully');
     console.log('[UdpModel] setBroadcast operation completed successfully for socket %s with flag %s', 
@@ -1334,7 +1022,9 @@ export class UdpModel extends Model {
     try {
       // Close all sockets
       const closePromises: Promise<void>[] = [];
-      for (const [socketId, socket] of this._sockets.entries()) {
+      // Convert Map entries to array first to avoid iterator issues
+      const socketEntries = Array.from(this._sockets.entries());
+      for (const [socketId, socket] of socketEntries) {
         debug('Closing socket %s during shutdown', socketId);
         closePromises.push(socket.close());
       }
@@ -1806,5 +1496,189 @@ export class UdpModel extends Model {
       debug('Error setting up direct message listener: %o', error);
       console.error('[UdpModel] Error setting up direct message listener:', error);
     }
+  }
+
+  /**
+   * Set up native event listeners for UDP events
+   */
+  private _setupNativeEventListeners(): void {
+    console.log('[UdpModel] Setting up native event listeners');
+    
+    if (!this._eventEmitter) {
+      console.error('[UdpModel] ERROR: EventEmitter not available for setting up event listeners');
+      return;
+    }
+    
+    // Subscribe to standard UDP events
+    this._eventEmitter.addListener('udp-data', this._handleDataEvent.bind(this));
+    this._eventEmitter.addListener('udp-error', this._handleErrorEvent.bind(this));
+    this._eventEmitter.addListener('udp-listening', this._handleUdpEvent.bind(this));
+    this._eventEmitter.addListener('udp-close', this._handleCloseEvent.bind(this));
+    
+    console.log('[UdpModel] Native event listeners setup complete');
+  }
+
+  /**
+   * Handle UDP events from the native module
+   * @param event The event data from the native module
+   */
+  private _handleUdpEvent(event: any): void {
+    if (!event) {
+      console.error('[UdpModel] Received null or undefined event');
+      return;
+    }
+
+    console.log('[UdpModel] Received UDP event:', event);
+    
+    try {
+      // Extract the event name and standardize the event structure
+      const eventName = event.name || 'unknown';
+      const standardizedEvent = this.standardizeEvent(eventName, event);
+      
+      if (!standardizedEvent) {
+        console.error('[UdpModel] Failed to standardize event:', event);
+        return;
+      }
+      
+      // Process the event based on its type
+      switch (eventName) {
+        case 'udp-data':
+          this._handleDataEvent(standardizedEvent);
+          break;
+        case 'udp-error':
+          this._handleErrorEvent(standardizedEvent);
+          break;
+        case 'udp-close':
+          this._handleCloseEvent(standardizedEvent);
+          break;
+        default:
+          console.warn('[UdpModel] Unhandled event type:', eventName);
+          break;
+      }
+    } catch (error) {
+      console.error('[UdpModel] Error handling UDP event:', error);
+    }
+  }
+
+  /**
+   * Handle UDP data events
+   * @param event The standardized event data
+   */
+  private _handleDataEvent(event: any): void {
+    try {
+      // Extract socket ID
+      const socketId = String(event.socketId || '1');
+      
+      // Create a Buffer from the base64-encoded data
+      let msgBuffer: Buffer;
+      try {
+        msgBuffer = Buffer.from(event.data || '', 'base64');
+      } catch (err) {
+        console.error('[UdpModel] ERROR: Failed to decode base64 data:', err);
+        msgBuffer = Buffer.from('');
+      }
+      
+      // Create remote info object
+      const rinfo = {
+        address: event.address || '127.0.0.1',
+        port: event.port || 0,
+        family: event.family || 'IPv4',
+        size: msgBuffer.length
+      };
+      
+      // Emit the message event for the specific socket
+      this.emitSocketEvent(socketId, 'message', msgBuffer, rinfo);
+    } catch (error) {
+      console.error('[UdpModel] Error handling data event:', error);
+    }
+  }
+
+  /**
+   * Handle UDP error events
+   * @param event The standardized event data
+   */
+  private _handleErrorEvent(event: any): void {
+    try {
+      const socketId = String(event.socketId || '1');
+      const error = new Error(event.error || 'Unknown UDP error');
+      
+      // Emit the error event for the specific socket
+      this.emitSocketEvent(socketId, 'error', error);
+    } catch (error) {
+      console.error('[UdpModel] Error handling error event:', error);
+    }
+  }
+
+  /**
+   * Handle UDP close events
+   * @param event The standardized event data
+   */
+  private _handleCloseEvent(event: any): void {
+    try {
+      const socketId = String(event.socketId || '1');
+      
+      // Emit the close event for the specific socket
+      this.emitSocketEvent(socketId, 'close');
+      
+      // Clean up resources for this socket
+      this._sockets.delete(socketId);
+    } catch (error) {
+      console.error('[UdpModel] Error handling close event:', error);
+    }
+  }
+
+  /**
+   * Standardize event structure for different event types
+   * @param eventName The name of the event
+   * @param event The raw event data
+   * @returns A standardized event object
+   */
+  private standardizeEvent(eventName: string, event: any): any {
+    if (!event) {
+      console.error('[UdpModel] Cannot standardize null or undefined event');
+      return null;
+    }
+    
+    // Create a standardized event with default values
+    const standardizedEvent: any = {
+      ...event,
+      name: eventName,
+      timestamp: Date.now()
+    };
+    
+    // Define expected fields for different event types
+    const expectedFields: Record<string, string[]> = {
+      'udp-data': ['socketId', 'address', 'port', 'family', 'data', 'timestamp', 'size'],
+      'udp-error': ['socketId', 'error', 'timestamp'],
+      'udp-close': ['socketId', 'timestamp'],
+      'udp-listening': ['socketId', 'address', 'port', 'family', 'timestamp']
+    };
+    
+    // Check for missing expected fields
+    const expectedFieldsForEvent = expectedFields[eventName] || [];
+    const missingFields = expectedFieldsForEvent.filter(field => standardizedEvent[field] === undefined);
+    
+    if (missingFields.length > 0) {
+      console.warn(`[UdpModel] WARNING: Event ${eventName} is missing expected fields: ${missingFields.join(', ')}`);
+    }
+    
+    // Special handling for udp-data events
+    if (eventName === 'udp-data' && standardizedEvent.size === undefined && standardizedEvent.data) {
+      try {
+        if (Buffer.isBuffer(standardizedEvent.data)) {
+          standardizedEvent.size = standardizedEvent.data.length;
+        } else if (typeof standardizedEvent.data === 'string') {
+          standardizedEvent.size = Buffer.from(standardizedEvent.data, 'base64').length;
+        } else {
+          console.warn('[UdpModel] Unknown data type for size calculation');
+          standardizedEvent.size = 0;
+        }
+      } catch (error) {
+        console.error('[UdpModel] Error calculating data size:', error);
+        standardizedEvent.size = 0;
+      }
+    }
+    
+    return standardizedEvent;
   }
 } 
