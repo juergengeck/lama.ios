@@ -4,6 +4,8 @@
 
 import { ReactElement } from 'react';
 import type { Recipe, RecipeRule, StringValue, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 /**
  * Interface for a chat model
@@ -91,4 +93,86 @@ export interface AiResult {
 /**
  * Array of default attachment view factory entries
  */
-export const defaultAttachmentViewFactoryEntries: AttachmentViewFactoryEntry[] = []; 
+export const defaultAttachmentViewFactoryEntries: AttachmentViewFactoryEntry[] = [];
+
+/**
+ * Chat message and related types used by the AIAssistantModel
+ */
+
+/**
+ * Basic chat message structure
+ */
+export interface ChatMessage {
+  $type$: 'ChatMessage';
+  id: string;
+  text: string;
+  sender: SHA256IdHash<Person>;
+  timestamp: number;
+  attachments?: SHA256Hash[];
+  reactions?: MessageReaction[];
+  edited?: boolean;
+  editTimestamp?: number;
+  replyTo?: string;
+}
+
+/**
+ * Message reaction structure
+ */
+export interface MessageReaction {
+  emoji: string;
+  count: number;
+  users: SHA256IdHash<Person>[];
+}
+
+/**
+ * AI status notification for processing messages
+ */
+export interface AIProcessingStatus {
+  $type$: 'AIProcessingStatus';
+  messageId: SHA256Hash;
+  provider: string;
+  timestamp: number;
+  metadata?: Record<string, any>;
+}
+
+/**
+ * AI response to a message
+ */
+export interface AIResponse {
+  $type$: 'AIResponse';
+  messageId: SHA256Hash;
+  provider: string;
+  text: string;
+  timestamp: number;
+  metadata?: Record<string, any>;
+}
+
+/**
+ * Journal entry for topic events
+ */
+export interface JournalEntry {
+  $type$: 'JournalEntry';
+  id: string;
+  timestamp: number;
+  type: string;
+  name?: string;
+  topicId?: string;
+  isAIChat?: boolean;
+  data?: Record<string, any>;
+}
+
+/**
+ * Message data format for UI rendering
+ */
+export interface UIMessage {
+  id: string;
+  text: string;
+  sender: SHA256IdHash<Person>;
+  timestamp: number;
+  isMe: boolean;
+  displayName: string;
+  status?: 'sending' | 'sent' | 'error';
+  attachments?: SHA256Hash[];
+  reactions?: MessageReaction[];
+  isAI?: boolean;
+} 

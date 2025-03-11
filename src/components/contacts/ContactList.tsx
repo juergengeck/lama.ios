@@ -3,6 +3,9 @@
  * 
  * Mobile version of one.leute's LeuteView component.
  * Uses react-native-paper components instead of MUI.
+ * 
+ * NOTE: When changes are needed in this component, refer to the equivalent
+ * functionality in one.leute to ensure consistency between platforms.
  */
 
 import React, { useEffect, useState, useCallback } from 'react';
@@ -15,12 +18,45 @@ import type SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+import AIAssistantModel from '../../models/AIAssistantModel';
+
+/**
+ * ROOT CAUSE AND SOLUTION:
+ * 
+ * The TypeScript error was occurring because when importing with "type" keyword,
+ * TypeScript isn't always able to correctly resolve the full type hierarchy.
+ * 
+ * Specifically:
+ * 1. The base Model class defines 'onUpdated', but TypeScript wasn't seeing that 
+ *    LeuteModel inherits this property.
+ * 2. LeuteModel defines 'me()' in its type definition, but for some reason TypeScript 
+ *    wasn't resolving it in this specific file.
+ * 3. SomeoneModel defines methods like 'getMainProfileDisplayName', but TypeScript 
+ *    wasn't seeing them.
+ * 
+ * The solution is to use type assertions within the component code to help TypeScript 
+ * understand the actual runtime behavior, while keeping the public interface compatible 
+ * with the standard types.
+ */
+
+// Helper type for internal use only - not exposed in the component interface
+type SomeoneModelWithMethods = SomeoneModel & {
+  getMainProfileDisplayName(): Promise<string>;
+  mainProfile(): Promise<ProfileModel>;
+  leuteModel?: any; // Add leuteModel property
+  personId?: SHA256IdHash<Person>; // Add personId property
+};
 
 interface ContactListProps {
   /**
    * LeuteModel instance for accessing contacts
    */
   leuteModel: LeuteModel;
+  /**
+   * Optional AIAssistantModel for AI contact information
+   */
+  aiModel?: AIAssistantModel;
 }
 
 interface SomeonePreview {
@@ -30,137 +66,267 @@ interface SomeonePreview {
   avatar?: string;
 }
 
-export function ContactList({ leuteModel }: ContactListProps) {
-  const [me, setMe] = useState<SomeonePreview>();
+export function ContactList({ leuteModel, aiModel }: ContactListProps) {
+  const { t } = useTranslation('contacts');
+  const router = useRouter();
+  const theme = useTheme();
+  const [isLoading, setIsLoading] = useState(true);
+  const [me, setMe] = useState<SomeonePreview | null>(null);
   const [others, setOthers] = useState<SomeonePreview[]>([]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [isLoading, setIsLoading] = useState(true);
-  const theme = useTheme();
-  const router = useRouter();
-  const { t } = useTranslation();
+  const [error, setError] = useState<string | null>(null);
 
-  // Load contacts
-  useEffect(() => {
-    const loadContacts = async () => {
-      setIsLoading(true);
+  // Create a safer implementation of getMainProfileDisplayName
+  const getSafeDisplayName = async (someoneModel: SomeoneModelWithMethods): Promise<string> => {
+    try {
+      // First try to get the display name using the existing method
+      const displayName = await someoneModel.getMainProfileDisplayName();
+      if (displayName) return displayName;
+      
+      // Get the person ID to check if it's an AI contact
+      const personId = someoneModel.personId;
+      
+      // If we have an AI model, check if this is an AI contact directly
+      if (aiModel && personId) {
+        const isAI = await aiModel.isAIPersonId(personId);
+        if (isAI) {
+          // Get the profile to access model details
+          try {
+            const profile = await someoneModel.mainProfile();
+            if (profile) {
+              // For AI contacts, use architecture or model type if available
+              // Add safety checks for all property accesses
+              const modelName = 
+                (profile.architecture && typeof profile.architecture === 'string') ? profile.architecture :
+                (profile.modelType && typeof profile.modelType === 'string') ? profile.modelType :
+                (profile.data && profile.data.modelName && typeof profile.data.modelName === 'string') ? profile.data.modelName :
+                'AI Assistant';
+              return modelName;
+            }
+          } catch (profileError) {
+            console.error('Error accessing AI profile:', profileError);
+            return 'AI Assistant';
+          }
+          return 'AI Assistant';
+        }
+      }
+      
+      // For regular contacts with no name, use a default
+      return 'Unnamed Contact';
+    } catch (error) {
+      console.error('Error getting display name:', error);
+      return 'Error Getting Name';
+    }
+  };
+
+  // Enhanced version of contact loading with better error handling
+  const loadContacts = async () => {
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      // --- Get Current User's Contact ---
       try {
-        // Get me
-        const meModel = await leuteModel.me();
-        const meMainProfile = await meModel.mainProfile();
-        const meName = await meModel.getMainProfileDisplayName();
+        const meModel = await (leuteModel as any).me() as SomeoneModelWithMethods;
+        if (!meModel) throw new Error('Could not retrieve current user model');
+        
+        let meMainProfile;
+        try {
+          meMainProfile = await meModel.mainProfile();
+          if (!meMainProfile) throw new Error('Could not retrieve current user profile');
+        } catch (profileErr) {
+          console.error('Failed to get main profile for current user:', profileErr);
+          throw new Error('Failed to load your contact information');
+        }
+        
+        const meName = await getSafeDisplayName(meModel);
         
         setMe({
-          name: meName || t('contacts.unnamed'),
+          name: meName,
           mainProfile: meMainProfile,
           model: meModel,
-          avatar: undefined // TODO: Implement avatar support
+          avatar: meMainProfile && meMainProfile.data && typeof meMainProfile.data.avatarUrl === 'string' 
+            ? meMainProfile.data.avatarUrl 
+            : undefined
         });
+      } catch (meError) {
+        console.error('Error loading current user contact:', meError);
+        // Continue loading other contacts even if we can't load the current user
+      }
 
-        // Get others
-        const othersModels = await leuteModel.others();
-        const othersList = await Promise.all(
+      // --- Get Other Contacts ---
+      try {
+        // Get raw contacts list
+        const othersModels = await leuteModel.others() as SomeoneModelWithMethods[];
+        
+        // Process each contact with comprehensive error handling
+        const validContacts = await Promise.all(
           othersModels.map(async (someone) => {
-            const mainProfile = await someone.mainProfile();
-            const name = await someone.getMainProfileDisplayName();
+            if (!someone) return null;
+            
+            // Try to get main profile with explicit error handling
+            let mainProfile;
+            try {
+              mainProfile = await someone.mainProfile();
+              if (!mainProfile) {
+                console.log('No main profile found for contact, skipping');
+                return null;
+              }
+            } catch (profileErr) {
+              console.log('Error retrieving contact profile, skipping:', profileErr);
+              return null;
+            }
+            
+            // Get display name safely
+            const name = await getSafeDisplayName(someone);
             
             return {
-              name: name || t('contacts.unnamed'),
+              name,
               mainProfile,
               model: someone,
-              avatar: undefined // TODO: Implement avatar support
-            };
+              avatar: mainProfile && mainProfile.data && typeof mainProfile.data.avatarUrl === 'string' 
+                ? mainProfile.data.avatarUrl 
+                : undefined
+            } as SomeonePreview;
           })
         );
         
-        // Sort by name
-        setOthers(othersList.sort((a, b) => a.name.localeCompare(b.name)));
-      } catch (error) {
-        console.error('Error loading contacts:', error);
-      } finally {
-        setIsLoading(false);
+        // First filter out nulls
+        const nonNullContacts: SomeonePreview[] = [];
+        for (const contact of validContacts) {
+          if (contact !== null) {
+            nonNullContacts.push(contact);
+          }
+        }
+        
+        // Then sort by name
+        nonNullContacts.sort((a, b) => a.name.localeCompare(b.name));
+        
+        // Set the state with properly typed array
+        setOthers(nonNullContacts);
+      } catch (othersError) {
+        console.error('Error loading other contacts:', othersError);
+        setError('Failed to load contacts');
       }
-    };
+    } catch (e) {
+      console.error('Fatal error in loadContacts:', e);
+      setError('Failed to load contacts');
+    } finally {
+      setIsLoading(false);
+    }
+  };
 
+  // Load contacts
+  useEffect(() => {
     loadContacts();
 
-    // Subscribe to contact updates
-    const unsubscribe = leuteModel.onUpdated(() => {
+    // Subscribe to contact updates - onUpdated is inherited from the Model base class
+    // Use type assertion to help TypeScript understand the method
+    const unsubscribe = (leuteModel as any).onUpdated.listen(() => {
       loadContacts();
     });
 
     return () => {
       unsubscribe();
     };
-  }, [leuteModel, t]);
+  }, [leuteModel]);
 
   // Filter contacts based on search query
-  const filteredOthers = others.filter(contact => 
-    contact.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredOthers = others.filter(contact => {
+    // Ensure contact and contact.name are valid before using string methods
+    if (!contact || !contact.name || typeof contact.name !== 'string') {
+      return false;
+    }
+    // Use toLowerCase only after ensuring we have a valid string
+    const lowerName = contact.name.toLowerCase();
+    const lowerQuery = searchQuery.toLowerCase();
+    return lowerName.includes(lowerQuery);
+  });
 
   const handleContactPress = useCallback((someone: SomeonePreview) => {
     router.push(`/(screens)/contacts/${someone.mainProfile.personId}`);
   }, [router]);
 
   const handleAddContact = useCallback(() => {
-    router.push('/(screens)/contacts/new');
+    router.push('/(screens)/contacts/add-contact');
   }, [router]);
 
+  const meContact = me;
+
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <Searchbar
         placeholder={t('contacts.search')}
         onChangeText={setSearchQuery}
         value={searchQuery}
-        style={styles.searchBar}
+        style={[styles.searchBar, { backgroundColor: theme.colors.surface }]}
+        inputStyle={{ color: theme.colors.onSurface }}
+        placeholderTextColor={theme.colors.onSurfaceVariant}
+        iconColor={theme.colors.onSurfaceVariant}
       />
       
       {isLoading ? (
         <View style={styles.centerContainer}>
           <Text>{t('common.loading')}</Text>
         </View>
+      ) : error ? (
+        <View style={styles.centerContainer}>
+          <Text style={styles.errorText}>{error}</Text>
+          <IconButton
+            icon="refresh"
+            onPress={loadContacts}
+            style={styles.refreshButton}
+          />
+        </View>
       ) : (
-        <FlatList
-          data={filteredOthers}
-          keyExtractor={item => item.mainProfile.personId.toString()}
-          ListHeaderComponent={
-            me && (
-              <>
-                <List.Subheader>{t('contacts.me')}</List.Subheader>
+        <>
+          {meContact && (
+            <>
+              <View style={styles.contactsSection}>
+                <Text style={styles.sectionHeader}>{t('contacts.me')}</Text>
                 <List.Item
-                  title={me.name}
+                  title={meContact.name}
                   left={props => <List.Icon {...props} icon="account" />}
-                  onPress={() => handleContactPress(me)}
+                  onPress={() => handleContactPress(meContact)}
                 />
-                <Divider />
-                <List.Subheader>{t('contacts.others')}</List.Subheader>
-              </>
-            )
-          }
-          renderItem={({ item }) => (
-            <List.Item
-              title={item.name}
-              left={props => <List.Icon {...props} icon="account" />}
-              onPress={() => handleContactPress(item)}
-            />
+              </View>
+              <Divider />
+            </>
           )}
-          ItemSeparatorComponent={() => <Divider />}
-          ListEmptyComponent={
-            <View style={styles.centerContainer}>
-              <Text>{searchQuery ? t('contacts.noResults') : t('contacts.noContacts')}</Text>
-            </View>
-          }
-          contentContainerStyle={styles.list}
-        />
-      )}
 
-      <IconButton
-        icon="plus"
-        mode="contained"
-        size={24}
-        onPress={handleAddContact}
-        style={styles.fab}
-      />
+          <View style={styles.contactsSection}>
+            <Text style={styles.sectionHeader}>{t('contacts.others')}</Text>
+            {filteredOthers.length > 0 ? (
+              <FlatList
+                data={filteredOthers}
+                keyExtractor={(item, index) => `contact-${item.mainProfile.personId || index}`}
+                renderItem={({ item }) => (
+                  <List.Item
+                    title={item.name}
+                    left={props => <List.Icon {...props} icon="account" />}
+                    onPress={() => handleContactPress(item)}
+                  />
+                )}
+              />
+            ) : (
+              <View style={styles.centerContainer}>
+                <Text>
+                  {searchQuery ? t('contacts.noResults') : t('contacts.noContacts')}
+                </Text>
+              </View>
+            )}
+          </View>
+          
+          <View style={styles.addButton}>
+            <IconButton
+              icon="plus"
+              size={24}
+              mode="contained"
+              onPress={handleAddContact}
+            />
+          </View>
+        </>
+      )}
     </View>
   );
 }
@@ -168,7 +334,6 @@ export function ContactList({ leuteModel }: ContactListProps) {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#fff',
   },
   searchBar: {
     margin: 16,
@@ -186,5 +351,25 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 16,
     bottom: 16,
+  },
+  contactsSection: {
+    padding: 16,
+  },
+  sectionHeader: {
+    fontSize: 18,
+    fontWeight: 'bold',
+    marginBottom: 16,
+  },
+  addButton: {
+    position: 'absolute',
+    right: 16,
+    bottom: 16,
+  },
+  errorText: {
+    color: 'red',
+    marginBottom: 16,
+  },
+  refreshButton: {
+    marginTop: 8,
   },
 }); 

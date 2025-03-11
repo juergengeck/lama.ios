@@ -49,6 +49,9 @@ extern "C" {
 
 RCT_EXPORT_MODULE();
 
+// Prevent automatic synthesis of callableJSModules property
+@dynamic callableJSModules;
+
 - (instancetype)init {
   if (self = [super init]) {
     _buffers = [NSMutableDictionary dictionary];

@@ -7,7 +7,7 @@ import { View } from 'react-native';
 console.log('[ScreensLayout] Rendering screens layout');
 
 export default function ScreensLayout() {
-    const { t } = useTranslation('settings');
+    const { t } = useTranslation();
     const theme = useTheme();
     const router = useRouter();
     
@@ -30,7 +30,7 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="settings"
                 options={{
-                    headerTitle: t('settings.title'),
+                    headerTitle: t('settings:settings.title'),
                     headerRight: () => (
                         <IconButton
                             icon="home"
@@ -45,7 +45,7 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="edit-profile"
                 options={{
-                    headerTitle: t('profile.edit'),
+                    headerTitle: t('settings:profile.edit'),
                     headerLargeTitle: false,
                 }}
             />
@@ -53,7 +53,7 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="language-selection"
                 options={{
-                    headerTitle: t('language.title'),
+                    headerTitle: t('settings:language.title'),
                     headerLargeTitle: false,
                 }}
             />
@@ -61,7 +61,7 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="data-management"
                 options={{
-                    headerTitle: t('dataManagement.title'),
+                    headerTitle: t('settings:dataManagement.title'),
                     headerLargeTitle: false,
                 }}
             />
@@ -69,7 +69,7 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="about"
                 options={{
-                    headerTitle: t('about.title'),
+                    headerTitle: t('settings:about.title'),
                     headerLargeTitle: false,
                 }}
             />
@@ -77,7 +77,7 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="consent"
                 options={{
-                    headerTitle: t('consent.title'),
+                    headerTitle: t('settings:consent.title'),
                     headerLargeTitle: false,
                 }}
             />
@@ -102,6 +102,70 @@ export default function ScreensLayout() {
                                 style={{ margin: 0, marginRight: -8 }}
                             />
                         </View>
+                    ),
+                }}
+            />
+            
+            {/* Contact screens */}
+            <Stack.Screen
+                name="contacts/add-contact"
+                options={{
+                    headerTitle: t('contacts:add_contact.title'),
+                    headerLargeTitle: false,
+                    headerLeft: () => (
+                        <IconButton
+                            icon="arrow-left"
+                            onPress={() => router.back()}
+                            size={24}
+                            style={{ margin: 0 }}
+                        />
+                    ),
+                }}
+            />
+
+            <Stack.Screen
+                name="contacts/share-contact"
+                options={{
+                    headerTitle: t('contacts:share_contact.title'),
+                    headerLargeTitle: false,
+                    headerLeft: () => (
+                        <IconButton
+                            icon="arrow-left"
+                            onPress={() => router.back()}
+                            size={24}
+                            style={{ margin: 0 }}
+                        />
+                    ),
+                }}
+            />
+
+            <Stack.Screen
+                name="contacts/invite"
+                options={{
+                    headerTitle: t('contacts:invite.title', { defaultValue: 'Invite' }),
+                    headerLargeTitle: false,
+                    headerLeft: () => (
+                        <IconButton
+                            icon="arrow-left"
+                            onPress={() => router.back()}
+                            size={24}
+                            style={{ margin: 0 }}
+                        />
+                    ),
+                }}
+            />
+            
+            <Stack.Screen
+                name="contacts/[id]"
+                options={{
+                    headerLargeTitle: false,
+                    headerLeft: () => (
+                        <IconButton
+                            icon="arrow-left"
+                            onPress={() => router.back()}
+                            size={24}
+                            style={{ margin: 0 }}
+                        />
                     ),
                 }}
             />

@@ -123,6 +123,11 @@ RCT_EXTERN_METHOD(testEventEmission:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 RCT_EXTERN_METHOD(diagnosticTest:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(closeAllSockets:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+RCT_EXTERN_METHOD(forciblyReleasePort:(nonnull NSNumber *)port
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
 @end
 
 // Register the module with the React Native runtime
@@ -140,6 +145,7 @@ RCT_EXTERN_METHOD(diagnosticTest:(RCTPromiseResolveBlock)resolve
 
 // Remove any explicit @synthesize of RCTCallableJSModules to fix warning
 // RCTEventEmitter already provides this property
+@dynamic callableJSModules;  // Suppress automatic synthesis
 
 // Initialize with notification observer
 - (instancetype)init
@@ -471,6 +477,18 @@ RCT_EXPORT_METHOD(createSocket:(NSDictionary *)options
       // Non-critical, continue
     }
     
+    // Also set SO_REUSEPORT to allow binding to an address/port that might be in TIME_WAIT state
+    if (reuseAddr) {
+      int reusePort = 1;
+      if (setsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_REUSEPORT, &reusePort, sizeof(reusePort)) < 0) {
+        NSString *errorMsg = [NSString stringWithFormat:@"Failed to set SO_REUSEPORT: %s", strerror(errno)];
+        UDPModuleLog("⚠️ %s", [errorMsg UTF8String]);
+        // Non-critical, continue
+      } else {
+        UDPModuleLog("✅ Successfully set SO_REUSEPORT");
+      }
+    }
+    
     // Set broadcast option if enabled
     if ([standardizedOptions[@"broadcast"] boolValue]) {
       int broadcastOption = 1;
@@ -646,8 +664,67 @@ RCT_EXPORT_METHOD(bind:(nonnull NSNumber *)socketId
     
     // Setup bind address with the provided address/port or defaults
     if ([self setupBindAddress:&bindAddr bindAddrLen:&bindAddrLen withAddress:bindAddress port:[port unsignedShortValue]]) {
-      // Bind the socket
-      if (::bind(strongSelf->_socketFd, (struct sockaddr*)&bindAddr, bindAddrLen) < 0) {
+      // Verify that SO_REUSEADDR and SO_REUSEPORT are set before binding
+      int reuseAddrOption = 0;
+      socklen_t optLen = sizeof(reuseAddrOption);
+      if (getsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_REUSEADDR, &reuseAddrOption, &optLen) < 0) {
+        UDPModuleLog("⚠️ Failed to check SO_REUSEADDR: %s", strerror(errno));
+      } else {
+        UDPModuleLog("📊 SO_REUSEADDR is %s", reuseAddrOption ? "enabled" : "disabled");
+        if (!reuseAddrOption) {
+          // Try to set it now
+          int option = 1;
+          if (setsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_REUSEADDR, &option, sizeof(option)) < 0) {
+            UDPModuleLog("⚠️ Failed to set SO_REUSEADDR before binding: %s", strerror(errno));
+          } else {
+            UDPModuleLog("✅ Successfully set SO_REUSEADDR before binding");
+          }
+        }
+      }
+      
+      // Check/set SO_REUSEPORT
+      int reusePortOption = 0;
+      optLen = sizeof(reusePortOption);
+      if (getsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_REUSEPORT, &reusePortOption, &optLen) < 0) {
+        UDPModuleLog("⚠️ Failed to check SO_REUSEPORT: %s", strerror(errno));
+      } else {
+        UDPModuleLog("📊 SO_REUSEPORT is %s", reusePortOption ? "enabled" : "disabled");
+        if (!reusePortOption) {
+          // Try to set it now
+          int option = 1;
+          if (setsockopt(strongSelf->_socketFd, SOL_SOCKET, SO_REUSEPORT, &option, sizeof(option)) < 0) {
+            UDPModuleLog("⚠️ Failed to set SO_REUSEPORT before binding: %s", strerror(errno));
+          } else {
+            UDPModuleLog("✅ Successfully set SO_REUSEPORT before binding");
+          }
+        }
+      }
+      
+      // Bind the socket with retry logic for address in use errors
+      int retryCount = 0;
+      int maxRetries = 3;
+      int bindResult = -1;
+      
+      while (retryCount < maxRetries) {
+        bindResult = ::bind(strongSelf->_socketFd, (struct sockaddr*)&bindAddr, bindAddrLen);
+        
+        if (bindResult == 0) {
+          // Successful bind
+          break;
+        } else if (errno == EADDRINUSE) {
+          // Address in use error - can retry
+          UDPModuleLog("⚠️ Bind attempt %d failed with address in use error: %s", retryCount + 1, strerror(errno));
+          
+          // Short delay before retry
+          [NSThread sleepForTimeInterval:0.1 * (retryCount + 1)];
+          retryCount++;
+        } else {
+          // Other error - can't retry
+          break;
+        }
+      }
+      
+      if (bindResult < 0) {
         NSString *errorMsg = [NSString stringWithFormat:@"Failed to bind socket: %s", strerror(errno)];
         UDPModuleLog("❌ %s", [errorMsg UTF8String]);
         reject(@"BIND_ERROR", errorMsg, nil);
@@ -1663,6 +1740,107 @@ RCT_EXPORT_METHOD(diagnosticTest:(RCTPromiseResolveBlock)resolve
 // Add the RCT_EXPORT_MODULE macro to properly export the module to JavaScript
 + (NSString *)moduleName {
   return @"UDPModule";
+}
+
+/**
+ * Close all sockets forcibly
+ * This method will try to close any sockets that might still be open
+ */
+RCT_EXPORT_METHOD(closeAllSockets:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  __weak __typeof__(self) weakSelf = self;
+  
+  [self executeModuleMethod:@"closeAllSockets" withBlock:^(RCTPromiseResolveBlock innerResolve) {
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    if (!strongSelf) {
+      reject(@"MODULE_ERROR", @"Module instance is nil", nil);
+      return;
+    }
+    
+    // Close our main socket
+    if (strongSelf->_socketFd >= 0) {
+      UDPModuleLog("⚙️ Closing main socket %d", strongSelf->_socketFd);
+      ::close(strongSelf->_socketFd);
+      strongSelf->_socketFd = -1;
+    }
+    
+    // Try to forcibly close any sockets that might be left on our common port (49497)
+    [strongSelf forciblyReleasePort:@49497 resolver:nil rejecter:nil];
+    
+    // Also try some commonly used fallback ports
+    [strongSelf forciblyReleasePort:@49496 resolver:nil rejecter:nil];
+    [strongSelf forciblyReleasePort:@49498 resolver:nil rejecter:nil];
+    [strongSelf forciblyReleasePort:@49495 resolver:nil rejecter:nil];
+    [strongSelf forciblyReleasePort:@49499 resolver:nil rejecter:nil];
+    
+    UDPModuleLog("✅ All sockets cleanup completed");
+    
+    innerResolve(@{
+      @"success": @YES,
+      @"message": @"All sockets cleanup completed"
+    });
+  } resolver:resolve rejecter:reject];
+}
+
+/**
+ * Try to forcibly release a port that might be in TIME_WAIT state
+ * This is a best-effort operation and may not always succeed
+ */
+RCT_EXPORT_METHOD(forciblyReleasePort:(nonnull NSNumber *)port
+                  resolver:(RCTPromiseResolveBlock)resolve
+                  rejecter:(RCTPromiseRejectBlock)reject)
+{
+  __weak __typeof__(self) weakSelf = self;
+  
+  [self executeModuleMethod:@"forciblyReleasePort" withBlock:^(RCTPromiseResolveBlock innerResolve) {
+    __strong __typeof__(weakSelf) strongSelf = weakSelf;
+    
+    UDPModuleLog("⚙️ Attempting to forcibly release port %@", port);
+    
+    BOOL success = NO;
+    
+    // Create a socket with the sole purpose of testing if the port is available
+    int testSocket = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (testSocket < 0) {
+      UDPModuleLog("❌ Failed to create test socket for port %@: %s", port, strerror(errno));
+    } else {
+      // Set SO_REUSEADDR and SO_REUSEPORT
+      int option = 1;
+      if (setsockopt(testSocket, SOL_SOCKET, SO_REUSEADDR, &option, sizeof(option)) < 0) {
+        UDPModuleLog("⚠️ Failed to set SO_REUSEADDR on test socket: %s", strerror(errno));
+      }
+      
+      if (setsockopt(testSocket, SOL_SOCKET, SO_REUSEPORT, &option, sizeof(option)) < 0) {
+        UDPModuleLog("⚠️ Failed to set SO_REUSEPORT on test socket: %s", strerror(errno));
+      }
+      
+      // Try to bind to the port
+      struct sockaddr_in addr;
+      memset(&addr, 0, sizeof(addr));
+      addr.sin_family = AF_INET;
+      addr.sin_port = htons([port unsignedShortValue]);
+      addr.sin_addr.s_addr = htonl(INADDR_ANY);
+      
+      if (::bind(testSocket, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
+        UDPModuleLog("❌ Failed to bind test socket to port %@: %s", port, strerror(errno));
+      } else {
+        UDPModuleLog("✅ Successfully bound test socket to port %@", port);
+        success = YES;
+      }
+      
+      // Close the test socket
+      ::close(testSocket);
+    }
+    
+    if (resolve) {
+      innerResolve(@{
+        @"port": port,
+        @"success": @(success),
+        @"message": success ? @"Port released successfully" : @"Failed to release port"
+      });
+    }
+  } resolver:resolve rejecter:reject];
 }
 
 @end

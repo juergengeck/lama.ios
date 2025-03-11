@@ -4,10 +4,16 @@ import { useInstance } from './useInstance';
 import { Colors } from '@src/constants/Colors';
 import { createThemedStyles } from '@src/constants/ThemeStyles';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
-import type { SettingStoreApi } from '@refinio/one.core/lib/storage-base-common.js';
+import * as SecureStore from 'expo-secure-store';
+
+// Define the interface for propertyTree to match actual implementation
+interface PropertyTree {
+  getValue: (key: string) => Promise<string | null>;
+  setValue: (key: string, value: string) => Promise<void>;
+}
 
 interface Model extends BaseModel {
-  propertyTree: SettingStoreApi;
+  propertyTree: PropertyTree;
 }
 
 type ThemeContextType = {
@@ -111,8 +117,31 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
     setIsDarkMode(isDark);
   }, []);
 
+  // Load theme from direct storage at mount, before propertyTree is available
+  useEffect(() => {
+    const loadEarlyTheme = async () => {
+      try {
+        const darkMode = await getStoredDarkMode();
+        console.log('[AppTheme] Early theme load:', darkMode);
+        if (darkMode !== null) {
+          updateTheme(darkMode);
+        }
+      } catch (error) {
+        console.error('[AppTheme] Failed to load early theme:', error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+    
+    // Only load early if propertyTree is not yet available
+    if (!instance?.propertyTree) {
+      loadEarlyTheme();
+    }
+  }, [updateTheme, instance?.propertyTree]);
+
   /**
-   * Loads theme settings from storage
+   * Loads theme settings from propertyTree (when available)
+   * and ensures it's in sync with direct storage
    */
   const loadThemeSettings = useCallback(async () => {
     if (!instance?.propertyTree) {
@@ -124,21 +153,18 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
     setError(null);
     
     try {
-      // Get the dark mode setting
-      console.log('[AppTheme] Loading theme settings...');
-      const darkMode = await instance.propertyTree.getValue('darkMode');
-      console.log('[AppTheme] Loaded darkMode:', darkMode);
-      const isDark = darkMode === 'true';
-      updateTheme(isDark);
+      // Simply save the current dark mode to propertyTree
+      await instance.propertyTree.setValue('darkMode', String(isDarkMode));
+      console.log(`[AppTheme] Saved darkMode to propertyTree: ${isDarkMode}`);
     } catch (error) {
       console.error('[AppTheme] Failed to load theme settings:', error);
       setError(error instanceof Error ? error.message : 'Failed to load theme settings');
     } finally {
       setIsLoading(false);
     }
-  }, [instance?.propertyTree, updateTheme]);
+  }, [instance?.propertyTree, isDarkMode]);
 
-  // Load initial theme settings
+  // Load from propertyTree when it becomes available
   useEffect(() => {
     if (instance?.propertyTree) {
       loadThemeSettings();
@@ -150,8 +176,7 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
    */
   const toggleTheme = useCallback(async () => {
     if (!instance?.propertyTree) {
-      console.log('[AppTheme] No propertyTree available for toggle');
-      return;
+      console.log('[AppTheme] No propertyTree available for toggle, using direct storage');
     }
     
     setIsLoading(true);
@@ -164,10 +189,15 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
       // Update the theme immediately for better UX
       updateTheme(newDarkMode);
       
-      // Save the setting
-      console.log('[AppTheme] Saving theme setting...');
-      await instance.propertyTree.setValue('darkMode', String(newDarkMode));
-      console.log('[AppTheme] Theme setting saved');
+      // Save to direct storage
+      await setStoredDarkMode(newDarkMode);
+      
+      // Save to propertyTree if available
+      if (instance?.propertyTree) {
+        console.log('[AppTheme] Saving theme setting to propertyTree...');
+        await instance.propertyTree.setValue('darkMode', String(newDarkMode));
+        console.log('[AppTheme] Theme setting saved to propertyTree');
+      }
     } catch (error) {
       console.error('[AppTheme] Failed to toggle theme:', error);
       // Revert on error
@@ -196,4 +226,23 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
   );
 }
 
-export default AppThemeProvider; 
+export default AppThemeProvider;
+
+// Direct access to theme setting via storage (available before propertyTree)
+export async function getStoredDarkMode(): Promise<boolean | null> {
+  try {
+    const result = await SecureStore.getItemAsync('app_darkMode');
+    return result === 'true' ? true : result === 'false' ? false : null;
+  } catch (error) {
+    console.error('[AppTheme] Error getting stored dark mode:', error);
+    return null;
+  }
+}
+
+export async function setStoredDarkMode(isDarkMode: boolean): Promise<void> {
+  try {
+    await SecureStore.setItemAsync('app_darkMode', String(isDarkMode));
+  } catch (error) {
+    console.error('[AppTheme] Error setting stored dark mode:', error);
+  }
+} 

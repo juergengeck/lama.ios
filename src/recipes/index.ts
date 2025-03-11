@@ -9,12 +9,16 @@ import type { Recipe } from '@refinio/one.core/lib/recipes.js';
 import { MessageRecipe, TypingStatusRecipe } from './MessageRecipes';
 import RoleCertificate from './RoleCertificate';
 import { LLMRecipe } from './llm';
+import { JournalEntryRecipe } from './JournalRecipes';
 
 // Application recipes in registration order
 const ALL_RECIPES: Recipe[] = [
   // Core functionality
   RoleCertificate.Recipe,
   LLMRecipe,
+  
+  // Journal
+  JournalEntryRecipe,
   
   // Communication
   MessageRecipe,
@@ -26,7 +30,8 @@ export {
   RoleCertificate,
   LLMRecipe,
   MessageRecipe,
-  TypingStatusRecipe
+  TypingStatusRecipe,
+  JournalEntryRecipe
 };
 
 // Export the recipe collection

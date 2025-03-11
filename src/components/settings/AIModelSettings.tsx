@@ -8,15 +8,14 @@
  * - Shows model usage stats
  */
 
-import React, { useState, useCallback, useEffect } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { View, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform } from 'react-native';
-import { Text, List, IconButton, useTheme as usePaperTheme, Surface, TextInput, Appbar, HelperText, Switch, Divider, Dialog, Portal } from 'react-native-paper';
+import { Text, List, IconButton, useTheme as usePaperTheme, Surface, TextInput, Appbar, HelperText, Switch, Divider, Dialog, Portal, Button, ProgressBar } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
-import { useOne } from '@/providers/app/OneProvider';
-import { PREDEFINED_MODELS } from '../../models/ai/predefinedModels';
+import { useOne } from '@src/providers/app/OneProvider';
 import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
-import type { AppModel } from '@/models/AppModel';
+import { AppModel } from '@src/models/AppModel';
 import { useTheme } from '@src/providers/app/AppTheme';
 import { useNavigation } from '@react-navigation/native';
 import { Asset } from 'expo-asset';
@@ -29,7 +28,8 @@ import type { LLMDefinition } from '@src/types/llm';
 import type { LLM } from '@src/types/llm';
 import { useInstance } from '@src/providers/app/useInstance';
 import type { AIMetadata } from '../../@OneObjectInterfaces';
-import { AIAssistantModel } from '@src/models/AIAssistantModel';
+import AIAssistantModel from '@src/models/AIAssistantModel';
+import { LLMRecipe } from '@src/recipes/llm';
 
 // Types
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
@@ -66,547 +66,523 @@ function formatNumber(num: number): string {
 
 export function AIModelSettings({ loading: parentLoading = false, error: parentError }: AIModelSettingsProps) {
   const { t } = useTranslation('settings');
+  const { t: tButtons } = useTranslation('buttons');
   const { theme, isLoading: themeLoading } = useTheme();
   const paperTheme = usePaperTheme();
   const navigation = useNavigation();
-  const { model: appModel, isInitializing } = useOne();
+  const { model, isInitializing } = useOne();
+  const appModel = model as unknown as AppModel;
+  const { styles: themedStyles } = useTheme();
 
-  // Simplified state
-  const [state, setState] = useState({
-    loading: false,
-    error: undefined as string | undefined,
-    models: [] as LLM[],
-    importing: {
-      active: false,
-      file: null as string | null,
-      progress: 0,
-      status: null as string | null
-    },
-    urlDialog: {
-      visible: false,
-      url: ''
-    }
+  // Simple state without complex nested objects
+  const [models, setModels] = useState<LLM[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | undefined>(undefined);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
+  const [importing, setImporting] = useState({
+    active: false,
+    file: null as string | null,
+    progress: 0,
+    status: null as string | null
+  });
+  const [urlDialog, setUrlDialog] = useState({
+    visible: false,
+    url: ''
   });
 
-  // Load models on mount and when app model changes
+  // Load models on mount and when they change
   useEffect(() => {
-    if (!appModel || isInitializing) return;
-    loadModels();
+    // Only try to load models if initialization is complete
+    if (!isInitializing) {
+      loadModels();
+    }
+    
+    // Set up listener for model updates
+    const setupListener = async () => {
+      try {
+        if (!appModel || isInitializing) return;
+        
+        try {
+          const manager = appModel.getModelManager();
+          const unsubscribe = manager.onModelsUpdated.listen(async () => {
+            console.log('[AIModelSettings] Models updated, refreshing list');
+            await loadModels();
+          });
+          
+          return () => {
+            unsubscribe();
+          };
+        } catch (err) {
+          console.warn('[AIModelSettings] Error setting up model update listener:', err);
+        }
+      } catch (err) {
+        console.error('[AIModelSettings] Error setting up model update listener:', err);
+      }
+    };
+    
+    const cleanup = setupListener();
+    return () => {
+      if (cleanup && typeof cleanup.then === 'function') {
+        cleanup.then(fn => fn && fn());
+      }
+    };
   }, [appModel, isInitializing]);
 
+  // Effect to retry loading models when initialization completes
+  useEffect(() => {
+    if (!isInitializing && appModel) {
+      loadModels();
+    }
+  }, [isInitializing, appModel]);
+
   const loadModels = async () => {
-    if (!appModel) return;
+    // If still initializing, don't try to load models yet
+    if (isInitializing) {
+      console.log('[AIModelSettings] Still initializing, skipping loadModels');
+      return;
+    }
+
+    setLoading(true);
+    setError(undefined);
     
-    setState(s => ({ ...s, loading: true }));
     try {
-      // Safely check if modelManager exists
-      const modelManager = appModel.getModelManager?.();
-      if (!modelManager) {
-        setState(s => ({ 
-          ...s, 
-          // We don't treat this as an error, just a state
-          models: [],
-          loading: false 
-        }));
+      if (!appModel) {
+        console.warn('[AIModelSettings] App model not available, will retry when initialized');
+        setLoading(false);
         return;
       }
-      
-      const modelList = await modelManager.listModels();
-      setState(s => ({ ...s, models: modelList, error: undefined, loading: false }));
+
+      let manager;
+      try {
+        manager = appModel.getModelManager();
+      } catch (e) {
+        console.warn('[AIModelSettings] Failed to get model manager, will retry when initialized:', e);
+        setLoading(false);
+        return;
+      }
+
+      const modelList = await manager.listModels();
+      setModels(modelList);
     } catch (err) {
-      console.error('[AIModelSettings] Failed to load models:', err);
-      setState(s => ({ 
-        ...s, 
-        models: [], // Empty list instead of error
-        loading: false 
-      }));
+      console.error('[AIModelSettings] Error loading models:', err);
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoading(false);
     }
   };
 
-  const handleOperation = async (operation: () => Promise<void>, errorMsg?: string) => {
+  const handleDelete = async (modelId: string) => {
     try {
-      setState(s => ({ ...s, error: undefined }));
-      await operation();
+      setLoading(true);
+      setError(undefined);
+      
+      const manager = appModel.getModelManager();
+      await manager.deleteModel(modelId);
+      
+      // Reload models after deletion
       await loadModels();
     } catch (err) {
-      console.error('[AIModelSettings] Operation failed:', err);
-      setState(s => ({ 
-        ...s, 
-        error: errorMsg || (err instanceof Error ? err.message : String(err))
-      }));
+      console.error('[AIModelSettings] Delete failed:', err);
+      setError(err instanceof Error ? err.message : String(err));
+      setLoading(false);
+    } finally {
+      setConfirmDelete(null);
     }
   };
 
   const handleFileImport = async () => {
-    if (!appModel) {
-      console.error('[AIModelSettings] No app model available');
-      return;
-    }
-    
     try {
-      console.log('[AIModelSettings] Starting file import process');
+      setImporting({
+        ...importing,
+        active: true,
+        status: 'Selecting file...'
+      });
       
-      // 1. Set initial state
-      setState(s => ({ 
-        ...s, 
-        error: undefined,
-        importing: { 
-          active: true, 
-          file: null,
-          progress: 0,
-          status: 'Selecting file...' 
-        } 
-      }));
-
-      // 2. Get file from picker
-      console.log('[AIModelSettings] Opening document picker');
       const result = await DocumentPicker.getDocumentAsync({
-        type: 'application/octet-stream',
+        type: '*/*',
         copyToCacheDirectory: true
       });
-
-      console.log('[AIModelSettings] Document picker result:', result);
-
-      if (result.canceled || !result.assets || result.assets.length === 0) {
-        console.log('[AIModelSettings] File picker cancelled or no file selected');
-        setState(s => ({ 
-          ...s, 
-          importing: { 
-            active: false, 
-            file: null,
-            progress: 0,
-            status: null 
-          } 
-        }));
+      
+      if (result.canceled) {
+        setImporting({
+          ...importing,
+          active: false
+        });
         return;
       }
-
-      const asset = result.assets[0];
-      console.log('[AIModelSettings] Selected file:', asset);
-
-      // 3. Get model manager
+      
+      const file = result.assets[0];
+      
+      // Extract the original filename from the URI if possible
+      const originalFilename = file.name;
+      console.log(`[AIModelSettings] Selected file: ${originalFilename}`);
+      
+      setImporting({
+        ...importing,
+        file: originalFilename,
+        status: 'Importing model...',
+        progress: 0.1
+      });
+      
       const manager = appModel.getModelManager();
-      if (!manager) {
-        throw new Error('Model manager not found');
+      
+      // Make sure to include all required fields when importing
+      // Most importantly, pass the original filename to ensure it's preserved
+      const importedModel = await manager.importFromFile(file.uri, {
+        name: originalFilename.replace(/\.(bin|gguf)$/, ''),
+        filename: originalFilename, // This is critical - pass the original filename
+        active: false,
+        deleted: false,
+        creator: 'user'
+      });
+      
+      console.log('[AIModelSettings] Model imported successfully:', {
+        name: importedModel.name,
+        active: importedModel.active,
+        $type$: importedModel.$type$,
+        filename: importedModel.filename
+      });
+      
+      setImporting({
+        ...importing,
+        status: 'Setting up AI assistant...',
+        progress: 0.7
+      });
+      
+      try {
+        const aiAssistantModel = appModel.getAIAssistantModel();
+        await aiAssistantModel.setupAIAssistant(importedModel);
+        await aiAssistantModel.initializeAITopics();
+        
+        Alert.alert(
+          'Success',
+          `${t('settings.ai.models.import.success')} ${t('settings.ai.contact.created')}`
+        );
+      } catch (aiError) {
+        console.error('[AIModelSettings] Failed to setup AI assistant:', aiError);
+        
+        if (aiError instanceof Error && aiError.message.includes('JournalEntry')) {
+          try {
+            const aiAssistantModel = appModel.getAIAssistantModel();
+            await aiAssistantModel.initializeAITopics();
+            
+            Alert.alert(
+              'Success',
+              `${t('settings.ai.models.import.success')} ${t('settings.ai.contact.partialSetup', { 
+                defaultValue: 'AI Contact was set up, but journal entry creation failed. The model should still be usable.' 
+              })}`
+            );
+          } catch (topicError) {
+            Alert.alert(
+              t('common:warning', { defaultValue: 'Warning' }),
+              t('settings.ai.contact.setupFailed', { 
+                defaultValue: 'Model was imported but setting up the AI contact failed. You may need to create a contact manually.' 
+              })
+            );
+          }
+        } else {
+          Alert.alert(
+            t('common:warning', { defaultValue: 'Warning' }),
+            t('settings.ai.contact.setupFailed', { 
+              defaultValue: 'Model was imported but setting up the AI contact failed. You may need to create a contact manually.' 
+            })
+          );
+        }
       }
-      console.log('[AIModelSettings] Got model manager');
+      
+      setImporting({
+        active: false,
+        file: null,
+        progress: 0,
+        status: null
+      });
+      
+      await loadModels();
+    } catch (err) {
+      console.error('[AIModelSettings] Import failed:', err);
+      setError(err instanceof Error ? err.message : String(err));
+      setImporting({
+        active: false,
+        file: null,
+        progress: 0,
+        status: null
+      });
+    }
+  };
 
-      // 4. Update status
-      setState(s => ({ 
-        ...s, 
-        importing: { 
-          ...s.importing,
-          file: asset.name,
-          status: 'Importing model...' 
-        } 
-      }));
-
-      // 5. Create metadata
-      const baseMetadata: Partial<LLM> = {
-        name: asset.name.replace(/\.[^/.]+$/, ''),
-        filename: asset.name,
+  const handleUrlImport = async (url: string) => {
+    if (!url) return;
+    
+    setUrlDialog({
+      ...urlDialog,
+      visible: false
+    });
+    
+    setImporting({
+      active: true,
+      file: null,
+      status: 'Downloading model...',
+      progress: 0.05
+    });
+    
+    try {
+      const manager = appModel.getModelManager();
+      const importedModelDef = await manager.importFromUrl(url);
+      
+      setImporting({
+        ...importing,
+        status: 'Setting up AI assistant...',
+        progress: 0.7
+      });
+      
+      // Get AI assistant model to access owner personId
+      const aiAssistantModel = appModel.getAIAssistantModel();
+      
+      // Convert LLMDefinition to LLM format for the AI assistant
+      const importedModel: LLM = {
+        $type$: 'LLM',
+        name: importedModelDef.name,
+        filename: importedModelDef.metadata.filename || 'model.gguf',
         modelType: 'local',
-        capabilities: ['chat', 'inference'],
+        deleted: false,
+        active: false,  // Explicitly set as required by validation
+        creator: 'user',
+        created: Date.now(),
+        modified: Date.now(),
+        createdAt: new Date().toISOString(),
+        size: importedModelDef.size,
+        capabilities: importedModelDef.capabilities,
         lastInitialized: Date.now(),
         lastUsed: new Date().toISOString(),
         usageCount: 0,
-        deleted: false,
-        createdAt: new Date().toISOString(),
-        size: asset.size
+        personId: aiAssistantModel.ownerPersonId,
+        architecture: importedModelDef.architecture,
+        contextLength: importedModelDef.metadata.contextLength || 2048,
+        threads: importedModelDef.metadata.threads || 4,
+        // Convert parameters to object format as required by LLM interface
+        parameters: {
+          temperature: 0.7,
+          maxTokens: 2048,
+          threads: importedModelDef.metadata.threads || 4,
+          contextSize: importedModelDef.metadata.contextLength || 2048,
+        },
+        quantization: importedModelDef.metadata.quantization || 'unknown',
+        localModel: {
+          path: importedModelDef.metadata.path || '',
+          loaded: false
+        }
       };
-
-      // 6. Import model file
-      console.log('[AIModelSettings] Starting model import');
-      const llm = await manager.importFromFile(asset.uri, baseMetadata);
-      console.log('[AIModelSettings] Model imported successfully:', llm);
-
-      setState(s => ({
-        ...s,
-        importing: {
-          ...s.importing,
-          progress: 1,
-          status: 'Import complete'
-        }
-      }));
-
-      // Clear import status after delay
-      setTimeout(() => {
-        setState(s => ({
-          ...s,
-          importing: {
-            active: false,
-            file: null,
-            progress: 0,
-            status: null
+      
+      try {
+        await aiAssistantModel.setupAIAssistant(importedModel);
+        await aiAssistantModel.initializeAITopics();
+        
+        Alert.alert(
+          'Success',
+          `${t('settings.ai.models.import.success')} ${t('settings.ai.contact.created')}`
+        );
+      } catch (aiError) {
+        console.error('[AIModelSettings] Failed to setup AI assistant:', aiError);
+        
+        if (aiError instanceof Error && aiError.message.includes('JournalEntry')) {
+          try {
+            await aiAssistantModel.initializeAITopics();
+            
+            Alert.alert(
+              'Success',
+              `${t('settings.ai.models.import.success')} ${t('settings.ai.contact.partialSetup', { 
+                defaultValue: 'AI Contact was set up, but journal entry creation failed. The model should still be usable.' 
+              })}`
+            );
+          } catch (topicError) {
+            Alert.alert(
+              t('common:warning', { defaultValue: 'Warning' }),
+              t('settings.ai.contact.setupFailed', { 
+                defaultValue: 'Model was imported but setting up the AI contact failed. You may need to create a contact manually.' 
+              })
+            );
           }
-        }));
-        // Refresh model list
-        loadModels();
-      }, 3000);
-
-    } catch (error) {
-      console.error('[AIModelSettings] Import failed:', error);
-      setState(s => ({ 
-        ...s, 
-        error: error instanceof Error ? error.message : String(error),
-        importing: {
-          active: false,
-          file: null,
-          progress: 0,
-          status: null
+        } else {
+          Alert.alert(
+            t('common:warning', { defaultValue: 'Warning' }),
+            t('settings.ai.contact.setupFailed', { 
+              defaultValue: 'Model was imported but setting up the AI contact failed. You may need to create a contact manually.' 
+            })
+          );
         }
-      }));
+      }
+      
+      setImporting({
+        active: false,
+        file: null,
+        progress: 0,
+        status: null
+      });
+      
+      await loadModels();
+    } catch (err) {
+      console.error('[AIModelSettings] URL import error:', err);
+      setError(err instanceof Error ? err.message : String(err));
+      setImporting({
+        active: false,
+        file: null,
+        progress: 0,
+        status: null
+      });
     }
   };
 
-  const handleImportFromAsset = async (model: LLMDefinition) => {
-    if (!appModel || !model.metadata.downloadUrl) return;
-    
-    setState(s => ({
-      ...s,
-      importing: {
-        active: true,
-        file: model.metadata.filename,
-        progress: 0,
-        status: 'Downloading model...'
-      }
-    }));
+  return (
+    <>
+      {/* Import Options Section */}
+      <List.Subheader>{t('settings.ai.models.importModel', { defaultValue: 'Import Model' })}</List.Subheader>
+      
+      <List.Item
+        title={t('settings.ai.models.importFromFile', { defaultValue: 'Import from File' })}
+        description={t('settings.ai.models.importFromFileDescription', { defaultValue: 'Select a model file' })}
+        style={themedStyles.settingsItem}
+        right={props => <List.Icon {...props} icon="file" />}
+        onPress={handleFileImport}
+        disabled={loading || importing.active}
+      />
+      
+      <List.Item
+        title={t('settings.ai.models.importFromUrl', { defaultValue: 'Import from URL' })}
+        description={t('settings.ai.models.importFromUrlDescription', { defaultValue: 'Import from Hugging Face or direct URL' })}
+        style={themedStyles.settingsItem}
+        right={props => <List.Icon {...props} icon="link" />}
+        onPress={() => setUrlDialog({ ...urlDialog, visible: true })}
+        disabled={loading || importing.active}
+      />
 
-    await handleOperation(async () => {
-      const manager = appModel.getModelManager();
-      await manager.importFromUrl(model.metadata.downloadUrl!, model.id);
-
-      setState(s => ({
-        ...s,
-        importing: {
-          ...s.importing,
-          progress: 1,
-          status: 'Import complete'
-        }
-      }));
-
-      // Clear import status after delay
-      setTimeout(() => {
-        setState(s => ({
-          ...s,
-          importing: {
-            active: false,
-            file: null,
-            progress: 0,
-            status: null
-          }
-        }));
-      }, 3000);
-    }, t('settings.ai.models.error.importFailed'));
-  };
-
-  // Show loading state if app is initializing or actively loading models
-  const isLoading = isInitializing || state.loading;
-  const error = parentError || state.error;
-
-  if (isLoading) {
-    return (
-      <View style={localStyles.loadingContainer}>
-        <ActivityIndicator size="large" color={paperTheme.colors.primary} />
-        <Text style={{ marginTop: 10, color: paperTheme.colors.onSurface }}>
-          {isInitializing ? t('common.loading') : t('settings.ai.models.loading')}
-        </Text>
-      </View>
-    );
-  }
-
-  // Show informational state if app model is not available after initialization
-  if (!appModel && !isInitializing) {
-    return (
-      <View style={localStyles.loadingContainer}>
-        <View style={localStyles.infoContainer}>
-          <Text style={{ color: paperTheme.colors.onSurface, fontSize: 16, marginBottom: 10 }}>
-            {t('settings.ai.models.noModel')}
-          </Text>
-          <Text style={{ color: paperTheme.colors.onSurfaceVariant, textAlign: 'center' }}>
-            {t('settings.ai.models.noAIModelsDescription')}
+      <Divider style={{ marginVertical: 8 }} />
+      
+      {/* Installed Models Section */}
+      <List.Subheader>{t('settings.ai.models.installedModels', { defaultValue: 'Installed Models' })}</List.Subheader>
+      
+      {(loading || parentLoading || isInitializing) && (
+        <View style={{ padding: 16, alignItems: 'center' }}>
+          <ActivityIndicator size="small" />
+          <Text style={{ marginTop: 8 }}>{t('common.loading', { defaultValue: 'Loading...' })}</Text>
+        </View>
+      )}
+      
+      {!loading && !parentLoading && !isInitializing && (error || parentError) && (
+        <View style={{ padding: 16, backgroundColor: '#ffeeee', marginHorizontal: 16, borderRadius: 8, marginBottom: 16 }}>
+          <Text style={{ color: paperTheme.colors.error }}>{error || parentError || t('common.error', { defaultValue: 'An error occurred' })}</Text>
+          <Text style={{ marginTop: 8, fontSize: 12, color: paperTheme.colors.error }}>
+            {t('settings.ai.models.errorDescription', { defaultValue: 'Could not load models. Please try again.' })}
           </Text>
         </View>
-      </View>
-    );
-  }
-
-  // Show informational state if model manager is not available
-  if (!appModel?.getModelManager?.() && !isInitializing) {
-    return (
-      <ScrollView style={localStyles.container}>
-        <List.Section>
-          <Text variant="titleMedium" style={[localStyles.sectionTitle, { color: paperTheme.colors.onSurface }]}>
-            {t('settings.ai.models.status')}
-          </Text>
-          
-          <View style={localStyles.infoContainer}>
-            <Text style={{ color: paperTheme.colors.onSurface, fontSize: 16, marginBottom: 10 }}>
-              {t('settings.ai.models.noModelManager', { defaultValue: 'AI models are not configured' })}
-            </Text>
-            <Text style={{ color: paperTheme.colors.onSurfaceVariant, textAlign: 'center', marginBottom: 16 }}>
-              {t('settings.ai.models.needsConfiguration', { defaultValue: 'AI features need to be configured. This could be due to hardware limitations, network issues, or incomplete setup.' })}
-            </Text>
-          </View>
-
-          <Text variant="titleMedium" style={[localStyles.sectionTitle, { color: paperTheme.colors.onSurface }]}>
-            {t('settings.ai.models.import.title')}
-          </Text>
-
-          <List.Item
-            title={<Text>{t('settings.ai.models.import.fromFile')}</Text>}
-            description={
-              <Text>
-                {t('settings.ai.models.import.error.noFile')}
-              </Text>
-            }
-            right={props => (
-              <IconButton
-                icon="file-upload"
-                iconColor={paperTheme.colors.primary}
-                onPress={handleFileImport}
-                disabled={true}
-              />
-            )}
-          />
-
-          <Text variant="bodySmall" style={[localStyles.subsectionTitle, { color: paperTheme.colors.onSurfaceVariant }]}>
-            {t('settings.ai.models.recommended')}
-          </Text>
-
-          {PREDEFINED_MODELS.map((predefinedModel) => (
-            <List.Item
-              key={predefinedModel.id}
-              title={<Text>{predefinedModel.name}</Text>}
-              description={
-                <Text>
-                  {`${formatSize(predefinedModel.size)} • ${formatNumber(predefinedModel.parameters)} parameters`}
-                </Text>
-              }
-              right={props => (
-                <IconButton
-                  icon="package-variant"
-                  iconColor={paperTheme.colors.outline}
-                  disabled={true}
-                />
-              )}
-            />
-          ))}
-        </List.Section>
-      </ScrollView>
-    );
-  }
-
-  return (
-    <ScrollView style={localStyles.container}>
-      <List.Section>
-        <Text variant="titleMedium" style={[localStyles.sectionTitle, { color: paperTheme.colors.onSurface }]}>
-          {t('settings.ai.models.installed')}
-        </Text>
-
-        {state.models.map((model) => (
-          <List.Item
-            key={model.name}
-            title={<Text>{model.name}</Text>}
-            description={
-              <Text>
-                {`${formatSize(model.size)} • ${formatNumber(model.parameters || 0)} parameters`}
-              </Text>
-            }
-            right={props => (
-              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
-                <IconButton
-                  icon="delete"
-                  iconColor={paperTheme.colors.error}
-                  onPress={() => handleOperation(async () => {
-                    const manager = appModel?.getModelManager();
-                    if (!manager) return;
-                    await manager.deleteModel(model.name);
-                  })}
-                />
-              </View>
-            )}
-          />
-        ))}
-
-        <Text variant="titleMedium" style={[localStyles.sectionTitle, { color: paperTheme.colors.onSurface }]}>
-          {t('settings.ai.models.import.title')}
-        </Text>
-
+      )}
+      
+      {!loading && !parentLoading && !isInitializing && !error && !parentError && models.length === 0 && (
         <List.Item
-          title={<Text>{t('settings.ai.models.import.fromFile')}</Text>}
-          description={
-            <Text>
-              {state.importing.file || error || t('settings.ai.models.import.error.noFile')}
-            </Text>
-          }
+          title={t('settings.ai.models.noModelsTitle', { defaultValue: 'No Models' })}
+          description={t('settings.ai.models.noModelsDescription', { defaultValue: 'Import a model to get started.' })}
+          style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
+        />
+      )}
+      
+      {!loading && !parentLoading && !isInitializing && !error && !parentError && models.map((model, index, array) => (
+        <List.Item
+          key={model.$versionHash$ || model.filename || Math.random().toString()}
+          title={model.name}
+          description={`${formatSize(model.size)} • ${formatNumber(model.threads || 0)} params`}
+          style={[
+            themedStyles.settingsItem,
+            index === array.length - 1 ? themedStyles.settingsItemLast : null
+          ]}
           right={props => (
             <IconButton
-              icon="file-upload"
-              iconColor={paperTheme.colors.primary}
-              onPress={handleFileImport}
-              disabled={state.importing.active}
+              {...props}
+              icon="trash-can-outline"
+              iconColor={paperTheme.colors.error}
+              onPress={() => setConfirmDelete(model.$versionHash$ || model.filename || model.name)}
+              disabled={loading || importing.active}
             />
           )}
         />
+      ))}
 
-        <List.Item
-          title={<Text>{t('settings.ai.models.import.fromUrl')}</Text>}
-          description={
-            <Text>
-              {t('settings.ai.models.import.error.noUrl')}
-            </Text>
-          }
-          right={props => (
-            <IconButton
-              icon="link"
-              iconColor={paperTheme.colors.primary}
-              onPress={() => setState(s => ({ ...s, urlDialog: { visible: true, url: '' } }))}
-              disabled={state.importing.active}
+      {/* URL Import Dialog */}
+      <Portal>
+        <Dialog 
+          visible={urlDialog.visible} 
+          onDismiss={() => setUrlDialog({ ...urlDialog, visible: false })}
+          style={{ borderRadius: 14 }} // iOS alert standard corner radius
+        >
+          <Dialog.Title>{t('settings.ai.models.importFromUrl', { defaultValue: 'Import from URL' })}</Dialog.Title>
+          <Dialog.Content>
+            <TextInput
+              label={t('settings.ai.models.modelUrl', { defaultValue: 'Model URL' })}
+              value={urlDialog.url}
+              onChangeText={(text) => setUrlDialog({ ...urlDialog, url: text })}
+              autoCapitalize="none"
+              autoCorrect={false}
+              disabled={importing.active}
             />
-          )}
-        />
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setUrlDialog({ ...urlDialog, visible: false })}>
+              {tButtons('common.cancel', { defaultValue: 'Cancel' })}
+            </Button>
+            <Button 
+              onPress={() => handleUrlImport(urlDialog.url)}
+              loading={importing.active}
+              disabled={!urlDialog.url || importing.active}
+            >
+              {tButtons('common.import', { defaultValue: 'Import' })}
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
 
-        <Portal>
-          <Dialog visible={state.urlDialog.visible} onDismiss={() => setState(s => ({ ...s, urlDialog: { visible: false, url: '' } }))} style={localStyles.urlDialog}>
-            <Dialog.Title>{t('settings.ai.models.import.url.title')}</Dialog.Title>
-            <Dialog.Content>
-              <TextInput
-                label={t('settings.ai.models.import.url.label')}
-                value={state.urlDialog.url}
-                onChangeText={url => setState(s => ({ ...s, urlDialog: { ...s.urlDialog, url } }))}
-                autoCapitalize="none"
-                autoCorrect={false}
-                keyboardType="url"
-              />
-            </Dialog.Content>
-            <Dialog.Actions>
-              <IconButton
-                icon="close"
-                onPress={() => setState(s => ({ ...s, urlDialog: { visible: false, url: '' } }))}
-              />
-              <IconButton
-                icon="check"
-                onPress={async () => {
-                  const url = state.urlDialog.url;
-                  if (!url) return;
-                  setState(s => ({ 
-                    ...s, 
-                    urlDialog: { visible: false, url: '' },
-                    importing: {
-                      active: true,
-                      file: url,
-                      progress: 0,
-                      status: 'Downloading model...'
-                    }
-                  }));
-                  await handleOperation(async () => {
-                    const manager = appModel?.getModelManager();
-                    if (!manager) return;
-                    await manager.importFromUrl(url);
-                  });
-                }}
-                disabled={!state.urlDialog.url}
-              />
-            </Dialog.Actions>
-          </Dialog>
-        </Portal>
-
-        <Text variant="bodySmall" style={[localStyles.subsectionTitle, { color: paperTheme.colors.onSurfaceVariant }]}>
-          {t('settings.ai.models.recommended')}
-        </Text>
-
-        {PREDEFINED_MODELS.map((predefinedModel) => (
-          <List.Item
-            key={predefinedModel.id}
-            title={<Text>{predefinedModel.name}</Text>}
-            description={
-              <Text>
-                {`${formatSize(predefinedModel.size)} • ${formatNumber(predefinedModel.parameters)} parameters`}
-              </Text>
-            }
-            right={props => (
-              state.importing.active ? (
-                <ActivityIndicator size="small" color={paperTheme.colors.primary} />
-              ) : (
-                <IconButton
-                  icon="package-variant"
-                  iconColor={paperTheme.colors.primary}
-                  onPress={() => handleImportFromAsset(predefinedModel)}
-                  disabled={state.importing.active}
-                />
-              )
-            )}
-          />
-        ))}
-      </List.Section>
-    </ScrollView>
+      {/* Delete Confirmation */}
+      <Portal>
+        <Dialog 
+          visible={!!confirmDelete} 
+          onDismiss={() => setConfirmDelete(null)}
+          style={{ borderRadius: 14 }} // iOS alert standard corner radius
+        >
+          <Dialog.Title>{t('settings.ai.models.deleteConfirmTitle', { defaultValue: 'Delete Model' })}</Dialog.Title>
+          <Dialog.Content>
+            <Text>{t('settings.ai.models.deleteConfirmMessage', { defaultValue: 'Are you sure you want to delete this model?' })}</Text>
+          </Dialog.Content>
+          <Dialog.Actions>
+            <Button onPress={() => setConfirmDelete(null)}>
+              {tButtons('common.cancel', { defaultValue: 'Cancel' })}
+            </Button>
+            <Button 
+              onPress={() => confirmDelete && handleDelete(confirmDelete)}
+              loading={loading}
+              disabled={loading}
+              textColor={paperTheme.colors.error}
+            >
+              {tButtons('common.delete', { defaultValue: 'Delete' })}
+            </Button>
+          </Dialog.Actions>
+        </Dialog>
+      </Portal>
+    </>
   );
 }
 
-const localStyles = StyleSheet.create({
-  container: {
-    flex: 1,
-  },
-  loadingContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 20,
-  },
+// Only keep styles specific to this component that don't exist in the theme
+const styles = StyleSheet.create({
   errorContainer: {
-    padding: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    maxWidth: 400,
-  },
-  infoContainer: {
-    padding: 20,
-    alignItems: 'center',
-    justifyContent: 'center',
-    maxWidth: 400,
-  },
-  error: {
-    marginHorizontal: 16,
-    marginTop: 8,
-  },
-  actions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  sectionTitle: {
-    paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 8,
-    textTransform: 'uppercase',
-  },
-  subsectionTitle: {
-    paddingHorizontal: 16,
-    paddingTop: 8,
-    paddingBottom: 4,
-    textTransform: 'uppercase',
-    fontSize: 12,
-  },
-  settingsSection: {
-    marginBottom: 16,
-  },
-  settingsItem: {
-    paddingVertical: 8,
-  },
-  settingsItemLast: {
-    borderBottomWidth: 0,
-  },
-  settingsDivider: {
+    padding: 16,
+    backgroundColor: 'rgba(255, 0, 0, 0.1)',
+    borderRadius: 8,
     marginVertical: 8,
   },
-  loadingOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    zIndex: 1000,
+  error: {
+    color: 'red',
   },
-  urlDialog: {
-    margin: 16,
+  loadingContainer: {
+    padding: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 120,
   },
 }); 

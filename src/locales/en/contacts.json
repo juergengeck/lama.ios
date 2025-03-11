@@ -1,10 +1,80 @@
 {
-  "new": {
+  "add_contact": {
     "title": "Add Contact",
-    "identifier": "Contact ID or Email",
-    "add": "Add Contact"
+    "identifier": "Contact ID",
+    "add": "Add Contact",
+    "share_my_contact": "Share My Contact",
+    "addFailed": "Failed to add contact",
+    "standard_title": "Contact Information",
+    "advanced_title": "Advanced Options",
+    "name": "Name",
+    "email": "Email Address",
+    "hash_identifier": "Hash Identifier",
+    "hash_placeholder": "For advanced users only",
+    "errors": {
+      "system_unavailable": "Contact system is not available",
+      "email_required": "Email address is required",
+      "failed": "Failed to add contact",
+      "invalid_hash": "Invalid hash identifier",
+      "not_retrievable": "Contact was added but cannot be retrieved. This may indicate an issue with the contact system.",
+      "invalid_qr": "Invalid QR code data",
+      "processing_failed": "Failed to process QR code"
+    }
   },
-  "error": {
-    "addFailed": "Failed to add contact"
+  "share_contact": {
+    "title": "Share Contact",
+    "description": "Let others scan this QR code to add you as a contact.",
+    "share_message": "Add me as a contact in LAMA.ONE:",
+    "share_link": "Share Link",
+    "share_text": "Share as Text"
+  },
+  "scanner": {
+    "requesting_permission": "Requesting camera permission...",
+    "no_access": "No access to camera. Camera permission is required to scan QR codes.",
+    "instructions": "Point the camera at a contact QR code"
+  },
+  "invite": {
+    "title": "Invite",
+    "description": "Share your contact information with others.",
+    "generating": "Generating QR code...",
+    "generation_error": "Failed to generate QR code",
+    "no_data": "No data available",
+    "scan_to_connect": "Scan to connect",
+    "share_message": "Scan this QR code to connect with me"
+  },
+  "list": {
+    "title": "Contacts",
+    "search": "Search contacts...",
+    "unnamed": "Unnamed Contact"
+  },
+  "details": {
+    "title": "Contact Details",
+    "loading": "Loading contact details...",
+    "error": "Error",
+    "info": "Contact Information",
+    "contact_id": "Contact ID",
+    "edit": "Edit Contact",
+    "delete": "Delete Contact",
+    "errors": {
+      "not_available": "Contact system is not available",
+      "not_found": "Contact not found",
+      "no_profile": "Contact profile not found",
+      "loading": "Error loading contact details",
+      "delete": "Error deleting contact"
+    }
+  },
+  "me": "Your Contact",
+  "others": "Other Contacts",
+  "noContacts": "No contacts available",
+  "noResults": "No contacts matching your search",
+  "unnamed": "Unnamed Contact",
+  "settings": {
+    "title": "Contacts",
+    "syncDeviceContacts": "Sync Device Contacts",
+    "syncDescription": "Import and keep your device contacts in sync",
+    "syncError": "Error syncing contacts",
+    "syncSuccess": "Successfully imported {{count}} contacts",
+    "permissionDenied": "Permission to access contacts was denied",
+    "noLeuteModel": "Contact system is not available"
   }
 } 

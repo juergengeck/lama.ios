@@ -62,12 +62,22 @@ export interface DeviceConfig {
 
 /**
  * Default device configuration
+ * 
+ * Note: For device settings defaults (including discoveryEnabled),
+ * always use SettingsManager.getDefaultDeviceSettings() which is
+ * the single source of truth for device default settings.
+ * 
+ * Device discovery is DISABLED by default for:
+ * - Privacy: Prevents broadcasting device presence
+ * - Security: Minimizes attack surface
+ * - Battery conservation: Reduces power consumption
  */
 export const defaultDeviceConfig: DeviceConfig = {
   $type$: 'DeviceConfig',
   id: 'default',
   name: 'Device Settings',
-  discoveryEnabled: true,
+  // Always match default values with SettingsManager.getDefaultDeviceSettings()
+  discoveryEnabled: false, 
   discoveryPort: 49497,
   autoConnect: false,
   addOnlyConnectedDevices: false,
@@ -76,4 +86,10 @@ export const defaultDeviceConfig: DeviceConfig = {
     format: 'json'
   },
   lastUpdated: Date.now()
-}; 
+};
+
+// DO NOT create additional default settings here.
+// Use SettingsManager.getDefaultDeviceSettings() for all device defaults.
+
+// We DO NOT define defaultDeviceSettingsGroup here
+// Use SettingsManager.getDefaultDeviceSettings() instead 

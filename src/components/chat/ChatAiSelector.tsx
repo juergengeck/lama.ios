@@ -10,7 +10,7 @@ import { View, StyleSheet } from 'react-native';
 import { IconButton, Menu, Text } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
 import type { AiResult } from '@src/types/ai';
-import { AIAssistantModel } from '@src/models/AIAssistantModel';
+import AIAssistantModel from '@src/models/AIAssistantModel';
 import { LLMManager } from '@src/models/ai/LLMManager';
 import { AppModel } from '@src/models/AppModel';
 

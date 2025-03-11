@@ -59,6 +59,13 @@
         "delete": "Supprimer",
         "noModelManager": "Gestionnaire de modèles non disponible",
         "noModels": "Aucun modèle disponible",
+        "loading": "Chargement des modèles...",
+        "installed": "Modèles installés",
+        "recommended": "Modèles recommandés",
+        "delete": {
+          "title": "Supprimer le modèle",
+          "confirmation": "Êtes-vous sûr de vouloir supprimer ce modèle ? Cette action ne peut pas être annulée."
+        },
         "error": {
           "listFailed": "Échec de la liste des modèles",
           "loadFailed": "Échec du chargement du modèle",
@@ -214,6 +221,14 @@
     "title": "Confidentialité",
     "dataCollection": "Collecte de données",
     "cookies": "Cookies"
+  },
+  "contacts": {
+    "title": "Contacts",
+    "syncDeviceContacts": "Synchroniser les contacts de l'appareil",
+    "syncDescription": "Importer les contacts depuis le carnet d'adresses de votre appareil",
+    "permissionDenied": "L'autorisation d'accès aux contacts a été refusée",
+    "syncSuccess": "{{count}} contacts importés avec succès",
+    "syncError": "Erreur lors de la synchronisation des contacts"
   },
   "topic": {
     "title": "Sujet",

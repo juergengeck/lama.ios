@@ -1,8 +1,12 @@
 /**
- * Root Layout Component
+ * Root layout component for the application.
  * 
- * Handles the application's root layout structure.
- * Provides OneProvider context to child routes.
+ * Settings initialization flow:
+ * 1. Early settings (language, theme) are loaded directly from SecureStore in
+ *    the AppThemeProvider and SettingsProvider components.
+ * 2. Platform and authenticator are initialized.
+ * 3. When propertyTree becomes available, current settings are simply written to
+ *    the propertyTree to ensure consistency.
  */
 
 import { AppState, View, StyleSheet } from 'react-native';

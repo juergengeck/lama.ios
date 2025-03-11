@@ -41,5 +41,41 @@
       "title": "Settings",
       "tab": "Settings"
     }
+  },
+  "actions": {
+    "add": "Add",
+    "remove": "Remove",
+    "edit": "Edit",
+    "delete": "Delete",
+    "cancel": "Cancel",
+    "save": "Save",
+    "continue": "Continue",
+    "back": "Back",
+    "next": "Next",
+    "submit": "Submit",
+    "sync": "Sync",
+    "close": "Close"
+  },
+  "validation": {
+    "required": "This field is required",
+    "minLength": "Must be at least {{length}} characters",
+    "maxLength": "Must be no more than {{length}} characters",
+    "email": "Must be a valid email address",
+    "match": "Fields must match"
+  },
+  "errors": {
+    "title": "Error",
+    "unknown": "An unknown error occurred",
+    "network": "Network error",
+    "timeout": "Request timed out",
+    "server": "Server error",
+    "validation": "Validation error"
+  },
+  "success": {
+    "title": "Success",
+    "saved": "Saved successfully",
+    "deleted": "Deleted successfully",
+    "created": "Created successfully",
+    "updated": "Updated successfully"
   }
 } 

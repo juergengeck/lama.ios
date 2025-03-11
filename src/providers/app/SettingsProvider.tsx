@@ -6,6 +6,8 @@ import type { DeviceConfig, DeviceSettingsGroup } from '@src/types/device';
 import { defaultDeviceConfig } from '@src/types/device';
 import { useInstance } from './useInstance';
 import i18n from '@src/i18n/config';
+import { setStoredLanguage, getStoredLanguage } from '@src/i18n/config';
+import { SettingsManager } from '@src/settings/SettingsManager';
 
 interface Model extends BaseModel {
   propertyTree: {
@@ -91,6 +93,8 @@ const defaultProviderConfigs: Record<string, AIProviderConfig> = {
   }
 };
 
+// Only define non-device default settings here
+// Device settings should use SettingsManager.getDefaultDeviceSettings()
 const defaultSummaryConfig: AISummaryConfig = {
   enabled: false,
   maxTokens: 100,
@@ -143,71 +147,117 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     });
   }, [language]);
 
-  // Load initial settings
+  // Load language from direct storage at mount
   useEffect(() => {
-    if (!instance?.propertyTree) return;
-
-    const loadSettings = async () => {
-      setIsLoading(true);
-      setError(null);
-      
+    const loadEarlySettings = async () => {
       try {
-        // Load language
-        const savedLanguage = await instance.propertyTree.getValue('language');
-        if (savedLanguage) {
-          setLanguageState(savedLanguage);
-        }
-        
-        // Load dark mode
-        const savedDarkMode = await instance.propertyTree.getValue('darkMode');
-        if (savedDarkMode) {
-          const isDarkMode = savedDarkMode === 'true';
-          setDarkModeState(isDarkMode);
-        }
-        
-        // Load AI settings
-        const savedProviderConfigs = await instance.propertyTree.getValue('aiProviders');
-        if (savedProviderConfigs) {
-          setProviderConfigs(JSON.parse(savedProviderConfigs));
-        }
-        
-        const savedSummaryConfig = await instance.propertyTree.getValue('aiSummary');
-        if (savedSummaryConfig) {
-          setSummaryConfig(JSON.parse(savedSummaryConfig));
-        }
-        
-        // Load device settings
-        const savedDeviceConfig = await instance.propertyTree.getValue('deviceConfig');
-        if (savedDeviceConfig) {
-          setDeviceConfig(JSON.parse(savedDeviceConfig));
-        }
-        
-        const savedDeviceSettings = await instance.propertyTree.getValue('deviceSettings');
-        if (savedDeviceSettings) {
-          setDeviceSettings(JSON.parse(savedDeviceSettings));
+        // Get language from direct storage
+        const storedLanguage = await getStoredLanguage();
+        if (storedLanguage) {
+          console.log('[SettingsProvider] Loaded early language setting:', storedLanguage);
+          setLanguageState(storedLanguage);
         }
       } catch (err) {
-        console.error('[Settings] Failed to load settings:', err);
-        setError(err instanceof Error ? err.message : 'Failed to load settings');
-      } finally {
-        setIsLoading(false);
+        console.error('[SettingsProvider] Error loading early settings:', err);
       }
     };
-
-    loadSettings();
+    
+    // Only load early if propertyTree is not yet available
+    if (!instance?.propertyTree) {
+      loadEarlySettings();
+    }
   }, [instance?.propertyTree]);
 
-  // Settings handlers
-  const setLanguage = useCallback(async (lang: string) => {
+  // Define loadSettings function
+  const loadSettings = async () => {
     if (!instance?.propertyTree) return;
     
     setIsLoading(true);
     setError(null);
     
     try {
-      await instance.propertyTree.setValue('language', lang);
+      // Simply save the current language to propertyTree
+      await instance.propertyTree.setValue('language', language);
+      console.log(`[SettingsProvider] Saved language to propertyTree: ${language}`);
+      
+      // Load the rest of settings
+      // Load dark mode
+      const savedDarkMode = await instance.propertyTree.getValue('darkMode');
+      if (savedDarkMode) {
+        const isDarkMode = savedDarkMode === 'true';
+        setDarkModeState(isDarkMode);
+      }
+      
+      // Load AI settings
+      const savedProviderConfigs = await instance.propertyTree.getValue('aiProviders');
+      if (savedProviderConfigs) {
+        setProviderConfigs(JSON.parse(savedProviderConfigs));
+      }
+      
+      const savedSummaryConfig = await instance.propertyTree.getValue('aiSummary');
+      if (savedSummaryConfig) {
+        setSummaryConfig(JSON.parse(savedSummaryConfig));
+      }
+      
+      // Load device settings
+      const savedDeviceConfig = await instance.propertyTree.getValue('deviceConfig');
+      if (savedDeviceConfig) {
+        setDeviceConfig(JSON.parse(savedDeviceConfig));
+      }
+      
+      const savedDeviceSettings = await instance.propertyTree.getValue('deviceSettings');
+      if (savedDeviceSettings) {
+        setDeviceSettings(JSON.parse(savedDeviceSettings));
+      } else {
+        // Use SettingsManager defaults if no saved settings
+        setDeviceSettings(SettingsManager.getDefaultDeviceSettings());
+      }
+    } catch (err) {
+      console.error('[Settings] Failed to load settings:', err);
+      setError(err instanceof Error ? err.message : 'Failed to load settings');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  // Load settings when instance is available
+  useEffect(() => {
+    if (instance) {
+      loadSettings();
+    } else {
+      // If no instance is available, use default settings
+      console.warn('[SettingsProvider] No instance available, using default settings');
+      
+      // ALWAYS use SettingsManager for device settings defaults
+      setDeviceSettings(SettingsManager.getDefaultDeviceSettings());
+      setDeviceConfig({
+        ...defaultDeviceConfig,
+        // Ensure device config matches SettingsManager defaults
+        discoveryEnabled: false
+      });
+      
+      // Set default AI settings
+      setProviderConfigs({});
+      setSummaryConfig(defaultSummaryConfig);
+      
+      setIsLoading(false);
+    }
+  }, [instance]);
+
+  // Settings handlers
+  const setLanguage = useCallback(async (lang: string) => {
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      // Always update direct storage first
+      await setStoredLanguage(lang);
       setLanguageState(lang);
-      await i18n.changeLanguage(lang);
+      
+      // Then update propertyTree if available
+      if (instance?.propertyTree) {
+        await instance.propertyTree.setValue('language', lang);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to update language');
       throw err;

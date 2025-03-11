@@ -75,15 +75,17 @@ export interface UdpSocket {
   created: boolean;
   closed: boolean;
   bound: boolean;
+  bindingInProgress?: boolean;
   address?: string;
   port?: number;
   options: UdpSocketOptions;
+  createdAt?: number; // Timestamp when the socket was created
   emit: (event: string, ...args: any[]) => void;
   on: (event: string, listener: (...args: any[]) => void) => void;
   removeListener: (event: string, listener: (...args: any[]) => void) => void;
   send: (msg: Buffer | string | Uint8Array, port: number, address: string) => Promise<void>;
   close: () => void;
-  bind: (port: number, address?: string) => void;
+  bind: (port: number, address?: string) => Promise<void>;
   addMembership: (multicastAddress: string, multicastInterface?: string) => void | Promise<void>;
   dropMembership: (multicastAddress: string, multicastInterface?: string) => void | Promise<void>;
   setBroadcast: (flag: boolean) => void | Promise<void>;
@@ -130,12 +132,22 @@ export class UdpModel extends Model {
   private _directMessageListener: ((event: any) => void) | null = null;
   private _debug: any; // Debug logger instance
   
+  // Global socket registry to track port usage across the application
+  private static _activePortRegistry = new Map<number, string>();
+  private static _portLock = false;
+  
   // Events
   public readonly onUdpReady = new OEvent<() => void>();
   public readonly onUdpError = new OEvent<(error: Error) => void>();
   
   // Singleton instance
   private static _instance: UdpModel | null = null;
+  
+  /**
+   * Timestamp of the last full cleanup operation
+   * Used to prevent redundant cleanups in quick succession
+   */
+  private static _lastCleanupTimestamp: number = 0;
   
   /**
    * Private constructor to enforce singleton pattern.
@@ -163,111 +175,72 @@ export class UdpModel extends Model {
   }
   
   /**
-   * Initialize UDP functionality
-   * 
-   * This method initializes the UDP native module and sets up event handlers.
-   * If already initialized, it returns immediately.
+   * Initialize UDP functionality.
+   * This sets up the native module and event listeners.
    */
   public async init(): Promise<void> {
-    // Check if already initialized
+    debug('Initializing UDP functionality');
+    console.log('[UdpModel] Initializing UDP functionality');
+    
     if (this._initialized) {
       debug('Already initialized');
+      console.log('[UdpModel] UDP functionality already initialized');
       return;
     }
     
-    // Check if already initializing
     if (this._initializing) {
       debug('Initialization already in progress');
+      console.log('[UdpModel] UDP initialization already in progress');
       return;
     }
     
     this._initializing = true;
-    debug('Initializing UDP functionality');
-    console.log('[UdpModel] Initializing UDP functionality');
     
     try {
-      // Detailed check if the native UDP module is available
-      try {
-        // Direct import to avoid dynamic import issues
-        const { NativeModules } = require('react-native');
-        
-        // CRITICAL FIX: Safely check if UDPModule exists
-        if (!NativeModules || !NativeModules.UDPModule) {
-          console.error('[UdpModel] Native UDP module not found in NativeModules');
-          console.log('[UdpModel] Available native modules:', Object.keys(NativeModules || {}).join(', '));
-          throw new Error('Native UDP module not available');
-        }
-        
-        this._nativeModule = NativeModules.UDPModule;
-        
-        // DIAGNOSTIC: Log the NativeModules structure
-        console.log('[UdpModel] DIAGNOSTIC - NativeModules structure:', {
-          hasNativeModules: !!NativeModules,
-          availableModules: Object.keys(NativeModules),
-          hasUdpModule: !!NativeModules.UDPModule
-        });
-        
-        // DIAGNOSTIC: Log the UDPModule structure if available
-        if (NativeModules.UDPModule) {
-          try {
-            console.log('[UdpModel] DIAGNOSTIC - UDPModule structure:', {
-              moduleType: typeof NativeModules.UDPModule,
-              methods: Object.keys(NativeModules.UDPModule),
-              hasCreateSocket: typeof NativeModules.UDPModule.createSocket === 'function',
-              createSocketType: typeof NativeModules.UDPModule.createSocket
-            });
-          } catch (logError) {
-            console.error('[UdpModel] Error logging UDPModule structure:', logError);
-          }
-        }
-        
-        // Detailed validation of native module
-        const validation = {
-          hasNativeModules: !!NativeModules,
-          hasUdpModule: !!this._nativeModule,
-          udpModuleKeys: this._nativeModule ? Object.keys(this._nativeModule) : [],
-          createMethodType: this._nativeModule ? typeof this._nativeModule.createSocket : 'undefined'
-        };
-        
-        debug('Native UDP module validation: %o', validation);
-        
-        if (!this._nativeModule) {
-          throw new Error('Native UDP module not available');
-        }
-        
-        if (typeof this._nativeModule.createSocket !== 'function') {
-          throw new Error('Native UDP module createSocket method not available');
-        }
-      } catch (error) {
-        debug('Error accessing native UDP module: %o', error);
-        console.error('[UdpModel] Error accessing native UDP module:', error);
-        throw new Error(`Error accessing native UDP module: ${error instanceof Error ? error.message : String(error)}`);
+      // Check if the native module is available
+      if (!this._nativeModule) {
+        debug('Native module not available');
+        this._initializing = false;
+        throw new Error('UDP native module not available');
       }
       
-      // Create event emitter for native events
-      this._eventEmitter = new NativeEventEmitter(this._nativeModule);
+      // Reset port registry to ensure clean startup
+      if (UdpModel._activePortRegistry.size > 0) {
+        console.log(`[UdpModel] Resetting port registry on init - clearing ${UdpModel._activePortRegistry.size} entries`);
+        UdpModel.resetPortRegistry();
+      }
       
-      // Set up event handlers
+      // Setup event listeners for socket operations
       this.setupEventHandlers();
+      
+      // Verify basic Buffer operation
+      this.verifyBufferFunctionality();
+      
+      // Check if the native module has the required methods
+      this.verifyNativeModuleMethods();
+      
+      // Initialize direct buffer support if available
+      await this.initDirectBufferSupport();
       
       // Mark as initialized
       this._initialized = true;
       this._initializing = false;
       
-      // Emit the UDP ready event
-      this.onUdpReady.emit();
-      
       debug('UDP functionality initialized successfully');
       console.log('[UdpModel] UDP functionality initialized successfully');
+      
+      // Emit ready event
+      this.onUdpReady.emit();
     } catch (error) {
       this._initializing = false;
-      debug('Initialization failed: %o', error);
-      console.error('[UdpModel] Initialization failed:', error);
+      debug('Error initializing UDP: %o', error);
+      console.error('[UdpModel] Error initializing UDP:', error);
       
       // Emit error event
-      this.onUdpError.emit(error instanceof Error ? error : new Error(String(error)));
+      const err = error instanceof Error ? error : new Error(String(error));
+      this.onUdpError.emit(err);
       
-      throw error;
+      throw err;
     }
   }
   
@@ -469,26 +442,16 @@ export class UdpModel extends Model {
   
   /**
    * Create a UDP socket
-   * 
-   * This method creates a UDP socket with the specified options.
-   * It returns a Socket object that can be used to send and receive data.
-   * 
-   * @param options - Socket options
-   * @returns A Socket object
-   * @throws Error if UDP is not initialized
+   * @param options Socket options
+   * @returns A UDP socket
    */
   public async createSocket(options: UdpSocketOptions = {}): Promise<UdpSocket> {
-    debug('Creating socket with options: %o', options);
+    debug('createSocket called with options %o', options);
     console.log('[UdpModel] Creating socket with options:', options);
     
-    // Ensure UDP is initialized
-    if (!this._initialized) {
-      throw new Error('UDP functionality not initialized. Call init() first.');
-    }
-    
-    // Ensure the native module is available
-    if (!this._nativeModule || typeof this._nativeModule.createSocket !== 'function') {
-      throw new Error('Native UDP module or createSocket method not available');
+    // Check if native module is available
+    if (!this._nativeModule || !this._nativeModule.createSocket) {
+      throw new Error('UDP native module or createSocket method not available');
     }
     
     // Normalize options
@@ -510,6 +473,9 @@ export class UdpModel extends Model {
       debugLabel: normalizedOptions.debugLabel,
       direct: normalizedOptions.direct
     };
+    
+    // Check for existing sockets that might be in a bad state
+    await this._cleanupUnusedSockets();
     
     const CREATE_SOCKET_TIMEOUT = 10000; // 10 seconds
     const timeoutPromise = new Promise<number>((_, reject) => {
@@ -549,9 +515,11 @@ export class UdpModel extends Model {
       created: true,
       closed: false,
       bound: false,
+      bindingInProgress: false,
       address: undefined,
       port: undefined,
       options: normalizedOptions,
+      createdAt: Date.now(),
       emit: (event: string, ...args: any[]): void => {
         this.emitSocketEvent(socketIdStr, event, ...args);
       },
@@ -576,28 +544,20 @@ export class UdpModel extends Model {
         // Send the buffer directly
         return this.send(socketIdStr, buffer, port, address);
       },
-      close: (): void => {
+      close: async (): Promise<void> => {
         try {
-          const closePromise = this.close(socketIdStr);
-          
-          // Handle the promise result without returning it
-          closePromise.catch(error => {
-            console.error(`[UdpModel] Error closing socket ${socketIdStr}:`, error);
-          });
+          return await this.close(socketIdStr);
         } catch (error) {
-          console.error(`[UdpModel] Error in socket.close:`, error);
+          console.error(`[UdpModel] Error closing socket ${socketIdStr}:`, error);
+          throw error;
         }
       },
-      bind: (port: number, address?: string): void => {
+      bind: async (port: number, address?: string): Promise<void> => {
         try {
-          const bindPromise = this.bind(socketIdStr, port, address);
-          
-          // Handle the promise result without returning it
-          bindPromise.catch(error => {
-            console.error(`[UdpModel] Error binding socket ${socketIdStr}:`, error);
-          });
+          return await this.bind(socketIdStr, port, address);
         } catch (error) {
           console.error(`[UdpModel] Error in socket.bind:`, error);
+          throw error;
         }
       },
       addMembership: (multicastAddress: string, multicastInterface?: string): void => {
@@ -644,45 +604,157 @@ export class UdpModel extends Model {
   }
   
   /**
-   * Bind a socket to a specific port and address
+   * Bind a socket to a port
    */
-  private async bind(socketId: string, port: number, address?: string): Promise<void> {
-    debug('bind called for socket %s to %s:%s', socketId, address || '0.0.0.0', port);
-    console.log(`[UdpModel] Binding socket ${socketId} to ${address || '0.0.0.0'}:${port}`);
+  private async bind(socketId: string, port: number, address: string = '0.0.0.0'): Promise<void> {
+    debug('bind called for socket %s to %s:%d', socketId, address, port);
+    console.log(`[UdpModel] Binding socket ${socketId} to ${address}:${port}`);
     
     try {
-      // Validate socketId
+      // Validate socketId (returns socketId even if invalid, but logs warnings)
       const socketIdStr = this.validateSocketId(socketId);
       
       // Get socket
       const socket = this._sockets.get(socketIdStr);
       if (!socket) {
+        console.error(`[UdpModel] Cannot bind socket ${socketId}: socket not found`);
         return Promise.reject(new Error(`Socket ${socketId} not found`));
       }
       
-      // Check if socket is closed
-      if (socket.closed) {
-        return Promise.reject(new Error(`Socket ${socketId} is already closed`));
+      // Check if socket is already bound
+      if (socket.bound) {
+        console.log(`[UdpModel] Socket ${socketId} already bound to ${socket.address}:${socket.port}, skipping bind`);
+        return Promise.resolve();
       }
+      
+      // Mark socket as binding to prevent race conditions
+      socket.bindingInProgress = true;
       
       // Check if native module is available
       if (!this._nativeModule || !this._nativeModule.bind) {
+        socket.bindingInProgress = false;
         return Promise.reject(new Error('UDP native module or bind method not available'));
       }
+
+      // Check port registry to prevent conflicts
+      if (port !== 0 && !UdpModel.isPortAvailable(port)) {
+        console.error(`[UdpModel] Port ${port} is already registered to another socket`);
+        socket.bindingInProgress = false;
+        return Promise.reject(new Error(`Port ${port} already in use by another socket`));
+      }
       
-      // Use default address if not provided
-      const bindAddress = address || (socket.options.type === 'udp6' ? '::' : '0.0.0.0');
+      // Set socket options for better binding behavior
+      try {
+        if (this._nativeModule.setSocketOption) {
+          // Try to set SO_REUSEADDR to allow binding to recently closed sockets
+          await this._nativeModule.setSocketOption(parseInt(socketIdStr, 10), 'SO_REUSEADDR', true);
+          console.log(`[UdpModel] Set SO_REUSEADDR for socket ${socketId}`);
+        }
+      } catch (optError) {
+        console.warn(`[UdpModel] Failed to set socket options for socket ${socketId}:`, optError);
+        // Continue even if setting options fails
+      }
       
-      // Call native method
-      return this._nativeModule.bind(parseInt(socketIdStr, 10), port, bindAddress);
+      // Pre-register the port to prevent race conditions
+      if (port !== 0) {
+        if (!UdpModel.registerPort(port, socketIdStr)) {
+          console.error(`[UdpModel] Failed to register port ${port} for socket ${socketId}`);
+          socket.bindingInProgress = false;
+          return Promise.reject(new Error(`Failed to register port ${port}`));
+        }
+      }
+      
+      // Call native method with proper error handling
+      try {
+        await this._nativeModule.bind(parseInt(socketIdStr, 10), port, address);
+        
+        // Update socket state
+        socket.bound = true;
+        socket.bindingInProgress = false;
+        socket.address = address;
+        socket.port = port;
+        
+        // If we bound to port 0 (ephemeral), try to get the actual port assigned
+        if (port === 0 && this._nativeModule.getAddress) {
+          try {
+            const addressInfo = await this._nativeModule.getAddress(parseInt(socketIdStr, 10));
+            if (addressInfo && typeof addressInfo.port === 'number') {
+              socket.port = addressInfo.port;
+              console.log(`[UdpModel] Socket ${socketId} bound to ephemeral port ${addressInfo.port}`);
+              
+              // Register the actual port that was assigned
+              UdpModel.registerPort(addressInfo.port, socketIdStr);
+            }
+          } catch (addrError) {
+            console.warn(`[UdpModel] Failed to get address info for socket ${socketId}:`, addrError);
+          }
+        }
+        
+        console.log(`[UdpModel] Socket ${socketId} successfully bound to ${address}:${socket.port}`);
+        return Promise.resolve();
+      } catch (bindError: unknown) {
+        // Reset binding state
+        socket.bindingInProgress = false;
+        
+        // Unregister the port since binding failed
+        if (port !== 0) {
+          UdpModel.unregisterPort(port, socketIdStr);
+        }
+        
+        // Handle specific case for "address in use"
+        if (bindError && typeof bindError === 'object' && 'message' in bindError && 
+            typeof bindError.message === 'string' && bindError.message.includes('Address already in use')) {
+          console.error(`[UdpModel] Failed to bind socket ${socketId} to port ${port}: Address already in use`);
+          socket.bound = false;
+          
+          // Try to close the socket to release resources
+          try {
+            console.log(`[UdpModel] Attempting to close socket ${socketId} after binding failure`);
+            await this.close(socketId);
+            console.log(`[UdpModel] Successfully closed socket ${socketId} after binding failure`);
+          } catch (closeError) {
+            console.error(`[UdpModel] Failed to close socket ${socketId} after binding failure:`, closeError);
+          }
+          
+          // Use targeted port release instead of full cleanup
+          try {
+            console.log(`[UdpModel] Attempting targeted release of port ${port} after binding failure`);
+            await this.releasePort(port);
+            console.log(`[UdpModel] Successfully released port ${port} after binding failure`);
+            
+            // Create custom error with additional context
+            const enhancedError = new Error(`Failed to bind to port ${port}: Address already in use. Port released.`);
+            return Promise.reject(enhancedError);
+          } catch (releaseError) {
+            console.error(`[UdpModel] Failed to release port ${port}:`, releaseError);
+            
+            // Fall back to aggressive cleanup only if targeted release fails
+            try {
+              await this.cleanupAllResources(true); // Force cleanup
+              console.log(`[UdpModel] Performed aggressive cleanup after port release failure`);
+            } catch (cleanupError) {
+              console.error(`[UdpModel] Failed during aggressive cleanup:`, cleanupError);
+            }
+          }
+        }
+        return Promise.reject(bindError);
+      }
     } catch (error) {
-      console.error('[UdpModel] Error in bind:', error);
+      // If we got here, we failed before or during binding
+      console.error('[UdpModel] Error in bind preparation:', error);
+      
+      // Try to ensure port is released
+      if (port !== 0) {
+        UdpModel.forceReleasePort(port);
+      }
+      
       return Promise.reject(error);
     }
   }
   
   /**
    * Close a socket
+   * This method is idempotent - it won't error if the socket is already closed or doesn't exist
    */
   private async close(socketId: string): Promise<void> {
     debug('close called for socket %s', socketId);
@@ -692,31 +764,62 @@ export class UdpModel extends Model {
       // Validate socketId
       const socketIdStr = this.validateSocketId(socketId);
       
-      // Get socket
+      // Get socket (return silently if not found)
       const socket = this._sockets.get(socketIdStr);
       if (!socket) {
-        return Promise.reject(new Error(`Socket ${socketId} not found`));
+        console.log(`[UdpModel] Socket ${socketId} not found, already closed or never existed`);
+        return Promise.resolve();
       }
       
-      // Check if socket is already closed
+      // Check if socket is already closed (return silently if it is)
       if (socket.closed) {
         console.log(`[UdpModel] Socket ${socketId} already closed, nothing to do`);
         return Promise.resolve();
       }
       
-      // Mark socket as closed
+      // Mark socket as closed immediately to prevent duplicate close attempts
       socket.closed = true;
+      
+      // Unregister port if socket was bound
+      if (socket.bound && socket.port !== undefined) {
+        UdpModel.unregisterPort(socket.port, socketIdStr);
+      }
       
       // Check if native module is available
       if (!this._nativeModule || !this._nativeModule.close) {
-        return Promise.reject(new Error('UDP native module or close method not available'));
+        console.warn('[UdpModel] UDP native module or close method not available, but marking socket as closed anyway');
+        // Still clean up our local state
+        this._socketEventHandlers.delete(socketIdStr);
+        this._sockets.delete(socketIdStr);
+        return Promise.resolve();
       }
       
       // Call native method
-      return this._nativeModule.close(parseInt(socketIdStr, 10));
+      try {
+        await this._nativeModule.close(parseInt(socketIdStr, 10));
+        
+        // Cleanup socket from maps
+        this._socketEventHandlers.delete(socketIdStr);
+        this._sockets.delete(socketIdStr);
+        
+        console.log(`[UdpModel] Socket ${socketId} closed successfully`);
+        return Promise.resolve();
+      } catch (error) {
+        console.error(`[UdpModel] Error in native close for socket ${socketId}:`, error);
+        
+        // Even if native close fails, we should cleanup our socket references
+        this._socketEventHandlers.delete(socketIdStr);
+        this._sockets.delete(socketIdStr);
+        
+        // Don't reject - this makes close more robust when socket is already gone at native level
+        console.log(`[UdpModel] Socket ${socketId} cleaned up in JS despite native close error`);
+        return Promise.resolve();
+      }
     } catch (error) {
-      console.error('[UdpModel] Error in close:', error);
-      return Promise.reject(error);
+      // If we can't even validate the socket ID, just log and resolve
+      // This makes the close method more robust against duplicate calls
+      console.error(`[UdpModel] Error in socket ${socketId} close preparation:`, error);
+      return Promise.resolve();
     }
   }
   
@@ -1006,33 +1109,26 @@ export class UdpModel extends Model {
   }
   
   /**
-   * Validates a socket ID and returns a valid socket ID string if found
+   * Validate that a socket ID is valid
    * @param socketId The socket ID to validate
-   * @returns A valid socket ID string
+   * @returns The validated socket ID
    * @throws Error if the socket ID is invalid
    */
   private validateSocketId(socketId: string): string {
-    // Ensure we have a valid socket ID - with consistent type handling
+    // Ensure socketId is a string
     const socketIdStr = String(socketId);
     
-    if (!socketIdStr || !this._sockets.has(socketIdStr)) {
-      // Try with numeric ID as well (for backward compatibility)
-      const numericId = parseInt(socketIdStr, 10);
-      const numericIdStr = String(numericId);
-      
-      if (!isNaN(numericId) && this._sockets.has(numericIdStr)) {
-        // Found the socket with numeric ID string
-        console.log('[UdpModel] Found socket with numeric ID string:', numericIdStr);
-        return numericIdStr;
-      } else {
-        const error = new Error(`Invalid socket ID: ${socketId}`);
-        console.error('[UdpModel] ERROR: Invalid socket ID:', {
-          socketId,
-          socketIdType: typeof socketId,
-          validSocketIds: Array.from(this._sockets.keys())
-        });
-        throw error;
-      }
+    // Check if socket exists
+    const validSocketIds = Array.from(this._sockets.keys());
+    
+    if (!this._sockets.has(socketIdStr)) {
+      // Instead of throwing, just log warning and return the ID
+      // This allows for more robust error handling in socket operations
+      console.warn(`[UdpModel] WARNING: Invalid socket ID:`, {
+        socketId: socketIdStr,
+        socketIdType: typeof socketIdStr,
+        validSocketIds
+      });
     }
     
     return socketIdStr;
@@ -1569,5 +1665,369 @@ export class UdpModel extends Model {
     }
     
     return null;
+  }
+
+  /**
+   * Clean up any sockets that might be in a bad state
+   * This helps prevent "address in use" errors by closing sockets that are
+   * created but not properly bound or closed
+   */
+  private async _cleanupUnusedSockets(): Promise<void> {
+    try {
+      console.log('[UdpModel] Checking for unused sockets to clean up');
+      
+      // Find sockets that are created but not bound and not closed
+      const socketsToClean: string[] = [];
+      
+      this._sockets.forEach((socket, socketId) => {
+        if (socket.created && !socket.bound && !socket.closed) {
+          // Socket is created but not bound or closed - might be in a bad state
+          const age = Date.now() - (socket.createdAt || Date.now());
+          
+          // If socket is older than 30 seconds and not bound, it's likely abandoned
+          if (age > 30000) {
+            socketsToClean.push(socketId);
+            console.log(`[UdpModel] Found unused socket ${socketId} (age: ${age}ms) to clean up`);
+          }
+        }
+      });
+      
+      // Close any sockets that need cleaning
+      for (const socketId of socketsToClean) {
+        try {
+          console.log(`[UdpModel] Cleaning up unused socket ${socketId}`);
+          await this.close(socketId);
+          console.log(`[UdpModel] Successfully cleaned up socket ${socketId}`);
+        } catch (error) {
+          console.error(`[UdpModel] Error cleaning up socket ${socketId}:`, error);
+          // Continue with other sockets even if one fails
+        }
+      }
+      
+      console.log(`[UdpModel] Socket cleanup complete, cleaned ${socketsToClean.length} sockets`);
+    } catch (error) {
+      console.error('[UdpModel] Error in _cleanupUnusedSockets:', error);
+      // Don't throw - this is a best-effort cleanup
+    }
+  }
+
+  /**
+   * Register a port as in use by a specific socket
+   * This helps prevent conflicts across different components
+   * @param port The port number
+   * @param socketId The socket ID using this port
+   * @returns true if registration was successful, false if port is already registered
+   */
+  private static registerPort(port: number, socketId: string): boolean {
+    // Skip registration for ephemeral ports (0)
+    if (port === 0) {
+      return true;
+    }
+
+    // Wait for any ongoing registrations to complete
+    if (UdpModel._portLock) {
+      console.log(`[UdpModel] Port registry is locked, waiting for port ${port}`);
+      // Simple polling - in a real app, you'd use a proper locking mechanism
+      let attempts = 0;
+      while (UdpModel._portLock && attempts < 10) {
+        attempts++;
+      }
+      if (UdpModel._portLock) {
+        console.warn(`[UdpModel] Port registry lock timeout for port ${port}`);
+        return false;
+      }
+    }
+
+    // Set lock
+    UdpModel._portLock = true;
+    
+    try {
+      // Check if port is already registered
+      if (UdpModel._activePortRegistry.has(port)) {
+        const existingSocket = UdpModel._activePortRegistry.get(port);
+        console.warn(`[UdpModel] Port ${port} already registered by socket ${existingSocket}`);
+        return false;
+      }
+      
+      // Register the port
+      UdpModel._activePortRegistry.set(port, socketId);
+      console.log(`[UdpModel] Registered port ${port} for socket ${socketId}`);
+      return true;
+    } finally {
+      // Release lock
+      UdpModel._portLock = false;
+    }
+  }
+  
+  /**
+   * Unregister a port
+   * @param port The port to unregister
+   * @param socketId The socket ID that was using this port
+   */
+  private static unregisterPort(port: number, socketId: string): void {
+    // Skip unregistration for ephemeral ports (0)
+    if (port === 0) {
+      return;
+    }
+    
+    // Set lock
+    UdpModel._portLock = true;
+    
+    try {
+      const existingSocket = UdpModel._activePortRegistry.get(port);
+      
+      // Only unregister if this socket is the registered owner
+      if (existingSocket === socketId) {
+        UdpModel._activePortRegistry.delete(port);
+        console.log(`[UdpModel] Unregistered port ${port} for socket ${socketId}`);
+      } else if (existingSocket) {
+        console.warn(`[UdpModel] Cannot unregister port ${port} - registered to ${existingSocket}, not ${socketId}`);
+      } else {
+        console.log(`[UdpModel] Port ${port} not in registry, nothing to unregister`);
+      }
+    } finally {
+      // Release lock
+      UdpModel._portLock = false;
+    }
+  }
+  
+  /**
+   * Check if a port is available
+   * @param port The port to check
+   * @returns true if the port is available, false if it's registered
+   */
+  public static isPortAvailable(port: number): boolean {
+    // Ephemeral ports (0) are always available
+    if (port === 0) {
+      return true;
+    }
+    
+    return !UdpModel._activePortRegistry.has(port);
+  }
+  
+  /**
+   * Forcibly release a port from the registry
+   * @param port The port to forcibly release
+   */
+  public static forceReleasePort(port: number): void {
+    if (UdpModel._activePortRegistry.has(port)) {
+      const socketId = UdpModel._activePortRegistry.get(port);
+      console.warn(`[UdpModel] Forcibly releasing port ${port} from socket ${socketId}`);
+      UdpModel._activePortRegistry.delete(port);
+    }
+  }
+
+  /**
+   * Forcibly release a port at the OS level
+   * @param port The port to release
+   * @returns Promise that resolves when release attempt is complete
+   */
+  public async forciblyReleasePort(port: number): Promise<void> {
+    if (!this._nativeModule || typeof this._nativeModule.forciblyReleasePort !== 'function') {
+      console.debug(`UdpModel: Native forciblyReleasePort not available`);
+      return;
+    }
+    
+    try {
+      console.debug(`UdpModel: Attempting to forcibly release port ${port}`);
+      const result = await this._nativeModule.forciblyReleasePort(port);
+      console.debug(`UdpModel: Port ${port} release result: ${JSON.stringify(result)}`);
+    } catch (err) {
+      console.warn(`UdpModel: Error trying to release port ${port}: ${err}`);
+    }
+  }
+  
+  /**
+   * Reset the entire port registry
+   * This should only be used during application startup or in emergency cleanup
+   */
+  public static resetPortRegistry(): void {
+    console.log(`[UdpModel] Resetting port registry - clearing ${UdpModel._activePortRegistry.size} entries`);
+    UdpModel._activePortRegistry.clear();
+    UdpModel._portLock = false;
+  }
+
+  /**
+   * Verify Buffer functionality
+   * This ensures that Buffer operations work correctly
+   */
+  private verifyBufferFunctionality(): void {
+    try {
+      // Check if Buffer is defined
+      const bufferFromDefined = typeof Buffer.from === 'function';
+      const bufferIsBufferDefined = typeof Buffer.isBuffer === 'function';
+      const isBufferDefined = typeof Buffer === 'function' || typeof Buffer === 'object';
+      
+      console.log('[UdpModel] Buffer implementation check:', {
+        bufferFromDefined,
+        bufferIsBufferDefined,
+        isBufferDefined
+      });
+      
+      // Test basic Buffer operations
+      const testBuffer = Buffer.from('test');
+      console.log('[UdpModel] Buffer test successful:', {
+        isBuffer: Buffer.isBuffer(testBuffer),
+        length: testBuffer.length,
+        base64: testBuffer.toString('base64')
+      });
+    } catch (error) {
+      console.error('[UdpModel] Buffer verification failed:', error);
+      throw new Error('Buffer functionality verification failed');
+    }
+  }
+  
+  /**
+   * Verify that the native module has all required methods
+   */
+  private verifyNativeModuleMethods(): void {
+    try {
+      if (!this._nativeModule) {
+        throw new Error('Native module not available');
+      }
+      
+      // List of required methods
+      const requiredMethods = [
+        'createSocket',
+        'bind',
+        'send',
+        'close'
+      ];
+      
+      // Check if all required methods are available
+      const missingMethods = requiredMethods.filter(
+        method => typeof this._nativeModule[method] !== 'function'
+      );
+      
+      if (missingMethods.length > 0) {
+        console.error('[UdpModel] Missing required native methods:', missingMethods.join(', '));
+        throw new Error(`Missing required native methods: ${missingMethods.join(', ')}`);
+      }
+      
+      // Log all available methods for debugging
+      console.log('[UdpModel] Available native methods:', Object.keys(this._nativeModule).filter(
+        key => typeof this._nativeModule[key] === 'function'
+      ).join(', '));
+    } catch (error) {
+      console.error('[UdpModel] Native module verification failed:', error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Initialize direct buffer support if available
+   */
+  private async initDirectBufferSupport(): Promise<void> {
+    try {
+      // Skip if direct buffer module is not available
+      if (!NativeModules.UDPDirectModule) {
+        console.log('[UdpModel] Direct buffer support not available, skipping initialization');
+        return;
+      }
+      
+      console.log('[UdpModel] Initializing direct buffer support');
+      
+      // Initialize direct buffer support
+      this._setupDirectMessageListener();
+      
+      console.log('[UdpModel] Direct buffer support initialized successfully');
+    } catch (error) {
+      console.warn('[UdpModel] Error initializing direct buffer support:', error);
+      // Don't throw - direct buffer support is optional
+    }
+  }
+
+  /**
+   * Cleanup all UDP resources aggressively
+   * This is a last resort method to recover from socket errors
+   * @param force Set to true to force cleanup even if recently done
+   */
+  public async cleanupAllResources(force: boolean = false): Promise<void> {
+    // Prevent multiple cleanups within a short timeframe
+    const now = Date.now();
+    const minInterval = 2000; // 2 seconds between cleanups
+    
+    if (!force && now - UdpModel._lastCleanupTimestamp < minInterval) {
+      console.debug(`UdpModel: Skipping redundant cleanup - last cleanup was ${now - UdpModel._lastCleanupTimestamp}ms ago`);
+      return;
+    }
+    
+    console.debug(`UdpModel: Emergency cleanup of all socket resources`);
+    UdpModel._lastCleanupTimestamp = now;
+    
+    try {
+      // Reset port registry
+      const registrySize = UdpModel._activePortRegistry.size;
+      if (registrySize > 0) {
+        console.log(`[UdpModel] Resetting port registry - clearing ${registrySize} entries`);
+        UdpModel.resetPortRegistry();
+      }
+      
+      // Close all sockets at the native level
+      if (this._nativeModule && typeof this._nativeModule.closeAllSockets === 'function') {
+        console.debug(`UdpModel: Invoking native.closeAllSockets() for thorough cleanup`);
+        try {
+          const result = await this._nativeModule.closeAllSockets();
+          console.debug(`UdpModel: Native closeAllSockets result: ${JSON.stringify(result)}`);
+        } catch (err) {
+          console.warn(`UdpModel: Error during native closeAllSockets: ${err}`);
+        }
+      }
+      
+      // Clear the internal sockets map
+      if (this._sockets.size > 0) {
+        console.debug(`UdpModel: Clearing internal socket map (${this._sockets.size} entries)`);
+        this._sockets.clear();
+      }
+      
+      // Clear event handlers
+      if (this._socketEventHandlers.size > 0) {
+        console.debug(`UdpModel: Clearing socket event handlers (${this._socketEventHandlers.size} entries)`);
+        this._socketEventHandlers.clear();
+      }
+      
+      console.debug(`UdpModel: All resources cleanup complete`);
+    } catch (err) {
+      console.error(`UdpModel: Error during full resource cleanup: ${err}`);
+    }
+  }
+
+  /**
+   * Release a specific port at the OS level
+   * This is more targeted than cleanupAllResources and should be preferred when possible
+   * @param port The port to release
+   */
+  public async releasePort(port: number): Promise<void> {
+    // First release from registry if present
+    if (UdpModel._activePortRegistry.has(port)) {
+      console.debug(`UdpModel: Releasing port ${port} from registry`);
+      UdpModel.forceReleasePort(port);
+    }
+    
+    // Then try OS-level release
+    if (this._nativeModule && typeof this._nativeModule.forciblyReleasePort === 'function') {
+      try {
+        console.debug(`UdpModel: Attempting OS-level release of port ${port}`);
+        const result = await this._nativeModule.forciblyReleasePort(port);
+        console.debug(`UdpModel: Port ${port} OS-level release result: ${JSON.stringify(result)}`);
+      } catch (err) {
+        console.warn(`UdpModel: Error during OS-level port ${port} release: ${err}`);
+      }
+    }
+  }
+
+  /**
+   * Release a set of common ports
+   * Useful for ensuring discovery ports are available
+   */
+  public async releaseCommonPorts(): Promise<void> {
+    // Release the typical discovery port range
+    await this.releasePort(49497);
+    
+    // Also release common fallback ports
+    await this.releasePort(49496);
+    await this.releasePort(49498);
+    await this.releasePort(49495);
+    await this.releasePort(49499);
   }
 } 

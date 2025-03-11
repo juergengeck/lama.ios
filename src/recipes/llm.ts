@@ -27,8 +27,24 @@ export const LLMRecipe: Recipe = {
             itemtype: { type: 'string', regexp: /^(local|cloud)$/ }
         },
         {
+            itemprop: 'active',
+            itemtype: { type: 'boolean' }
+        },
+        {
             itemprop: 'deleted',
             itemtype: { type: 'boolean' }
+        },
+        {
+            itemprop: 'creator',
+            itemtype: { type: 'string' }
+        },
+        {
+            itemprop: 'created',
+            itemtype: { type: 'number' }
+        },
+        {
+            itemprop: 'modified',
+            itemtype: { type: 'number' }
         },
         {
             itemprop: 'createdAt',
@@ -88,7 +104,51 @@ export const LLMRecipe: Recipe = {
         },
         {
             itemprop: 'parameters',
-            itemtype: { type: 'number' },
+            itemtype: { 
+                type: 'object',
+                rules: [
+                    {
+                        itemprop: 'temperature',
+                        itemtype: { type: 'number' },
+                        optional: true
+                    },
+                    {
+                        itemprop: 'batchSize',
+                        itemtype: { type: 'number' },
+                        optional: true
+                    },
+                    {
+                        itemprop: 'threads',
+                        itemtype: { type: 'number' },
+                        optional: true
+                    },
+                    {
+                        itemprop: 'maxTokens',
+                        itemtype: { type: 'number' },
+                        optional: true
+                    },
+                    {
+                        itemprop: 'contextSize',
+                        itemtype: { type: 'number' },
+                        optional: true
+                    },
+                    {
+                        itemprop: 'mirostat',
+                        itemtype: { type: 'number' },
+                        optional: true
+                    },
+                    {
+                        itemprop: 'topK',
+                        itemtype: { type: 'number' },
+                        optional: true
+                    },
+                    {
+                        itemprop: 'topP',
+                        itemtype: { type: 'number' },
+                        optional: true
+                    }
+                ]
+            },
             optional: true
         },
         {
@@ -108,6 +168,21 @@ export const LLMRecipe: Recipe = {
         },
         {
             itemprop: 'downloadUrl',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'checksum',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: 'provider',
+            itemtype: { type: 'string' },
+            optional: true
+        },
+        {
+            itemprop: '$versionHash$',
             itemtype: { type: 'string' },
             optional: true
         }

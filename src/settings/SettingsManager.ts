@@ -185,7 +185,7 @@ export class SettingsManager implements ISettingsManager {
     const deviceSettings: DeviceSettingsGroup = {
       $type$: 'Settings.device',
       devices: {},
-      discoveryEnabled: true,
+      discoveryEnabled: false, // DISABLED by default for privacy, security and battery conservation
       discoveryPort: 49497,
       autoConnect: false,
       addOnlyConnectedDevices: false,
@@ -199,14 +199,21 @@ export class SettingsManager implements ISettingsManager {
   }
 
   /**
-   * Get device settings
-   * @returns Device settings
+   * Get default device settings - the single source of truth for device defaults
+   * @returns Default device settings group
    */
-  public getDeviceSettings(): DeviceSettingsGroup {
-    return this.get<DeviceSettingsGroup>('device') || {
+  public static getDefaultDeviceSettings(): DeviceSettingsGroup {
+    // THIS IS THE SINGLE SOURCE OF TRUTH for device default settings
+    // Any code creating default device settings should use this method
+    // rather than defining its own defaults
+    return {
       $type$: 'Settings.device',
       devices: {},
-      discoveryEnabled: true,
+      // IMPORTANT: Discovery is DISABLED by default for:
+      // 1. Privacy: Prevents broadcasting device presence on untrusted networks
+      // 2. Security: Minimizes attack surface until explicitly enabled by user
+      // 3. Battery conservation: Reduces power consumption on mobile devices
+      discoveryEnabled: false,
       discoveryPort: 49497,
       autoConnect: false,
       addOnlyConnectedDevices: false,
@@ -215,6 +222,14 @@ export class SettingsManager implements ISettingsManager {
         format: 'json'
       }
     };
+  }
+
+  /**
+   * Get device settings
+   * @returns Device settings
+   */
+  public getDeviceSettings(): DeviceSettingsGroup {
+    return this.get<DeviceSettingsGroup>('device') || SettingsManager.getDefaultDeviceSettings();
   }
 
   /**

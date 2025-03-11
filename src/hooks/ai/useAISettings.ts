@@ -5,7 +5,7 @@ import type { Model } from '@refinio/one.models/lib/models/Model.js';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
-import { AIAssistantModel } from '@src/models/AIAssistantModel';
+import AIAssistantModel from '@src/models/AIAssistantModel';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 

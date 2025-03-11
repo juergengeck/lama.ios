@@ -9,5 +9,15 @@ module.exports = function({ config }) {
   // Then apply the UDPDirectModule plugin
   updatedConfig = withUDPDirectModule(updatedConfig);
   
+  // Add camera plugin
+  if (!updatedConfig.plugins) {
+    updatedConfig.plugins = [];
+  }
+  
+  // Make sure we don't add the plugin twice
+  if (!updatedConfig.plugins.includes('expo-camera')) {
+    updatedConfig.plugins.push('expo-camera');
+  }
+  
   return updatedConfig;
 }; 

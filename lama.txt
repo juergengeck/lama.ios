@@ -248,8 +248,12 @@ A. Core AI Model (AIModel)
 - Key responsibilities:
   * AI capability discovery and management
   * Provider coordination (local and cloud)
-  * Message history and context management
-  * Unified interface for UI layer
+  * AI identity management through standardized email pattern:
+    + Local models: `[model_name]@llama.local`
+    + Cloud models: `[model_name]@[provider].local` (e.g., `haiku3@anthropic.local`)
+    + Model names are slugified for email compatibility (lowercase, spaces to hyphens)
+  * Consistent identity management with one.leute Person objects
+  * Proper contact integration for AI assistants
 - Recipe structure:
   * AICapability: Defines available AI features
   * AIContext: Manages conversation context
@@ -260,6 +264,23 @@ A. Core AI Model (AIModel)
   * Context window management
   * Provider configuration
   * Model preferences
+
+AI Contact Creation:
+- The createAIContact method in AIAssistantModel.ts properly creates AI contacts by:
+  * Using LeuteModel.createSomeoneWithShallowIdentity(email) to create both Person and Someone objects in one step
+  * This method creates a Person with the given email and links it to a new Someone object
+  * It also creates an initial profile for that Someone
+  * The returned ID is a SHA256IdHash<Someone> which we cast to SHA256IdHash<Person> for consistency
+  * This approach ensures proper object relationships in the database
+  * Note that addSomeoneElse alone is not sufficient as it only adds an ID to a list without creating a Someone object
+  * The Someone object is then used to manage the profile and other properties of the AI contact
+
+- Important relationship management:
+  * Person, Someone, and Profile objects are separate but related entities
+  * Person is the identity (like "John Doe")
+  * Someone is the container managing identities (a collection of Person objects for the same entity)
+  * Profile contains display information about a Person (name, avatar, etc.)
+  * Creating these properly ensures data integrity and prevents errors
 
 B. Local Model (llama.rn)
 - Purpose: Local LLM integration via llama.rn
@@ -1758,7 +1779,7 @@ We implemented the following fixes:
    - This prevents app crashes when the native module is missing
 
 4. **Run prebuild Command**:
-   - Executed `npm run prebuild` to apply the changes and copy the native files
+   - Executed `npm run prebuild` to apply the changes and copy the native files to platform directories
 
 The module is now correctly registered with Expo, and the app has a fallback implementation when the native module is not available.
 ```
@@ -1827,3 +1848,243 @@ Critical Bugfixes - UDP Socket Management
    - Improved reliability by ensuring consistent event structures
 
 This modernization ensures more maintainable code and eliminates the "Invalid socket" errors by providing consistent event naming between native and JavaScript layers.
+
+AI Integration and Naming Conventions
+------------------------------------
+- AI Model Identity:
+  * Each LLM model gets a Person identity in the system
+  * Person objects for AI models follow a strict email naming convention:
+    - Format: [slugified-model-name]@llama.local
+    - For local models: [model_name]@llama.local
+    - For cloud models: [model_name]@[provider].local (e.g., haiku3@anthropic.local)
+    - Model names are slugified (lowercase, spaces to hyphens, alphanumeric only)
+  * This pattern ensures:
+    - Consistent identification across the application
+    - Clear distinction between different providers
+    - Easy recognition of AI models in the contacts list
+    - No collisions with real email domains (using .local TLD)
+  * Examples:
+    - Local Mistral model: mistral-7b-instruct-v0-2@llama.local
+    - Claude model: claude-3-opus@anthropic.local
+    - GPT-4 model: gpt-4@openai.local
+  * All AI model Person objects must strictly follow this pattern
+
+IMPORTANT IMPLEMENTATION NOTES:
+
+1. Person objects are VERSIONED object types and must be stored using storeVersionedObject, not storeUnversionedObject.
+   Incorrect: const { hash } = await storeUnversionedObject(person);
+   Correct: const result = await storeVersionedObject(person);
+           const personId = ensureIdHash<Person>(result.idHash);
+
+2. AI identity emails follow the standard pattern: [slugified-model-name]@llama.local
+   Example: For a model named "DeepSeek Distill 1.5B", the email would be "deepseek-distill-15b@llama.local"
+
+3. When importing LLM models, we need to create proper identities with consistent formatting to ensure proper AI contact detection
+
+4. NEVER use retries or delay mechanisms for local operations:
+   - Failures in local operations indicate BUGS that must be fixed, not worked around
+   - Retries mask underlying issues and prevent proper debugging
+   - If an operation fails, throw an error with a clear message about what went wrong
+   - The error message should indicate which component has the bug
+   - Example: "Failed to get Someone after addSomeoneElse. This is a bug in the addSomeoneElse implementation."
+
+5. Properly await all asynchronous operations:
+   WRONG:
+   ```
+   await this.leuteModel.addSomeoneElse(personId);
+   // Use retries to wait for Someone to be available (NEVER DO THIS)
+   ```
+
+   CORRECT:
+   ```
+   await this.leuteModel.addSomeoneElse(personId);
+   const someone = await this.leuteModel.getSomeone(personId);
+   if (!someone) {
+     throw new Error('Bug in addSomeoneElse or getSomeone implementation');
+   }
+   ```
+
+6. Type safety between Person and Someone:
+   - Person and Someone are distinct data types with different purposes
+   - Someone contains a reference to a Person ID but is not type-compatible
+   - Type mismatch errors are helpful signals to ensure correct usage
+   - Never force-cast between incompatible types without a clear understanding of the difference
+
+## Refinio ONE Correct Object Creation Sequence
+
+Based on the actual implementation in the source code, here is the correct sequence for creating Related objects in Refinio ONE:
+
+```typescript
+/**
+ * Creates a Someone with a profile for a Person following the correct Refinio ONE pattern
+ * based on examining the actual implementation. The correct sequence is:
+ * 1. Create/verify the Person object exists
+ * 2. Create a Profile for the Person using ProfileModule.constructWithNewProfile
+ * 3. Create a Someone using SomeoneModule.constructWithNewSomeone
+ * 4. Add the SOMEONE ID to contacts with leuteModel.addSomeoneElse(someone.idHash)
+ * 5. Verify the Someone can be retrieved with leuteModel.getSomeone(personId)
+ * 
+ * The critical insight is that while the TypeScript definition for addSomeoneElse says:
+ *   addSomeoneElse(otherId: SHA256IdHash<Someone>): Promise<void>
+ * This means we need to properly convert a string ID to a SHA256IdHash type using:
+ *   const someoneIdHash = ensureIdHash<Someone>(someone.idHash);
+ * 
+ * Another critical insight is the distinction between the SomeoneModel and the actual Someone data:
+ * - SomeoneModel is the class that provides methods to interact with Someone data
+ * - The actual Someone data object is accessed via the pSomeone property on the SomeoneModel
+ * - When adding to contacts, we need to use the ID from the actual Someone data:
+ *   const someoneData = (someone as any).pSomeone;
+ *   const someoneIdHash = ensureIdHash<Someone>(someoneData.idHash);
+ *   await leuteModel.addSomeoneElse(someoneIdHash);
+ * 
+ * This means we need to create the Someone object first, then add its ID to contacts,
+ * rather than adding the Person ID directly.
+ */
+async function createSomeoneWithProfile(
+  leuteModel: any, 
+  personId: SHA256IdHash<Person>,
+  log: any = console
+): Promise<any> {
+  const logPrefix = '[createSomeoneWithProfile]';
+  
+  // Step 1: Check if Someone already exists
+  let existingSomeone = await leuteModel.getSomeone(personId);
+  if (existingSomeone) {
+    log.info(`${logPrefix} Someone already exists for Person ${personId}`);
+    return existingSomeone;
+  }
+  
+  // Step 2: Create a Profile for the Person
+  const ProfileModule = (await import('@refinio/one.models/lib/models/Leute/ProfileModel.js')).default;
+  const profile = await ProfileModule.constructWithNewProfile(
+    personId,
+    await leuteModel.myMainIdentity(),
+    'default'
+  );
+  
+  // Save profile
+  await profile.saveAndLoad();
+  
+  // Step 3: Create Someone using the Person ID and Profile
+  const SomeoneModule = (await import('@refinio/one.models/lib/models/Leute/SomeoneModel.js')).default;
+  const someone = await SomeoneModule.constructWithNewSomeone(
+    personId.toString(), 
+    profile.idHash
+  );
+  
+  // Save the Someone
+  await someone.saveAndLoad();
+  
+  // Ensure identities map includes the Person ID
+  if (typeof someone.addIdentity === 'function') {
+    const identities = someone.identities ? someone.identities() : [];
+    if (!identities.includes(personId)) {
+      await someone.addIdentity(personId);
+      await someone.saveAndLoad();
+    }
+  }
+  
+  // Step 4: Add the SOMEONE ID to contacts list
+  // Get the actual Someone data object
+  const someoneData = (someone as any).pSomeone;
+  
+  // Convert string ID to proper type using one.core utility
+  const someoneIdHash = ensureIdHash<Someone>(someoneData.idHash);
+  await leuteModel.addSomeoneElse(someoneIdHash);
+  
+  // Step 5: Verify the Someone can be retrieved
+  const retrievedSomeone = await leuteModel.getSomeone(personId);
+  if (!retrievedSomeone) {
+    throw new Error(`Bug: Someone was created with ID ${someone.idHash} but cannot be retrieved with personId ${personId}`);
+  }
+  
+  return retrievedSomeone;
+}
+```
+
+/**
+ * Understanding Contacts and Relationships
+ * 
+ * When working with the contacts system, it's important to understand these critical points:
+ * 
+ * 1. LeuteModel.others() returns SomeoneModel objects, NOT Person IDs.
+ *    These SomeoneModels contain information about the contact, including their ID and data.
+ * 
+ * 2. LeuteModel.getSomeone(personId) expects a Person ID, not a Someone ID.
+ *    It uses the reverse mapping to find a Someone associated with a Person.
+ * 
+ * 3. The relationship between Person and Someone:
+ *    - A Person is an identity
+ *    - A Someone is a representation of a person in your contacts
+ *    - A Person can have multiple Someone references
+ *    - A Someone can link to multiple Person identities
+ * 
+ * 4. Working with SomeoneModel objects:
+ *    - Use `someoneModel.mainProfile()` to access the profile data
+ *    - Use `someoneModel.identities()` to get the associated Person IDs
+ *    - Use `someoneModel.pSomeone` to access the raw Someone data
+ * 
+ * 5. In getAIContacts(), we need to work directly with the SomeoneModel objects returned by
+ *    leuteModel.others() rather than trying to convert them to Person IDs.
+ */
+
+async function createSomeoneWithProfile(
+  leuteModel: any, 
+  personId: SHA256IdHash<Person>,
+  log: any = console
+): Promise<any> {
+  const logPrefix = '[createSomeoneWithProfile]';
+  
+  // Step 1: Check if Someone already exists
+  let existingSomeone = await leuteModel.getSomeone(personId);
+  if (existingSomeone) {
+    log.info(`${logPrefix} Someone already exists for Person ${personId}`);
+    return existingSomeone;
+  }
+  
+  // Step 2: Create a Profile for the Person
+  const ProfileModule = (await import('@refinio/one.models/lib/models/Leute/ProfileModel.js')).default;
+  const profile = await ProfileModule.constructWithNewProfile(
+    personId,
+    await leuteModel.myMainIdentity(),
+    'default'
+  );
+  
+  // Save profile
+  await profile.saveAndLoad();
+  
+  // Step 3: Create Someone using the Person ID and Profile
+  const SomeoneModule = (await import('@refinio/one.models/lib/models/Leute/SomeoneModel.js')).default;
+  const someone = await SomeoneModule.constructWithNewSomeone(
+    personId.toString(), 
+    profile.idHash
+  );
+  
+  // Save the Someone
+  await someone.saveAndLoad();
+  
+  // Ensure identities map includes the Person ID
+  if (typeof someone.addIdentity === 'function') {
+    const identities = someone.identities ? someone.identities() : [];
+    if (!identities.includes(personId)) {
+      await someone.addIdentity(personId);
+      await someone.saveAndLoad();
+    }
+  }
+  
+  // Step 4: Add the SOMEONE ID to contacts list
+  // Get the actual Someone data object
+  const someoneData = (someone as any).pSomeone;
+  
+  // Convert string ID to proper type using one.core utility
+  const someoneIdHash = ensureIdHash<Someone>(someoneData.idHash);
+  await leuteModel.addSomeoneElse(someoneIdHash);
+  
+  // Step 5: Verify the Someone can be retrieved
+  const retrievedSomeone = await leuteModel.getSomeone(personId);
+  if (!retrievedSomeone) {
+    throw new Error(`Bug: Someone was created with ID ${someone.idHash} but cannot be retrieved with personId ${personId}`);
+  }
+  
+  return retrievedSomeone;
+}

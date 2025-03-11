@@ -17,6 +17,15 @@ export class DeviceSettingsService {
   public readonly onDeviceRemoved = new OEvent<(deviceId: string) => void>();
   public readonly onSettingsChanged = new OEvent<(settings: DeviceSettingsGroup) => void>();
 
+  private settingsEventCounter = 0;
+  
+  // Debounce-related properties
+  private saveDebounceTimeout: number | null = null;
+  private pendingSave = false;
+  private changesSinceLastSave = false;
+  private readonly SAVE_DEBOUNCE_MS = 2000; // 2 seconds
+  private readonly BATCH_SETTINGS_CHANGE_EVENT = true; // Use a single event for batched changes
+
   /**
    * Create a new DeviceSettingsService
    * @param initialSettings Initial device settings
@@ -31,25 +40,104 @@ export class DeviceSettingsService {
   }
 
   /**
-   * Handle settings change event
+   * Handle settings change
+   * Emits the onSettingsChanged event and saves settings with debouncing
    */
-  private async handleSettingsChange(): Promise<void> {
-    this.onSettingsChanged.emit(this.settings);
+  private async handleSettingsChange(immediate = false): Promise<void> {
+    this.settingsEventCounter++;
+    const eventId = this.settingsEventCounter;
+    
+    console.log(`[DeviceSettingsService] handleSettingsChange called (event #${eventId})`);
+    
+    if (this.BATCH_SETTINGS_CHANGE_EVENT) {
+      // Batch event emission - just mark that we have pending changes
+      this.changesSinceLastSave = true;
+    } else {
+      // Immediate event emission
+      try {
+        console.log(`[DeviceSettingsService] Event #${eventId} - Emitting onSettingsChanged event`);
+        this.onSettingsChanged.emit(this.settings);
+        console.log(`[DeviceSettingsService] Event #${eventId} - Successfully emitted onSettingsChanged event`);
+      } catch (error) {
+        console.error(`[DeviceSettingsService] Event #${eventId} - Error emitting onSettingsChanged event:`, error);
+      }
+    }
+    
+    // If an immediate save is requested, clear any pending debounced save
+    if (immediate && this.saveDebounceTimeout !== null) {
+      clearTimeout(this.saveDebounceTimeout);
+      this.saveDebounceTimeout = null;
+    }
+    
+    // If we're already saving or we have a debounce timeout set, just mark that we need another save
+    if (this.pendingSave || (this.saveDebounceTimeout !== null && !immediate)) {
+      console.log(`[DeviceSettingsService] Event #${eventId} - Save already pending, will save when current operation completes`);
+      return;
+    }
+    
+    // For a non-immediate save, set up a debounce timer
+    if (!immediate) {
+      console.log(`[DeviceSettingsService] Event #${eventId} - Setting up debounced save (${this.SAVE_DEBOUNCE_MS}ms)`);
+      this.saveDebounceTimeout = setTimeout(() => {
+        this.saveDebounceTimeout = null;
+        this.executeSave(eventId);
+      }, this.SAVE_DEBOUNCE_MS);
+      return;
+    }
+    
+    // For immediate saves, execute right away
+    await this.executeSave(eventId);
+  }
+  
+  /**
+   * Execute the save operation
+   */
+  private async executeSave(eventId: number): Promise<void> {
+    // If we have batched event emissions, emit now before saving
+    if (this.BATCH_SETTINGS_CHANGE_EVENT && this.changesSinceLastSave) {
+      try {
+        console.log(`[DeviceSettingsService] Event #${eventId} - Emitting batched onSettingsChanged event`);
+        this.onSettingsChanged.emit(this.settings);
+        console.log(`[DeviceSettingsService] Event #${eventId} - Successfully emitted batched event`);
+      } catch (error) {
+        console.error(`[DeviceSettingsService] Event #${eventId} - Error emitting batched onSettingsChanged event:`, error);
+      }
+    }
+
+    this.pendingSave = true;
+    this.changesSinceLastSave = false;
     
     // Save settings when they change
+    console.log(`[DeviceSettingsService] Event #${eventId} - Saving settings to persistent storage`);
     try {
       await this.saveSettings();
+      console.log(`[DeviceSettingsService] Event #${eventId} - Successfully saved settings to persistent storage`);
     } catch (error) {
-      console.error('[DeviceSettingsService] Failed to save settings:', error);
+      console.error(`[DeviceSettingsService] Event #${eventId} - Failed to save settings:`, error);
+      throw error;
+    } finally {
+      this.pendingSave = false;
+      
+      // If changes happened while we were saving, schedule another save
+      if (this.changesSinceLastSave) {
+        console.log(`[DeviceSettingsService] Event #${eventId} - Changes occurred during save, scheduling another save`);
+        this.handleSettingsChange();
+      }
     }
+    
+    console.log(`[DeviceSettingsService] Event #${eventId} - handleSettingsChange completed`);
   }
 
   /**
    * Save settings to persistent storage
    */
   private async saveSettings(): Promise<void> {
+    console.log('[DeviceSettingsService] saveSettings called with settings:', JSON.stringify(this.settings));
+    
     try {
+      console.log('[DeviceSettingsService] Calling saveCallback with settings');
       await this.saveCallback(this.settings);
+      console.log('[DeviceSettingsService] saveCallback completed successfully');
     } catch (error) {
       console.error('[DeviceSettingsService] Failed to save settings:', error);
       throw error;
@@ -137,12 +225,42 @@ export class DeviceSettingsService {
   }
 
   /**
-   * Enable/disable device discovery
-   * @param enabled Whether discovery is enabled
+   * Enable/disable discovery
+   * @param enabled Whether discovery should be enabled
    */
   public async setDiscoveryEnabled(enabled: boolean): Promise<void> {
-    this.settings.discoveryEnabled = enabled;
-    await this.handleSettingsChange();
+    console.log(`[DeviceSettingsService] ===== SET DISCOVERY ENABLED START (${enabled}) =====`);
+    console.log(`[DeviceSettingsService] Setting discovery enabled called at: ${new Date().toISOString()}`);
+    console.log(`[DeviceSettingsService] Current settings before update:`, JSON.stringify(this.settings));
+    
+    // Check if value is actually changing
+    if (this.settings.discoveryEnabled === enabled) {
+      console.log(`[DeviceSettingsService] Discovery already ${enabled ? 'enabled' : 'disabled'}, no change needed`);
+      console.log(`[DeviceSettingsService] ===== SET DISCOVERY ENABLED END (NO CHANGE) =====`);
+      return;
+    }
+    
+    try {
+      console.log(`[DeviceSettingsService] Setting discovery enabled to ${enabled} (was: ${this.settings.discoveryEnabled})`);
+      this.settings.discoveryEnabled = enabled;
+      
+      console.log(`[DeviceSettingsService] Calling handleSettingsChange to emit event and save settings`);
+      await this.handleSettingsChange();
+      
+      // Double-check that setting was actually applied
+      if (this.settings.discoveryEnabled !== enabled) {
+        console.error(`[DeviceSettingsService] CRITICAL ERROR: Setting did not take effect! Value is still ${this.settings.discoveryEnabled} after update`);
+        throw new Error(`Failed to update discoveryEnabled setting`);
+      }
+      
+      console.log(`[DeviceSettingsService] Settings after update:`, JSON.stringify(this.settings));
+      console.log(`[DeviceSettingsService] Discovery ${enabled ? 'enabled' : 'disabled'}, settings change event emitted`);
+      console.log(`[DeviceSettingsService] ===== SET DISCOVERY ENABLED END (${enabled}) =====`);
+    } catch (error) {
+      console.error(`[DeviceSettingsService] ERROR in setDiscoveryEnabled:`, error);
+      console.error(`[DeviceSettingsService] ===== SET DISCOVERY ENABLED END (ERROR) =====`);
+      throw error;
+    }
   }
 
   /**

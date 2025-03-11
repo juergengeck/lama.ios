@@ -72,10 +72,16 @@ declare module '@refinio/one.models/lib/models/Authenticator/Authenticator.js' {
 
 declare module '@refinio/one.models/lib/models/SettingsModel.js' {
   export default interface PropertyTreeStore {
+    constructor(oneId: string, separator?: string);
+    init(): Promise<void>;
     get(key: string): any;
     set(key: string, value: any): void;
     delete(key: string): void;
     has(key: string): boolean;
     clear(): void;
+    getValue(key: string): Promise<string | null>;
+    setValue(key: string, value: string): Promise<void>;
+    getItem(key: string): Promise<string | null>;
+    setItem(key: string, value: string): Promise<void>;
   }
 } 

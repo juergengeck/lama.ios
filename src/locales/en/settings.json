@@ -8,9 +8,9 @@
         "title": "Profile",
         "edit": "Edit Profile"
       },
-      "logout": "Log Out",
+      "logout": "Logout",
       "logoutDescription": "Sign out of your account",
-      "reset": "Reset App",
+      "reset": "Reset Account",
       "resetDescription": "Delete all data and start fresh",
       "confirmLogout": "Are you sure you want to log out?",
       "confirmReset": "Are you sure you want to reset? This will delete all your data!"
@@ -19,7 +19,7 @@
       "title": "Appearance",
       "darkMode": {
         "title": "Dark Mode",
-        "description": "Enable dark appearance"
+        "description": "Use dark theme for the app"
       }
     },
     "language": {
@@ -27,7 +27,8 @@
       "current": "Current Language",
       "en": "English",
       "de": "German",
-      "fr": "French"
+      "fr": "French",
+      "description": "Set the app display language"
     },
     "dataManagement": {
       "title": "Data Management",
@@ -60,7 +61,7 @@
         "size": "Size",
         "parameters": "Parameters",
         "created": "Created",
-        "delete": "Delete",
+        "deleteAction": "Delete",
         "status": "AI Model Status",
         "noModelManager": "AI models are not configured",
         "needsConfiguration": "AI features need to be configured. This could be due to hardware limitations, network issues, or incomplete setup.",
@@ -68,6 +69,11 @@
         "noModels": "No models available",
         "loading": "Loading models...",
         "installed": "Installed Models",
+        "recommended": "Recommended Models",
+        "delete": {
+          "title": "Delete Model",
+          "confirmation": "Are you sure you want to delete this model? This action cannot be undone."
+        },
         "error": {
           "listFailed": "Failed to list models",
           "loadFailed": "Failed to load model",
@@ -96,6 +102,9 @@
         }
       },
       "recommended": "Recommended Models",
+      "contact": {
+        "created": "AI Contact created. You can now chat with this model in the Messages tab."
+      },
       "providers": {
         "title": "AI Providers",
         "status": {
@@ -163,12 +172,12 @@
       }
     },
     "device": {
-      "title": "Devices",
+      "title": "Device Settings",
       "discovery": "Device Discovery",
-      "discoveryDescription": "Allow the app to discover nearby devices",
+      "discoveryDescription": "Search for other devices on the network",
       "discoverySettings": "Discovery Settings",
       "discoveryEnabled": "Device Discovery",
-      "discoveryEnabledDesc": "Allow the app to discover nearby devices",
+      "discoveryEnabledDesc": "Search for other devices on the network",
       "autoConnect": "Auto Connect",
       "autoConnectDesc": "Automatically connect to known devices",
       "port": "Discovery Port",
@@ -192,7 +201,23 @@
       "portError": "Port must be between 1024 and 65535",
       "removeTitle": "Remove Device",
       "removeConfirm": "Are you sure you want to remove this device?",
-      "removeError": "Failed to remove device"
+      "removeError": "Failed to remove device",
+      "discoveryToggleError": "Failed to toggle device discovery"
+    },
+    "contacts": {
+      "title": "Contacts",
+      "syncDeviceContacts": "Sync Device Contacts",
+      "syncDescription": "Import contacts from your device's address book",
+      "permissionDenied": "Permission to access contacts was denied",
+      "syncSuccess": "Successfully imported {{count}} contacts",
+      "syncError": "Error syncing contacts",
+      "noLeuteModel": "Contact system is not available"
+    },
+    "backupRestore": {
+      "title": "Backup & Restore"
+    },
+    "instances": {
+      "title": "Instances"
     }
   },
   "common": {
@@ -204,7 +229,8 @@
     "save": "Save",
     "delete": "Delete",
     "edit": "Edit",
-    "loading": "Loading..."
+    "loading": "Loading...",
+    "sync": "Sync"
   },
   "modelManagement": "AI Models",
   "addModel": "Add Model",
@@ -243,7 +269,7 @@
   },
   "account": {
     "title": "Account",
-    "logout": "Log Out",
+    "logout": "Logout",
     "reset": "Reset App"
   },
   "resetPin": {
@@ -259,6 +285,5 @@
     "edit": "Edit Topic",
     "delete": "Delete Topic"
   },
-  "noLLMManager": "LLM manager not available",
-  "noLLMManagerDescription": "The LLM manager is not initialized. Please try again later."
+  "noLLMManager": "LLM manager not available"
 } 

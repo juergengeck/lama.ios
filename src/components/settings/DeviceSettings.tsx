@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { View, StyleSheet, Alert, ActivityIndicator, ScrollView } from 'react-native';
-import { List, Switch, Text, TextInput, IconButton, useTheme, Divider, Button } from 'react-native-paper';
+import { View, StyleSheet, Alert, ActivityIndicator, ScrollView, Platform } from 'react-native';
+import { List, Switch, Text, TextInput, IconButton, useTheme, Divider, Button, Snackbar } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { useDeviceSettings } from '@src/hooks/useDeviceSettings';
 import type { ESP32DeviceSettings } from '@src/types/device';
@@ -9,6 +9,7 @@ import { DeviceDiscoveryModel, QuicModel } from '@src/models/network';
 import { navigateToUDPDiagnostic } from '../../navigation/add-udp-diagnostic';
 import { useRouter } from 'expo-router';
 import { routes } from '../../../app/routes';
+import { useFocusEffect } from '@react-navigation/native';
 
 /**
  * DeviceSettings component for managing device discovery and connected devices
@@ -37,6 +38,9 @@ export function DeviceSettings() {
   const [testResults, setTestResults] = useState<string[]>([]);
   const [isForceInitializing, setIsForceInitializing] = useState(false);
   const router = useRouter();
+  const [isUpdating, setIsUpdating] = useState(false);
+  const [toastMessage, setToastMessage] = useState('');
+  const [showToast, setShowToast] = useState(false);
 
   // Initialize discovery port from settings
   useEffect(() => {
@@ -453,10 +457,15 @@ export function DeviceSettings() {
             await discoveryManager.init();
             logMessage('✅ DeviceDiscoveryModel initialized');
             
-            // Start discovery
-            logMessage('🔄 Starting discovery...');
-            await discoveryManager.startDiscovery();
-            logMessage('✅ Discovery started successfully');
+            // Check if discovery is forcibly disabled in settings before starting
+            if (deviceSettings?.discoveryEnabled === false) {
+              logMessage('ℹ️ Not starting discovery - disabled in settings');
+            } else {
+              // Start discovery
+              logMessage('🔄 Starting discovery...');
+              await discoveryManager.startDiscovery();
+              logMessage('✅ Discovery started successfully');
+            }
           } else {
             logMessage('❌ Failed to get DeviceDiscoveryModel instance');
           }
@@ -478,63 +487,96 @@ export function DeviceSettings() {
 
   // Render device list
   const renderDevices = () => {
-    if (!deviceSettings || !getDevices || Object.keys(getDevices()).length === 0) {
+    if (isLoading) {
       return (
-        <Text style={themedStyles.emptyText}>
-          {deviceSettings?.discoveryEnabled 
-            ? t('settings.device.noDevicesWithDiscoveryEnabled', { defaultValue: 'No devices found. Make sure your ESP32 devices are powered on and connected to the same network.' })
-            : t('settings.device.noDevicesWithDiscoveryDisabled', { defaultValue: 'No devices found. Enable device discovery to find nearby devices.' })}
-        </Text>
+        <View style={{ padding: 16, alignItems: 'center' }}>
+          <ActivityIndicator size="small" />
+          <Text style={{ marginTop: 8 }}>{t('common.loading')}</Text>
+        </View>
       );
     }
 
-    return Object.entries(getDevices()).map(([id, device]) => {
-      // Cast device to any to access potential extended properties from DeviceDiscoveryModel
-      const deviceAny = device as any;
-      
+    if (!deviceSettings?.devices || Object.keys(deviceSettings.devices).length === 0) {
       return (
-        <View key={id} style={themedStyles.deviceItem}>
-          <List.Item
-            title={device.name || id}
-            description={
-              <View style={styles.deviceDetails}>
-                <Text style={styles.deviceId}>ID: {id.substring(0, 8)}...</Text>
-                <Text style={styles.deviceLastSeen}>
-                  Last seen: {device.lastConnected ? new Date(device.lastConnected).toLocaleString() : 'Never'}
-                </Text>
-                {deviceAny?.address && (
-                  <Text style={styles.deviceAddress}>
-                    Address: {deviceAny.address}:{deviceAny.port || 'N/A'}
-                  </Text>
-                )}
-                {deviceAny?.capabilities && deviceAny.capabilities.length > 0 && (
-                  <Text style={styles.deviceCapabilities}>
-                    Capabilities: {deviceAny.capabilities.join(', ')}
-                  </Text>
-                )}
-              </View>
-            }
-            left={props => <List.Icon {...props} icon="devices" />}
-            right={props => (
-              <View style={themedStyles.deviceControls}>
-                <Switch
-                  value={device.enabled}
-                  onValueChange={() => handleToggleDeviceEnabled(id, device)}
-                  disabled={isLoading}
-                />
-                <IconButton
-                  icon="delete"
-                  iconColor={theme.colors.error}
-                  onPress={() => handleRemoveDevice(id)}
-                  disabled={isLoading}
-                />
-              </View>
-            )}
-          />
-          <Divider />
+        <View style={{ padding: 16 }}>
+          <Text>{t('settings.device.noDevicesFound', { defaultValue: 'No devices found. Enable device discovery to find nearby devices.' })}</Text>
         </View>
       );
+    }
+
+    return Object.entries(deviceSettings.devices).map(([deviceId, device]) => {
+      if (!device) return null;
+      
+      const lastSeen = device.lastConnected ? new Date(device.lastConnected).toLocaleString() : 'Never';
+      
+      return (
+        <List.Item
+          key={deviceId}
+          title={device.name || deviceId}
+          description={() => (
+            <View>
+              <Text style={{ fontSize: 12, color: '#666' }}>ID: {deviceId}</Text>
+              <Text style={{ fontSize: 12, color: '#666' }}>Last seen: {lastSeen}</Text>
+              {device.quicConfig && (
+                <Text style={{ fontSize: 12, color: '#666' }}>
+                  Address: {device.quicConfig.host}:{device.quicConfig.port}
+                </Text>
+              )}
+            </View>
+          )}
+          left={props => <List.Icon {...props} icon="devices" />}
+          right={() => (
+            <View style={{ flexDirection: 'row' }}>
+              <Switch
+                value={device.enabled}
+                onValueChange={() => handleToggleDeviceEnabled(deviceId, device)}
+                disabled={isUpdating}
+                color={theme.colors.primary}
+              />
+              <IconButton
+                icon="trash-can-outline"
+                onPress={() => handleRemoveDevice(deviceId)}
+                disabled={isUpdating}
+              />
+            </View>
+          )}
+          style={[themedStyles.settingsItem]}
+        />
+      );
     });
+  };
+
+  const handleToggleDiscoveryEnabled = async () => {
+    try {
+      setIsUpdating(true);
+      // Toggle discovery enabled setting
+      console.log('[DeviceSettings] ===== TOGGLE DISCOVERY BUTTON PRESSED =====');
+      console.log('[DeviceSettings] Toggle action initiated for discovery, current state:', deviceSettings?.discoveryEnabled);
+      console.log('[DeviceSettings] Full device settings before toggle:', JSON.stringify(deviceSettings));
+      
+      try {
+        console.log('[DeviceSettings] Calling toggleDiscovery() hook method...');
+        await toggleDiscovery();
+        
+        // Wait briefly to ensure state has updated
+        await new Promise(resolve => setTimeout(resolve, 100));
+        
+        // Note: deviceSettings might not reflect the new state immediately due to React state update timing
+        const newState = !deviceSettings?.discoveryEnabled;
+        console.log(`[DeviceSettings] Toggle action completed. Expected new state: ${newState ? 'ENABLED' : 'DISABLED'}`);
+        console.log('[DeviceSettings] Checking if device settings updated after toggle:', JSON.stringify(deviceSettings));
+        console.log('[DeviceSettings] ===== TOGGLE DISCOVERY BUTTON HANDLER COMPLETED =====');
+      } catch (toggleError: any) {
+        console.error('[DeviceSettings] Error toggling discovery enabled:', toggleError);
+        console.error('[DeviceSettings] Stack trace:', toggleError.stack);
+        console.log('[DeviceSettings] ===== TOGGLE DISCOVERY BUTTON HANDLER FAILED =====');
+        // Show error to user
+        setToastMessage(t('settings.device.discoveryToggleError'));
+        setShowToast(true);
+      }
+    } finally {
+      setIsUpdating(false);
+    }
   };
 
   if (isLoading && !deviceSettings) {
@@ -555,141 +597,162 @@ export function DeviceSettings() {
   }
 
   return (
-    <ScrollView style={styles.container}>
-      <View style={themedStyles.settingsSection || {padding: 16}}>
-        <List.Section>
-          <List.Subheader>{t('settings.device.discoverySettings')}</List.Subheader>
-          
-          <List.Item
-            title={t('settings.device.discoveryEnabled')}
-            description={t('settings.device.discoveryEnabledDesc')}
-            right={() => (
+    <>
+      <List.Section>
+        <List.Subheader>{t('settings.device.discoverySettings')}</List.Subheader>
+        
+        <List.Item
+          title={t('settings.device.discoveryEnabled')}
+          description={t('settings.device.discoveryEnabledDesc')}
+          onPress={handleToggleDiscoveryEnabled}
+          right={props => {
+            // Log the current state whenever the switch is rendered
+            console.log(`[DeviceSettings] Rendering discovery switch with value=${deviceSettings?.discoveryEnabled}`);
+            return (
               <Switch
-                value={deviceSettings?.discoveryEnabled || false}
-                onValueChange={toggleDiscovery}
-                disabled={isLoading}
+                {...props}
+                value={deviceSettings?.discoveryEnabled}
+                onValueChange={(value) => {
+                  console.log(`[DeviceSettings] Switch onValueChange called with value=${value}`);
+                  handleToggleDiscoveryEnabled();
+                }}
+                disabled={isUpdating}
+                color={theme.colors.primary}
               />
-            )}
-          />
-          
-          <List.Item
-            title={t('settings.device.autoConnect')}
-            description={t('settings.device.autoConnectDesc')}
-            right={() => (
-              <Switch
-                value={deviceSettings?.autoConnect || false}
-                onValueChange={toggleAutoConnect}
-                disabled={isLoading}
-              />
-            )}
-          />
-          
-          <List.Item
-            title={t('settings.device.addOnlyConnected')}
-            description={t('settings.device.addOnlyConnectedDesc')}
-            right={() => (
-              <Switch
-                value={deviceSettings?.addOnlyConnectedDevices || false}
-                onValueChange={toggleAddOnlyConnectedDevices}
-                disabled={isLoading}
-              />
-            )}
-          />
-          
-          <View style={themedStyles.inputContainer || {marginBottom: 16}}>
-            <Text style={themedStyles.inputLabel || {marginBottom: 8}}>{t('settings.device.discoveryPort')}</Text>
-            <TextInput
-              value={discoveryPort}
-              onChangeText={setDiscoveryPortValue}
-              onBlur={handleUpdateDiscoveryPort}
-              keyboardType="number-pad"
-              placeholder="1024-65535"
-              error={!!portError}
-              style={themedStyles.input || {width: '100%'}}
+            );
+          }}
+        />
+        
+        <List.Item
+          title={t('settings.device.autoConnect')}
+          description={t('settings.device.autoConnectDesc')}
+          right={() => (
+            <Switch
+              value={deviceSettings?.autoConnect || false}
+              onValueChange={toggleAutoConnect}
               disabled={isLoading}
+              color={theme.colors.primary}
             />
-            {portError ? <Text style={themedStyles.error || {color: theme.colors.error}}>{portError}</Text> : null}
-          </View>
-          
-          <List.Item
-            title="Test UDP & QUIC Connectivity"
-            description={t('settings.device.testESP32Connectivity.description', { defaultValue: 'Test connectivity to ESP32 devices' })}
-            style={[themedStyles.settingsItem]}
-            onPress={handleTestConnectivity}
+          )}
+        />
+        
+        <List.Item
+          title={t('settings.device.addOnlyConnected')}
+          description={t('settings.device.addOnlyConnectedDesc')}
+          right={() => (
+            <Switch
+              value={deviceSettings?.addOnlyConnectedDevices || false}
+              onValueChange={toggleAddOnlyConnectedDevices}
+              disabled={isLoading}
+              color={theme.colors.primary}
+            />
+          )}
+        />
+        
+        <View style={themedStyles.inputContainer || {marginBottom: 16}}>
+          <Text style={themedStyles.inputLabel || {marginBottom: 8}}>{t('settings.device.discoveryPort')}</Text>
+          <TextInput
+            value={discoveryPort}
+            onChangeText={setDiscoveryPortValue}
+            onBlur={handleUpdateDiscoveryPort}
+            keyboardType="number-pad"
+            placeholder="1024-65535"
+            error={!!portError}
+            style={themedStyles.input || {width: '100%'}}
             disabled={isLoading}
           />
+          {portError ? <Text style={themedStyles.error || {color: theme.colors.error}}>{portError}</Text> : null}
+        </View>
+        
+        <List.Item
+          title="Test UDP & QUIC Connectivity"
+          description={t('settings.device.testESP32Connectivity.description', { defaultValue: 'Test connectivity to ESP32 devices' })}
+          style={[themedStyles.settingsItem]}
+          onPress={handleTestConnectivity}
+          disabled={isLoading}
+        />
 
-          <List.Item
-            title="QUIC Model Test Tool"
-            description="Advanced test tool for UDP sockets and QUIC transport"
-            style={[themedStyles.settingsItem]}
-            right={() => (
-              <IconButton
-                icon="dev-to"
-                iconColor={theme.colors.primary}
-                onPress={() => router.push(routes.screens.quicTest)}
-              />
-            )}
-          />
+        <List.Item
+          title="QUIC Model Test Tool"
+          description="Advanced test tool for UDP sockets and QUIC transport"
+          style={[themedStyles.settingsItem]}
+          right={() => (
+            <IconButton
+              icon="dev-to"
+              iconColor={theme.colors.primary}
+              onPress={() => router.push(routes.screens.quicTest)}
+            />
+          )}
+        />
 
-          <List.Item
-            title="ESP32 UDP Diagnostics"
-            description="Test and troubleshoot ESP32 UDP communication"
-            style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
-            right={() => (
-              <IconButton
-                icon="wifi"
-                iconColor={theme.colors.primary}
-                onPress={() => router.push(routes.screens.udpDiagnostic)}
-                disabled={isLoading}
-              />
-            )}
-          />
+        <List.Item
+          title="ESP32 UDP Diagnostics"
+          description="Test and troubleshoot ESP32 UDP communication"
+          style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
+          right={() => (
+            <IconButton
+              icon="wifi"
+              iconColor={theme.colors.primary}
+              onPress={() => router.push(routes.screens.udpDiagnostic)}
+              disabled={isLoading}
+            />
+          )}
+        />
+        
+        {/* ESP32 Connectivity Test Button */}
+        <View style={styles.testContainer}>
+          <Button 
+            mode="outlined" 
+            onPress={handleForceInitialization}
+            loading={isForceInitializing}
+            disabled={testingConnectivity || isLoading || isForceInitializing}
+            style={[styles.testButton, { marginTop: 8 }]}
+          >
+            Force Initialize Discovery
+          </Button>
           
-          {/* ESP32 Connectivity Test Button */}
-          <View style={styles.testContainer}>
-            <Button 
-              mode="outlined" 
-              onPress={handleForceInitialization}
-              loading={isForceInitializing}
-              disabled={testingConnectivity || isLoading || isForceInitializing}
-              style={[styles.testButton, { marginTop: 8 }]}
-            >
-              Force Initialize Discovery
-            </Button>
-            
-            <Button 
-              mode="outlined" 
-              onPress={() => navigateToUDPDiagnostic()}
-              disabled={testingConnectivity || isLoading || isForceInitializing}
-              style={[styles.testButton, { marginTop: 8 }]}
-            >
-              Advanced UDP Diagnostics
-            </Button>
-            
-            {testResults.length > 0 && (
-              <View style={styles.testResults}>
-                <Text style={styles.testResultsTitle}>{t('settings.device.testResults')}</Text>
-                <ScrollView style={styles.testResultsScroll}>
-                  {testResults.map((result, index) => (
-                    <Text key={index} style={styles.testResultText}>
-                      {result}
-                    </Text>
-                  ))}
-                </ScrollView>
-              </View>
-            )}
-          </View>
-        </List.Section>
-      </View>
+          <Button 
+            mode="outlined" 
+            onPress={() => navigateToUDPDiagnostic()}
+            disabled={testingConnectivity || isLoading || isForceInitializing}
+            style={[styles.testButton, { marginTop: 8 }]}
+          >
+            Advanced UDP Diagnostics
+          </Button>
+          
+          {testResults.length > 0 && (
+            <View style={styles.testResults}>
+              <Text style={styles.testResultsTitle}>{t('settings.device.testResults')}</Text>
+              <ScrollView style={styles.testResultsScroll}>
+                {testResults.map((result, index) => (
+                  <Text key={index} style={styles.testResultText}>
+                    {result}
+                  </Text>
+                ))}
+              </ScrollView>
+            </View>
+          )}
+        </View>
+      </List.Section>
       
-      <View style={themedStyles.settingsSection || {padding: 16}}>
-        <List.Section>
-          <List.Subheader>{t('settings.device.discoveredDevices')}</List.Subheader>
-          {renderDevices()}
-        </List.Section>
-      </View>
-    </ScrollView>
+      <List.Section>
+        <List.Subheader>{t('settings.device.discoveredDevices')}</List.Subheader>
+        {renderDevices()}
+      </List.Section>
+      
+      {/* Error Toast/Snackbar */}
+      <Snackbar
+        visible={showToast}
+        onDismiss={() => setShowToast(false)}
+        duration={3000}
+        action={{
+          label: 'Dismiss',
+          onPress: () => setShowToast(false),
+        }}
+      >
+        {toastMessage}
+      </Snackbar>
+    </>
   );
 }
 
@@ -697,51 +760,68 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
+  deviceItem: {
+    marginBottom: 8,
+  },
+  deviceName: {
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  deviceSettings: {
+    marginTop: 8,
+  },
   testContainer: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    padding: 16,
   },
   testButton: {
-    marginVertical: 8,
+    marginBottom: 8,
   },
   testResults: {
     marginTop: 16,
-    padding: 12,
-    borderRadius: 8,
-    backgroundColor: '#f5f5f5',
-    maxHeight: 300,
+    padding: 8,
+    borderWidth: 1,
+    borderColor: '#ccc',
+    borderRadius: 4,
   },
   testResultsTitle: {
+    fontSize: 16,
     fontWeight: 'bold',
     marginBottom: 8,
   },
   testResultsScroll: {
-    maxHeight: 250,
+    maxHeight: 200,
   },
   testResultText: {
-    fontFamily: 'monospace',
+    fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
     fontSize: 12,
     marginBottom: 4,
   },
-  deviceDetails: {
-    marginTop: 4,
+  connectionStatus: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 8,
   },
-  deviceId: {
-    fontSize: 12,
-    opacity: 0.7,
+  connected: {
+    backgroundColor: 'green',
   },
-  deviceLastSeen: {
-    fontSize: 12,
-    opacity: 0.7,
+  disconnected: {
+    backgroundColor: 'red',
   },
-  deviceAddress: {
-    fontSize: 12,
-    opacity: 0.7,
-    marginTop: 2,
+  deviceInfo: {
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  deviceCapabilities: {
+  deviceInfoText: {
+    marginLeft: 8,
     fontSize: 12,
-    opacity: 0.7,
+    color: '#666',
+  },
+  portInput: {
+    marginTop: 8,
+    marginBottom: 16,
+  },
+  loadingText: {
     marginTop: 2,
   },
 }); 

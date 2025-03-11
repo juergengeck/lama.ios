@@ -69,11 +69,12 @@ export interface CloudModelConfig extends BaseModelConfig {
 }
 
 /**
- * Configuration for LLM providers
+ * Provider configuration for AI services
  */
 export interface AIProviderConfig {
     $type$: 'AIProviderConfig'
     id: 'local' | 'cloud'
+    name: string
     model: string
     capabilities: string[]
     enabled: boolean
@@ -118,7 +119,17 @@ export interface LLMDefinition {
     id: string
     name: string
     size: number
-    parameters: number
+    parametersCount: number
+    parameters: {
+        temperature?: number
+        batchSize?: number
+        threads?: number
+        maxTokens?: number
+        contextSize?: number
+        mirostat?: number
+        topK?: number
+        topP?: number
+    }
     architecture: string
     version: string
     isLoaded: boolean
@@ -139,26 +150,43 @@ export interface LLMDefinition {
 export interface LLM {
     $type$: 'LLM'
     name: string
-    filename: string
     modelType: 'local' | 'cloud'
+    filename: string
+    personId?: string
     deleted: boolean
+    active: boolean
+    creator: string
+    created: number
+    modified: number
     createdAt: string
-    size: number
-    capabilities: string[]
-    lastInitialized: number
     lastUsed: string
     usageCount: number
-    personId: SHA256IdHash<Person>
-    architecture: string
-    parameters: number
-    contextLength: number
-    threads: number
+    size: number
+    parameters: {
+        temperature?: number
+        batchSize?: number
+        threads?: number
+        maxTokens?: number
+        contextSize?: number
+        mirostat?: number
+        topK?: number
+        topP?: number
+    }
+    capabilities: string[]
+    architecture?: string
+    checksum?: string
+    provider?: string
+    
+    // Additional properties used in AIAssistantModel.ts
+    threads?: number
+    contextLength?: number
     quantization?: string
     localModel?: {
         path: string
         loaded: boolean
     }
-    $versionHash$?: SHA256Hash<VersionNode>
+    lastInitialized: number
+    $versionHash$?: string // Version hash for object versioning
 }
 
 /**
@@ -192,4 +220,46 @@ export interface LLMUIModel extends Recipe {
     isLocal: boolean
     capabilities: string[]
     rule: RecipeRule[]
+}
+
+/**
+ * Model status states
+ */
+export enum ModelState {
+    Offline = 'offline',
+    Online = 'online',
+    Loading = 'loading',
+    Error = 'error'
+}
+
+/**
+ * Parameters for generating text with an LLM
+ */
+export interface GenerateParams {
+    prompt: string
+    systemPrompt?: string
+    temperature?: number
+    maxTokens?: number
+    topP?: number
+    topK?: number
+    stop?: string[]
+}
+
+/**
+ * Result from generating text with an LLM
+ */
+export interface GenerateResult {
+    text: string
+    tokens: number
+    timeToGenerate: number
+}
+
+/**
+ * Summary configuration for AI models
+ */
+export interface AISummaryConfig {
+    enabled: boolean
+    maxTokens: number
+    interval: number
+    triggerMessageCount: number
 } 

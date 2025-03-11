@@ -1,13 +1,15 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
+import { AppState as RNAppState, AppStateStatus } from 'react-native';
 import { QuicModel } from '../../models/network/QuicModel';
+import { DeviceDiscoveryModel } from '../../models/network/DeviceDiscoveryModel';
 
-type AppState = {
+type AppContextState = {
   appState: 'active' | 'background' | 'inactive';
   isReady: boolean;
   quicModel?: QuicModel;
 };
 
-const AppContext = createContext<AppState>({
+const AppContext = createContext<AppContextState>({
   appState: 'active',
   isReady: true
 });
@@ -25,13 +27,53 @@ interface AppProviderProps {
 }
 
 export function AppProvider({ children }: AppProviderProps) {
-  const [state, setState] = useState<AppState>({
+  const [state, setState] = useState<AppContextState>({
     appState: 'active',
     isReady: true
   });
 
-  // Remove QuicModel initialization from here - this will be handled by AppModel
-  // The state will be updated later when AppModel is fully initialized
+  // Listen for app state changes to properly clean up resources
+  useEffect(() => {
+    // Define app state change handler
+    const handleAppStateChange = (nextAppState: AppStateStatus) => {
+      console.log('[AppProvider] App state changed to:', nextAppState);
+      
+      // Update app state in context
+      setState(prev => ({
+        ...prev,
+        appState: nextAppState as 'active' | 'background' | 'inactive'
+      }));
+      
+      // Handle cleanup when app goes to background
+      if (nextAppState === 'background' || nextAppState === 'inactive') {
+        console.log('[AppProvider] App going to background, performing cleanup...');
+        
+        // Stop device discovery to clean up resources
+        try {
+          const deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
+          if (deviceDiscoveryModel.isDiscovering()) {
+            console.log('[AppProvider] Stopping device discovery on app background');
+            deviceDiscoveryModel.stopDiscovery().catch(error => {
+              console.error('[AppProvider] Error stopping discovery on app background:', error);
+            });
+          }
+        } catch (error) {
+          console.error('[AppProvider] Error accessing DeviceDiscoveryModel for cleanup:', error);
+        }
+      } else if (nextAppState === 'active') {
+        console.log('[AppProvider] App returning to foreground');
+        // AppModel will handle restarting discovery if needed based on settings
+      }
+    };
+    
+    // Register app state change listener
+    const subscription = RNAppState.addEventListener('change', handleAppStateChange);
+    
+    // Cleanup function
+    return () => {
+      subscription.remove();
+    };
+  }, []);
 
   return (
     <AppContext.Provider value={state}>

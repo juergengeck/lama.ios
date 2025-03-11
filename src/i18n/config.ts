@@ -1,6 +1,7 @@
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import * as Localization from 'expo-localization';
+import * as SecureStore from 'expo-secure-store';
 
 // Import translations
 import navigationDE from '../locales/de/navigation.json';
@@ -27,6 +28,9 @@ import registrationFR from '../locales/fr/auth/registration.json';
 import calendarDE from '../locales/de/calendar.json';
 import calendarEN from '../locales/en/calendar.json';
 import calendarFR from '../locales/fr/calendar.json';
+import contactsDE from '../locales/de/contacts.json';
+import contactsEN from '../locales/en/contacts.json';
+import contactsFR from '../locales/fr/contacts.json';
 
 const resources = {
   de: {
@@ -37,7 +41,8 @@ const resources = {
     messages: messagesDE,
     buttons: buttonsDE,
     registration: registrationDE,
-    calendar: calendarDE
+    calendar: calendarDE,
+    contacts: contactsDE
   },
   en: {
     navigation: navigationEN,
@@ -47,7 +52,8 @@ const resources = {
     messages: messagesEN,
     buttons: buttonsEN,
     registration: registrationEN,
-    calendar: calendarEN
+    calendar: calendarEN,
+    contacts: contactsEN
   },
   fr: {
     navigation: navigationFR,
@@ -57,9 +63,29 @@ const resources = {
     messages: messagesFR,
     buttons: buttonsFR,
     registration: registrationFR,
-    calendar: calendarFR
+    calendar: calendarFR,
+    contacts: contactsFR
   }
 };
+
+// Direct access to language setting via storage (available before propertyTree)
+export async function getStoredLanguage(): Promise<string | null> {
+  try {
+    return await SecureStore.getItemAsync('app_language');
+  } catch (error) {
+    console.error('[i18n] Error getting stored language:', error);
+    return null;
+  }
+}
+
+export async function setStoredLanguage(language: string): Promise<void> {
+  try {
+    await SecureStore.setItemAsync('app_language', language);
+    await i18n.changeLanguage(language);
+  } catch (error) {
+    console.error('[i18n] Error setting stored language:', error);
+  }
+}
 
 // Get device locale
 const deviceLanguage = Localization.locale.split('-')[0];
@@ -76,7 +102,7 @@ i18n
     lng: initialLanguage,
     fallbackLng: defaultLanguage,
     defaultNS: 'common',
-    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration', 'calendar'],
+    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration', 'calendar', 'contacts'],
     interpolation: {
       escapeValue: false,
     },

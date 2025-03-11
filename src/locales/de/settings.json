@@ -59,6 +59,13 @@
         "delete": "Löschen",
         "noModelManager": "Modell-Manager nicht verfügbar",
         "noModels": "Keine Modelle verfügbar",
+        "loading": "Modelle werden geladen...",
+        "installed": "Installierte Modelle",
+        "recommended": "Empfohlene Modelle",
+        "delete": {
+          "title": "Modell löschen",
+          "confirmation": "Sind Sie sicher, dass Sie dieses Modell löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden."
+        },
         "error": {
           "listFailed": "Fehler beim Auflisten der Modelle",
           "loadFailed": "Fehler beim Laden des Modells",
@@ -108,7 +115,7 @@
           "description": "Lokales KI-Modell für Offline-Nutzung",
           "supported": "Lokale KI wird unterstützt",
           "configure": "Tippen zum Konfigurieren",
-          "noModel": "Kein Modell verfügbar",
+          "noModel": "Kein KI-Modell verfügbar",
           "threads": {
             "title": "CPU-Threads",
             "description": "Anzahl der CPU-Threads für die Inferenz"
@@ -217,6 +224,14 @@
     "title": "Datenschutz",
     "dataCollection": "Datenerfassung",
     "cookies": "Cookies"
+  },
+  "contacts": {
+    "title": "Kontakte",
+    "syncDeviceContacts": "Gerätekontakte synchronisieren",
+    "syncDescription": "Kontakte aus dem Adressbuch Ihres Geräts importieren",
+    "permissionDenied": "Die Berechtigung für den Zugriff auf Kontakte wurde verweigert",
+    "syncSuccess": "{{count}} Kontakte erfolgreich importiert",
+    "syncError": "Fehler beim Synchronisieren der Kontakte"
   },
   "topic": {
     "title": "Thema",

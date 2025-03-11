@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useOne } from '@/providers/app/OneProvider';
-import { AIAssistantModel } from '../../models/AIAssistantModel';
+import AIAssistantModel from '../../models/AIAssistantModel';
 import { useLLM } from './useLLM';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes';
 import type { GenerationProgressEvent } from '../../models/ai/types';

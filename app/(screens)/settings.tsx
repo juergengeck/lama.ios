@@ -28,7 +28,7 @@
 
 import React, { useState, useCallback } from 'react';
 import { View, StyleSheet, ScrollView, Alert, Platform } from 'react-native';
-import { Text, IconButton, List, Switch, Portal, Dialog, TextInput, HelperText, useTheme } from 'react-native-paper';
+import { Text, IconButton, List, Switch, Portal, Dialog, TextInput, HelperText, Button, useTheme } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import { useInstance } from '@src/providers/app/useInstance';
 import { useTranslation } from 'react-i18next';
@@ -44,6 +44,7 @@ import { AIModelSettings } from '@src/components/settings/AIModelSettings';
 import { BackupSection } from '@src/components/settings/BackupSection';
 import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
 import { DeviceSettings } from '@src/components/settings/DeviceSettings';
+import { ContactSettings } from '@src/components/settings/ContactSettings';
 
 // Types
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
@@ -81,8 +82,12 @@ export default function SettingsScreen() {
     title: t('settings.title'),
     languageTitle: t('settings.language.title'),
     appearanceTitle: t('settings.appearance.title'),
-    aiTitle: t('settings.ai.title')
+    aiTitle: t('settings.ai.title'),
+    aiModelsTitle: t('settings.ai.models.title')
   });
+  
+  // Debug AIModelSettings section
+  console.log('[Settings] Rendering AI Models section');
 
   const { instance } = useInstance() as { instance: Model | undefined };
 
@@ -211,6 +216,14 @@ export default function SettingsScreen() {
           />
         </View>
 
+        {/* Contacts Settings */}
+        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
+          {t('contacts:settings.title').toUpperCase()}
+        </Text>
+        <View style={themedStyles.settingsSection}>
+          <ContactSettings />
+        </View>
+
         {/* AI Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
           {t('settings.ai.title').toUpperCase()}
@@ -231,7 +244,7 @@ export default function SettingsScreen() {
           {t('settings.ai.models.title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
-          <AIModelSettings />
+          <AIModelSettings key="ai-model-settings-fixed" />
         </View>
 
         {/* Device Settings */}
@@ -244,106 +257,51 @@ export default function SettingsScreen() {
           <List.Item
             title="ESP32 UDP Diagnostics"
             description="Test and troubleshoot ESP32 UDP communication"
-            style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
-            right={() => (
-              <IconButton
-                icon="wifi"
-                iconColor={theme.colors.primary}
-                onPress={() => router.push('/(screens)/udp-diagnostic')}
-                disabled={isLoading}
-              />
-            )}
+            onPress={() => router.push('/(screens)/esp32-diagnostics')}
+            right={props => <List.Icon {...props} icon="chevron-right" />}
           />
         </View>
 
-        {/* Data Management */}
-        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.dataManagement.title').toUpperCase()}
-        </Text>
-        <View style={themedStyles.settingsSection}>
-          <List.Item
-            title={t('settings.dataManagement.export.title')}
-            description={t('settings.dataManagement.export.description')}
-            style={themedStyles.settingsItem}
-            right={() => (
-              <IconButton
-                icon="download"
-                iconColor={theme.colors.primary}
-                onPress={exportSettings}
-                disabled={isLoading}
-              />
-            )}
-          />
-          <List.Item
-            title={t('settings.dataManagement.import.title')}
-            description={t('settings.dataManagement.import.description')}
-            style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
-            right={() => (
-              <IconButton
-                icon="upload"
-                iconColor={theme.colors.primary}
-                onPress={importSettings}
-                disabled={isLoading}
-              />
-            )}
-          />
-        </View>
-
-        {/* User Settings */}
+        {/* User Actions */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
           {t('settings.user.title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
             title={t('settings.user.logout')}
-            description={t('settings.user.logoutDescription')}
-            style={themedStyles.settingsItem}
-            right={() => (
-              <IconButton
-                icon="logout"
-                iconColor={theme.colors.error}
-                onPress={handleLogout}
-                disabled={isLoading}
-              />
-            )}
+            description={t('settings.user.logoutDescription', { defaultValue: 'Sign out of your account' })}
+            onPress={handleLogout}
+            left={props => <List.Icon {...props} icon="logout" />}
           />
           <List.Item
             title={t('settings.user.reset')}
-            description={t('settings.user.resetDescription')}
-            style={[themedStyles.settingsItem, themedStyles.settingsItemLast]}
-            right={() => (
-              <IconButton
-                icon="delete"
-                iconColor={theme.colors.error}
-                onPress={handleReset}
-                disabled={isLoading}
-              />
-            )}
+            description={t('settings.user.resetDescription', { defaultValue: 'Delete all data and start fresh' })}
+            onPress={handleReset}
+            left={props => <List.Icon {...props} icon="delete" />}
           />
         </View>
 
+        {/* Reset PIN Dialog */}
         <Portal>
           <Dialog visible={pinDialogVisible} onDismiss={() => setPinDialogVisible(false)}>
-            <Dialog.Title>{t('settings.user.resetConfirmTitle')}</Dialog.Title>
+            <Dialog.Title>{t('resetPin.title', { defaultValue: 'Confirm Reset' })}</Dialog.Title>
             <Dialog.Content>
+              <Text style={{ marginBottom: 16 }}>
+                {t('resetPin.enterPinMessage', { defaultValue: 'Please enter the PIN shown above' })}
+              </Text>
               <TextInput
-                label={t('settings.user.resetPinLabel')}
+                mode="outlined"
+                label={t('resetPin.enterPin', { defaultValue: 'Enter PIN' })}
                 value={pinInput}
                 onChangeText={setPinInput}
                 autoCapitalize="characters"
                 maxLength={4}
+                autoFocus
               />
             </Dialog.Content>
             <Dialog.Actions>
-              <IconButton
-                icon="close"
-                onPress={() => setPinDialogVisible(false)}
-              />
-              <IconButton
-                icon="check"
-                onPress={handlePinConfirm}
-                disabled={pinInput.length !== 4}
-              />
+              <Button onPress={() => setPinDialogVisible(false)}>{tCommon('cancel', { defaultValue: 'Cancel' })}</Button>
+              <Button onPress={handlePinConfirm}>{tCommon('confirm', { defaultValue: 'Confirm' })}</Button>
             </Dialog.Actions>
           </Dialog>
         </Portal>

@@ -372,6 +372,30 @@ export class QuicModel extends Model {
         return this._discoverySocket;
       }
       
+      // Check port availability in UdpModel's registry
+      const validPort = (typeof port === 'number' && !isNaN(port)) ? port : 49497;
+      
+      if (!UdpModel.isPortAvailable(validPort)) {
+        console.warn(`[QuicModel] Port ${validPort} is already registered, releasing before socket creation`);
+        
+        // Use targeted port release if UdpModel is available
+        if (this._udpModel) {
+          try {
+            await this._udpModel.releasePort(validPort);
+            console.log(`[QuicModel] Released port ${validPort} before attempting discovery socket creation`);
+          } catch (error) {
+            console.warn(`[QuicModel] Error during port release:`, error);
+          }
+        } else {
+          // Fallback to registry-only release if UdpModel instance not available
+          UdpModel.forceReleasePort(validPort);
+        }
+        
+        // Short wait for OS resources to be released
+        console.log(`[QuicModel] Waiting for OS to release socket resources...`);
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }
+      
       // Create new socket
       this._discoverySocket = await this.createDiscoverySocket(port);
       
@@ -444,6 +468,7 @@ export class QuicModel extends Model {
   
   /**
    * Create a UDP socket for discovery
+   * 
    * @param port The port to bind to (default: 49497)
    * @returns A UDP socket for discovery
    */
@@ -452,10 +477,32 @@ export class QuicModel extends Model {
       // Use default port if none provided
       const validPort = (typeof port === 'number' && !isNaN(port)) ? port : 49497;
       
-      // Create socket with options
+      // Check if port is available before we even try to create a socket
+      if (!UdpModel.isPortAvailable(validPort)) {
+        console.warn(`[QuicModel] Port ${validPort} is already registered, releasing before socket creation`);
+        
+        // Use targeted port release if UdpModel is available
+        if (this._udpModel) {
+          try {
+            await this._udpModel.releasePort(validPort);
+            console.log(`[QuicModel] Released port ${validPort} before attempting discovery socket creation`);
+          } catch (error) {
+            console.warn(`[QuicModel] Error during port release:`, error);
+          }
+        } else {
+          // Fallback to registry-only release if UdpModel instance not available
+          UdpModel.forceReleasePort(validPort);
+        }
+        
+        // Short wait for OS resources to be released
+        console.log(`[QuicModel] Waiting for OS to release socket resources...`);
+        await new Promise(resolve => setTimeout(resolve, 300));
+      }
+      
+      // Create socket with options - ensure SO_REUSEADDR is set
       const socketOptions: UdpSocketOptions = {
         type: 'udp4',
-        reuseAddr: true,
+        reuseAddr: true, // This sets SO_REUSEADDR
         broadcast: true,
         debugLabel: 'DiscoverySocket'
       };
@@ -464,6 +511,7 @@ export class QuicModel extends Model {
       const socket = await this._udpModel?.createSocket(socketOptions);
       
       if (!socket) {
+        console.error('[QuicModel] Failed to create socket');
         return null;
       }
       
@@ -475,16 +523,34 @@ export class QuicModel extends Model {
             from: `${rinfo?.address}:${rinfo?.port}`
           });
         });
+        
+        // Add error handler to log errors
+        socket.on('error', (error) => {
+          console.error(`[QuicModel] Socket ${socket.id} error:`, error);
+        });
       }
       
       // Apply our safe socket wrapper
       this._ensureSafeSocket(socket);
       
-      // Bind to port
-      await socket.bind(validPort);
-      console.log(`[QuicModel] Socket ${socket.id} bound to port ${validPort}`);
-      
-      return socket;
+      // Bind to port - this will throw an error if binding fails
+      try {
+        await socket.bind(validPort);
+        console.log(`[QuicModel] Socket ${socket.id} bound to port ${validPort}`);
+        return socket;
+      } catch (bindError) {
+        console.error(`[QuicModel] Error binding socket to port ${validPort}:`, bindError);
+        
+        // Clean up the socket if binding fails
+        try {
+          await socket.close();
+        } catch (closeError) {
+          console.error('[QuicModel] Error closing socket after binding failure:', closeError);
+        }
+        
+        // Return null to indicate failure
+        return null;
+      }
     } catch (error) {
       console.error('[QuicModel] Error creating discovery socket:', error);
       return null;
@@ -882,40 +948,82 @@ export class QuicModel extends Model {
   }
   
   /**
-   * Acquire a UDP socket for discovery and track the user
+   * Acquire a discovery socket with user tracking
+   * 
    * @param userId The ID of the user acquiring the socket
    * @param port The port to bind to (default: 49497)
    * @returns A UDP socket for discovery
    */
   async acquireDiscoverySocket(userId: string, port?: number): Promise<UdpSocket | null> {
     try {
-      // Create or get existing socket
-      const socket = await this.getDiscoverySocket(port);
-      
-      if (!socket) {
-        return null;
+      // Don't allow concurrent acquisitions
+      if (this._gettingDiscoverySocket) {
+        console.log(`[QuicModel] Socket acquisition already in progress, queuing request for user ${userId}`);
+        
+        // Wait for the current acquisition to complete with a timeout
+        let timeoutCount = 0;
+        while (this._gettingDiscoverySocket && timeoutCount < 30) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+          timeoutCount++;
+        }
+        
+        // If we timed out but the socket exists, return it
+        if (this._gettingDiscoverySocket && this._discoverySocket) {
+          console.warn(`[QuicModel] Timed out waiting for socket acquisition, but socket exists, returning for user ${userId}`);
+          
+          // Track this user
+          if (!this._socketUsers.has('discovery')) {
+            this._socketUsers.set('discovery', new Set());
+          }
+          
+          this._socketUsers.get('discovery')?.add(userId);
+          this._ensureSafeSocket(this._discoverySocket);
+          return this._discoverySocket;
+        } else if (this._gettingDiscoverySocket) {
+          console.error(`[QuicModel] Timed out waiting for socket acquisition and no socket available for user ${userId}`);
+          return null;
+        }
       }
       
-      // Track this user
-      if (!this._socketUsers.has('discovery')) {
-        this._socketUsers.set('discovery', new Set());
+      // Set flag to indicate we're getting a socket
+      this._gettingDiscoverySocket = true;
+      
+      try {
+        // Create or get existing socket
+        const socket = await this.getDiscoverySocket(port);
+        
+        // If we failed to get a socket, return null
+        if (!socket) {
+          console.error(`[QuicModel] Failed to acquire discovery socket for user ${userId}`);
+          this._gettingDiscoverySocket = false;
+          return null;
+        }
+        
+        // Track this user
+        if (!this._socketUsers.has('discovery')) {
+          this._socketUsers.set('discovery', new Set());
+        }
+        
+        // Add this user to the set
+        this._socketUsers.get('discovery')?.add(userId);
+        
+        // Clear flag
+        this._gettingDiscoverySocket = false;
+        
+        return socket;
+      } catch (error) {
+        this._gettingDiscoverySocket = false;
+        throw error;
       }
-      
-      // Add this user to the set
-      this._socketUsers.get('discovery')?.add(userId);
-      
-      return socket;
     } catch (error) {
       console.error(`[QuicModel] Error acquiring socket for user ${userId}:`, error);
       debug('Error acquiring discovery socket: %s', error instanceof Error ? error.message : String(error));
-      console.error(`[QuicModel] Error acquiring discovery socket for user ${userId}:`, error);
       return null;
     }
   }
   
   /**
    * Release the discovery socket for a specific user
-   * Socket will only be closed when all users have released it
    * 
    * @param userId Unique identifier for the component releasing the socket
    */
@@ -929,6 +1037,13 @@ export class QuicModel extends Model {
       
       if (!users) {
         console.log(`[QuicModel] No active users for discovery socket`);
+        
+        // Even if there are no tracked users, we should close the socket if it exists
+        // This handles cases where socket tracking is out of sync
+        if (this._discoverySocket) {
+          console.warn('[QuicModel] Socket exists but has no tracked users, closing it');
+          await this.closeDiscoverySocket();
+        }
         return;
       }
       
@@ -941,10 +1056,33 @@ export class QuicModel extends Model {
       if (users.size === 0) {
         console.log(`[QuicModel] No more users for discovery socket, closing it`);
         await this.closeDiscoverySocket();
+      } else if (userId === 'DeviceDiscoveryModel') {
+        // Special handling for DeviceDiscoveryModel - it's the primary user
+        // If it's releasing the socket, we should close the socket immediately
+        console.log('[QuicModel] Primary user DeviceDiscoveryModel released socket, closing immediately');
+        await this.closeDiscoverySocket();
       }
     } catch (error) {
       debug('Error releasing discovery socket: %s', error instanceof Error ? error.message : String(error));
       console.error(`[QuicModel] Error releasing discovery socket for user ${userId}:`, error);
+    }
+  }
+  
+  /**
+   * Check the socket state and clean up if needed
+   * This handles cases where we might have orphaned sockets
+   */
+  private checkSocketState(): void {
+    try {
+      // If socket exists but has no users or QuicModel isn't initialized, clean up
+      if (this._discoverySocket && (!this._socketUsers.has('discovery') || this._socketUsers.get('discovery')?.size === 0)) {
+        console.warn('[QuicModel] Found orphaned discovery socket, cleaning up');
+        this.closeDiscoverySocket().catch(error => {
+          console.error('[QuicModel] Error cleaning up orphaned socket:', error);
+        });
+      }
+    } catch (error) {
+      console.error('[QuicModel] Error checking socket state:', error);
     }
   }
   
@@ -963,21 +1101,56 @@ export class QuicModel extends Model {
         return;
       }
       
+      // Store the socket ID and port for logging and cleanup
+      const socketId = this._discoverySocket.id?.toString();
+      const socketPort = this._discoverySocket.port;
+      
+      // First remove all event listeners to prevent any callbacks during closure
       try {
-        await this._discoverySocket.close();
+        // We can't easily remove all listeners since we don't have references to them
+        // Just log that we're closing the socket with potential listeners still attached
+        console.log('[QuicModel] Closing socket (note: event listeners may still be attached)');
+      } catch (error) {
+        console.warn('[QuicModel] Error preparing socket for closure:', error);
+      }
+      
+      // Store reference locally and clear the class property to prevent reuse
+      const socketToClose = this._discoverySocket;
+      this._discoverySocket = null;
+      
+      // Now try to close the socket
+      try {
+        await socketToClose.close();
         console.log('[QuicModel] Discovery socket closed successfully');
-        this.onSocketStateChanged.emit('closed', this._discoverySocket.id?.toString());
+        this.onSocketStateChanged.emit('closed', socketId);
       } catch (error) {
         debug('Error closing discovery socket: %o', error);
         console.error('[QuicModel] Error closing discovery socket:', error);
-        this.onSocketStateChanged.emit('error', this._discoverySocket?.id?.toString());
+        this.onSocketStateChanged.emit('error', socketId);
       }
       
-      this._discoverySocket = null;
+      // Force release the port from the registry to ensure it's available for future use
+      if (socketPort !== undefined) {
+        console.log(`[QuicModel] Ensuring port ${socketPort} is released from registry`);
+        UdpModel.forceReleasePort(socketPort);
+      }
+      
+      // Clear all tracked users
       this._socketUsers.delete('discovery');
+      
+      // Set a flag to indicate socket is closed and available for new connections
+      this._gettingDiscoverySocket = false;
+      
+      // Wait briefly for OS resources to be released
+      await new Promise(resolve => setTimeout(resolve, 100));
     } catch (error) {
       debug('Error in closeDiscoverySocket: %o', error);
       console.error('[QuicModel] Error in closeDiscoverySocket:', error);
+      
+      // Reset state even if an error occurred
+      this._discoverySocket = null;
+      this._socketUsers.delete('discovery');
+      this._gettingDiscoverySocket = false;
     }
   }
 } 

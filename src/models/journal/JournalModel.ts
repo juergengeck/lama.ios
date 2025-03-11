@@ -71,46 +71,61 @@ export class JournalModel {
                 });
             }
 
-            // Create journal channel if it doesn't exist
-            console.log('[JournalModel] Creating journal channel if needed');
-            try {
-                await this.channelManager.createChannel('journal');
-                console.log('[JournalModel] Journal channel created or already exists');
-            } catch (channelError) {
-                console.error('[JournalModel] Error creating journal channel:', channelError);
-                // Continue without failing the whole init - this might be a transient error
-            }
+            // Create journal channel if it doesn't exist - but don't wait for it to complete
+            console.log('[JournalModel] Creating journal channel if needed (non-blocking)');
+            this.channelManager.createChannel('journal')
+                .then(() => {
+                    console.log('[JournalModel] Journal channel created or already exists');
+                })
+                .catch(channelError => {
+                    console.error('[JournalModel] Error creating journal channel:', channelError);
+                    // Continue without failing - this is expected on a fresh device
+                });
 
-            // Subscribe to journal channel for remote updates
+            // Check for existing journal channels
             console.log('[JournalModel] Checking for existing journal channels');
-            try {
-                const channels = await this.channelManager.channels({ channelId: 'journal' });
-                console.log('[JournalModel] Found', channels.length, 'journal channels');
-                
-                if (channels.length > 0) {
-                    // Initial load of existing entries
-                    console.log('[JournalModel] Loading existing entries');
-                    try {
-                        const entries = await this.loadExistingEntries();
-                        console.log('[JournalModel] Loaded', entries.length, 'existing entries');
-                        
-                        entries.forEach(entry => {
-                            this.onUpdated.emit({
-                                type: 'add',
-                                entry,
-                                source: 'initial'
-                            });
+            const channels = await Promise.race([
+                this.channelManager.channels({ channelId: 'journal' }),
+                // Add a timeout to ensure this doesn't hang either
+                new Promise<any[]>(resolve => {
+                    setTimeout(() => {
+                        console.warn('[JournalModel] Channels query timed out, assuming no channels');
+                        resolve([]);
+                    }, 5000);
+                })
+            ]);
+            
+            console.log('[JournalModel] Found', channels.length, 'journal channels');
+            
+            if (channels && channels.length > 0) {
+                // Initial load of existing entries
+                console.log('[JournalModel] Loading existing entries with timeout protection');
+                try {
+                    // Use Promise.race to prevent hanging during entry loading
+                    const entriesPromise = this.loadExistingEntries();
+                    const timeoutPromise = new Promise<any[]>(resolve => {
+                        setTimeout(() => {
+                            console.warn('[JournalModel] Entries loading timed out, continuing with empty set');
+                            resolve([]);
+                        }, 5000);
+                    });
+                    
+                    const entries = await Promise.race([entriesPromise, timeoutPromise]);
+                    console.log('[JournalModel] Loaded', entries.length, 'existing entries');
+                    
+                    entries.forEach(entry => {
+                        this.onUpdated.emit({
+                            type: 'add',
+                            entry,
+                            source: 'initial'
                         });
-                    } catch (loadError) {
-                        console.error('[JournalModel] Error loading existing entries:', loadError);
-                        // Continue without failing - we'll still transition to ready state
-                    }
-                } else {
-                    console.log('[JournalModel] No existing journal channels found');
+                    });
+                } catch (loadError) {
+                    console.error('[JournalModel] Error loading existing entries:', loadError);
+                    // Continue without failing - we'll still transition to ready state
                 }
-            } catch (channelsError) {
-                console.error('[JournalModel] Error checking for journal channels:', channelsError);
-                // Continue without failing - we'll still transition to ready state
+            } else {
+                console.log('[JournalModel] No existing journal channels found on this device');
             }
 
             // Clean up the timeout since we're done
@@ -184,38 +199,83 @@ export class JournalModel {
         try {
             console.log('[JournalModel] entriesIterator started with query options:', queryOptions);
             
+            if (this.sources.length === 0) {
+                console.log('[JournalModel] No sources configured, returning empty result');
+                return;
+            }
+            
             // Retrieve entries from all sources
             for (const source of this.sources) {
                 console.log('[JournalModel] Processing source with eventType:', source.eventType);
                 
                 try {
                     console.log('[JournalModel] Calling retrieveFn for source:', source.eventType);
+                    
+                    if (!source.retrieveFn) {
+                        console.warn(`[JournalModel] Source ${source.eventType} has no retrieveFn, skipping`);
+                        continue;
+                    }
+                    
                     const iterator = source.retrieveFn(queryOptions);
+                    
+                    if (!iterator) {
+                        console.warn(`[JournalModel] Source ${source.eventType} returned no iterator, skipping`);
+                        continue;
+                    }
+                    
                     console.log('[JournalModel] Got iterator for source:', source.eventType);
                     
                     let entryCount = 0;
+                    let shouldContinue = true;
+                    
                     try {
-                        for await (const data of iterator) {
+                        while (shouldContinue) {
+                            // Get the next value with next()
+                            let result;
+                            try {
+                                result = await iterator.next();
+                            } catch (nextError) {
+                                console.error(`[JournalModel] Error getting next value for source ${source.eventType}:`, nextError);
+                                break; // Exit the loop on error
+                            }
+                            
+                            // Check if we're done
+                            if (result.done) {
+                                console.log(`[JournalModel] Iterator for source ${source.eventType} completed`);
+                                break;
+                            }
+                            
+                            // Process the value
+                            const data = result.value;
+                            if (!data) {
+                                console.warn(`[JournalModel] Received null/undefined data from source ${source.eventType}, skipping`);
+                                continue;
+                            }
+                            
                             console.log('[JournalModel] Processing entry from source:', source.eventType);
-                            const idObj = {
-                                $type$: 'JournalEntry' as const,
-                                timestamp: data.timestamp || Date.now(),
-                                type: source.eventType,
-                                data: data as object
-                            };
-                            console.log('[JournalModel] Created ID object for entry');
                             
-                            const id = await calculateIdHashOfObj(idObj);
-                            console.log('[JournalModel] Calculated ID hash for entry:', id);
-                            
-                            const entry: JournalEntry = {
-                                ...idObj,
-                                id
-                            };
-                            
-                            entryCount++;
-                            console.log(`[JournalModel] Yielding entry ${entryCount} from source:`, source.eventType);
-                            yield entry;
+                            try {
+                                const idObj = {
+                                    $type$: 'JournalEntry' as const,
+                                    timestamp: data.timestamp || Date.now(),
+                                    type: source.eventType,
+                                    data: data as object
+                                };
+                                
+                                const id = await calculateIdHashOfObj(idObj);
+                                
+                                const entry: JournalEntry = {
+                                    ...idObj,
+                                    id
+                                };
+                                
+                                entryCount++;
+                                console.log(`[JournalModel] Yielding entry ${entryCount} from source:`, source.eventType);
+                                yield entry;
+                            } catch (processError) {
+                                console.error(`[JournalModel] Error processing entry from source ${source.eventType}:`, processError);
+                                // Continue to next entry instead of breaking the loop
+                            }
                         }
                     } catch (iterationError) {
                         console.error(`[JournalModel] Error during iteration for source ${source.eventType}:`, iterationError);
@@ -249,11 +309,50 @@ export class JournalModel {
             console.log('[JournalModel] Got iterator, starting to consume entries');
             
             let count = 0;
+            let iteratorCompleted = false;
+            
+            // Add a maximum time or maximum entries to prevent hanging
+            const startTime = Date.now();
+            const MAX_ITERATION_TIME = 3000; // 3 seconds max
+            const MAX_ENTRIES = 100; // Don't load more than 100 entries at once
+            
             try {
-                for await (const entry of iterator) {
-                    count++;
-                    console.log(`[JournalModel] Added entry ${count} to results`);
-                    entries.push(entry);
+                while (!iteratorCompleted) {
+                    // Check if we've exceeded time or entry limits
+                    if (Date.now() - startTime > MAX_ITERATION_TIME) {
+                        console.warn(`[JournalModel] Iteration exceeded time limit (${MAX_ITERATION_TIME}ms), stopping`);
+                        break;
+                    }
+                    
+                    if (count >= MAX_ENTRIES) {
+                        console.warn(`[JournalModel] Reached maximum entry count (${MAX_ENTRIES}), stopping`);
+                        break;
+                    }
+                    
+                    // Get next entry with timeout protection
+                    try {
+                        const nextPromise = iterator.next();
+                        const timeoutPromise = new Promise<never>((_, reject) => {
+                            setTimeout(() => reject(new Error('Iterator next() timed out')), 1000);
+                        });
+                        
+                        const result = await Promise.race([nextPromise, timeoutPromise]) as IteratorResult<JournalEntry, any>;
+                        
+                        if (result.done) {
+                            console.log('[JournalModel] Iterator completed normally');
+                            iteratorCompleted = true;
+                            break;
+                        }
+                        
+                        if (result.value) {
+                            count++;
+                            console.log(`[JournalModel] Added entry ${count} to results`);
+                            entries.push(result.value);
+                        }
+                    } catch (nextError) {
+                        console.error('[JournalModel] Error getting next entry:', nextError);
+                        break; // Exit on error
+                    }
                 }
             } catch (iterationError) {
                 console.error('[JournalModel] Error during entries iteration:', iterationError);
