@@ -20,6 +20,7 @@ import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import AIAssistantModel from '../../models/AIAssistantModel';
+import { isAIProfileAsync } from '../../utils/contactUtils';
 
 /**
  * ROOT CAUSE AND SOLUTION:
@@ -83,32 +84,29 @@ export function ContactList({ leuteModel, aiModel }: ContactListProps) {
       const displayName = await someoneModel.getMainProfileDisplayName();
       if (displayName) return displayName;
       
-      // Get the person ID to check if it's an AI contact
-      const personId = someoneModel.personId;
-      
-      // If we have an AI model, check if this is an AI contact directly
-      if (aiModel && personId) {
-        const isAI = await aiModel.isAIPersonId(personId);
-        if (isAI) {
-          // Get the profile to access model details
-          try {
-            const profile = await someoneModel.mainProfile();
-            if (profile) {
-              // For AI contacts, use architecture or model type if available
-              // Add safety checks for all property accesses
-              const modelName = 
-                (profile.architecture && typeof profile.architecture === 'string') ? profile.architecture :
-                (profile.modelType && typeof profile.modelType === 'string') ? profile.modelType :
-                (profile.data && profile.data.modelName && typeof profile.data.modelName === 'string') ? profile.data.modelName :
-                'AI Assistant';
-              return modelName;
+      // Get the profile to check if it's an AI contact
+      try {
+        const profile = await someoneModel.mainProfile();
+        if (profile) {
+          // Check if this is an AI profile
+          const isAI = await isAIProfileAsync(profile);
+          if (isAI) {
+            // For AI contacts, use LLM name if available
+            if (profile.data && profile.data.llm && profile.data.llm.name) {
+              return profile.data.llm.name;
             }
-          } catch (profileError) {
-            console.error('Error accessing AI profile:', profileError);
-            return 'AI Assistant';
+            
+            // Fallback to other properties
+            const modelName = 
+              (profile.architecture && typeof profile.architecture === 'string') ? profile.architecture :
+              (profile.modelType && typeof profile.modelType === 'string') ? profile.modelType :
+              (profile.data && profile.data.modelName && typeof profile.data.modelName === 'string') ? profile.data.modelName :
+              'AI Assistant';
+            return modelName;
           }
-          return 'AI Assistant';
         }
+      } catch (profileError) {
+        console.error('Error accessing profile:', profileError);
       }
       
       // For regular contacts with no name, use a default
@@ -162,32 +160,37 @@ export function ContactList({ leuteModel, aiModel }: ContactListProps) {
         // Process each contact with comprehensive error handling
         const validContacts = await Promise.all(
           othersModels.map(async (someone) => {
-            if (!someone) return null;
-            
-            // Try to get main profile with explicit error handling
-            let mainProfile;
             try {
-              mainProfile = await someone.mainProfile();
-              if (!mainProfile) {
-                console.log('No main profile found for contact, skipping');
+              if (!someone) return null;
+              
+              // Try to get main profile with explicit error handling
+              let mainProfile;
+              try {
+                mainProfile = await someone.mainProfile();
+                if (!mainProfile) {
+                  console.log('No main profile found for contact, skipping');
+                  return null;
+                }
+              } catch (profileErr) {
+                console.log('Error retrieving contact profile, skipping:', profileErr);
                 return null;
               }
-            } catch (profileErr) {
-              console.log('Error retrieving contact profile, skipping:', profileErr);
+              
+              // Get display name safely
+              const name = await getSafeDisplayName(someone);
+              
+              return {
+                name,
+                mainProfile,
+                model: someone,
+                avatar: mainProfile && mainProfile.data && typeof mainProfile.data.avatarUrl === 'string' 
+                  ? mainProfile.data.avatarUrl 
+                  : undefined
+              } as SomeonePreview;
+            } catch (contactErr) {
+              console.log('Error processing individual contact, skipping:', contactErr);
               return null;
             }
-            
-            // Get display name safely
-            const name = await getSafeDisplayName(someone);
-            
-            return {
-              name,
-              mainProfile,
-              model: someone,
-              avatar: mainProfile && mainProfile.data && typeof mainProfile.data.avatarUrl === 'string' 
-                ? mainProfile.data.avatarUrl 
-                : undefined
-            } as SomeonePreview;
           })
         );
         
@@ -206,7 +209,12 @@ export function ContactList({ leuteModel, aiModel }: ContactListProps) {
         setOthers(nonNullContacts);
       } catch (othersError) {
         console.error('Error loading other contacts:', othersError);
-        setError('Failed to load contacts');
+        // Continue with any contacts we might have already loaded
+        if (others.length > 0) {
+          console.log(`Continuing with ${others.length} previously loaded contacts`);
+        } else {
+          setError('Failed to load contacts');
+        }
       }
     } catch (e) {
       console.error('Fatal error in loadContacts:', e);

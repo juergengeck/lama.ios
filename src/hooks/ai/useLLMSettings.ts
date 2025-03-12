@@ -1,0 +1,301 @@
+import { useState, useEffect, useCallback } from 'react';
+import { useOne } from '@src/providers/app/OneProvider';
+import { llmSettingsManager, GlobalLLMSettings, DEFAULT_LLM_SETTINGS } from '@src/models/ai/LLMSettingsManager';
+import type { LLM } from '@src/types/llm';
+import type { AppModel } from '@src/models/AppModel';
+
+/**
+ * Hook for accessing and updating LLM settings
+ * 
+ * This is a simplified approach that:
+ * 1. Stores model-specific settings directly in the LLM objects
+ * 2. Uses a simple GlobalLLMSettings object for global defaults
+ * 
+ * This avoids the complexity of the previous AIModelSettings approach.
+ */
+export function useLLMSettings() {
+  const { model } = useOne();
+  const [globalSettings, setGlobalSettings] = useState<GlobalLLMSettings | null>(null);
+  const [models, setModels] = useState<LLM[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  
+  // Load settings on mount
+  useEffect(() => {
+    let isMounted = true;
+    
+    const loadSettings = async () => {
+      try {
+        setLoading(true);
+        
+        if (!model) {
+          console.warn('[useLLMSettings] Model not available, using default settings');
+          if (isMounted) {
+            setGlobalSettings({
+              $type$: 'GlobalLLMSettings',
+              creator: 'unknown',
+              created: Date.now(),
+              modified: Date.now(),
+              temperature: DEFAULT_LLM_SETTINGS.temperature,
+              maxTokens: DEFAULT_LLM_SETTINGS.maxTokens,
+              enableAutoSummary: DEFAULT_LLM_SETTINGS.enableAutoSummary,
+              enableAutoResponse: DEFAULT_LLM_SETTINGS.enableAutoResponse
+            });
+            setModels([]);
+            setError(null);
+          }
+          return;
+        }
+        
+        // Get the owner's person ID to use as creator ID
+        const appModel = model as unknown as AppModel;
+        const personId = await appModel.leuteModel.myMainIdentity();
+        
+        // Load global settings
+        const loadedGlobalSettings = await llmSettingsManager.getGlobalSettings(personId);
+        
+        // Try to get LLM manager - with safety around initialization
+        let llmManager;
+        try {
+          llmManager = appModel.getModelManager();
+        } catch (e) {
+          console.warn('[useLLMSettings] Model manager not ready yet:', e);
+          
+          // If the app model has an onModelManagerReady event, wait for it
+          if (appModel.onModelManagerReady) {
+            try {
+              console.log('[useLLMSettings] Waiting for model manager to be ready...');
+              
+              // Wait for model manager to be ready (with timeout)
+              await new Promise<void>((resolve, reject) => {
+                const timeout = setTimeout(() => {
+                  console.warn('[useLLMSettings] Timeout waiting for model manager');
+                  // Resolve anyway to not block the UI
+                  resolve();
+                }, 3000);
+                
+                let shouldResolve = true;
+                try {
+                  appModel.onModelManagerReady.listen(() => {
+                    if (shouldResolve) {
+                      clearTimeout(timeout);
+                      shouldResolve = false;
+                      resolve();
+                    }
+                  });
+                } catch (eventError) {
+                  console.error('[useLLMSettings] Error setting up event listener:', eventError);
+                  clearTimeout(timeout);
+                  // Resolve anyway to not block the UI
+                  resolve();
+                }
+              });
+              
+              // Try again to get the manager after waiting
+              try {
+                llmManager = appModel.getModelManager();
+                console.log('[useLLMSettings] Model manager is now ready');
+              } catch (retryError) {
+                console.warn('[useLLMSettings] Still failed to get model manager after waiting:', retryError);
+                // Continue with default settings
+                if (isMounted) {
+                  setGlobalSettings(loadedGlobalSettings);
+                  setModels([]);
+                  setLoading(false);
+                  return;
+                }
+              }
+            } catch (waitError) {
+              console.error('[useLLMSettings] Error waiting for model manager:', waitError);
+              // Continue with default settings
+              if (isMounted) {
+                setGlobalSettings(loadedGlobalSettings);
+                setModels([]);
+                setLoading(false);
+                return;
+              }
+            }
+          } else {
+            // If there's no event to wait for, just proceed with what we have
+            console.warn('[useLLMSettings] No onModelManagerReady event available');
+            if (isMounted) {
+              setGlobalSettings(loadedGlobalSettings);
+              setModels([]);
+              setLoading(false);
+              return;
+            }
+          }
+        }
+        
+        // If we successfully got a model manager, load the models
+        let loadedModels: LLM[] = [];
+        if (llmManager) {
+          try {
+            loadedModels = await llmManager.listModels();
+          } catch (modelsError) {
+            console.error('[useLLMSettings] Error loading models:', modelsError);
+            // Continue with empty models list
+          }
+        }
+        
+        if (isMounted) {
+          setGlobalSettings(loadedGlobalSettings);
+          setModels(loadedModels);
+          setError(null);
+        }
+      } catch (err) {
+        console.error('[useLLMSettings] Error loading settings:', err);
+        if (isMounted) {
+          setError('Failed to load LLM settings');
+        }
+      } finally {
+        if (isMounted) {
+          setLoading(false);
+        }
+      }
+    };
+    
+    loadSettings();
+    
+    return () => {
+      isMounted = false;
+    };
+  }, [model]);
+  
+  /**
+   * Update global settings
+   */
+  const updateGlobalSettings = useCallback(async (
+    updates: Partial<Omit<GlobalLLMSettings, '$type$' | 'creator' | 'created' | 'modified'>>
+  ) => {
+    try {
+      if (!model) {
+        throw new Error('Model not available');
+      }
+      
+      // Get the owner's person ID to use as creator ID
+      const appModel = model as unknown as AppModel;
+      const personId = await appModel.leuteModel.myMainIdentity();
+      
+      // Update global settings
+      const updatedSettings = await llmSettingsManager.updateGlobalSettings(personId, updates);
+      
+      // Update local state
+      setGlobalSettings(updatedSettings);
+      setError(null);
+      
+      return updatedSettings;
+    } catch (err) {
+      console.error('[useLLMSettings] Error updating global settings:', err);
+      setError('Failed to update global LLM settings');
+      throw err;
+    }
+  }, [model]);
+  
+  /**
+   * Update model-specific settings
+   */
+  const updateModelSettings = useCallback(async (
+    modelId: string,
+    settings: Partial<LLM['parameters']>
+  ) => {
+    try {
+      if (!model) {
+        throw new Error('Model not available');
+      }
+      
+      // Get the LLM manager
+      const appModel = model as unknown as AppModel;
+      
+      // Safely get the model manager
+      let llmManager;
+      try {
+        llmManager = appModel.getModelManager();
+      } catch (e) {
+        console.error('[useLLMSettings] Error accessing model manager for updateModelSettings:', e);
+        throw new Error('Model manager not initialized. Please try again later.');
+      }
+      
+      // Update model settings
+      const updatedModel = await llmSettingsManager.updateModelSettings(
+        llmManager,
+        modelId,
+        settings
+      );
+      
+      // Update local state
+      setModels(prevModels => {
+        const index = prevModels.findIndex(m => m.name === modelId);
+        if (index === -1) {
+          return [...prevModels, updatedModel];
+        }
+        
+        const newModels = [...prevModels];
+        newModels[index] = updatedModel;
+        return newModels;
+      });
+      
+      setError(null);
+      
+      return updatedModel;
+    } catch (err) {
+      console.error(`[useLLMSettings] Error updating model settings for ${modelId}:`, err);
+      setError(`Failed to update settings for model ${modelId}`);
+      throw err;
+    }
+  }, [model]);
+  
+  /**
+   * Apply global settings to all models
+   */
+  const applyGlobalSettingsToAllModels = useCallback(async () => {
+    try {
+      if (!model) {
+        throw new Error('Model not available');
+      }
+      
+      // Get the owner's person ID and LLM manager
+      const appModel = model as unknown as AppModel;
+      const personId = await appModel.leuteModel.myMainIdentity();
+      
+      // Safely get the model manager
+      let llmManager;
+      try {
+        llmManager = appModel.getModelManager();
+      } catch (e) {
+        console.error('[useLLMSettings] Error accessing model manager for applyGlobalSettings:', e);
+        throw new Error('Model manager not initialized. Please try again later.');
+      }
+      
+      // Get all models
+      const allModels = await llmManager.listModels();
+      
+      // Apply global settings to each model
+      const updatedModels = await Promise.all(
+        allModels.map(async m => 
+          llmSettingsManager.applyGlobalSettingsToModel(llmManager, m.name, personId)
+        )
+      );
+      
+      // Update local state
+      setModels(updatedModels);
+      setError(null);
+      
+      return updatedModels;
+    } catch (err) {
+      console.error('[useLLMSettings] Error applying global settings to all models:', err);
+      setError('Failed to apply global settings to all models');
+      throw err;
+    }
+  }, [model]);
+  
+  return {
+    globalSettings,
+    models,
+    loading,
+    error,
+    updateGlobalSettings,
+    updateModelSettings,
+    applyGlobalSettingsToAllModels
+  };
+} 

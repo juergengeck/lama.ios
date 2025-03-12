@@ -53,6 +53,8 @@
     },
     "ai": {
       "title": "AI Settings",
+      "importSuccess": "Model Imported",
+      "importSuccessMessage": "The model {{name}} was successfully imported and is now available for use.",
       "models": {
         "title": "AI Models",
         "available": "Available Models",

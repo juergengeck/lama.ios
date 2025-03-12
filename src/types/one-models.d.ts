@@ -165,6 +165,9 @@ declare module '@refinio/one.models/lib/models/Leute/ProfileModel.js' {
     loadLatestVersion(): Promise<void>;
     saveAndLoad(): Promise<void>;
     
+    // AI-related extensions
+    addAIPersonDescription(isAI: boolean, modelId: string): Promise<void>;
+    
     // Data property for extending with arbitrary fields
     data?: {
       [key: string]: any;

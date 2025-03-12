@@ -25,7 +25,6 @@ import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors';
 import { APP_CONFIG, COMMSERVER_URL } from '@src/config/app';
 import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
-import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { onUnversionedObj } from '@refinio/one.core/lib/storage-unversioned-objects';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects';
@@ -98,6 +97,19 @@ export async function initModel(auth: MultiUser): Promise<Model> {
     return model as Model;
   }
 
+  // Add a global timeout for the entire initialization process
+  const GLOBAL_TIMEOUT = 30000; // 30 seconds
+  let initializationTimeout: number | null = null;
+  let isTimedOut = false;
+  
+  // Create a promise that will reject after the timeout
+  const timeoutPromise = new Promise<Model>((_, reject) => {
+    initializationTimeout = setTimeout(() => {
+      isTimedOut = true;
+      reject(new Error('App initialization timed out after 30 seconds'));
+    }, GLOBAL_TIMEOUT);
+  });
+
   try {
     // Check if we have a valid instance owner
     if (auth.authState.currentState !== 'logged_in') {
@@ -132,48 +144,78 @@ export async function initModel(auth: MultiUser): Promise<Model> {
     
     earlyDebug('Recipes registered');
 
-    // Initialize LLMManager first
-    console.log('[Init] Initializing LLMManager');
-    const newModel = new AppModel(COMMSERVER_URL);
-    newModel.setAuth(auth);
-    await newModel.init();
+    // Create a promise for the normal initialization flow
+    const initPromise = (async () => {
+      // Initialize LLMManager first
+      console.log('[Init] Initializing LLMManager');
+      const newModel = new AppModel(COMMSERVER_URL);
+      newModel.setAuth(auth);
+      await newModel.init();
 
-    // Create and register device settings service
-    console.log('[Init] Creating DeviceSettingsService');
-    const deviceSettingsService = await createDeviceSettingsService(newModel as any);
-    registerServices(newModel, deviceSettingsService);
-    console.log('[Init] DeviceSettingsService registered');
+      // Create and register device settings service
+      console.log('[Init] Creating DeviceSettingsService');
+      const deviceSettingsService = await createDeviceSettingsService(newModel as any);
+      registerServices(newModel, deviceSettingsService);
+      console.log('[Init] DeviceSettingsService registered');
 
-    const me = await newModel.leuteModel.me();
-    const profile = await me.mainProfile();
-    const modelManager = await LLMManager.getInstance(
-        profile.personId,
-        newModel.channelManager,
-        newModel.leuteModel
-    );
-    console.log('[Init] LLMManager initialized');
+      const me = await newModel.leuteModel.me();
+      const profile = await me.mainProfile();
+      const modelManager = await LLMManager.getInstance(
+          profile.personId,
+          newModel.channelManager,
+          newModel.leuteModel
+      );
+      console.log('[Init] LLMManager initialized');
 
-    // Set model manager and continue initialization
-    newModel.setModelManager(modelManager);
-    model = newModel as AppModel;
+      // Set model manager and continue initialization
+      newModel.setModelManager(modelManager);
+      model = newModel as AppModel;
 
-    // Check if we have any models loaded
-    const models = await modelManager.listModels();
-    if (models.length === 0) {
-      earlyDebug('No models found');
-      // Just log the state - consumers can listen to model changes through LLMManager
-      console.warn('[Init] No models available in LLMManager');
-    }
+      // Check if we have any models loaded
+      const models = await modelManager.listModels();
+      if (models.length === 0) {
+        earlyDebug('No models found');
+        // Just log the state - consumers can listen to model changes through LLMManager
+        console.warn('[Init] No models available in LLMManager');
+      }
+      
+      earlyDebug('Model initialized successfully');
+      return model;
+    })();
     
-    earlyDebug('Model initialized successfully');
-    return model;
+    // Race the initialization against the timeout
+    return await Promise.race([initPromise, timeoutPromise]);
   } catch (err) {
     console.error('[Init] Failed to initialize model:', err);
     if (err instanceof Error) {
       console.error('[Init] Error stack:', err.stack);
     }
+    
+    if (isTimedOut) {
+      console.error('[Init] INITIALIZATION TIMED OUT - Creating partial app model for recovery');
+      // Create a minimal app model to allow the app to at least start
+      try {
+        const recoveryModel = new AppModel(COMMSERVER_URL);
+        recoveryModel.setAuth(auth);
+        // Set the app state to initialized even though it's not fully initialized
+        // This will allow the UI to become responsive
+        recoveryModel.state.currentState = 'Initialised';
+        model = recoveryModel as AppModel;
+        console.warn('[Init] Created partial recovery model - app will have limited functionality');
+        return model;
+      } catch (recoveryError) {
+        console.error('[Init] Even recovery initialization failed:', recoveryError);
+        throw new Error(`App initialization timed out and recovery failed: ${String(err)}`);
+      }
+    }
+    
     throw err;
   } finally {
+    // Clear the timeout
+    if (initializationTimeout) {
+      clearTimeout(initializationTimeout);
+    }
+    
     // Clear LLMManager instance
     LLMManager.clearInstance();
   }

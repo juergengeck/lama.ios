@@ -537,10 +537,6 @@ export class DeviceDiscoveryModel extends Model {
       console.log('[DeviceDiscoveryModel] Cleared prune interval');
     }
     
-    // Brief pause to give OS resources time to be released
-    console.log('[DeviceDiscoveryModel] Pausing briefly to allow OS resources to be freed');
-    await new Promise(resolve => setTimeout(resolve, 100));
-    
     console.log('[DeviceDiscoveryModel] Resource cleanup completed');
   }
   
@@ -745,10 +741,6 @@ export class DeviceDiscoveryModel extends Model {
         console.log(`[DeviceDiscoveryModel] Releasing discovery port ${this._config.discoveryPort}`);
         await udpModel.releasePort(this._config.discoveryPort);
       }
-      
-      // Wait for OS to release resources - shorter wait since we're more targeted
-      console.log('[DeviceDiscoveryModel] Waiting for OS to release resources...');
-      await new Promise(resolve => setTimeout(resolve, 500));
       
       console.log('[DeviceDiscoveryModel] Socket cleanup complete');
     } catch (err) {

@@ -241,100 +241,124 @@ export default function JournalScreen() {
     const router = useRouter();
 
     const [entries, setEntries] = useState<JournalEntry[]>([]);
-    const [timeOfEarliestChange, setTimeOfEarliestChange] = useState<Date>(new Date());
     const [error, setError] = useState<Error | null>(null);
     const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
-    const [isLoading, setIsLoading] = useState<boolean>(true);
     const [modelState, setModelState] = useState<'initializing' | 'ready' | 'error'>('initializing');
 
+    // Debug render count to track re-renders
+    const renderCount = React.useRef(0);
+    useEffect(() => {
+        renderCount.current += 1;
+        console.log(`[JournalScreen] Rendered ${renderCount.current} times. States: modelState=${modelState}, entriesCount=${entries.length}`);
+    });
+
     const handleJournalEvent = useCallback((data: JournalEventData) => {
-        debug('handleJournalEvent', `Received ${data.type} event`, data);
+        debug('handleJournalEvent', `Received ${data.type} event for entry ${data.entry.id.substring(0, 8)}`, data);
         setEntries(current => {
             const newEntries = [...current];
             switch (data.type) {
                 case 'add': {
-                    const index = newEntries.findIndex(e => e.id === data.entry.id);
-                    if (index === -1) {
-                        newEntries.push(data.entry);
-                    } else {
-                        newEntries[index] = data.entry;
-                    }
+                    console.log(`[JournalScreen] Adding new entry ${data.entry.id.substring(0, 8)}`);
+                    newEntries.push(data.entry);
                     return newEntries.sort((a, b) => b.timestamp - a.timestamp);
                 }
                 case 'update': {
+                    console.log(`[JournalScreen] Updating entry ${data.entry.id.substring(0, 8)}`);
                     return current.map(entry => 
                         entry.id === data.entry.id ? data.entry : entry
                     );
                 }
                 case 'delete': {
+                    console.log(`[JournalScreen] Deleting entry ${data.entry.id.substring(0, 8)}`);
                     return current.filter(entry => entry.id !== data.entry.id);
                 }
                 default:
                     return current;
             }
         });
-        setTimeOfEarliestChange(new Date());
-        // No longer needed since we handle loading based on model state
-        // setIsLoading(false);
     }, []);
 
     const handleJournalError = useCallback((error: Error) => {
         debug('error', 'Journal error received', error);
+        console.error('[JournalScreen] Error received:', error.message, error.stack);
         setError(error);
-        setIsLoading(false);
         setModelState('error');
     }, []);
 
     const handleJournalStateChange = useCallback((state: 'initializing' | 'ready' | 'error') => {
         debug('stateChange', `Journal state changed to ${state}`);
+        console.log(`[JournalScreen] Model state changed from ${modelState} to ${state}`);
         setModelState(state);
-        
-        // Only set loading false when we have a definitive state
-        if (state === 'ready' || state === 'error') {
-            setIsLoading(false);
-        }
+    }, [modelState]);
+
+    // Log when component mounts or unmounts
+    useEffect(() => {
+        console.log('[JournalScreen] Component mounted');
+        return () => {
+            console.log('[JournalScreen] Component unmounted');
+        };
     }, []);
 
+    // Set up event handlers once when the model is available
     useEffect(() => {
         if (!instance?.journalModel) {
+            console.log('[JournalScreen] No journalModel available in instance');
             return;
         }
 
+        console.log('[JournalScreen] Setting up journal subscriptions');
+        
+        // Access the model for diagnostics
+        const model = instance.journalModel as any;
+        console.log('[JournalScreen] JournalModel available:', {
+            state: model.state,
+            sources: model.sources?.length,
+            channelManager: !!model.channelManager
+        });
+        
+        // If the model already has a state, update our local state
+        if (model.state) {
+            console.log(`[JournalScreen] Syncing with existing model state: ${model.state}`);
+            setModelState(model.state);
+        }
+        
         // Set up journal subscriptions
         const unsubscribeUpdated = instance.journalModel.onUpdated.listen(handleJournalEvent);
         const unsubscribeError = instance.journalModel.onError.listen(handleJournalError);
         const unsubscribeStateChange = instance.journalModel.onStateChange.listen(handleJournalStateChange);
 
+        console.log('[JournalScreen] Journal subscriptions setup complete');
+
+        // Initialize the model if needed - only if it's not already in 'ready' state
+        if (typeof instance.journalModel.init === 'function' && model.state !== 'ready') {
+            console.log('[JournalScreen] Calling journalModel.init()');
+            instance.journalModel.init()
+                .then(() => {
+                    console.log('[JournalScreen] journalModel.init() completed successfully');
+                })
+                .catch(error => {
+                    console.error('[JournalScreen] Error initializing journal model:', error);
+                });
+        }
+
         return () => {
+            console.log('[JournalScreen] Cleaning up journal subscriptions');
             unsubscribeUpdated();
             unsubscribeError();
             unsubscribeStateChange();
         };
-    }, [
-        instance?.journalModel, 
-        handleJournalEvent, 
-        handleJournalError, 
-        handleJournalStateChange
-    ]);
+    }, [instance?.journalModel, handleJournalEvent, handleJournalError, handleJournalStateChange]);
 
-    // Separate useEffect to manage loading state based on entries and model state
+    // Log which view is being rendered
     useEffect(() => {
-        // If we have entries or the model is ready, we shouldn't be loading
-        if (entries.length > 0 || modelState === 'ready' || modelState === 'error') {
-            setIsLoading(false);
+        if (error) {
+            console.log('[JournalScreen] Rendering error view:', error.message);
+        } else if (entries.length === 0) {
+            console.log('[JournalScreen] Rendering empty state view');
+        } else {
+            console.log(`[JournalScreen] Rendering ${viewMode} view with ${entries.length} entries`);
         }
-        
-        // Add a timeout to prevent infinite loading
-        // This is just a UI safety net, not affecting the actual data loading
-        const loadingTimeout = setTimeout(() => {
-            if (isLoading && modelState === 'initializing') {
-                console.warn('[JournalScreen] Loading timeout reached, forcing UI to show content');
-                setIsLoading(false);
-            }
-        }, 8000); // 8 second UI timeout
-        
-        return () => clearTimeout(loadingTimeout);
-    }, [entries.length, modelState, isLoading]);
+    }, [error, entries.length, viewMode]);
 
     const renderItem = ({ item }: { item: JournalEntry }) => (
         <View style={[styles.entryContainer, { 
@@ -358,49 +382,74 @@ export default function JournalScreen() {
         }
     };
 
+    // Only check for authentication, but NOT for instance.journalModel availability
     if (!isAuthenticated) {
         return <LoadingView message={t('notAuthenticated')} />;
-    }
-
-    if (!instance?.journalModel) {
-        return <LoadingView message={t('loading')} />;
     }
 
     if (error) {
         return <ErrorView error={error} onRetry={() => {
             setError(null);
-            setIsLoading(true);
             setModelState('initializing');
+            if (instance?.journalModel?.init) {
+                instance.journalModel.init();
+            }
         }} />;
     }
 
-    // We only show loading if the model is truly in a loading state
-    if (isLoading && modelState === 'initializing') {
-        return <LoadingView message={t('loading')} />;
-    }
+    // Render empty state for clean installations
+    const renderEmptyState = () => {
+        console.log('[JournalScreen] renderEmptyState() called');
+        return (
+            <View style={styles.emptyContainer}>
+                <Text style={[styles.emptyText, { color: theme.colors.onSurface }]}>
+                    {t('noEntries')}
+                </Text>
+                <Text style={[styles.emptySubText, { color: theme.colors.onSurfaceVariant }]}>
+                    {t('journalDescription')}
+                </Text>
+            </View>
+        );
+    };
 
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-            {entries.length === 0 ? (
-                <View style={[styles.emptyContainer, { backgroundColor: theme.colors.background }]}>
-                    <Text style={[styles.emptyText, { color: theme.colors.onBackground }]}>
-                        {t('noEntries')}
-                    </Text>
-                </View>
-            ) : (
+            {/* Debug panel in development mode */}
+            {DEBUG_MODE && (
+                <DiagnosticPanel 
+                    journalModel={instance?.journalModel}
+                    modelState={modelState}
+                    entriesCount={entries.length}
+                    error={error}
+                />
+            )}
+            
+            {/* View mode toggle */}
+            <View style={styles.header}>
+                <Text style={{ color: theme.colors.onBackground, fontSize: 18, fontWeight: 'bold' }}>
+                    {t('journal', { defaultValue: 'Journal' })}
+                </Text>
+                <IconButton
+                    icon={viewMode === 'list' ? 'calendar-month' : 'format-list-bulleted'}
+                    onPress={toggleView}
+                    size={24}
+                />
+            </View>
+            
+            {error ? (
+                <ErrorView error={error} />
+            ) : entries.length === 0 ? (
+                renderEmptyState()
+            ) : viewMode === 'list' ? (
                 <FlatList
                     data={entries}
                     renderItem={renderItem}
-                    keyExtractor={(item) => item.id}
-                    contentContainerStyle={styles.listContent}
+                    keyExtractor={item => item.id}
+                    contentContainerStyle={{ paddingBottom: 20 }}
                 />
+            ) : (
+                <CalendarScreen />
             )}
-            <DiagnosticPanel
-                journalModel={instance?.journalModel}
-                modelState={modelState}
-                entriesCount={entries.length}
-                error={error}
-            />
         </View>
     );
 }
@@ -409,9 +458,29 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
     },
-    listContent: {
-        flexGrow: 1,
-        paddingHorizontal: 16,
+    header: {
+        flexDirection: 'row',
+        justifyContent: 'space-between',
+        alignItems: 'center',
+        padding: 16,
+    },
+    emptyContainer: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 24,
+    },
+    emptyText: {
+        fontSize: 18,
+        fontWeight: 'bold',
+        textAlign: 'center',
+    },
+    emptySubText: {
+        textAlign: 'center',
+        marginTop: 12,
+        paddingHorizontal: 24,
+        fontSize: 16,
+        lineHeight: 24,
     },
     entryContainer: {
         padding: 16,
@@ -433,14 +502,5 @@ const styles = StyleSheet.create({
             ios: 'Menlo',
             android: 'monospace',
         }),
-    },
-    emptyContainer: {
-        flex: 1,
-        alignItems: 'center',
-        justifyContent: 'center',
-        padding: 32,
-    },
-    emptyText: {
-        textAlign: 'center',
     },
 }); 

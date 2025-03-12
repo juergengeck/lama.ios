@@ -10,19 +10,21 @@ import { MessageRecipe, TypingStatusRecipe } from './MessageRecipes';
 import RoleCertificate from './RoleCertificate';
 import { LLMRecipe } from './llm';
 import { JournalEntryRecipe } from './JournalRecipes';
+import { GlobalLLMSettingsRecipe } from './GlobalLLMSettingsRecipe';
 
 // Application recipes in registration order
-const ALL_RECIPES: Recipe[] = [
+export const ALL_RECIPES: Recipe[] = [
   // Core functionality
   RoleCertificate.Recipe,
   LLMRecipe,
+  GlobalLLMSettingsRecipe,
   
   // Journal
   JournalEntryRecipe,
   
   // Communication
   MessageRecipe,
-  TypingStatusRecipe
+  TypingStatusRecipe,
 ];
 
 // Export individual recipes for direct access
@@ -31,8 +33,6 @@ export {
   LLMRecipe,
   MessageRecipe,
   TypingStatusRecipe,
-  JournalEntryRecipe
-};
-
-// Export the recipe collection
-export { ALL_RECIPES }; 
+  JournalEntryRecipe,
+  GlobalLLMSettingsRecipe
+}; 

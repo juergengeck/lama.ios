@@ -46,6 +46,8 @@
     },
     "ai": {
       "title": "KI-Einstellungen",
+      "importSuccess": "Modell importiert",
+      "importSuccessMessage": "Das Modell {{name}} wurde erfolgreich importiert und ist jetzt verfügbar.",
       "models": {
         "title": "KI-Modelle",
         "available": "Verfügbare Modelle",

@@ -319,4 +319,112 @@ export class ContactsManager {
       return undefined;
     }
   }
+
+  /**
+   * Create a new contact with optional LLM data
+   * @param contact Contact information including name, email, and optional LLM data
+   * @returns Object containing the created someoneId, personId, and profileId
+   */
+  static async createContact(contact: {
+    name: string;
+    email: string;
+    avatarUrl?: string;
+    llmData?: {
+      name: string;
+      type: string;
+      provider: string;
+      parameters?: any;
+    }
+  }): Promise<{
+    someoneId: string;
+    personId: string;
+    profileId: string;
+  }> {
+    console.log(`[ContactsManager] Creating contact: ${contact.name} (${contact.email})`);
+    
+    try {
+      // Get LeuteModel instance
+      const { default: LeuteModelClass } = await import('@refinio/one.models/lib/models/Leute/LeuteModel.js');
+      const leuteModel = await LeuteModelClass.get();
+      
+      // Create a person with this email
+      console.log(`[ContactsManager] Creating person with email: ${contact.email}`);
+      const personId = await createPerson(contact.email);
+      console.log(`[ContactsManager] Created person with ID: ${personId}`);
+      
+      // Get ProfileModel to create a profile
+      const { default: ProfileModelClass } = await import('@refinio/one.models/lib/models/Leute/ProfileModel.js');
+      
+      // Create a profile for this person
+      console.log(`[ContactsManager] Creating profile for person ID: ${personId}`);
+      const profile = await ProfileModelClass.constructWithNewProfile(
+        personId,
+        leuteModel.currentPersonId, // Use current user as owner
+        { avatarUrl: contact.avatarUrl || '' }
+      );
+      
+      // Create descriptors for the profile
+      const descriptors = [];
+      
+      // Add name descriptor
+      descriptors.push({
+        $type$: 'PersonName',
+        displayName: contact.name
+      });
+      
+      // Add email descriptor
+      descriptors.push({
+        $type$: 'Email',
+        address: contact.email
+      });
+      
+      // Add LLM descriptor if provided
+      if (contact.llmData) {
+        descriptors.push({
+          $type$: 'LLM',
+          name: contact.llmData.name,
+          modelType: contact.llmData.type,
+          provider: contact.llmData.provider,
+          parameters: contact.llmData.parameters || {}
+        });
+        
+        // For AI models, also add organization descriptor
+        descriptors.push({
+          $type$: 'OrganisationName',
+          name: 'AI Model'
+        });
+        
+        console.log(`[ContactsManager] Added LLM descriptor for ${contact.llmData.name}`);
+      }
+      
+      // Add all descriptors to profile
+      profile.personDescriptions = descriptors;
+      console.log(`[ContactsManager] Added ${descriptors.length} descriptors to profile`);
+      
+      // Save the profile
+      await profile.saveAndLoad();
+      console.log(`[ContactsManager] Saved profile with ID: ${profile.idHash}`);
+      
+      // Add this person to contacts
+      console.log(`[ContactsManager] Adding person ${personId} to contacts`);
+      await leuteModel.addSomeoneElse(personId);
+      
+      // Get the Someone ID after adding to contacts
+      const someone = leuteModel.getSomeone(personId);
+      if (!someone) {
+        throw new Error(`Failed to get Someone for person ID: ${personId}`);
+      }
+      
+      console.log(`[ContactsManager] Successfully created contact: ${someone.idHash}`);
+      
+      return {
+        someoneId: someone.idHash,
+        personId: personId.toString(),
+        profileId: profile.idHash
+      };
+    } catch (error) {
+      console.error(`[ContactsManager] Error creating contact:`, error);
+      throw new Error(`Failed to create contact: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
 } 

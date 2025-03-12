@@ -2,5 +2,6 @@
   "noEntries": "No entries yet",
   "addEntry": "Add Entry",
   "loading": "Loading entries...",
-  "notAuthenticated": "Please sign in to view your journal"
+  "notAuthenticated": "Please sign in to view your journal",
+  "journalDescription": "Your journal will show your conversations and activities in the app. Get started by chatting with contacts or AI assistants."
 } 

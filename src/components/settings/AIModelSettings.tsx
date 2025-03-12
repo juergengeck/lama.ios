@@ -9,7 +9,7 @@
  */
 
 import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { View, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform } from 'react-native';
+import { View, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform, FlatList } from 'react-native';
 import { Text, List, IconButton, useTheme as usePaperTheme, Surface, TextInput, Appbar, HelperText, Switch, Divider, Dialog, Portal, Button, ProgressBar } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { useOne } from '@src/providers/app/OneProvider';
@@ -30,6 +30,9 @@ import { useInstance } from '@src/providers/app/useInstance';
 import type { AIMetadata } from '../../@OneObjectInterfaces';
 import AIAssistantModel from '@src/models/AIAssistantModel';
 import { LLMRecipe } from '@src/recipes/llm';
+import Slider from '@react-native-community/slider';
+import { createPersonIfNotExist } from '@refinio/one.models/lib/misc/person.js';
+import { useLLMSettings } from '@src/hooks/ai/useLLMSettings';
 
 // Types
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
@@ -73,6 +76,17 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   const { model, isInitializing } = useOne();
   const appModel = model as unknown as AppModel;
   const { styles: themedStyles } = useTheme();
+  
+  // Add the LLM settings hook
+  const { 
+    globalSettings, 
+    models: settingsModels,
+    loading: settingsLoading, 
+    error: settingsError,
+    updateGlobalSettings,
+    updateModelSettings,
+    applyGlobalSettingsToAllModels
+  } = useLLMSettings();
 
   // Simple state without complex nested objects
   const [models, setModels] = useState<LLM[]>([]);
@@ -89,6 +103,56 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     visible: false,
     url: ''
   });
+
+  // Add state for settings
+  const [temperature, setTemperature] = useState(0.7);
+  const [maxTokens, setMaxTokens] = useState(2048);
+  const [enableAutoSummary, setEnableAutoSummary] = useState(false);
+  const [enableAutoResponse, setEnableAutoResponse] = useState(false);
+  
+  // Update local state from globalSettings when they load
+  useEffect(() => {
+    if (globalSettings) {
+      setTemperature(globalSettings.temperature);
+      setMaxTokens(globalSettings.maxTokens);
+      setEnableAutoSummary(globalSettings.enableAutoSummary);
+      setEnableAutoResponse(globalSettings.enableAutoResponse);
+    }
+  }, [globalSettings]);
+  
+  // Save settings when they change
+  const saveSettings = useCallback(async () => {
+    try {
+      if (!globalSettings) return;
+      
+      await updateGlobalSettings({
+        temperature,
+        maxTokens,
+        enableAutoSummary,
+        enableAutoResponse
+      });
+      
+      console.log('[AIModelSettings] Settings saved successfully');
+    } catch (err) {
+      console.error('[AIModelSettings] Error saving settings:', err);
+    }
+  }, [globalSettings, updateGlobalSettings, temperature, maxTokens, enableAutoSummary, enableAutoResponse]);
+  
+  // Save model-specific settings
+  const saveModelSettings = useCallback(async (modelId: string, settings: {
+    temperature?: number;
+    maxTokens?: number;
+    threads?: number;
+    batchSize?: number;
+    contextSize?: number;
+  }) => {
+    try {
+      await updateModelSettings(modelId, settings);
+      console.log(`[AIModelSettings] Model settings saved for ${modelId}`);
+    } catch (err) {
+      console.error(`[AIModelSettings] Error saving model settings for ${modelId}:`, err);
+    }
+  }, [updateModelSettings]);
 
   // Load models on mount and when they change
   useEffect(() => {
@@ -192,6 +256,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
 
   const handleFileImport = async () => {
     try {
+      console.log('[AIModelSettings] Starting file import process');
       setImporting({
         ...importing,
         active: true,
@@ -204,6 +269,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       });
       
       if (result.canceled) {
+        console.log('[AIModelSettings] File selection canceled by user');
         setImporting({
           ...importing,
           active: false
@@ -215,7 +281,61 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       
       // Extract the original filename from the URI if possible
       const originalFilename = file.name;
-      console.log(`[AIModelSettings] Selected file: ${originalFilename}`);
+      console.log(`[AIModelSettings] Selected file: ${originalFilename}, URI: ${file.uri}`);
+      
+      // First check if the app model is available
+      if (!appModel) {
+        console.error('[AIModelSettings] App model not available for import');
+        throw new Error('App initialization not complete. Please try again later.');
+      }
+      
+      // Check if the model manager is ready before proceeding
+      let manager;
+      try {
+        manager = appModel.getModelManager();
+      } catch (e) {
+        console.error('[AIModelSettings] Model manager not initialized:', e);
+        
+        // Instead of failing immediately, wait for the model manager to be ready if possible
+        if (appModel.onModelManagerReady) {
+          console.log('[AIModelSettings] Waiting for model manager to be ready...');
+          try {
+            await new Promise<void>((resolve, reject) => {
+              // Set a timeout to avoid hanging indefinitely
+              const timeout = setTimeout(() => {
+                reject(new Error('Timeout waiting for model manager'));
+              }, 5000);
+              
+              // Use a separate variable to track if we should still resolve
+              let shouldResolve = true;
+              
+              // Listen for the model manager ready event
+              try {
+                appModel.onModelManagerReady.listen(() => {
+                  if (shouldResolve) {
+                    clearTimeout(timeout);
+                    shouldResolve = false;
+                    resolve();
+                  }
+                });
+              } catch (e) {
+                console.error('[AIModelSettings] Error setting up model manager listener:', e);
+                clearTimeout(timeout);
+                reject(new Error('Failed to listen for model manager ready event'));
+              }
+            });
+            
+            // Try again after waiting
+            manager = appModel.getModelManager();
+            console.log('[AIModelSettings] Model manager is now ready');
+          } catch (waitError) {
+            console.error('[AIModelSettings] Failed while waiting for model manager:', waitError);
+            throw new Error('Model manager initialization failed. Please restart the app and try again.');
+          }
+        } else {
+          throw new Error('Model manager not available. Please restart the app and try again.');
+        }
+      }
       
       setImporting({
         ...importing,
@@ -224,17 +344,20 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         progress: 0.1
       });
       
-      const manager = appModel.getModelManager();
+      console.log('[AIModelSettings] Got model manager, starting import');
       
       // Make sure to include all required fields when importing
       // Most importantly, pass the original filename to ensure it's preserved
-      const importedModel = await manager.importFromFile(file.uri, {
+      const importOptions = {
         name: originalFilename.replace(/\.(bin|gguf)$/, ''),
         filename: originalFilename, // This is critical - pass the original filename
         active: false,
         deleted: false,
         creator: 'user'
-      });
+      };
+      console.log('[AIModelSettings] Import options:', importOptions);
+      
+      const importedModel = await manager.importFromFile(file.uri, importOptions);
       
       console.log('[AIModelSettings] Model imported successfully:', {
         name: importedModel.name,
@@ -250,44 +373,53 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       });
       
       try {
-        const aiAssistantModel = appModel.getAIAssistantModel();
-        await aiAssistantModel.setupAIAssistant(importedModel);
-        await aiAssistantModel.initializeAITopics();
+        // Get the AI assistant model from the app model
+        const aiAssistantModel = appModel.aiAssistantModel;
+        console.log('[AIModelSettings] Got AI assistant model, creating AI contact');
+        
+        // Create an AI contact for this model
+        const displayName = importedModel.name;
+        const personEmail = `ai-${displayName.toLowerCase().replace(/\s+/g, '-')}@lama.ai`;
+        console.log(`[AIModelSettings] Creating person with email: ${personEmail}`);
+        
+        // Create a person for this AI using the utility function
+        const result = await createPersonIfNotExist(personEmail);
+        const aiPersonId = result.personId;
+        console.log(`[AIModelSettings] Person created with ID: ${aiPersonId}`);
+        
+        // Prepare AI metadata
+        const aiMetadata = {
+          id: importedModel.name,
+          name: importedModel.name,
+          type: importedModel.modelType,
+          provider: importedModel.provider || 'lama'
+        };
+        console.log('[AIModelSettings] AI metadata:', aiMetadata);
+        
+        // Setup the AI contact
+        console.log(`[AIModelSettings] Setting up AI contact with personId: ${aiPersonId}, name: ${displayName}`);
+        await aiAssistantModel.setupAIContact(
+          aiPersonId,
+          displayName,
+          aiMetadata
+        );
+        
+        console.log('[AIModelSettings] AI contact setup completed successfully');
         
         Alert.alert(
-          'Success',
-          `${t('settings.ai.models.import.success')} ${t('settings.ai.contact.created')}`
+          t('ai.importSuccess'),
+          t('ai.importSuccessMessage', { name: importedModel.name })
         );
       } catch (aiError) {
         console.error('[AIModelSettings] Failed to setup AI assistant:', aiError);
+        console.error('[AIModelSettings] Error details:', JSON.stringify(aiError, null, 2));
         
-        if (aiError instanceof Error && aiError.message.includes('JournalEntry')) {
-          try {
-            const aiAssistantModel = appModel.getAIAssistantModel();
-            await aiAssistantModel.initializeAITopics();
-            
-            Alert.alert(
-              'Success',
-              `${t('settings.ai.models.import.success')} ${t('settings.ai.contact.partialSetup', { 
-                defaultValue: 'AI Contact was set up, but journal entry creation failed. The model should still be usable.' 
-              })}`
-            );
-          } catch (topicError) {
-            Alert.alert(
-              t('common:warning', { defaultValue: 'Warning' }),
-              t('settings.ai.contact.setupFailed', { 
-                defaultValue: 'Model was imported but setting up the AI contact failed. You may need to create a contact manually.' 
-              })
-            );
-          }
-        } else {
-          Alert.alert(
-            t('common:warning', { defaultValue: 'Warning' }),
-            t('settings.ai.contact.setupFailed', { 
-              defaultValue: 'Model was imported but setting up the AI contact failed. You may need to create a contact manually.' 
-            })
-          );
-        }
+        // Show error to user
+        Alert.alert(
+          t('ai.importError'),
+          t('ai.setupError', { defaultValue: 'Model was imported but failed to set up AI assistant: ' }) + 
+            (aiError instanceof Error ? aiError.message : String(aiError))
+        );
       }
       
       setImporting({
@@ -300,6 +432,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       await loadModels();
     } catch (err) {
       console.error('[AIModelSettings] Import failed:', err);
+      console.error('[AIModelSettings] Error details:', JSON.stringify(err, null, 2));
       setError(err instanceof Error ? err.message : String(err));
       setImporting({
         active: false,
@@ -307,6 +440,13 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         progress: 0,
         status: null
       });
+      
+      // Show error to user
+      Alert.alert(
+        t('ai.importError', { defaultValue: 'Import Error' }),
+        t('ai.importErrorMessage', { defaultValue: 'Failed to import model: ' }) + 
+          (err instanceof Error ? err.message : String(err))
+      );
     }
   };
 
@@ -318,6 +458,8 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       visible: false
     });
     
+    console.log(`[AIModelSettings] Starting URL import from: ${url}`);
+    
     setImporting({
       active: true,
       file: null,
@@ -327,7 +469,10 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     
     try {
       const manager = appModel.getModelManager();
+      console.log('[AIModelSettings] Got model manager, starting URL import');
+      
       const importedModelDef = await manager.importFromUrl(url);
+      console.log('[AIModelSettings] Model definition imported:', importedModelDef);
       
       setImporting({
         ...importing,
@@ -337,6 +482,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       
       // Get AI assistant model to access owner personId
       const aiAssistantModel = appModel.getAIAssistantModel();
+      console.log('[AIModelSettings] Got AI assistant model');
       
       // Convert LLMDefinition to LLM format for the AI assistant
       const importedModel: LLM = {
@@ -373,43 +519,61 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         }
       };
       
+      console.log('[AIModelSettings] Created LLM object:', {
+        name: importedModel.name,
+        filename: importedModel.filename,
+        modelType: importedModel.modelType,
+        size: importedModel.size
+      });
+      
       try {
-        await aiAssistantModel.setupAIAssistant(importedModel);
-        await aiAssistantModel.initializeAITopics();
+        // Get the AI assistant model from the app model
+        const aiAssistantModel = appModel.aiAssistantModel;
+        console.log('[AIModelSettings] Got AI assistant model, creating AI contact');
+        
+        // Create an AI contact for this model
+        const displayName = importedModel.name;
+        const personEmail = `ai-${displayName.toLowerCase().replace(/\s+/g, '-')}@lama.ai`;
+        console.log(`[AIModelSettings] Creating person with email: ${personEmail}`);
+        
+        // Create a person for this AI using the utility function
+        const result = await createPersonIfNotExist(personEmail);
+        const aiPersonId = result.personId;
+        console.log(`[AIModelSettings] Person created with ID: ${aiPersonId}`);
+        
+        // Prepare AI metadata
+        const aiMetadata = {
+          id: importedModel.name,
+          name: importedModel.name,
+          type: importedModel.modelType,
+          provider: importedModel.provider || 'lama'
+        };
+        console.log('[AIModelSettings] AI metadata:', aiMetadata);
+        
+        // Setup the AI contact
+        console.log(`[AIModelSettings] Setting up AI contact with personId: ${aiPersonId}, name: ${displayName}`);
+        await aiAssistantModel.setupAIContact(
+          aiPersonId,
+          displayName,
+          aiMetadata
+        );
+        
+        console.log('[AIModelSettings] AI contact setup completed successfully');
         
         Alert.alert(
-          'Success',
-          `${t('settings.ai.models.import.success')} ${t('settings.ai.contact.created')}`
+          t('ai.importSuccess'),
+          t('ai.importSuccessMessage', { name: importedModel.name })
         );
       } catch (aiError) {
         console.error('[AIModelSettings] Failed to setup AI assistant:', aiError);
+        console.error('[AIModelSettings] Error details:', JSON.stringify(aiError, null, 2));
         
-        if (aiError instanceof Error && aiError.message.includes('JournalEntry')) {
-          try {
-            await aiAssistantModel.initializeAITopics();
-            
-            Alert.alert(
-              'Success',
-              `${t('settings.ai.models.import.success')} ${t('settings.ai.contact.partialSetup', { 
-                defaultValue: 'AI Contact was set up, but journal entry creation failed. The model should still be usable.' 
-              })}`
-            );
-          } catch (topicError) {
-            Alert.alert(
-              t('common:warning', { defaultValue: 'Warning' }),
-              t('settings.ai.contact.setupFailed', { 
-                defaultValue: 'Model was imported but setting up the AI contact failed. You may need to create a contact manually.' 
-              })
-            );
-          }
-        } else {
-          Alert.alert(
-            t('common:warning', { defaultValue: 'Warning' }),
-            t('settings.ai.contact.setupFailed', { 
-              defaultValue: 'Model was imported but setting up the AI contact failed. You may need to create a contact manually.' 
-            })
-          );
-        }
+        // Show error to user
+        Alert.alert(
+          t('ai.importError'),
+          t('ai.setupError', { defaultValue: 'Model was imported but failed to set up AI assistant: ' }) + 
+            (aiError instanceof Error ? aiError.message : String(aiError))
+        );
       }
       
       setImporting({
@@ -422,6 +586,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       await loadModels();
     } catch (err) {
       console.error('[AIModelSettings] URL import error:', err);
+      console.error('[AIModelSettings] Error details:', JSON.stringify(err, null, 2));
       setError(err instanceof Error ? err.message : String(err));
       setImporting({
         active: false,
@@ -429,8 +594,215 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         progress: 0,
         status: null
       });
+      
+      // Show error to user
+      Alert.alert(
+        t('ai.importError', { defaultValue: 'Import Error' }),
+        t('ai.importErrorMessage', { defaultValue: 'Failed to import model: ' }) + 
+          (err instanceof Error ? err.message : String(err))
+      );
     }
   };
+
+  // Add state to track which models are expanded
+  const [expandedModels, setExpandedModels] = useState<Record<string, boolean>>({});
+  
+  // Update the renderModelItem function to use the expandedModels state
+  const renderModelItem = useCallback(({ item }: { item: LLM }) => {
+    const isExpanded = expandedModels[item.name] || false;
+    
+    const toggleExpanded = () => {
+      setExpandedModels(prev => ({
+        ...prev,
+        [item.name]: !isExpanded
+      }));
+    };
+    
+    return (
+      <List.Accordion
+        title={item.name}
+        description={`${item.modelType} - ${formatSize(item.size)}`}
+        left={props => <List.Icon {...props} icon="brain" />}
+        expanded={isExpanded}
+        onPress={toggleExpanded}
+        style={styles.modelItem}
+      >
+        <View style={styles.modelDetails}>
+          {/* Model details */}
+          <Text style={styles.modelDetailText}>
+            {t('ai.provider')}: {item.provider || 'Unknown'}
+          </Text>
+          <Text style={styles.modelDetailText}>
+            {t('ai.architecture')}: {item.architecture || 'Unknown'}
+          </Text>
+          <Text style={styles.modelDetailText}>
+            {t('ai.parameters')}: {formatNumber(item.parameters?.contextSize || 0)}
+          </Text>
+          <Text style={styles.modelDetailText}>
+            {t('ai.lastUsed')}: {item.lastUsed || 'Never'}
+          </Text>
+          
+          {/* Model-specific settings */}
+          <View style={styles.modelSettings}>
+            <Text style={styles.settingTitle}>{t('ai.modelSpecificSettings')}</Text>
+            
+            <View style={styles.settingRow}>
+              <Text>{t('ai.temperature')}</Text>
+              <View style={styles.sliderContainer}>
+                <Slider
+                  value={item.parameters?.temperature || globalSettings?.temperature || 0.7}
+                  minimumValue={0}
+                  maximumValue={1}
+                  step={0.1}
+                  onSlidingComplete={(value) => {
+                    saveModelSettings(item.name, {
+                      temperature: value
+                    });
+                  }}
+                  style={styles.slider}
+                />
+                <Text style={styles.sliderValue}>
+                  {(item.parameters?.temperature || globalSettings?.temperature || 0.7).toFixed(1)}
+                </Text>
+              </View>
+            </View>
+            
+            <View style={styles.settingRow}>
+              <Text>{t('ai.maxTokens')}</Text>
+              <View style={styles.sliderContainer}>
+                <Slider
+                  value={item.parameters?.maxTokens || globalSettings?.maxTokens || 2048}
+                  minimumValue={256}
+                  maximumValue={4096}
+                  step={256}
+                  onSlidingComplete={(value) => {
+                    saveModelSettings(item.name, {
+                      maxTokens: value
+                    });
+                  }}
+                  style={styles.slider}
+                />
+                <Text style={styles.sliderValue}>
+                  {item.parameters?.maxTokens || globalSettings?.maxTokens || 2048}
+                </Text>
+              </View>
+            </View>
+            
+            {item.modelType === 'local' && (
+              <View style={styles.settingRow}>
+                <Text>{t('ai.threads')}</Text>
+                <View style={styles.sliderContainer}>
+                  <Slider
+                    value={item.parameters?.threads || item.threads || 4}
+                    minimumValue={1}
+                    maximumValue={16}
+                    step={1}
+                    onSlidingComplete={(value) => {
+                      saveModelSettings(item.name, {
+                        threads: value
+                      });
+                    }}
+                    style={styles.slider}
+                  />
+                  <Text style={styles.sliderValue}>
+                    {item.parameters?.threads || item.threads || 4}
+                  </Text>
+                </View>
+              </View>
+            )}
+          </View>
+          
+          {/* Action buttons */}
+          <View style={styles.modelActions}>
+            <Button
+              mode="outlined"
+              onPress={() => setConfirmDelete(item.name)}
+              icon="delete"
+              style={styles.actionButton}
+            >
+              {tButtons('delete')}
+            </Button>
+          </View>
+        </View>
+      </List.Accordion>
+    );
+  }, [expandedModels, setExpandedModels, saveModelSettings, t, tButtons, globalSettings]);
+
+  // Create styles with the paperTheme
+  const styles = StyleSheet.create({
+    container: {
+      flex: 1,
+      padding: 16,
+    },
+    header: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 16,
+    },
+    title: {
+      fontSize: 24,
+      fontWeight: 'bold',
+    },
+    section: {
+      marginBottom: 16,
+      padding: 16,
+      borderRadius: 8,
+    },
+    sectionTitle: {
+      fontSize: 18,
+      fontWeight: 'bold',
+      marginBottom: 16,
+    },
+    settingRow: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginBottom: 16,
+    },
+    sliderContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      width: '60%',
+    },
+    slider: {
+      flex: 1,
+    },
+    sliderValue: {
+      width: 50,
+      textAlign: 'right',
+    },
+    modelSettings: {
+      padding: 16,
+      backgroundColor: paperTheme.colors.surfaceVariant,
+      borderRadius: 8,
+      marginTop: 8,
+      marginBottom: 8,
+    },
+    settingTitle: {
+      fontSize: 16,
+      fontWeight: 'bold',
+      marginBottom: 16,
+    },
+    modelItem: {
+      marginBottom: 8,
+    },
+    modelDetails: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+    },
+    modelDetailText: {
+      flex: 1,
+    },
+    modelActions: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+    },
+    actionButton: {
+      marginLeft: 8,
+    },
+  });
 
   return (
     <>
@@ -456,6 +828,65 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       />
 
       <Divider style={{ marginVertical: 8 }} />
+      
+      {/* Global AI Settings */}
+      <Surface style={styles.section}>
+        <Text style={styles.sectionTitle}>{t('ai.globalSettings')}</Text>
+        
+        <View style={styles.settingRow}>
+          <Text>{t('ai.temperature')}</Text>
+          <View style={styles.sliderContainer}>
+            <Slider
+              value={temperature}
+              minimumValue={0}
+              maximumValue={1}
+              step={0.1}
+              onValueChange={setTemperature}
+              onSlidingComplete={() => saveSettings()}
+              style={styles.slider}
+            />
+            <Text style={styles.sliderValue}>{temperature.toFixed(1)}</Text>
+          </View>
+        </View>
+        
+        <View style={styles.settingRow}>
+          <Text>{t('ai.maxTokens')}</Text>
+          <View style={styles.sliderContainer}>
+            <Slider
+              value={maxTokens}
+              minimumValue={256}
+              maximumValue={4096}
+              step={256}
+              onValueChange={setMaxTokens}
+              onSlidingComplete={() => saveSettings()}
+              style={styles.slider}
+            />
+            <Text style={styles.sliderValue}>{maxTokens}</Text>
+          </View>
+        </View>
+        
+        <View style={styles.settingRow}>
+          <Text>{t('ai.enableAutoSummary')}</Text>
+          <Switch
+            value={enableAutoSummary}
+            onValueChange={(value) => {
+              setEnableAutoSummary(value);
+              saveSettings();
+            }}
+          />
+        </View>
+        
+        <View style={styles.settingRow}>
+          <Text>{t('ai.enableAutoResponse')}</Text>
+          <Switch
+            value={enableAutoResponse}
+            onValueChange={(value) => {
+              setEnableAutoResponse(value);
+              saveSettings();
+            }}
+          />
+        </View>
+      </Surface>
       
       {/* Installed Models Section */}
       <List.Subheader>{t('settings.ai.models.installedModels', { defaultValue: 'Installed Models' })}</List.Subheader>
@@ -484,26 +915,21 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         />
       )}
       
-      {!loading && !parentLoading && !isInitializing && !error && !parentError && models.map((model, index, array) => (
-        <List.Item
-          key={model.$versionHash$ || model.filename || Math.random().toString()}
-          title={model.name}
-          description={`${formatSize(model.size)} • ${formatNumber(model.threads || 0)} params`}
-          style={[
-            themedStyles.settingsItem,
-            index === array.length - 1 ? themedStyles.settingsItemLast : null
-          ]}
-          right={props => (
-            <IconButton
-              {...props}
-              icon="trash-can-outline"
-              iconColor={paperTheme.colors.error}
-              onPress={() => setConfirmDelete(model.$versionHash$ || model.filename || model.name)}
-              disabled={loading || importing.active}
-            />
+      {!loading && !parentLoading && !isInitializing && !error && !parentError && (
+        <View>
+          {models.length === 0 ? (
+            <View style={{ padding: 16, alignItems: 'center' }}>
+              <Text>{t('ai.noModels')}</Text>
+            </View>
+          ) : (
+            models.map(item => (
+              <View key={item.name}>
+                {renderModelItem({ item })}
+              </View>
+            ))
           )}
-        />
-      ))}
+        </View>
+      )}
 
       {/* URL Import Dialog */}
       <Portal>
@@ -566,23 +992,4 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       </Portal>
     </>
   );
-}
-
-// Only keep styles specific to this component that don't exist in the theme
-const styles = StyleSheet.create({
-  errorContainer: {
-    padding: 16,
-    backgroundColor: 'rgba(255, 0, 0, 0.1)',
-    borderRadius: 8,
-    marginVertical: 8,
-  },
-  error: {
-    color: 'red',
-  },
-  loadingContainer: {
-    padding: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    minHeight: 120,
-  },
-}); 
+} 

@@ -2,5 +2,6 @@
   "noEntries": "Pas encore d'entrées",
   "addEntry": "Ajouter une entrée",
   "loading": "Chargement des entrées...",
-  "notAuthenticated": "Veuillez vous connecter pour voir votre journal"
+  "notAuthenticated": "Veuillez vous connecter pour voir votre journal",
+  "journalDescription": "Votre journal affichera vos conversations et activités dans l'application. Commencez par discuter avec des contacts ou des assistants IA."
 } 

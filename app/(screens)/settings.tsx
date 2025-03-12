@@ -45,6 +45,7 @@ import { BackupSection } from '@src/components/settings/BackupSection';
 import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
 import { DeviceSettings } from '@src/components/settings/DeviceSettings';
 import { ContactSettings } from '@src/components/settings/ContactSettings';
+import { DebugTools } from '@src/components/settings/DebugTools.js';
 
 // Types
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
@@ -249,7 +250,7 @@ export default function SettingsScreen() {
 
         {/* Device Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.device.title', { defaultValue: 'DEVICES' }).toUpperCase()}
+          {t('settings.device.title', { defaultValue: 'DEVICE SETTINGS' }).toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <DeviceSettings />
@@ -261,6 +262,18 @@ export default function SettingsScreen() {
             right={props => <List.Icon {...props} icon="chevron-right" />}
           />
         </View>
+
+        {/* Debug Tools (DEV MODE ONLY) */}
+        {__DEV__ && (
+          <>
+            <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
+              DEBUG TOOLS (DEV ONLY)
+            </Text>
+            <View style={themedStyles.settingsSection}>
+              <DebugTools />
+            </View>
+          </>
+        )}
 
         {/* User Actions */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>

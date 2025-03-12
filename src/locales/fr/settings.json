@@ -46,6 +46,8 @@
     },
     "ai": {
       "title": "Paramètres IA",
+      "importSuccess": "Modèle importé",
+      "importSuccessMessage": "Le modèle {{name}} a été importé avec succès et est maintenant disponible.",
       "models": {
         "title": "Modèles IA",
         "available": "Modèles disponibles",

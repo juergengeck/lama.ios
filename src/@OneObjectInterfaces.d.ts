@@ -3,6 +3,7 @@ import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-c
 import type { Person } from '@refinio/one.core/lib/recipes'
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
 import type { AIMetadata, AICapability } from './types/one'
+import type { GlobalLLMSettings } from './models/ai/LLMSettingsManager'
 
 declare module '@OneObjectInterfaces' {
     interface OneUnversionedObjectInterfaces {
@@ -15,11 +16,16 @@ declare module '@OneObjectInterfaces' {
             $type$: 'AIMetadata';
             filename: string;
         };
+        GlobalLLMSettings: {
+            $type$: 'GlobalLLMSettings';
+            creator: string;
+        };
     }
 
     interface OneVersionedObjectInterfaces {
         AIMetadata: AIMetadata;
+        GlobalLLMSettings: GlobalLLMSettings;
     }
 }
 
-export type { AIMetadata, AICapability }; 
+export type { AIMetadata, AICapability, GlobalLLMSettings }; 

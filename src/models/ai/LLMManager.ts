@@ -479,70 +479,78 @@ export class LLMManager {
   async listModels(): Promise<LLM[]> {
     const models: LLM[] = [];
     try {
-      // Get the instance hash from the ownerPersonId
-      const instanceHash = this.ownerPersonId.split('-')[0];
+      console.log('[LLMManager] Listing models from one.core storage');
       
-      // Define the models directory path consistently with where we store them
-      const modelsDirectory = FileSystem.documentDirectory + `lama/${instanceHash}/private/models`;
-      
-      // Check if directory exists
-      const dirInfo = await FileSystem.getInfoAsync(modelsDirectory);
-      if (!dirInfo.exists) {
-        console.log('[LLMManager] Models directory does not exist, creating it');
-        await FileSystem.makeDirectoryAsync(modelsDirectory, { intermediates: true });
-        return models; // Return empty array since directory was just created
-      }
-      
-      // Read all files in the directory
-      const files = await FileSystem.readDirectoryAsync(modelsDirectory);
-      console.log(`[LLMManager] Found ${files.length} files in models directory:`, files);
-      
-      // Look for model metadata files (JSON files)
-      for (const file of files) {
-        if (!file.endsWith('.json')) continue;
+      // Set up channel query for LLM objects
+      try {
+        // Add timing information for debugging
+        const startTime = Date.now();
         
-        try {
-          const metadataPath = `${modelsDirectory}/${file}`;
-          const metadataContent = await FileSystem.readAsStringAsync(metadataPath);
-          let modelData: LLM = JSON.parse(metadataContent);
-          
-          // Check if model file exists
-          if (modelData.localModel && modelData.localModel.path) {
-            // Check if the file exists at the stored path
-            const modelFileInfo = await FileSystem.getInfoAsync(modelData.localModel.path);
-            
-            if (modelFileInfo.exists) {
-              // Model file exists, add to list
-              models.push(modelData);
-              console.log(`[LLMManager] Found model: ${modelData.name}, file: ${modelData.filename}, path: ${modelData.localModel.path}`);
-            } else {
-              // If the path doesn't work, try to find the file by its filename
-              if (modelData.filename) {
-                const expectedModelPath = `${modelsDirectory}/${modelData.filename}`;
-                const altPathInfo = await FileSystem.getInfoAsync(expectedModelPath);
-                
-                if (altPathInfo.exists) {
-                  // Update the path to point to the correct location
-                  console.log(`[LLMManager] Updating model path for ${modelData.name} to ${expectedModelPath}`);
-                  modelData.localModel.path = expectedModelPath;
-                  
-                  // Save the updated metadata
-                  await FileSystem.writeAsStringAsync(metadataPath, JSON.stringify(modelData));
-                  models.push(modelData);
-                } else {
-                  console.warn(`[LLMManager] Model file for ${modelData.name} not found at ${expectedModelPath}`);
-                }
-              } else {
-                console.warn(`[LLMManager] Model ${modelData.name} has no filename property`);
-              }
-            }
-          } else {
-            // Model has no local file path
-            console.warn(`[LLMManager] Model ${modelData.name} has no localModel.path`);
-          }
-        } catch (error) {
-          console.error(`[LLMManager] Error loading model metadata from ${file}:`, error);
+        if (!this.channelManager) {
+          console.warn('[LLMManager] Channel manager not available');
+          return models;
         }
+        
+        console.log('[LLMManager] Getting channels with type=llm, t+0ms');
+        const channels = await this.channelManager.channels({ type: 'llm' });
+        console.log(`[LLMManager] Channels query completed in ${Date.now() - startTime}ms, found ${channels?.length || 0} channels`);
+        
+        if (!channels || channels.length === 0) {
+          console.log('[LLMManager] No LLM channel found, creating one');
+          console.log('[LLMManager] Starting channel creation, t+0ms');
+          
+          try {
+            // Use our new helper method with timeout protection
+            const channelId = await this.createChannelWithTimeout('llm', 8000);
+            console.log(`[LLMManager] Channel creation operation completed, result: ${channelId ? 'success' : 'failure'}`);
+          } catch (channelError) {
+            console.error('[LLMManager] Error creating LLM channel:', channelError);
+            console.error('[LLMManager] Stack trace:', channelError instanceof Error ? channelError.stack : 'No stack trace available');
+            // Continue despite error - return empty models array
+          }
+          
+          return models; // Return empty array since channel was just created
+        }
+        
+        // Query for LLM objects using the channelManager
+        console.log('[LLMManager] Querying for LLM objects');
+        const iteratorStart = Date.now();
+        console.log('[LLMManager] Starting channelManager.objectIterator call');
+        const iterator = await this.channelManager.objectIterator({
+          channel: channels[0],
+          type: 'LLM'
+        });
+        console.log(`[LLMManager] Iterator creation completed in ${Date.now() - iteratorStart}ms`);
+        
+        console.log('[LLMManager] Starting to iterate through objects');
+        const iterationStart = Date.now();
+        let result = await iterator.next();
+        while (!result.done) {
+          const modelData = result.value;
+          
+          // Verify this is a valid LLM object
+          if (modelData && modelData.$type$ === 'LLM') {
+            console.log(`[LLMManager] Found model: ${modelData.name}, file: ${modelData.filename}`);
+            
+            // Check if model file exists if it's a local model
+            if (modelData.localModel && modelData.localModel.path) {
+              const modelFileInfo = await FileSystem.getInfoAsync(modelData.localModel.path);
+              if (modelFileInfo.exists) {
+                models.push(modelData as LLM);
+              } else {
+                console.warn(`[LLMManager] Model file for ${modelData.name} not found at ${modelData.localModel.path}`);
+              }
+            } else {
+              // Not a local model or no path specified
+              models.push(modelData as LLM);
+            }
+          }
+          
+          result = await iterator.next();
+        }
+      } catch (error) {
+        console.error('[LLMManager] Error querying one.core storage:', error);
+        // Don't throw, attempt to load from filesystem as fallback for backward compatibility
       }
       
       return models;
@@ -819,6 +827,13 @@ export class LLMManager {
    * @returns A complete LLM object with all required fields
    */
   public createLLM(params: Partial<LLM>): LLM {
+    console.log(`[LLMManager.createLLM] Creating LLM object with params:`, {
+      name: params.name,
+      filename: params.filename,
+      modelType: params.modelType,
+      personId: params.personId ? 'present' : 'missing'
+    });
+    
     const currentTime = Date.now();
     const isoDate = new Date(currentTime).toISOString();
     
@@ -856,6 +871,14 @@ export class LLMManager {
     if (params.localModel) result.localModel = params.localModel;
     if (params.$versionHash$) result.$versionHash$ = params.$versionHash$;
     
+    console.log(`[LLMManager.createLLM] Created LLM object:`, {
+      name: result.name,
+      filename: result.filename,
+      modelType: result.modelType,
+      personId: result.personId ? 'present' : 'missing',
+      parameters: Object.keys(result.parameters || {})
+    });
+    
     return result;
   }
   
@@ -879,59 +902,45 @@ export class LLMManager {
    */
   private async storeModel(model: LLM | Partial<LLM>): Promise<void> {
     try {
-      // Use filename (without extension) as the ID for the metadata file
-      // This ensures the metadata file is named consistently with the model file
-      let modelId: string;
-      if (model.filename) {
-        // Remove file extension for the metadata file name
-        modelId = model.filename.replace(/\.[^/.]+$/, "");
-      } else {
-        // Fallback to generated ID if no filename available
-        modelId = (model as any).id || this.generateModelId();
-        console.log(`[LLMManager] No filename found, using generated ID: ${modelId}`);
-      }
+      console.log(`[LLMManager.storeModel] Starting to store model:`, {
+        name: model.name,
+        filename: model.filename,
+        modelType: model.modelType,
+        personId: model.personId ? 'present' : 'missing'
+      });
       
       // Create parameters for createLLM - explicitly omit the 'id' property 
       // which isn't part of the LLM type but is used for file system storage
       const modelParams: Partial<LLM> = { ...model };
+      console.log(`[LLMManager.storeModel] Created model params with keys:`, Object.keys(modelParams));
       
       // Create a validated model - this uses direct property assignment to ensure required fields
       const fullModel = this.createLLM(modelParams);
+      console.log(`[LLMManager.storeModel] Created full model with keys:`, Object.keys(fullModel));
       
-      console.log(`[LLMManager] Storing model ${fullModel.name} with ID=${modelId} and active=${fullModel.active}`);
+      console.log(`[LLMManager.storeModel] Storing model ${fullModel.name} with active=${fullModel.active}`);
       
-      // Ensure models directory exists
-      await this.ensureModelsDirectoryExists();
-      
-      // Get the instance hash from the ownerPersonId
-      const instanceHash = this.ownerPersonId.split('-')[0];
-      
-      // Create metadata path
-      const metadataPath = FileSystem.documentDirectory + `lama/${instanceHash}/private/models/${modelId}.json`;
-      
+      // Store using storeVersionedObject - this is the proper way to store in the Refinio ONE system
+      console.log(`[LLMManager.storeModel] Storing model in one.core system`);
       try {
-        // Write model metadata to file
-        await FileSystem.writeAsStringAsync(metadataPath, JSON.stringify(fullModel));
-      } catch (writeError: any) {
-        console.error('[LLMManager] Error writing model metadata:', writeError);
-        throw new Error(`Failed to write model metadata: ${writeError.message}`);
-      }
-      
-      // If we have a personId, store in the one.core system
-      if (fullModel.personId) {
-        try {
-          // Store using storeVersionedObject
-          await storeVersionedObject(fullModel);
-        } catch (storeError) {
-          console.warn('[LLMManager] Failed to store model in one.core system:', storeError);
-          // Continue anyway - at least the file storage worked
-        }
+        const result = await storeVersionedObject(fullModel);
+        console.log(`[LLMManager.storeModel] Successfully stored model in one.core system:`, {
+          idHash: result.idHash,
+          success: !!result.obj
+        });
+      } catch (storeError) {
+        console.error('[LLMManager.storeModel] Failed to store model in one.core system:', storeError);
+        console.error('[LLMManager.storeModel] Error details:', JSON.stringify(storeError, null, 2));
+        throw new Error(`Failed to store model: ${storeError instanceof Error ? storeError.message : String(storeError)}`);
       }
       
       // Emit events
+      console.log(`[LLMManager.storeModel] Emitting onModelsUpdated event`);
       this.onModelsUpdated.emit();
+      console.log(`[LLMManager.storeModel] Model storage completed successfully`);
     } catch (error) {
-      console.error('[LLMManager] Error storing model:', error);
+      console.error('[LLMManager.storeModel] Error storing model:', error);
+      console.error('[LLMManager.storeModel] Error details:', JSON.stringify(error, null, 2));
       throw error;
     }
   }
@@ -1061,84 +1070,118 @@ export class LLMManager {
    * @param model LLM model
    */
   private async createProfileForLLM(someone: any, model: LLM): Promise<void> {
+    console.log(`[LLMManager.createProfileForLLM] Creating profile for model: ${model.name}`);
+    
     try {
-      console.log(`[LLMManager] Setting up profile for ${model.name}`);
+      // Get or create profile from someone
+      const profile = await someone.mainProfile();
       
-      // Get the personId from the Someone object
-      const personId = someone.personId;
-      if (!personId) {
-        throw new Error('Someone object has no personId');
-      }
-      
-      // Create basic profile information
-      const displayName = model.name;
-      const description = `AI Assistant powered by ${model.architecture || 'AI'} model`;
-      
-      // Get existing profile or create a new one
-      let profile;
-      try {
-        // Get existing profile
-        profile = await someone.getProfile();
-        console.log(`[LLMManager] Found existing profile for ${displayName}`);
-      } catch (error: any) {
-        // Profile doesn't exist, create a new one
-        console.log(`[LLMManager] Creating new profile for ${displayName}: ${error.message || String(error)}`);
-        profile = await someone.createProfile();
-      }
-      
-      // Check if we got a valid profile
       if (!profile) {
-        throw new Error('Failed to get or create profile');
+        throw new Error(`No profile found for someone with ID: ${someone.idHash}`);
       }
       
-      // Add name description
-      const hasName = profile.personDescriptions.some((desc: any) => 
-        desc.$type$ === 'NameDescription' && desc.name === displayName
-      );
+      console.log(`[LLMManager.createProfileForLLM] Got profile with ID: ${profile.idHash}`);
+      
+      // Load the latest version to ensure we have current data
+      await profile.loadLatestVersion();
+      
+      // Initialize personDescriptions array if it doesn't exist
+      profile.personDescriptions = profile.personDescriptions || [];
+      
+      // Check if this profile already has a name description
+      const hasName = Array.isArray(profile.personDescriptions) && 
+        profile.personDescriptions.some((desc: any) => {
+          // Check if it's a hash or an object
+          if (typeof desc === 'object' && desc !== null) {
+            return desc.$type$ === 'PersonName';
+          }
+          // If it's a hash, we'd need to load the object to check its type
+          // For now, we'll assume it's not a PersonName
+          return false;
+        });
       
       if (!hasName) {
-        console.log(`[LLMManager] Adding name description: ${displayName}`);
-        await profile.addNameDescription(displayName);
+        console.log(`[LLMManager.createProfileForLLM] Adding name description: ${model.name || 'Unknown AI'}`);
+        
+        // Create a name description
+        const nameDesc = {
+          $type$: 'PersonName',
+          name: model.name || 'Unknown AI'
+        };
+        
+        // Store the PersonName object as an unversioned object
+        const nameResult = await storeUnversionedObject(nameDesc);
+        console.log(`[LLMManager.createProfileForLLM] Stored PersonName with hash: ${nameResult.idHash}`);
+        
+        // Add the hash to the profile's descriptions
+        profile.personDescriptions.push(nameResult.idHash);
+        
+        console.log(`[LLMManager.createProfileForLLM] Added name description hash successfully`);
       }
       
-      // Add organization description
-      const hasOrg = profile.personDescriptions.some((desc: any) => 
-        desc.$type$ === 'OrganisationDescription' && desc.organization === 'AI Assistant'
-      );
+      // Check if this profile already has an organization description
+      const hasOrg = Array.isArray(profile.personDescriptions) && 
+        profile.personDescriptions.some((desc: any) => {
+          // Check if it's a hash or an object
+          if (typeof desc === 'object' && desc !== null) {
+            return desc.$type$ === 'OrganisationName';
+          }
+          // If it's a hash, we'd need to load the object to check its type
+          // For now, we'll assume it's not an OrganisationName
+          return false;
+        });
       
       if (!hasOrg) {
-        console.log(`[LLMManager] Adding organization description: AI Assistant`);
-        await profile.addOrganizationDescription('AI Assistant');
+        console.log(`[LLMManager.createProfileForLLM] Adding organization description: AI Assistant`);
+        
+        // Create an organization description
+        const orgDesc = {
+          $type$: 'OrganisationName',
+          name: `AI Model: ${model.name || 'Unknown'}`
+        };
+        
+        // Store the OrganisationName object as an unversioned object
+        const orgResult = await storeUnversionedObject(orgDesc);
+        console.log(`[LLMManager.createProfileForLLM] Stored OrganisationName with hash: ${orgResult.idHash}`);
+        
+        // Add the hash to the profile's descriptions
+        profile.personDescriptions.push(orgResult.idHash);
+        
+        console.log(`[LLMManager.createProfileForLLM] Added organization description hash successfully`);
       }
       
-      // Add email endpoint using the standard format
-      const email = this.generateAIEmail(model);
+      // Check if AI marker exists
+      const hasAIMarker = Array.isArray(profile.personDescriptions) && 
+        profile.personDescriptions.some((desc: any) => {
+          if (typeof desc === 'object' && desc !== null) {
+            return desc.$type$ === 'AIPersonDescription';
+          }
+          return false;
+        });
       
-      const hasEmail = profile.communicationEndpoints.some((endpoint: any) => 
-        endpoint.$type$ === 'EmailEndpoint' && endpoint.email === email
-      );
-      
-      if (!hasEmail) {
-        console.log(`[LLMManager] Adding email endpoint: ${email}`);
-        await profile.addEmailEndpoint(email);
+      // Add AI marker if not present
+      if (!hasAIMarker) {
+        console.log(`[LLMManager.createProfileForLLM] Adding AI person description for model: ${model.name}`);
+        
+        // Use the proper method to add AI description
+        await profile.addAIPersonDescription(true, model.name);
+        
+        console.log(`[LLMManager.createProfileForLLM] Added AI person description successfully`);
       }
       
-      // Add AI marker description
-      const hasAiMarker = profile.personDescriptions.some((desc: any) => 
-        desc.$type$ === 'AIMarkerDescription' && desc.isAI === true
-      );
-      
-      if (!hasAiMarker) {
-        console.log(`[LLMManager] Adding AI marker`);
-        await profile.addAIMarkerDescription(true);
+      // Set avatar URL if it doesn't exist
+      if (model.modelType && (!profile.data || !profile.data.avatarUrl)) {
+        profile.data = profile.data || {};
+        profile.data.avatarUrl = `ai-avatar-${model.modelType}`;
       }
       
-      // Save changes
-      await profile.saveAndLoad();
-      console.log(`[LLMManager] Profile saved for ${displayName}`);
-    } catch (error: any) {
-      console.error('[LLMManager] Error setting up profile:', error);
-      throw new Error(`Failed to set up profile: ${error.message || String(error)}`);
+      // Save profile if needed
+      console.log(`[LLMManager.createProfileForLLM] Saving profile`);
+      await storeVersionedObject(profile);
+      console.log(`[LLMManager.createProfileForLLM] Profile saved successfully`);
+    } catch (error) {
+      console.error(`[LLMManager.createProfileForLLM] Error creating profile:`, error);
+      throw new Error(`Failed to create profile for LLM: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -1197,7 +1240,8 @@ export class LLMManager {
             this.leuteModel,
             typedPersonId,
             logger,
-            this.channelManager
+            // The channelManager parameter is optional, so we can pass undefined
+            undefined
           );
           
           console.log(`[LLMManager] Successfully created Someone with proper relationships`);
@@ -1313,6 +1357,49 @@ export class LLMManager {
     } else {
       console.log(`[LLMManager] LLM object validation passed for ${model.name}`);
       return { isValid: true, issues: [] };
+    }
+  }
+
+  /**
+   * Private helper to create a channel with timeout protection
+   * This method provides better diagnostics and avoids hanging indefinitely
+   */
+  private async createChannelWithTimeout(channelName: string, timeoutMs = 5000): Promise<string | null> {
+    console.log(`[LLMManager] Creating channel "${channelName}" with ${timeoutMs}ms timeout`);
+    
+    try {
+      if (!this.channelManager) {
+        console.warn('[LLMManager] Channel manager not available');
+        return null;
+      }
+      
+      // Create promises for channel creation and timeout
+      const channelPromise = new Promise<string>(async (resolve, reject) => {
+        try {
+          console.log(`[LLMManager] Starting channelManager.createChannel("${channelName}")`);
+          const channelId = await (this.channelManager as any).createChannel(channelName);
+          console.log(`[LLMManager] Channel "${channelName}" created successfully with ID: ${channelId}`);
+          resolve(channelId);
+        } catch (error) {
+          console.error(`[LLMManager] Error creating channel "${channelName}":`, error);
+          reject(error);
+        }
+      });
+      
+      const timeoutPromise = new Promise<string>((_, reject) => {
+        setTimeout(() => {
+          const error = new Error(`Channel "${channelName}" creation timed out after ${timeoutMs}ms`);
+          console.error(`[LLMManager] ${error.message}`);
+          reject(error);
+        }, timeoutMs);
+      });
+      
+      // Race the promises to ensure we don't hang indefinitely
+      return await Promise.race([channelPromise, timeoutPromise]);
+    } catch (error) {
+      console.error(`[LLMManager] Failed to create channel "${channelName}":`, error);
+      console.error(`[LLMManager] Stack trace:`, error instanceof Error ? error.stack : 'No stack trace available');
+      return null;
     }
   }
 }

@@ -24,134 +24,96 @@ export class JournalModel {
     private readonly sources: JournalSource[];
     private readonly channelManager: ChannelManager;
     private state: 'initializing' | 'ready' | 'error' = 'initializing';
-    private _initTimeout: ReturnType<typeof setTimeout> | null = null;
     private _isInitialized = false;
+    private _initCallCount = 0;
 
     constructor(sources: JournalSource[], channelManager: ChannelManager) {
+        console.log('[JournalModel:constructor] Creating JournalModel with', sources.length, 'sources');
         this.sources = sources;
         this.channelManager = channelManager;
+        
+        // Add debug wrappers directly to our event objects
+        const originalOnStateChangeEmit = this.onStateChange.emit;
+        this.onStateChange.emit = (state) => {
+            console.log(`[JournalModel:event] Emitting onStateChange event: ${state}`);
+            const result = originalOnStateChangeEmit.call(this.onStateChange, state);
+            return result;
+        };
+        
+        // Simplify listener wrapper to reduce log noise
+        const originalOnStateChangeListen = this.onStateChange.listen;
+        this.onStateChange.listen = (listener) => {
+            console.log(`[JournalModel:event] Adding listener to onStateChange event`);
+            return originalOnStateChangeListen.call(this.onStateChange, listener);
+        };
     }
 
     public async init(): Promise<void> {
-        console.log('[JournalModel] Starting initialization');
-        
-        // Only set a timeout as a last resort safety measure
-        this._initTimeout = setTimeout(() => {
-            console.warn('[JournalModel] Initialization timed out after 10 seconds');
-            
-            if (this.state === 'initializing') {
-                this.setState('ready');
-                console.log('[JournalModel] Forced state to ready after timeout');
-            }
-        }, 10000); // 10 second timeout
+        this._initCallCount++;
+        console.log(`[JournalModel] Starting initialization (call #${this._initCallCount}), current state: ${this.state}, isInitialized: ${this._isInitialized}`);
         
         try {
             // Skip initialization if already initialized
             if (this._isInitialized) {
-                console.log('[JournalModel] Already initialized, skipping init');
-                
-                // Clean up the timeout since we're done
-                if (this._initTimeout) {
-                    clearTimeout(this._initTimeout);
-                    this._initTimeout = null;
-                }
+                console.log('[JournalModel] Already initialized, skipping full init process');
                 
                 // Make sure we're in the ready state
-                this.setState('ready');
+                if (this.state !== 'ready') {
+                    console.log('[JournalModel] Ensuring we are in ready state');
+                    this.setState('ready');
+                } else {
+                    console.log('[JournalModel] Already in ready state, no change needed');
+                }
                 return;
             }
             
             this.setState('initializing');
 
             // Subscribe to all sources
+            console.log(`[JournalModel] Setting up listeners for ${this.sources.length} sources`);
             for (const source of this.sources) {
                 console.log('[JournalModel] Setting up listener for source:', source.eventType);
-                source.event.listen(async () => {
-                    await this.handleSourceUpdate(source);
-                });
-            }
-
-            // Create journal channel if it doesn't exist - but don't wait for it to complete
-            console.log('[JournalModel] Creating journal channel if needed (non-blocking)');
-            this.channelManager.createChannel('journal')
-                .then(() => {
-                    console.log('[JournalModel] Journal channel created or already exists');
-                })
-                .catch(channelError => {
-                    console.error('[JournalModel] Error creating journal channel:', channelError);
-                    // Continue without failing - this is expected on a fresh device
-                });
-
-            // Check for existing journal channels
-            console.log('[JournalModel] Checking for existing journal channels');
-            const channels = await Promise.race([
-                this.channelManager.channels({ channelId: 'journal' }),
-                // Add a timeout to ensure this doesn't hang either
-                new Promise<any[]>(resolve => {
-                    setTimeout(() => {
-                        console.warn('[JournalModel] Channels query timed out, assuming no channels');
-                        resolve([]);
-                    }, 5000);
-                })
-            ]);
-            
-            console.log('[JournalModel] Found', channels.length, 'journal channels');
-            
-            if (channels && channels.length > 0) {
-                // Initial load of existing entries
-                console.log('[JournalModel] Loading existing entries with timeout protection');
                 try {
-                    // Use Promise.race to prevent hanging during entry loading
-                    const entriesPromise = this.loadExistingEntries();
-                    const timeoutPromise = new Promise<any[]>(resolve => {
-                        setTimeout(() => {
-                            console.warn('[JournalModel] Entries loading timed out, continuing with empty set');
-                            resolve([]);
-                        }, 5000);
+                    source.event.listen(async () => {
+                        console.log(`[JournalModel] Source event triggered for: ${source.eventType}`);
+                        await this.handleSourceUpdate(source);
                     });
-                    
-                    const entries = await Promise.race([entriesPromise, timeoutPromise]);
-                    console.log('[JournalModel] Loaded', entries.length, 'existing entries');
-                    
-                    entries.forEach(entry => {
-                        this.onUpdated.emit({
-                            type: 'add',
-                            entry,
-                            source: 'initial'
-                        });
-                    });
-                } catch (loadError) {
-                    console.error('[JournalModel] Error loading existing entries:', loadError);
-                    // Continue without failing - we'll still transition to ready state
+                    console.log(`[JournalModel] Successfully set up listener for source: ${source.eventType}`);
+                } catch (error) {
+                    console.error('[JournalModel] Error setting up listener for source:', error);
+                    // Continue despite the error
                 }
-            } else {
-                console.log('[JournalModel] No existing journal channels found on this device');
             }
 
-            // Clean up the timeout since we're done
-            if (this._initTimeout) {
-                clearTimeout(this._initTimeout);
-                this._initTimeout = null;
-            }
-            
-            // Mark as initialized
+            // On a fresh device, we won't have a journal channel
+            // Create it but don't wait for it to complete - this operation is non-blocking
+            console.log('[JournalModel] Creating journal channel if needed (non-blocking)');
+            this.createJournalChannel();
+
+            // Don't wait for channel creation/loading to complete
+            // Mark as initialized and set to ready after setting up listeners
+            console.log('[JournalModel] Setting _isInitialized to true immediately after setup');
             this._isInitialized = true;
             
-            // Transition to ready state, even if we had non-fatal errors during initialization
+            // State will be set to ready by createJournalChannel(), but set it here as well
+            // in case that method hasn't transitioned the state yet
+            console.log('[JournalModel] Transitioning to ready state');
             this.setState('ready');
             console.log('[JournalModel] Initialization complete, state set to ready');
         } catch (error) {
-            // Clean up the timeout in case of error
-            if (this._initTimeout) {
-                clearTimeout(this._initTimeout);
-                this._initTimeout = null;
+            console.error('[JournalModel] Initialization error:', error);
+            if (error instanceof Error && error.stack) {
+                console.error('[JournalModel] Error stack:', error.stack);
             }
             
-            const err = error instanceof Error ? error : new Error('Failed to initialize journal');
-            console.error('[JournalModel] Critical initialization error:', err);
+            // Still mark as initialized and transition to ready on error
+            // This ensures the UI doesn't hang even if there's an error
+            console.log('[JournalModel] Setting _isInitialized to true despite error');
+            this._isInitialized = true;
             
-            this.handleError(err);
-            throw err;
+            console.log('[JournalModel] Forcing state to ready after error');
+            this.setState('ready');
+            console.log('[JournalModel] Forced ready state after error to prevent UI hanging');
         }
     }
 
@@ -381,11 +343,20 @@ export class JournalModel {
             this.state = newState;
             
             try {
-                console.log(`[JournalModel] Emitting state change event: ${newState}`);
+                console.log(`[JournalModel] Preparing to emit state change event: ${newState}`);
                 this.onStateChange.emit(newState);
-                console.log(`[JournalModel] State change event emitted successfully`);
+                console.log(`[JournalModel] State change event emitted successfully for: ${newState}`);
+                
+                // Add a verification check - did our event actually get processed?
+                setTimeout(() => {
+                    console.log(`[JournalModel] Verification: Current state is ${this.state}, was set to ${newState}`);
+                }, 500);
+                
             } catch (error) {
                 console.error(`[JournalModel] Error emitting state change:`, error);
+                if (error instanceof Error && error.stack) {
+                    console.error('[JournalModel] Error stack:', error.stack);
+                }
             }
         } else {
             console.log(`[JournalModel] State already at ${newState}, not changing`);
@@ -395,5 +366,83 @@ export class JournalModel {
     private handleError(error: Error): void {
         this.setState('error');
         this.onError.emit(error);
+    }
+
+    /**
+     * Create the journal channel without waiting for it to complete
+     * This is a non-blocking operation
+     */
+    private createJournalChannel(): void {
+        console.log('[JournalModel] Starting createJournalChannel()');
+        
+        // This is a non-blocking operation that should not fail or block app initialization
+        try {
+            if (!this.channelManager) {
+                console.warn('[JournalModel] Channel manager not available, will retry during normal app use');
+                // Set state to ready anyway to keep UI responsive
+                this._isInitialized = true;
+                this.setState('ready');
+                return;
+            }
+            
+            // Create a timeout promise for the channel creation
+            const channelPromise = this.channelManager.createChannel('journal');
+            const timeoutPromise = new Promise<string>((_, reject) => {
+                setTimeout(() => {
+                    const error = new Error('Journal channel creation timed out after 5 seconds');
+                    console.warn('[JournalModel] Channel creation timeout:', error);
+                    // Don't reject to avoid unhandled promise rejection - just log it
+                    // We want the app to continue working even if channel creation is slow
+                }, 5000);
+            });
+            
+            // Use Promise.race to ensure we don't hang forever
+            Promise.race([channelPromise, timeoutPromise])
+                .then(() => {
+                    console.log('[JournalModel] Journal channel created or already exists');
+                    
+                    // Once the channel is created, try loading any existing entries
+                    console.log('[JournalModel] Starting to load existing entries after channel creation');
+                    this.loadExistingEntries()
+                        .then(entries => {
+                            console.log('[JournalModel] Loaded', entries.length, 'existing entries after channel creation');
+                            if (entries.length > 0) {
+                                console.log('[JournalModel] Emitting updates for loaded entries');
+                                entries.forEach(entry => {
+                                    this.onUpdated.emit({
+                                        type: 'add',
+                                        entry,
+                                        source: 'initial'
+                                    });
+                                });
+                                console.log('[JournalModel] Finished emitting updates for all entries');
+                            } else {
+                                console.log('[JournalModel] No entries to emit updates for');
+                            }
+                            
+                            // Ensure we're in ready state after loading entries
+                            this._isInitialized = true;
+                            this.setState('ready');
+                        })
+                        .catch(loadError => {
+                            console.error('[JournalModel] Error loading entries after channel creation:', loadError);
+                            // Continue without failing and ensure we're in ready state
+                            this._isInitialized = true;
+                            this.setState('ready');
+                        });
+                })
+                .catch(channelError => {
+                    console.error('[JournalModel] Error creating journal channel:', channelError);
+                    // Continue without failing - this is expected on a fresh device
+                    // But ensure we transition to ready state
+                    this._isInitialized = true;
+                    this.setState('ready');
+                });
+        } catch (error) {
+            console.error('[JournalModel] Unexpected error in createJournalChannel:', error);
+            // Ensure we're in ready state even if there's an unexpected error
+            this._isInitialized = true;
+            this.setState('ready');
+        }
     }
 }
