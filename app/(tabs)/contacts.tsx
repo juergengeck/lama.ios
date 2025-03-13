@@ -2,7 +2,7 @@ import React from 'react';
 import { View, StyleSheet } from 'react-native';
 import { useInstance } from '@src/providers/app';
 import { useTheme } from 'react-native-paper';
-import { ContactList } from '@src/components/contacts/ContactList';
+import ContactList from '@src/components/contacts/ContactList';
 
 export default function ContactsTab() {
   const { instance } = useInstance();
@@ -14,7 +14,10 @@ export default function ContactsTab() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <ContactList leuteModel={instance.leuteModel} />
+      <ContactList 
+        leuteModel={instance.leuteModel} 
+        channelManager={instance.channelManager}
+      />
     </View>
   );
 }

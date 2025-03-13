@@ -68,6 +68,8 @@
   "noContacts": "No contacts available",
   "noResults": "No contacts matching your search",
   "unnamed": "Unnamed Contact",
+  "error": "Unable to load contacts",
+  "initializeChannel": "Fix Contacts",
   "settings": {
     "title": "Contacts",
     "syncDeviceContacts": "Sync Device Contacts",

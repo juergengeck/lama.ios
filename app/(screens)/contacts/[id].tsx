@@ -510,7 +510,14 @@ export default function ContactDetailsScreen() {
       <Stack.Screen 
         options={{ 
           title: contactInfo.name || t('unnamed'),
-          headerBackTitle: t('common:actions.back') 
+          headerBackTitle: t('common:actions.back'),
+          headerLeft: () => (
+            <IconButton
+              icon="arrow-left"
+              size={24}
+              onPress={() => router.push('/(tabs)/contacts')}
+            />
+          )
         }} 
       />
       

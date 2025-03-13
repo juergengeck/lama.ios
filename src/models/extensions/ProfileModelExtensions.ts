@@ -9,6 +9,13 @@ import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 
+// Extend the ProfileModel type to include our new methods
+declare module '@refinio/one.models/lib/models/Leute/ProfileModel.js' {
+  interface ProfileModel {
+    addAIPersonDescription(isAI: boolean, modelId: string): Promise<void>;
+  }
+}
+
 /**
  * Add AIPersonDescription to a profile
  * 

@@ -124,8 +124,8 @@ export async function showContacts(appModel) {
             
             // Get name
             let names = [];
-            if (typeof profile.getPersonDescriptionsWithType === 'function') {
-              names = await profile.getPersonDescriptionsWithType('PersonName');
+            if (typeof profile.descriptionsOfType === 'function') {
+              names = profile.descriptionsOfType('PersonName');
             } else if (profile.personDescriptions && Array.isArray(profile.personDescriptions)) {
               names = profile.personDescriptions.filter(desc => desc.$type$ === 'PersonName');
             }
@@ -188,10 +188,80 @@ export async function showContacts(appModel) {
   }
 }
 
-// Helper function to run from the global context in development
+/**
+ * Inspect the internal Leute object structure 
+ * This function looks directly at the internal leute object which contains
+ * the contact list that should be persisted
+ */
+export async function inspectLeuteObject(appModel) {
+  console.log('===== DEBUG: LEUTE OBJECT INSPECTION =====');
+  if (!appModel || !appModel.leuteModel) {
+    console.error('AppModel or LeuteModel not available');
+    return;
+  }
+
+  try {
+    // Access the internal leute object
+    const leuteObj = appModel.leuteModel.leute;
+    
+    if (!leuteObj) {
+      console.error('[DEBUG] Internal leute object not found!');
+      console.log('[DEBUG] Available properties on leuteModel:', Object.keys(appModel.leuteModel));
+      return;
+    }
+    
+    console.log('[DEBUG] Leute object found:');
+    console.log('[DEBUG] $type$:', leuteObj.$type$);
+    console.log('[DEBUG] appId:', leuteObj.appId);
+    console.log('[DEBUG] me:', leuteObj.me);
+    
+    // Check other array which should contain contacts
+    if (Array.isArray(leuteObj.other)) {
+      console.log('[DEBUG] other.length:', leuteObj.other.length);
+      console.log('[DEBUG] other items:', leuteObj.other);
+    } else {
+      console.log('[DEBUG] other property is not an array:', leuteObj.other);
+    }
+    
+    // Check group array
+    if (Array.isArray(leuteObj.group)) {
+      console.log('[DEBUG] group.length:', leuteObj.group.length);
+    } else {
+      console.log('[DEBUG] group property is not an array:', leuteObj.group);
+    }
+    
+    // Check storage mechanism
+    console.log('[DEBUG] Checking if leute object has been stored:');
+    if (leuteObj.idHash) {
+      console.log('[DEBUG] Leute object has idHash:', leuteObj.idHash);
+    } else {
+      console.log('[DEBUG] Leute object does not have idHash');
+    }
+    
+    // Check if the Leute object has been saved
+    console.log('[DEBUG] Checking for save methods:');
+    const leuteModel = appModel.leuteModel;
+    if (typeof leuteModel.save === 'function') {
+      console.log('[DEBUG] LeuteModel has save() method');
+    } else if (typeof leuteModel._save === 'function') {
+      console.log('[DEBUG] LeuteModel has _save() method');
+    } else if (typeof leuteModel.saveLeute === 'function') {
+      console.log('[DEBUG] LeuteModel has saveLeute() method');
+    } else {
+      console.log('[DEBUG] No obvious save method found on LeuteModel');
+    }
+    
+    console.log('===== DEBUG: END LEUTE OBJECT INSPECTION =====');
+  } catch (error) {
+    console.error('[DEBUG] Error inspecting leute object:', error);
+  }
+}
+
+// Enhanced helper function to run from the global context in development
 export function runFromGlobal() {
   if (global.appModelInstance) {
     showContacts(global.appModelInstance);
+    inspectLeuteObject(global.appModelInstance);
   } else {
     console.error('No global appModelInstance found, cannot show contacts');
   }

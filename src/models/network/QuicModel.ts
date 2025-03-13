@@ -16,6 +16,7 @@ import { Buffer } from 'buffer';
 import Debug from 'debug';
 import { Platform } from 'react-native';
 import { EventEmitter } from 'events';
+import { AppUDPSocketOptions, AppUDPSocket } from '../AppModel';
 
 // Enable debug logging for QUIC transport
 Debug.enable('one:quic:transport,one:quic:model');
@@ -333,7 +334,7 @@ export class QuicModel extends Model {
    * 
    * This convenience method creates a UDP socket through the UDP model.
    */
-  public async createUdpSocket(options: UdpSocketOptions = {}): Promise<UdpSocket> {
+  public async createUdpSocket(options: UdpSocketOptions | AppUDPSocketOptions = {}): Promise<UdpSocket> {
     if (!this._udpModel) {
       throw new Error('UDP model not initialized');
     }

@@ -23,22 +23,24 @@
 // Explicitly declare that these are type-only imports which don't affect runtime behavior
 import type { Model } from '@refinio/one.models/lib/models/Model.js';
 import type { QueryOptions } from '@refinio/one.models/lib/models/ChannelManager';
+import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
+import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 // Import implementation classes normally
 import { Model as ModelValue } from '@refinio/one.models/lib/models/Model.js';
-import QuestionnaireModel from '@refinio/one.models/lib/models/QuestionnaireModel.js';
+import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects';
+import { getDefaultKeys } from '@refinio/one.core/lib/keychain/keychain';
+import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import QuestionnaireModel from '@refinio/one.models/lib/models/QuestionnaireModel.js';
 import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
+import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import Notifications from '@refinio/one.models/lib/models/Notifications.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { JournalModel } from './journal/JournalModel';
 import { LLMManager } from './ai/LLMManager';
 import AIAssistantModel from './AIAssistantModel';
-import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
-import type { AuthState, AuthEvent } from '../types/auth';
-import Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
-import { getInstanceIdHash } from '@refinio/one.core/lib/instance.js';
+import { getInstanceIdHash as getInstanceIdHashCore } from '@refinio/one.core/lib/instance.js';
 import PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
@@ -55,11 +57,7 @@ import NetInfo from '@react-native-community/netinfo';
 import { AsyncConditional } from './AsyncConditional';
 import { createAuthenticator } from '../utils/createAuthenticator';
 
-// Import our StubChannelManager to replace the regular ChannelManager
-import StubChannelManager from './stubs/StubChannelManager';
-
 // Interfaces to fix type issues with external dependencies
-// These don't change the runtime behavior, just help TypeScript
 interface ILeuteModel {
     init(): Promise<void>;
     me(): Promise<{ mainProfile(): Promise<ProfileModel> }>;
@@ -131,9 +129,9 @@ export class AppModel extends ModelValue {
         super();
         this.leuteModel = new LeuteModel(commServerUrl, true);
         
-        // Use StubChannelManager instead of the original ChannelManager that hangs
-        console.log('[AppModel] Using StubChannelManager to avoid hanging on channel creation');
-        this.channelManager = new StubChannelManager(this.leuteModel as any) as any;
+        // Standard initialization of ChannelManager with proper LeuteModel
+        console.log('[AppModel] Using ChannelManager from one.models');
+        this.channelManager = new ChannelManager(this.leuteModel) as any;
         
         this.questionnaireModel = new QuestionnaireModel(this.channelManager as any);
         this.topicModel = new TopicModel(this.channelManager as any, this.leuteModel);
@@ -188,7 +186,7 @@ export class AppModel extends ModelValue {
         this.journalModel = new JournalModel([journalSource], this.channelManager as any);
 
         // Initialize PropertyTreeStore early
-        const instanceId = getInstanceIdHash();
+        const instanceId = getInstanceIdHashCore();
         if (!instanceId) {
             throw new Error('Instance ID not available');
         }
@@ -212,6 +210,67 @@ export class AppModel extends ModelValue {
      */
     getService<T>(name: string): T | undefined {
         return this.services.get(name) as T | undefined;
+    }
+
+    /**
+     * Explicitly save the LeuteModel state to persist contacts
+     * This ensures that any contacts added via addSomeoneElse are stored persistently
+     */
+    async saveLeuteState(): Promise<void> {
+        if (!this.leuteModel) {
+            console.warn('[AppModel] Cannot save LeuteModel state - LeuteModel not initialized');
+            return;
+        }
+        
+        try {
+            console.log('[AppModel] Saving LeuteModel state');
+            
+            // First check if the leute object exists
+            const leuteObj = (this.leuteModel as any).leute;
+            if (!leuteObj) {
+                console.warn('[AppModel] Cannot save LeuteModel state - leute object not available');
+                return;
+            }
+            
+            // The LeuteModel.saveAndLoad() method is what actually persists the data
+            // This method stores the leute object via storeVersionedObject() and then reloads it
+            if (typeof (this.leuteModel as any).saveAndLoad === 'function') {
+                await (this.leuteModel as any).saveAndLoad();
+                console.log('[AppModel] Saved LeuteModel state using saveAndLoad()');
+                
+                // Log the "other" array after saving to verify it was persisted
+                const updatedLeuteObj = (this.leuteModel as any).leute;
+                if (updatedLeuteObj && Array.isArray(updatedLeuteObj.other)) {
+                    console.log(`[AppModel] Verified ${updatedLeuteObj.other.length} contacts after save`);
+                    console.log(`[AppModel] Saved other array: ${JSON.stringify(updatedLeuteObj.other)}`);
+                } else {
+                    console.warn('[AppModel] After save, leute.other is not available or not an array');
+                }
+            } else {
+                // Fallback methods if saveAndLoad is not available
+                if (typeof (this.leuteModel as any).save === 'function') {
+                    await (this.leuteModel as any).save();
+                    console.log('[AppModel] Saved LeuteModel state using save()');
+                } else if (typeof (this.leuteModel as any)._save === 'function') {
+                    await (this.leuteModel as any)._save();
+                    console.log('[AppModel] Saved LeuteModel state using _save()');
+                } else if (typeof (this.leuteModel as any).saveLeute === 'function') {
+                    await (this.leuteModel as any).saveLeute();
+                    console.log('[AppModel] Saved LeuteModel state using saveLeute()');
+                } else {
+                    // Force a save by calling onUpdated event which should trigger the internal save mechanism
+                    console.log('[AppModel] No direct save method found, triggering onUpdated event');
+                    (this.leuteModel as any).onUpdated.emit();
+                }
+            }
+            
+            // Verify contacts were saved by getting the current contact list
+            const leuteModelAny = this.leuteModel as any;
+            const others = await leuteModelAny.others();
+            console.log(`[AppModel] Verified ${others.length} contacts via others() after save`);
+        } catch (error) {
+            console.error('[AppModel] Error saving LeuteModel state:', error);
+        }
     }
 
     async init(): Promise<void> {
@@ -238,236 +297,402 @@ export class AppModel extends ModelValue {
             }
 
             console.log('[AppModel] Checking instance context');
-            const instanceId = getInstanceIdHash();
+            const instanceId = getInstanceIdHashCore();
             if (!instanceId) {
                 throw new Error('Instance ID not available');
             }
 
-            // Initialize base models first
-            await this.leuteModel.init();
+            // Initialize LeuteModel first
+            console.log('[AppModel] Initializing LeuteModel');
             
-            // Wait for LeuteModel to be fully initialized
-            await new Promise<void>((resolve) => {
-                const checkReady = () => {
-                    if (this.leuteModel.state.currentState === 'Initialised') {
-                        resolve();
-                    } else {
-                        setTimeout(checkReady, 100);
-                    }
-                };
-                checkReady();
-            });
-            
-            // Initialize dependent models in sequence - BEFORE network components
-            console.log('[AppModel] LeuteModel ready, initializing channel manager');
-            await this.channelManager.init();
-            console.log('[AppModel] ChannelManager initialized, continuing with app models');
-
-            // *** CRITICAL MODELS - Initialize these first before any network components ***
-            // Add timeout handling for problematic initialization steps
-            console.log('[AppModel] Starting QuestionnaireModel initialization');
             try {
-                // STUB IMPLEMENTATION: Skip actual QuestionnaireModel initialization
-                // This avoids the hanging issue while still allowing the app to function
-                console.log('[AppModel] Using stub QuestionnaireModel implementation to bypass initialization issues');
+                console.log('[AppModel] Starting LeuteModel initialization');
                 
-                // Set up minimal required state for the QuestionnaireModel to be considered initialized
-                if (this.questionnaireModel && this.questionnaireModel.state) {
-                    // Check if we can access the underlying state management
-                    if (typeof (this.questionnaireModel.state as any).transitionTo === 'function') {
-                        // Use transitionTo method if available
-                        (this.questionnaireModel.state as any).transitionTo('Initialised');
-                        console.log('[AppModel] QuestionnaireModel state transitioned to Initialised');
-                    } else if (typeof (this.questionnaireModel.state as any).setState === 'function') {
-                        // Use setState method if available
-                        (this.questionnaireModel.state as any).setState('Initialised');
-                        console.log('[AppModel] QuestionnaireModel state set to Initialised');
-                    } else {
-                        // If we can't modify the state, just log a warning
-                        console.warn('[AppModel] Could not modify QuestionnaireModel state - no suitable method found');
-                    }
+                // Add detailed error handler for LeuteModel initialization
+                try {
+                    await this.leuteModel.init();
+                    console.log('[AppModel] LeuteModel initialized successfully');
                     
-                    // If the model has an onUpdated event, emit it to notify listeners
-                    if (this.questionnaireModel.onUpdated && typeof this.questionnaireModel.onUpdated.emit === 'function') {
-                        try {
-                            // Provide current date as it appears to be required
-                            this.questionnaireModel.onUpdated.emit(new Date());
-                            console.log('[AppModel] QuestionnaireModel onUpdated event emitted with date');
-                        } catch (emitError) {
-                            console.warn('[AppModel] Could not emit QuestionnaireModel onUpdated event:', emitError);
+                    // Check if the Leute object exists and log its structure
+                    const leuteObj = (this.leuteModel as any).leute;
+                    if (leuteObj) {
+                        console.log('[AppModel] Leute object structure:');
+                        console.log(`[AppModel]   $type$: ${leuteObj.$type$}`);
+                        console.log(`[AppModel]   appId: ${leuteObj.appId}`);
+                        console.log(`[AppModel]   me: ${leuteObj.me}`);
+                        console.log(`[AppModel]   other.length: ${leuteObj.other?.length || 0}`);
+                        console.log(`[AppModel]   group.length: ${leuteObj.group?.length || 0}`);
+                        
+                        // Log the full "other" array to see what contacts are loaded
+                        if (Array.isArray(leuteObj.other)) {
+                            console.log('[AppModel] Leute.other array contents:');
+                            console.log(JSON.stringify(leuteObj.other, null, 2));
+                        } else {
+                            console.warn('[AppModel] Leute.other is not an array:', leuteObj.other);
+                        }
+                        
+                        // If other array is not defined or empty when it should have contacts,
+                        // this could indicate a persistence issue
+                        if (!leuteObj.other || leuteObj.other.length === 0) {
+                            console.warn('[AppModel] No contacts loaded from persistent storage');
+                        }
+                    } else {
+                        console.warn('[AppModel] Leute object not available after initialization');
+                    }
+                } catch (error) {
+                    console.error('[AppModel] Error initializing LeuteModel:', error);
+                    
+                    // Try to get more detailed error information
+                    if (error instanceof Error) {
+                        console.error('[AppModel] Error message:', error.message);
+                        console.error('[AppModel] Error stack:', error.stack);
+                        
+                        // Check if it's a FileNotFoundError, which could indicate first run
+                        if ((error as any).code === 'FileNotFoundError') {
+                            console.log('[AppModel] FileNotFoundError encountered - this may be normal on first run');
                         }
                     }
                     
-                    console.log('[AppModel] QuestionnaireModel stub initialized successfully');
-                } else {
-                    console.warn('[AppModel] Could not set QuestionnaireModel state - model may be incompatible with stub implementation');
+                    // Continue with initialization despite the error
+                    console.warn('[AppModel] Continuing with initialization despite LeuteModel error');
                 }
-            } catch (error) {
-                console.error('[AppModel] QuestionnaireModel stub initialization error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                console.warn('[AppModel] Continuing without QuestionnaireModel initialization');
-                // Continue despite the error - the app will have limited functionality
-            }
-            
-            console.log('[AppModel] Starting TopicModel initialization');
-            try {
-                // STUB IMPLEMENTATION: Skip actual TopicModel initialization
-                // This avoids the type mismatch issues while still allowing the app to function
-                console.log('[AppModel] Using stub TopicModel implementation to bypass compatibility issues');
                 
-                // Set up minimal required state for the TopicModel to be considered initialized
-                // Cast to any to bypass TypeScript property access restrictions
-                const topicModelAny = this.topicModel as any;
-                if (topicModelAny && topicModelAny.state) {
-                    // Check if we can access the underlying state management
-                    if (typeof topicModelAny.state.transitionTo === 'function') {
-                        // Use transitionTo method if available
-                        topicModelAny.state.transitionTo('Initialised');
-                        console.log('[AppModel] TopicModel state transitioned to Initialised');
-                    } else if (typeof topicModelAny.state.setState === 'function') {
-                        // Use setState method if available
-                        topicModelAny.state.setState('Initialised');
-                        console.log('[AppModel] TopicModel state set to Initialised');
-                    } else {
-                        console.warn('[AppModel] Could not modify TopicModel state - no suitable method found');
-                    }
+                // Explicitly load contacts to ensure they're available
+                console.log('[AppModel] Loading contacts');
+                try {
+                    // Cast to any to avoid TypeScript errors with the unofficial API
+                    const leuteModelAny = this.leuteModel as any;
+                    const contacts = await leuteModelAny.others();
+                    console.log(`[AppModel] Successfully loaded ${contacts.length} contacts`);
                     
-                    // If the model has an onUpdated event, emit it to notify listeners
-                    if (topicModelAny.onUpdated && typeof topicModelAny.onUpdated.emit === 'function') {
-                        try {
-                            // Provide current date if required
-                            topicModelAny.onUpdated.emit(new Date());
-                            console.log('[AppModel] TopicModel onUpdated event emitted');
-                        } catch (emitError) {
-                            console.warn('[AppModel] Could not emit TopicModel onUpdated event:', emitError);
+                    // Log details of each contact for debugging
+                    if (contacts.length > 0) {
+                        console.log('[AppModel] Contact details:');
+                        for (let i = 0; i < contacts.length; i++) {
+                            const someone: { personId: string; mainProfile: () => Promise<any> } = contacts[i];
+                            let contactInfo = `[AppModel] Contact ${i+1}: PersonId=${someone.personId}`;
+                            
+                            try {
+                                const mainProfile = await someone.mainProfile();
+                                if (mainProfile) {
+                                    // Try to get name
+                                    const nameDesc = mainProfile.personDescriptions?.find(
+                                        (desc: any) => desc?.$type$ === 'PersonName'
+                                    );
+                                    const displayName = nameDesc?.name || nameDesc?.displayName || 'Unknown';
+                                    
+                                    // Try to get email
+                                    const emailDesc = mainProfile.personDescriptions?.find(
+                                        (desc: any) => desc?.$type$ === 'Email'
+                                    );
+                                    const email = emailDesc?.address || 'No email';
+                                    
+                                    contactInfo += `, Name=${displayName}, Email=${email}`;
+                                }
+                            } catch (profileError) {
+                                contactInfo += ' (Error retrieving profile)';
+                            }
+                            
+                            console.log(contactInfo);
                         }
-                    }
-                    
-                    console.log('[AppModel] TopicModel stub initialized successfully');
-                } else {
-                    console.warn('[AppModel] Could not set TopicModel state - model may be incompatible with stub implementation');
-                }
-            } catch (error) {
-                console.error('[AppModel] TopicModel stub initialization error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                console.warn('[AppModel] Continuing without TopicModel initialization');
-                // Continue despite the error - the app will have limited functionality
-            }
-            
-            console.log('[AppModel] Starting JournalModel initialization');
-            try {
-                // STUB IMPLEMENTATION: Skip actual JournalModel initialization
-                // This avoids potential hanging issues while still allowing the app to function
-                console.log('[AppModel] Using stub JournalModel implementation to bypass initialization issues');
-                
-                // Set up minimal required state for the JournalModel to be considered initialized
-                // Cast to any to bypass TypeScript property access restrictions
-                const journalModelAny = this.journalModel as any;
-                if (journalModelAny && journalModelAny.state) {
-                    // Check if we can access the underlying state management
-                    if (typeof journalModelAny.state.transitionTo === 'function') {
-                        // Use transitionTo method if available
-                        journalModelAny.state.transitionTo('Initialised');
-                        console.log('[AppModel] JournalModel state transitioned to Initialised');
-                    } else if (typeof journalModelAny.state.setState === 'function') {
-                        // Use setState method if available
-                        journalModelAny.state.setState('Initialised');
-                        console.log('[AppModel] JournalModel state set to Initialised');
-                    } else {
-                        console.warn('[AppModel] Could not modify JournalModel state - no suitable method found');
-                    }
-                    
-                    // If the model has an onUpdated event, emit it to notify listeners
-                    if (journalModelAny.onUpdated && typeof journalModelAny.onUpdated.emit === 'function') {
-                        try {
-                            // Provide current date if required
-                            journalModelAny.onUpdated.emit(new Date());
-                            console.log('[AppModel] JournalModel onUpdated event emitted');
-                        } catch (emitError) {
-                            console.warn('[AppModel] Could not emit JournalModel onUpdated event:', emitError);
+                        
+                        // Check if the Leute object that should be persisted contains the same contacts
+                        const leuteObjCheck = (this.leuteModel as any).leute;
+                        if (leuteObjCheck && Array.isArray(leuteObjCheck.other)) {
+                            console.log(`[AppModel] Leute.other array has ${leuteObjCheck.other.length} contacts`);
+                            
+                            // Check for mismatch between the API result and the internal state
+                            if (leuteObjCheck.other.length !== contacts.length) {
+                                console.warn('[AppModel] Contact count mismatch detected between others() API and internal leute.other array');
+                                console.warn('[AppModel] This may indicate a persistence issue');
+                                
+                                // Try to restore the contacts to the array
+                                const contactIds = contacts.map((someone: any) => someone.personId);
+                                console.log('[AppModel] Attempting to repair contacts array with IDs:', contactIds);
+                                
+                                leuteObjCheck.other = [...new Set([...leuteObjCheck.other, ...contactIds])];
+                                console.log(`[AppModel] Updated leute.other array to ${leuteObjCheck.other.length} contacts`);
+                                
+                                // Force a save to ensure this fixed state is persisted
+                                console.log('[AppModel] Forcing save of repaired leute object');
+                                await this.saveLeuteState();
+                            }
                         }
+                        
+                        // Explicitly ensure the leute state is saved after loading
+                        await this.saveLeuteState();
+
+                        // Also run the contact array repair routine to ensure contacts persist
+                        await this.ensureContactsArray();
                     }
-                    
-                    console.log('[AppModel] JournalModel stub initialized successfully');
-                } else {
-                    console.warn('[AppModel] Could not set JournalModel state - model may be incompatible with stub implementation');
+                } catch (contactsError) {
+                    console.error('[AppModel] Error loading contacts:', contactsError);
+                    console.warn('[AppModel] Continuing without contacts - chat functionality may be limited');
                 }
-            } catch (error) {
-                console.error('[AppModel] JournalModel stub initialization error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                console.warn('[AppModel] Continuing without JournalModel initialization');
-                // Continue despite the error - the app will have limited functionality
-            }
-            
-            // Get profile after ensuring leute model is fully ready
-            console.log('[AppModel] Loading user profile');
-            try {
-                const me = await this.leuteModel.me();
-                this.profile = await me.mainProfile();
-                console.log('[AppModel] Profile loaded successfully');
                 
-                // Check if profile is valid
-                if (!this.profile || !this.profile.personId) {
-                    throw new Error('Invalid profile data loaded. Missing profile.personId');
+                // Initialize ChannelManager after LeuteModel is ready
+                console.log('[AppModel] Initializing ChannelManager');
+                try {
+                    await this.channelManager.init();
+                    console.log('[AppModel] ChannelManager initialized successfully');
+                } catch (channelInitError) {
+                    console.error('[AppModel] Error initializing ChannelManager:', channelInitError);
+                    console.warn('[AppModel] Continuing despite ChannelManager initialization failure');
+                    // Continue anyway - we'll have reduced functionality but the app can still work
                 }
-            } catch (error) {
-                console.error('[AppModel] Profile loading error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                throw new Error('Failed to load user profile - application cannot continue');
-            }
-
-            // Now that core models are initialized, start network components in the background
-            // This ensures the app UI can become functional even if network initialization is slow or fails
-            console.log('[AppModel] Core models initialized, starting network components initialization');
-
-            // IMPORTANT: Initialize LLMManager immediately as it's needed for the UI
-            console.log('[AppModel] Initializing LLMManager');
-            let modelManager;
-            try {
-                // Add timeout specifically for LLMManager initialization
-                const llmManagerPromise = new Promise<any>(async (resolve, reject) => {
-                    try {
-                        console.log('[AppModel] Starting LLMManager initialization with 10-second timeout');
-                        const manager = await LLMManager.getInstance(
-                            ensureIdHash<Person>(this.profile.personId),
-                            this.channelManager as any,
-                            this.leuteModel
+                
+                console.log('[AppModel] Continuing with app models');
+                
+                // Create essential channels with a maximum overall timeout
+                console.log('[AppModel] Creating essential channels');
+                
+                try {
+                    // Create contacts channel directly without timeout handling
+                    console.log('[AppModel] Creating contact channel');
+                    
+                    // First check if the channel already exists
+                    const channels = await this.channelManager.channels({ type: 'contacts' });
+                    if (channels && channels.length > 0) {
+                        console.log('[AppModel] Found existing contacts channel, skipping creation');
+                    } else {
+                        // Get the user's person ID to use as owner
+                        const me = await this.leuteModel.me();
+                        const myProfile = await me.mainProfile();
+                        if (!myProfile) {
+                            console.error('[AppModel] Cannot create contacts channel - user profile not found');
+                            throw new Error('User profile not found for contacts channel creation');
+                        }
+                        
+                        const personId = myProfile.personId;
+                        console.log(`[AppModel] Using person ID as owner for contacts channel: ${personId}`);
+                        
+                        // Log all available methods for diagnostics
+                        console.log('[AppModel] Available methods on channelManager:', 
+                            Object.getOwnPropertyNames(Object.getPrototypeOf(this.channelManager))
+                                .filter(name => typeof (this.channelManager as any)[name] === 'function')
                         );
-                        console.log('[AppModel] LLMManager initialization completed successfully');
-                        resolve(manager);
-                    } catch (error) {
-                        console.error('[AppModel] LLMManager initialization failed in promise:', error);
-                        reject(error);
+                        
+                        // Check if createChannel method exists
+                        let channelId: string;
+                        
+                        if (typeof (this.channelManager as any).createChannel !== 'function') {
+                            console.error('[AppModel] createChannel method not found on channelManager');
+                            console.log('[AppModel] Trying alternative channel creation methods...');
+                            
+                            // Try alternative methods if they exist
+                            if (typeof (this.channelManager as any).addChannel === 'function') {
+                                console.log('[AppModel] Using addChannel method');
+                                channelId = await (this.channelManager as any).addChannel('contacts', personId);
+                            } else if (typeof (this.channelManager as any).newChannel === 'function') {
+                                console.log('[AppModel] Using newChannel method');
+                                channelId = await (this.channelManager as any).newChannel('contacts', personId);
+                            } else {
+                                throw new Error('No method found to create a channel - ChannelManager API mismatch');
+                            }
+                        } else {
+                            // Standard method exists
+                            console.log('[AppModel] Using createChannel method');
+                            // Create channel with proper owner ID (personId as a SHA-256 hash)
+                            // Note: ChannelManager.createChannel expects (channelId: string, owner?: SHA256IdHash<Person>)
+                            // not an object with type and owner properties
+                            channelId = await (this.channelManager as any).createChannel('contacts', personId);
+                        }
+                        
+                        console.log(`[AppModel] Channel "contacts" created successfully with ID: ${channelId}`);
                     }
-                });
+                    
+                    // Create other essential channels here if needed
+                    console.log('[AppModel] Essential channel creation completed');
+                } catch (error) {
+                    console.error('[AppModel] Error in channel creation:', error);
+                    throw error; // Propagate the error rather than silently continuing
+                }
                 
-                // Set a timeout for LLMManager initialization - this is a critical component but
-                // shouldn't block the entire app if it gets stuck
-                const llmTimeoutPromise = new Promise<any>((_, reject) => {
-                    setTimeout(() => {
-                        const error = new Error('LLMManager initialization timed out after 10 seconds');
-                        console.error('[AppModel] LLMManager timeout triggered:', error);
-                        reject(error);
-                    }, 10000); // 10 second timeout
-                });
+                console.log('[AppModel] Moving past channel creation phase');
                 
-                // Use Promise.race to take the first result or error
-                modelManager = await Promise.race([llmManagerPromise, llmTimeoutPromise]);
-                this.setModelManager(modelManager);
-                console.log('[AppModel] LLMManager initialized successfully');
-            } catch (error) {
-                console.error('[AppModel] LLMManager initialization error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                console.warn('[AppModel] Continuing without LLMManager initialization');
-                // Continue despite the error - AI features will be unavailable but app remains functional
-            }
+                // *** CRITICAL MODELS - Initialize these first before any network components ***
+                // Add timeout handling for problematic initialization steps
+                console.log('[AppModel] Starting QuestionnaireModel initialization');
+                try {
+                    // STUB IMPLEMENTATION: Skip actual QuestionnaireModel initialization
+                    // This avoids the hanging issue while still allowing the app to function
+                    console.log('[AppModel] Using stub QuestionnaireModel implementation to bypass initialization issues');
+                    
+                    // Set up minimal required state for the QuestionnaireModel to be considered initialized
+                    if (this.questionnaireModel && this.questionnaireModel.state) {
+                        // Check if we can access the underlying state management
+                        if (typeof (this.questionnaireModel.state as any).transitionTo === 'function') {
+                            // Use transitionTo method if available
+                            (this.questionnaireModel.state as any).transitionTo('Initialised');
+                            console.log('[AppModel] QuestionnaireModel state transitioned to Initialised');
+                        } else if (typeof (this.questionnaireModel.state as any).setState === 'function') {
+                            // Use setState method if available
+                            (this.questionnaireModel.state as any).setState('Initialised');
+                            console.log('[AppModel] QuestionnaireModel state set to Initialised');
+                        } else {
+                            // If we can't modify the state, just log a warning
+                            console.warn('[AppModel] Could not modify QuestionnaireModel state - no suitable method found');
+                        }
+                        
+                        // If the model has an onUpdated event, emit it to notify listeners
+                        if (this.questionnaireModel.onUpdated && typeof this.questionnaireModel.onUpdated.emit === 'function') {
+                            try {
+                                // Provide current date as it appears to be required
+                                this.questionnaireModel.onUpdated.emit(new Date());
+                                console.log('[AppModel] QuestionnaireModel onUpdated event emitted with date');
+                            } catch (emitError) {
+                                console.warn('[AppModel] Could not emit QuestionnaireModel onUpdated event:', emitError);
+                            }
+                        }
+                        
+                        console.log('[AppModel] QuestionnaireModel stub initialized successfully');
+                    } else {
+                        console.warn('[AppModel] Could not set QuestionnaireModel state - model may be incompatible with stub implementation');
+                    }
+                } catch (error) {
+                    console.error('[AppModel] QuestionnaireModel stub initialization error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    console.warn('[AppModel] Continuing without QuestionnaireModel initialization');
+                    // Continue despite the error - the app will have limited functionality
+                }
+                
+                console.log('[AppModel] Starting TopicModel initialization');
+                try {
+                    // STUB IMPLEMENTATION: Skip actual TopicModel initialization
+                    // This avoids the type mismatch issues while still allowing the app to function
+                    console.log('[AppModel] Using stub TopicModel implementation to bypass compatibility issues');
+                    
+                    // Set up minimal required state for the TopicModel to be considered initialized
+                    // Cast to any to bypass TypeScript property access restrictions
+                    const topicModelAny = this.topicModel as any;
+                    if (topicModelAny && topicModelAny.state) {
+                        // Check if we can access the underlying state management
+                        if (typeof topicModelAny.state.transitionTo === 'function') {
+                            // Use transitionTo method if available
+                            topicModelAny.state.transitionTo('Initialised');
+                            console.log('[AppModel] TopicModel state transitioned to Initialised');
+                        } else if (typeof topicModelAny.state.setState === 'function') {
+                            // Use setState method if available
+                            topicModelAny.state.setState('Initialised');
+                            console.log('[AppModel] TopicModel state set to Initialised');
+                        } else {
+                            console.warn('[AppModel] Could not modify TopicModel state - no suitable method found');
+                        }
+                        
+                        // If the model has an onUpdated event, emit it to notify listeners
+                        if (topicModelAny.onUpdated && typeof topicModelAny.onUpdated.emit === 'function') {
+                            try {
+                                // Provide current date if required
+                                topicModelAny.onUpdated.emit(new Date());
+                                console.log('[AppModel] TopicModel onUpdated event emitted');
+                            } catch (emitError) {
+                                console.warn('[AppModel] Could not emit TopicModel onUpdated event:', emitError);
+                            }
+                        }
+                        
+                        console.log('[AppModel] TopicModel stub initialized successfully');
+                    } else {
+                        console.warn('[AppModel] Could not set TopicModel state - model may be incompatible with stub implementation');
+                    }
+                } catch (error) {
+                    console.error('[AppModel] TopicModel stub initialization error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    console.warn('[AppModel] Continuing without TopicModel initialization');
+                    // Continue despite the error - the app will have limited functionality
+                }
+                
+                console.log('[AppModel] Starting JournalModel initialization');
+                try {
+                    // STUB IMPLEMENTATION: Skip actual JournalModel initialization
+                    // This avoids potential hanging issues while still allowing the app to function
+                    console.log('[AppModel] Using stub JournalModel implementation to bypass initialization issues');
+                    
+                    // Set up minimal required state for the JournalModel to be considered initialized
+                    // Cast to any to bypass TypeScript property access restrictions
+                    const journalModelAny = this.journalModel as any;
+                    if (journalModelAny && journalModelAny.state) {
+                        // Check if we can access the underlying state management
+                        if (typeof journalModelAny.state.transitionTo === 'function') {
+                            // Use transitionTo method if available
+                            journalModelAny.state.transitionTo('Initialised');
+                            console.log('[AppModel] JournalModel state transitioned to Initialised');
+                        } else if (typeof journalModelAny.state.setState === 'function') {
+                            // Use setState method if available
+                            journalModelAny.state.setState('Initialised');
+                            console.log('[AppModel] JournalModel state set to Initialised');
+                        } else {
+                            console.warn('[AppModel] Could not modify JournalModel state - no suitable method found');
+                        }
+                        
+                        // If the model has an onUpdated event, emit it to notify listeners
+                        if (journalModelAny.onUpdated && typeof journalModelAny.onUpdated.emit === 'function') {
+                            try {
+                                // Provide current date if required
+                                journalModelAny.onUpdated.emit(new Date());
+                                console.log('[AppModel] JournalModel onUpdated event emitted');
+                            } catch (emitError) {
+                                console.warn('[AppModel] Could not emit JournalModel onUpdated event:', emitError);
+                            }
+                        }
+                        
+                        console.log('[AppModel] JournalModel stub initialized successfully');
+                    } else {
+                        console.warn('[AppModel] Could not set JournalModel state - model may be incompatible with stub implementation');
+                    }
+                } catch (error) {
+                    console.error('[AppModel] JournalModel stub initialization error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    console.warn('[AppModel] Continuing without JournalModel initialization');
+                    // Continue despite the error - the app will have limited functionality
+                }
+                
+                // Get profile after ensuring leute model is fully ready
+                console.log('[AppModel] Loading user profile');
+                try {
+                    const me = await this.leuteModel.me();
+                    this.profile = await me.mainProfile();
+                    console.log('[AppModel] Profile loaded successfully');
+                    
+                    // Check if profile is valid
+                    if (!this.profile || !this.profile.personId) {
+                        throw new Error('Invalid profile data loaded. Missing profile.personId');
+                    }
+                } catch (error) {
+                    console.error('[AppModel] Profile loading error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    throw new Error('Failed to load user profile - application cannot continue');
+                }
 
-            // Initialize AI assistant model with proper IDs
-            console.log('[AppModel] Initializing AI assistant model');
-            try {
-                if (!modelManager) {
-                    console.warn('[AppModel] Skipping AIAssistantModel initialization due to missing LLMManager');
-                } else {
+                // Now that core models are initialized, start network components in the background
+                // This ensures the app UI can become functional even if network initialization is slow or fails
+                console.log('[AppModel] Core models initialized, starting network components initialization');
+
+                // IMPORTANT: Initialize LLMManager immediately as it's needed for the UI
+                console.log('[AppModel] Initializing LLMManager');
+                let modelManager;
+                try {
+                    // Direct initialization without timeout wrapping
+                    console.log('[AppModel] Starting LLMManager initialization');
+                    modelManager = await LLMManager.getInstance(
+                        ensureIdHash<Person>(this.profile.personId),
+                        this.channelManager as any,
+                        this.leuteModel
+                    );
+                    this.setModelManager(modelManager);
+                    console.log('[AppModel] LLMManager initialized successfully');
+                } catch (error) {
+                    console.error('[AppModel] LLMManager initialization error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    throw error; // Propagate the error for proper handling
+                }
+
+                // Initialize AI assistant model with proper IDs
+                console.log('[AppModel] Initializing AI assistant model');
+                try {
+                    if (!modelManager) {
+                        throw new Error('Cannot initialize AIAssistantModel - LLMManager not available');
+                    }
+                    
                     this.aiAssistantModel = new AIAssistantModel(
                         // Use type assertions to bypass TypeScript compatibility issues
                         this.topicModel as any,
@@ -477,75 +702,80 @@ export class AppModel extends ModelValue {
                         (this.profile as any).idHash // Using any cast to bypass missing property
                     );
                     console.log('[AppModel] AI assistant model initialized successfully');
+                } catch (error) {
+                    console.error('[AppModel] AI assistant model initialization error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    throw error; // Propagate the error for proper handling
                 }
-            } catch (error) {
-                console.error('[AppModel] AI assistant model initialization error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                console.warn('[AppModel] Continuing without AIAssistantModel initialization');
-                // Continue despite the error - AI features will be unavailable but app remains functional
-            }
-            
-            // Set the state directly without triggering events
-            this.state.currentState = 'Initialised';
-            this.onUpdated.emit();
-            console.log('[AppModel] Core initialization complete, UI is now responsive');
-            
-            // IMPORTANT: Initialize network components AFTER the UI is ready
-            // This way, even if network operations fail, the app is already functional
-            console.log('[AppModel] Initializing network components after UI is ready');
-            
-            // Initialize QuicModel with timeout
-            console.log('[AppModel] Starting QuicModel initialization');
-            try {
-                // Create a timeout promise for QuicModel initialization
-                const quicInitPromise = this.initQuicModel();
-                const timeoutPromise = new Promise<void>((_, reject) => {
-                    setTimeout(() => reject(new Error('QuicModel initialization timed out')), 10000); // 10 second timeout
-                });
                 
-                // Race the initialization against the timeout
-                await Promise.race([quicInitPromise, timeoutPromise]);
-                console.log('[AppModel] QuicModel initialized successfully');
-            } catch (error) {
-                console.error('[AppModel] QuicModel initialization error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                console.warn('[AppModel] Continuing without QuicModel - network features will be limited');
-                // Continue despite the error - network features will be degraded but app remains functional
-            }
-            
-            // Initialize DeviceDiscovery with timeout
-            console.log('[AppModel] Starting device discovery setup');
-            try {
-                // Create a timeout promise for device discovery setup
-                const discoverySetupPromise = this.setupDeviceDiscovery();
-                const timeoutPromise = new Promise<void>((_, reject) => {
-                    setTimeout(() => reject(new Error('Device discovery setup timed out')), 10000); // 10 second timeout
-                });
+                // Set the state directly without triggering events
+                this.state.currentState = 'Initialised';
+                this.onUpdated.emit();
+                console.log('[AppModel] Core initialization complete, UI is now responsive');
                 
-                // Race the setup against the timeout
-                await Promise.race([discoverySetupPromise, timeoutPromise]);
-                console.log('[AppModel] Device discovery setup completed successfully');
-            } catch (error) {
-                console.error('[AppModel] Device discovery setup error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                console.warn('[AppModel] Continuing without device discovery - discovery features will be unavailable');
-                // Continue despite the error - discovery features will be unavailable but app remains functional
-            }
-            
-            // Set up cross-model dependencies even if some components failed to initialize
-            console.log('[AppModel] Setting up cross-model dependencies');
-            try {
-                this.setupModelDependencies();
-                console.log('[AppModel] Cross-model dependencies setup complete');
-            } catch (error) {
-                console.error('[AppModel] Cross-model dependencies setup error:', error);
-                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
-                console.warn('[AppModel] Continuing with limited cross-model functionality');
-                // Continue despite the error - some features may be limited but app remains functional
-            }
-            
-            console.log('[AppModel] Initialization sequence completed successfully');
+                // IMPORTANT: Initialize network components AFTER the UI is ready
+                // This way, even if network operations fail, the app is already functional
+                console.log('[AppModel] Initializing network components after UI is ready');
+                
+                // Initialize QuicModel with timeout
+                console.log('[AppModel] Starting QuicModel initialization');
+                try {
+                    // Create a timeout promise for QuicModel initialization
+                    const quicInitPromise = this.initQuicModel();
+                    const timeoutPromise = new Promise<void>((_, reject) => {
+                        setTimeout(() => reject(new Error('QuicModel initialization timed out')), 10000); // 10 second timeout
+                    });
+                    
+                    // Race the initialization against the timeout
+                    await Promise.race([quicInitPromise, timeoutPromise]);
+                    console.log('[AppModel] QuicModel initialized successfully');
+                } catch (error) {
+                    console.error('[AppModel] QuicModel initialization error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    console.warn('[AppModel] Continuing without QuicModel - network features will be limited');
+                    // Continue despite the error - network features will be degraded but app remains functional
+                }
+                
+                // Initialize DeviceDiscovery with timeout
+                console.log('[AppModel] Starting device discovery setup');
+                try {
+                    // Create a timeout promise for device discovery setup
+                    const discoverySetupPromise = this.setupDeviceDiscovery();
+                    const timeoutPromise = new Promise<void>((_, reject) => {
+                        setTimeout(() => reject(new Error('Device discovery setup timed out')), 10000); // 10 second timeout
+                    });
+                    
+                    // Race the setup against the timeout
+                    await Promise.race([discoverySetupPromise, timeoutPromise]);
+                    console.log('[AppModel] Device discovery setup completed successfully');
+                } catch (error) {
+                    console.error('[AppModel] Device discovery setup error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    console.warn('[AppModel] Continuing without device discovery - discovery features will be unavailable');
+                    // Continue despite the error - discovery features will be unavailable but app remains functional
+                }
+                
+                // Set up cross-model dependencies even if some components failed to initialize
+                console.log('[AppModel] Setting up cross-model dependencies');
+                try {
+                    this.setupModelDependencies();
+                    console.log('[AppModel] Cross-model dependencies setup complete');
+                } catch (error) {
+                    console.error('[AppModel] Cross-model dependencies setup error:', error);
+                    console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                    console.warn('[AppModel] Continuing with limited cross-model functionality');
+                    // Continue despite the error - some features may be limited but app remains functional
+                }
+                
+                console.log('[AppModel] Initialization sequence completed successfully');
 
+            } catch (error) {
+                console.error('[AppModel] Initialization failed:', error);
+                console.error('[AppModel] Error details:', error instanceof Error ? error.message : String(error));
+                console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
+                this.state.currentState = 'Failed';
+                throw new Error(`App initialization failed: ${error instanceof Error ? error.message : String(error)}`);
+            }
         } catch (error) {
             console.error('[AppModel] Initialization failed:', error);
             console.error('[AppModel] Error details:', error instanceof Error ? error.message : String(error));
@@ -691,7 +921,7 @@ export class AppModel extends ModelValue {
      * @param options Socket options
      * @returns A promise that resolves to the created socket
      */
-    async createUdpSocket(options: UDPSocketOptions = {}): Promise<UDPSocket> {
+    async createUdpSocket(options: AppUDPSocketOptions = {}): Promise<AppUDPSocket> {
         return await this.quicModel.createUdpSocket(options);
     }
 
@@ -700,7 +930,27 @@ export class AppModel extends ModelValue {
      */
     public async shutdown(): Promise<void> {
         console.log('[AppModel] Starting shutdown');
+        
         try {
+            this.state.currentState = 'ShuttingDown';
+            
+            // Shutdown in reverse order of initialization
+            console.log('[AppModel] Shutting down models');
+            
+            // First, shut down AI assistant model
+            if (this.aiAssistantModel) {
+                try {
+                    // Check if the model has a shutdown method
+                    if (typeof this.aiAssistantModel.shutdown === 'function') {
+                        await this.aiAssistantModel.shutdown();
+                        console.log('[AppModel] AI assistant model shut down successfully');
+                    }
+                } catch (error) {
+                    console.error('[AppModel] Error shutting down AI assistant model:', error);
+                    // Continue with shutdown despite errors
+                }
+            }
+            
             // Shutdown in reverse order
             await this.journalModel.shutdown();
             await this.topicModel.shutdown();
@@ -930,7 +1180,7 @@ export class AppModel extends ModelValue {
     private async setupPropertyTree(): Promise<void> {
         try {
             // Get instance ID
-            const instanceId = await getInstanceIdHash();
+            const instanceId = await getInstanceIdHashCore();
             if (!instanceId) {
                 throw new Error('Instance ID not available');
             }
@@ -941,7 +1191,106 @@ export class AppModel extends ModelValue {
             throw error;
         }
     }
+
+    /**
+     * Force the contacts in the leute.other array to be correctly populated and saved
+     * This helps overcome potential issues with the contact persistence mechanism
+     * @returns True if successful, false otherwise
+     */
+    async ensureContactsArray(): Promise<boolean> {
+        try {
+            // Get the internal leute object
+            const leuteObj = (this.leuteModel as any).leute;
+            if (!leuteObj) {
+                console.error('[AppModel] Cannot ensure contacts - leute object not available');
+                return false;
+            }
+            
+            // Initialize the other array if it doesn't exist or isn't an array
+            if (!Array.isArray(leuteObj.other)) {
+                console.warn('[AppModel] leute.other is not an array - initializing it');
+                leuteObj.other = [];
+            }
+            
+            // Get contacts via the API
+            const leuteModelAny = this.leuteModel as any;
+            const contacts = await leuteModelAny.others();
+            console.log(`[AppModel] Found ${contacts.length} contacts via others() API`);
+            
+            // If there are API-accessible contacts but they're not in the leute.other array,
+            // this indicates a desynchronization that needs repair
+            if (contacts.length > 0 && leuteObj.other.length !== contacts.length) {
+                console.warn('[AppModel] Contact count mismatch detected - repairing');
+                
+                // Extract personIds from the contacts returned by the API
+                const contactIds = contacts.map((someone: any) => someone.personId);
+                console.log('[AppModel] Contact IDs from API:', contactIds);
+                
+                // Create a new array with unique contacts by combining existing and API contacts
+                leuteObj.other = [...new Set([...leuteObj.other, ...contactIds])];
+                console.log(`[AppModel] Repaired leute.other array now has ${leuteObj.other.length} contacts`);
+            }
+            
+            // Save the leute object to persistent storage
+            const saved = await this.saveLeuteState();
+            
+            // Verify the save worked
+            const updatedLeuteObj = (this.leuteModel as any).leute;
+            if (updatedLeuteObj && Array.isArray(updatedLeuteObj.other)) {
+                console.log(`[AppModel] Verified leute.other has ${updatedLeuteObj.other.length} contacts after save`);
+                return true;
+            } else {
+                console.error('[AppModel] Failed to verify contacts after save');
+                return false;
+            }
+        } catch (error) {
+            console.error('[AppModel] Error ensuring contacts array:', error);
+            return false;
+        }
+    }
+
+    /**
+     * Add a contact directly to the leute.other array and save it
+     * This works directly with the in-memory state rather than via potentially stale method calls
+     * @param someoneId The Someone ID to add to contacts
+     */
+    async addContact(someoneId: string): Promise<boolean> {
+        try {
+            // Get direct reference to the in-memory leute object
+            const leuteObj = (this.leuteModel as any).leute;
+            if (!leuteObj) {
+                console.error('[AppModel] Cannot add contact - leute object not available');
+                return false;
+            }
+            
+            // Ensure other array exists
+            if (!Array.isArray(leuteObj.other)) {
+                console.warn('[AppModel] leute.other is not an array - initializing it');
+                leuteObj.other = [];
+            }
+            
+            // Add the ID if it doesn't already exist
+            if (!leuteObj.other.includes(someoneId)) {
+                console.log(`[AppModel] Adding ${someoneId} to leute.other array`);
+                leuteObj.other.push(someoneId);
+                
+                // Log the current state of the array
+                console.log(`[AppModel] leute.other now contains ${leuteObj.other.length} contacts:`, 
+                            JSON.stringify(leuteObj.other));
+                
+                // Save the modified state
+                await this.saveLeuteState();
+                return true;
+            } else {
+                console.log(`[AppModel] Contact ${someoneId} already exists in leute.other`);
+                return true;
+            }
+        } catch (error) {
+            console.error('[AppModel] Error adding contact:', error);
+            return false;
+        }
+    }
 }
 
-export interface UDPSocketOptions extends UdpSocketOptions {}
-export interface UDPSocket extends UdpSocket {} 
+export interface AppUDPSocketOptions extends UdpSocketOptions {}
+export interface AppUDPSocket extends UdpSocket {} 

@@ -7,11 +7,12 @@
  */
 
 import React, { useState, useCallback, useEffect } from 'react';
-import { View, StyleSheet, Alert } from 'react-native';
-import { List, Text, Button, Switch, ActivityIndicator, HelperText, useTheme } from 'react-native-paper';
+import { View, StyleSheet } from 'react-native';
+import { List, HelperText, Switch, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { useInstance } from '@src/providers/app';
 import { ContactsManager } from '@src/models/contacts/ContactsManager';
+import { AppModel } from '@src/models/AppModel';
 
 export function ContactSettings() {
   const [isLoading, setIsLoading] = useState(false);
@@ -61,20 +62,18 @@ export function ContactSettings() {
       
       if (newValue) {
         // If enabling sync, perform initial sync
-        const contactsManager = new ContactsManager(instance.leuteModel);
+        const contactsManager = new ContactsManager(instance.leuteModel, instance as unknown as AppModel);
         
         // Check permission first
         const hasPermission = await contactsManager.checkPermission();
         if (!hasPermission) {
           const gotPermission = await contactsManager.requestPermission();
           if (!gotPermission) {
-            setError(t('contacts:settings.permissionDenied'));
-            setSyncEnabled(false);
-            
-            // Revert the setting
+            console.warn('[ContactSettings] Failed to get contacts permission');
+            // Update the UI to show permission was denied
+            setError('Permission to access contacts was denied');
             await instance.propertyTree.setValue('contactsSync', 'false');
-            
-            setIsLoading(false);
+            setSyncEnabled(false);
             return;
           }
         }

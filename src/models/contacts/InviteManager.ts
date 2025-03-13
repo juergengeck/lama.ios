@@ -12,7 +12,9 @@ import { SHA256IdHash, ensureIdHash } from '@refinio/one.core/lib/util/type-chec
 import { Person } from '@refinio/one.core/lib/recipes.js';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { serializeWithType } from '@refinio/one.core/lib/util/promise.js';
-import { Model } from '@src/models/Model';
+import { AppModel } from '@src/models/AppModel';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 
 // Define a simple type for our QR code data
 // This mirrors how we would naturally structure the data in one.core
@@ -30,11 +32,28 @@ export enum InviteFormat {
   TEXT = 'text'
 }
 
+/**
+ * Create a Someone ID hash from a Person ID hash
+ * This creates a minimal Someone object with the immutable fields
+ * and calculates its ID hash using the content-addressing system
+ */
+async function createSomeoneIdFromPersonId(personId: SHA256IdHash<Person>): Promise<SHA256IdHash<Someone>> {
+  // Create a minimal Someone object with just the required immutable fields
+  const someoneObj = {
+    $type$: 'Someone',
+    someoneId: personId,
+    // Add other required immutable fields if needed
+  };
+  
+  // Calculate the ID hash directly from the object
+  return await calculateIdHashOfObj(someoneObj) as SHA256IdHash<Someone>;
+}
+
 export class InviteManager {
-  private model: Model;
+  private model: AppModel;
   private appId: string;
 
-  constructor(model: Model, appId: string) {
+  constructor(model: AppModel, appId: string) {
     this.model = model;
     this.appId = appId;
   }
@@ -48,17 +67,26 @@ export class InviteManager {
       throw new Error('LeuteModel not available');
     }
     
-    // Get the current user's person ID
+    // Get the current user details
     const me = await this.model.leuteModel.me();
-    const personId = await me.mainIdentity();
     
-    // Get the main profile
+    // Get the profile to access person ID
     const profile = await me.mainProfile();
+    if (!profile) {
+      throw new Error('Main profile not available');
+    }
     
-    // Try to get display name
+    // Get person ID from profile
+    const personId = profile.personId;
+    
+    // Try to get display name from profile descriptions
     let displayName: string | undefined;
     try {
-      displayName = await me.getMainProfileDisplayName();
+      // Look for PersonName in profile descriptions
+      const nameDesc = profile.personDescriptions?.find(
+        (desc: any) => desc?.$type$ === 'PersonName'
+      );
+      displayName = nameDesc?.name || nameDesc?.displayName;
     } catch (error) {
       console.log('Could not get own display name');
     }
@@ -72,9 +100,8 @@ export class InviteManager {
       appId: this.appId
     };
     
-    // Use one.core serialization
-    const serialized = await serializeWithType(inviteData);
-    return JSON.stringify(serialized);
+    // Use JSON stringify directly since we've already structured the data
+    return JSON.stringify(inviteData);
   }
   
   /**
@@ -98,9 +125,28 @@ export class InviteManager {
       }
       
       // Add the contact to our system using LeuteModel
-      // Use ensureIdHash for proper typing
-      await this.model.leuteModel.addSomeoneElse(ensureIdHash(data.personId));
+      // First create a Someone ID from the Person ID
+      const personIdHash = ensureIdHash<Person>(data.personId);
+      const someoneIdHash = await createSomeoneIdFromPersonId(personIdHash);
+      await this.model.addContact(someoneIdHash);
       console.log('[InviteManager] Successfully added contact from invite');
+      
+      // Ensure the contact is saved to persistent storage
+      try {
+        // Use type assertion to access saveLeuteState which might be available on AppModel but not on base Model
+        const modelWithSave = this.model as unknown as { saveLeuteState?: () => Promise<void> };
+        if (modelWithSave.saveLeuteState) {
+          await modelWithSave.saveLeuteState();
+          console.log('[InviteManager] Explicitly saved LeuteModel state to persist contact');
+        } else {
+          // Trigger the onUpdated event which should prompt a save
+          (this.model.leuteModel as any).onUpdated.emit();
+          console.log('[InviteManager] Triggered LeuteModel save via onUpdated event');
+        }
+      } catch (saveError) {
+        console.warn('[InviteManager] Warning: Failed to explicitly save contact:', saveError);
+        // Continue anyway since the contact was already added
+      }
       
       return true;
     } catch (error) {

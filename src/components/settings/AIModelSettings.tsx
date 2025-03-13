@@ -401,7 +401,9 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         await aiAssistantModel.setupAIContact(
           aiPersonId,
           displayName,
-          aiMetadata
+          aiMetadata,
+          undefined,
+          appModel
         );
         
         console.log('[AIModelSettings] AI contact setup completed successfully');
@@ -555,7 +557,9 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         await aiAssistantModel.setupAIContact(
           aiPersonId,
           displayName,
-          aiMetadata
+          aiMetadata,
+          undefined,
+          appModel
         );
         
         console.log('[AIModelSettings] AI contact setup completed successfully');

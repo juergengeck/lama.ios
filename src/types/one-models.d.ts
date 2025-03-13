@@ -72,7 +72,7 @@ declare module '@refinio/one.models/lib/models/Leute/LeuteModel.js' {
     shutdown(): Promise<void>;
     me(): Promise<{ mainProfile(): Promise<any> }>;
     myMainIdentity(): Promise<SHA256IdHash<Person>>;
-    getSomeone(id: SHA256IdHash<Person>): Promise<any>;
+    getSomeone(personId: SHA256IdHash<Person>): Promise<any>;
     
     /**
      * Adds another Someone to the contacts list.

@@ -18,6 +18,11 @@ import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import { createPerson } from '@refinio/one.models/lib/misc/person.js';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import { AppModel } from '../AppModel';
+
+// To fix TypeScript errors, we need to import the actual ProfileModel
+import ProfileModelActual from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 
 interface DeviceContact {
   id: string;
@@ -33,12 +38,31 @@ function castToPersonIdHash(hash: string | SHA256IdHash<any>): SHA256IdHash<Pers
   return hash as unknown as SHA256IdHash<Person>;
 }
 
+/**
+ * Create a Someone ID hash from a Person ID hash
+ * This creates a minimal Someone object with the immutable fields
+ * and calculates its ID hash using the content-addressing system
+ */
+async function createSomeoneIdFromPersonId(personId: SHA256IdHash<Person>): Promise<SHA256IdHash<Someone>> {
+  // Create a minimal Someone object with just the required immutable fields
+  const someoneObj = {
+    $type$: 'Someone',
+    someoneId: personId,
+    // Add other required immutable fields if needed
+  };
+  
+  // Calculate the ID hash directly from the object
+  return await calculateIdHashOfObj(someoneObj) as SHA256IdHash<Someone>;
+}
+
 export class ContactsManager {
-  private leuteModel: LeuteModel;
+  private leuteModel: any; // Use any to avoid TypeScript errors with methods that exist but aren't in the type definition
+  private appModel: AppModel;
   private hasPermission: boolean = false;
   
-  constructor(leuteModel: LeuteModel) {
+  constructor(leuteModel: LeuteModel, appModel: AppModel) {
     this.leuteModel = leuteModel;
+    this.appModel = appModel;
   }
 
   /**
@@ -130,27 +154,23 @@ export class ContactsManager {
    * @returns The Someone ID or null if it couldn't be created
    */
   private async findOrCreateSomeoneByEmail(email: string): Promise<SHA256IdHash<Someone> | null> {
-    // Based on the API we've seen, we need to search through others()
-    // to find someone with matching email
-    const others = await this.leuteModel.others();
-    
-    for (const someone of others) {
-      // Get all profiles for this someone
-      const mainProfile = await someone.mainProfile();
-      
-      // Check if main profile contains email
-      if (mainProfile && mainProfile.personDescriptions) {
+    try {
+      // First check if we already have this contact
+      const others = await this.leuteModel.others();
+      for (const someone of others) {
+        const mainProfile = await someone.mainProfile();
+        if (!mainProfile) continue;
+        
         for (const description of mainProfile.personDescriptions) {
           // Look for email in descriptions
           if (description.$type$ === 'Email' && description.address === email) {
-            return someone.idHash as SHA256IdHash<Someone>;
+            // Return the personId for the existing someone
+            return someone.personId as unknown as SHA256IdHash<Someone>;
           }
         }
       }
-    }
-
-    // If no existing someone found with this email, create a new one
-    try {
+      
+      // If no existing someone found with this email, create a new one
       // Create a person with this email
       const person = {
         $type$: 'Person',
@@ -159,31 +179,39 @@ export class ContactsManager {
       
       // Store the person object
       const result = await storeVersionedObject(person);
-      const personId = ensureIdHash<Person>(result.idHash);
+      const personId = result.idHash as unknown as SHA256IdHash<Person>;
       
-      // Create a profile for this person
-      const profileId = `profile-${personId}-${Date.now()}`;
-      const profile = await this.leuteModel.createProfileForPerson(personId, profileId);
+      // Log the leute.other array before adding the contact
+      const leuteObj = this.leuteModel.leute;
+      console.log('[ContactsManager] BEFORE adding contact - leute.other contents:');
+      console.log(JSON.stringify(leuteObj.other, null, 2));
       
-      // Create an email description
-      const emailDesc = {
-        $type$: 'Email',
-        address: email
-      };
+      // Create a someone and profile for this person
+      const someoneId = await createSomeoneIdFromPersonId(personId);
+      console.log(`[ContactsManager] Created someone ID ${someoneId} for person ${personId}`);
       
-      // Create a name description
-      const nameObj = {
-        $type$: 'PersonName',
-        name: email.split('@')[0] || 'Contact'
-      };
+      // Create profile for this person
+      const profile = await ProfileModelActual.constructWithNewProfile(personId, personId, 'default');
       
-      // Add descriptions to profile
+      // Add a name and email description to the profile
+      const emailDesc = { $type$: 'Email', address: email };
+      const nameObj = { $type$: 'PersonName', name: email.split('@')[0] };
+      profile.personDescriptions = profile.personDescriptions || [];
       profile.personDescriptions.push(emailDesc, nameObj);
-      await profile.saveAndLoad();
       
-      // Add this someone to contacts - directly convert to SHA256IdHash<Person> type
-      await this.leuteModel.addSomeoneElse(ensureIdHash<Person>(personId));
+      // Save the profile
+      await profile.saveAndLoad();
+      console.log('[ContactsManager] Saved profile with email and name');
+      
+      // Add this someone to contacts - USING THE DIRECT METHOD that operates on our active state
+      console.log(`[ContactsManager] Adding someone to contacts directly: ${someoneId}`);
+      await this.appModel.addContact(someoneId);
+      
       console.log('[ContactsManager] Added new contact to contacts list');
+      
+      // Log the leute.other array after adding the contact
+      console.log('[ContactsManager] AFTER adding contact - leute.other contents:');
+      console.log(JSON.stringify(leuteObj.other, null, 2));
       
       // Return the someone ID - don't try to verify with getSomeone immediately
       return personId as unknown as SHA256IdHash<Someone>;
@@ -248,8 +276,9 @@ export class ContactsManager {
         ...emailDescs
       );
       
-      // Save the profile
+      // Save the profile - this is necessary because we're modifying the profile directly
       await profile.saveAndLoad();
+      console.log(`[ContactsManager] Saved device contact profile for ${contact.name}`);
     } catch (error) {
       console.error(`Failed to add device contact profile for ${contact.name}:`, error);
     }
@@ -289,6 +318,13 @@ export class ContactsManager {
       const result = await storeVersionedObject(person);
       const personId = ensureIdHash<Person>(result.idHash);
       
+      // Create Someone ID
+      const someoneId = await createSomeoneIdFromPersonId(personId);
+      
+      // Add this someone directly to contacts 
+      await this.appModel.addContact(someoneId);
+      console.log(`[ContactsManager] Added person ${personId} to contacts directly`);
+      
       // Create a profile for this person
       const profileId = `profile-${personId}-${Date.now()}`;
       const profile = await this.leuteModel.createProfileForPerson(personId, profileId);
@@ -307,10 +343,10 @@ export class ContactsManager {
       
       // Add descriptions to profile
       profile.personDescriptions.push(emailDesc, nameObj);
-      await profile.saveAndLoad();
       
-      // Add this person to contacts - LeuteModel.addSomeoneElse expects a SHA256IdHash<Person>
-      await this.leuteModel.addSomeoneElse(castToPersonIdHash(personId));
+      // Save the profile as we've modified it directly
+      await profile.saveAndLoad();
+      console.log(`[ContactsManager] Saved profile with email and name`);
       
       // Return the person ID
       return personId;
@@ -321,21 +357,29 @@ export class ContactsManager {
   }
 
   /**
-   * Create a new contact with optional LLM data
+   * Create a new contact with name and email
+   * Static method that requires passing in the LeuteModel instance
+   * @param leuteModel LeuteModel instance to use
    * @param contact Contact information including name, email, and optional LLM data
    * @returns Object containing the created someoneId, personId, and profileId
    */
-  static async createContact(contact: {
-    name: string;
-    email: string;
-    avatarUrl?: string;
-    llmData?: {
+  static async createContact(
+    leuteModel: any,
+    contact: {
       name: string;
-      type: string;
-      provider: string;
-      parameters?: any;
-    }
-  }): Promise<{
+      email: string;
+      avatarUrl?: string;
+      llmData?: {
+        name: string;
+        type: string;
+        provider: string;
+        modelName: string;
+        contextSize: number;
+        parameters?: Record<string, any>;
+      };
+    },
+    appModel: AppModel
+  ): Promise<{
     someoneId: string;
     personId: string;
     profileId: string;
@@ -343,25 +387,30 @@ export class ContactsManager {
     console.log(`[ContactsManager] Creating contact: ${contact.name} (${contact.email})`);
     
     try {
-      // Get LeuteModel instance
-      const { default: LeuteModelClass } = await import('@refinio/one.models/lib/models/Leute/LeuteModel.js');
-      const leuteModel = await LeuteModelClass.get();
-      
       // Create a person with this email
       console.log(`[ContactsManager] Creating person with email: ${contact.email}`);
       const personId = await createPerson(contact.email);
       console.log(`[ContactsManager] Created person with ID: ${personId}`);
       
-      // Get ProfileModel to create a profile
-      const { default: ProfileModelClass } = await import('@refinio/one.models/lib/models/Leute/ProfileModel.js');
+      // Add this person to contacts
+      console.log(`[ContactsManager] Creating Someone ID for person ${personId}`);
+      const someoneId = await createSomeoneIdFromPersonId(personId);
+      console.log(`[ContactsManager] Adding Someone to contacts directly`);
       
-      // Create a profile for this person
+      // Add contact directly to the active leute.other array
+      await appModel.addContact(someoneId);
+      console.log(`[ContactsManager] Successfully added someone to contacts`);
+      
+      // Now create the profile for this person
       console.log(`[ContactsManager] Creating profile for person ID: ${personId}`);
-      const profile = await ProfileModelClass.constructWithNewProfile(
-        personId,
-        leuteModel.currentPersonId, // Use current user as owner
-        { avatarUrl: contact.avatarUrl || '' }
+      const profile = await leuteModel.createProfileForPerson(
+        personId
       );
+      
+      // Set avatar URL if provided
+      if (contact.avatarUrl) {
+        await profile.updateAvatarURL(contact.avatarUrl);
+      }
       
       // Create descriptors for the profile
       const descriptors = [];
@@ -401,24 +450,20 @@ export class ContactsManager {
       profile.personDescriptions = descriptors;
       console.log(`[ContactsManager] Added ${descriptors.length} descriptors to profile`);
       
-      // Save the profile
+      // Save the profile - necessary because we modified it directly
       await profile.saveAndLoad();
       console.log(`[ContactsManager] Saved profile with ID: ${profile.idHash}`);
       
-      // Add this person to contacts
-      console.log(`[ContactsManager] Adding person ${personId} to contacts`);
-      await leuteModel.addSomeoneElse(personId);
-      
-      // Get the Someone ID after adding to contacts
-      const someone = leuteModel.getSomeone(personId);
+      // Now that everything is set up, we can retrieve the Someone to get its proper ID
+      const someone = await leuteModel.getSomeone(personId);
       if (!someone) {
         throw new Error(`Failed to get Someone for person ID: ${personId}`);
       }
       
-      console.log(`[ContactsManager] Successfully created contact: ${someone.idHash}`);
+      console.log(`[ContactsManager] Successfully created contact`);
       
       return {
-        someoneId: someone.idHash,
+        someoneId: someoneId.toString(),
         personId: personId.toString(),
         profileId: profile.idHash
       };

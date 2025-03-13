@@ -54,6 +54,7 @@ import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/s
 import { storeUnversionedObject, getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import type { LLM } from '../types/llm';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
+import { AppModel } from '@src/models/AppModel';
 
 // Define types that match the actual runtime behavior rather than the TypeScript definitions
 type RuntimeSomeone = {
@@ -84,7 +85,11 @@ export async function getPersonIdByEmail(email: string): Promise<SHA256IdHash<Pe
  * @param options.displayName Display name for the contact (optional)
  * @param options.avatarUrl Avatar URL for the contact (optional)
  * @param options.llmData LLM data if this is an AI contact (optional)
- * @returns Object containing the created personId, someoneId, profileId, and llmId (if applicable)
+ * @param appModel The AppModel instance (optional)
+ * @returns Object containing the created personId, someoneId, and profileId. For AI contacts,
+ *          the LLM is not directly referenced in the return value. Instead, LLM objects can be
+ *          found by querying the LLM channel for objects where their personId matches the 
+ *          returned personId.
  */
 export async function createContact(
   leuteModel: LeuteModel,
@@ -99,12 +104,12 @@ export async function createContact(
       parameters?: any;
       filename?: string;
     };
-  }
+  },
+  appModel?: AppModel
 ): Promise<{
   personId: SHA256IdHash<Person>;
   someoneId: string;
   profileId: string;
-  llmId?: string;
 }> {
   const isAI = !!options.llmData;
   const logPrefix = isAI ? 'createContact:AI' : 'createContact';
@@ -187,7 +192,6 @@ export async function createContact(
           personId,
           someoneId: existingSomeone.idHash,
           profileId: existingProfile.idHash,
-          // We don't know the llmId but that's okay for this use case
         };
       } catch (profileError) {
         console.warn(`[${logPrefix}] Error getting main profile for existing Someone: ${profileError}`);
@@ -326,73 +330,81 @@ export async function createContact(
   
   // Add LLM data to profile.data if it's an AI contact
   if (isAI && llmHash) {
-    profile.data.isAI = true;
+    // Remove deprecated data.isAI flag - the connection is through LLM.personId
     profile.data.llm = {
       idHash: llmHash,
       name: options.llmData?.name || '',
       provider: options.llmData?.provider || '',
       type: options.llmData?.type || 'local'
     };
+    
+    // Make sure the LLM object has the correct personId reference (this is the critical relationship)
+    console.log(`[${logPrefix}] Ensuring LLM object has correct personId reference: ${personId}`);
+    if (llmObject && (llmObject as LLM).personId !== personId) {
+      (llmObject as LLM).personId = personId;
+      // Re-save the LLM object to ensure the personId link is persisted
+      await storeVersionedObject(llmObject);
+      console.log(`[${logPrefix}] Updated and saved LLM object with personId: ${personId}`);
+    }
   }
   
-  // Add references to the child objects - Using object where needed by o2m converter
+  // CRITICAL FIX: Add references to the child objects with proper direct object references
+  // This is essential for proper profile data to show in the UI
   if (personNameHash) {
-    // We need to use actual objects, not just hash references
-    if (personNameObject) {
-      profile.personDescriptions.push(personNameObject);
-      console.log(`[${logPrefix}] Added PersonName object to profile personDescriptions`);
-    } else {
-      // Fallback to loading the object if we don't have it
-      try {
-        console.log(`[${logPrefix}] Loading PersonName object from hash: ${personNameHash}`);
-        const { obj: loadedPersonName } = await getObject(personNameHash as unknown as SHA256Hash<any>);
-        profile.personDescriptions.push(loadedPersonName);
-        console.log(`[${logPrefix}] Added loaded PersonName object to profile personDescriptions`);
-      } catch (error) {
-        console.error(`[${logPrefix}] Failed to load PersonName object, using hash reference as fallback`);
-        profile.personDescriptions.push(personNameHash);
-        console.log(`[${logPrefix}] Added PersonName hash to profile: ${personNameHash}`);
-      }
-    }
+    // ONLY add direct objects to profile.personDescriptions, never hashes
+    // The ProfileModel.descriptionsOfType method only works with direct objects
+    const nameObject = {
+      $type$: 'PersonName',
+      name: options.displayName || 'Unnamed Contact'
+    };
+    profile.personDescriptions.push(nameObject);
+    console.log(`[${logPrefix}] Added fresh PersonName object directly to profile personDescriptions`);
+  } else if (options.displayName) {
+    // If we somehow don't have a hash but do have a display name, add it directly
+    const nameObject = {
+      $type$: 'PersonName',
+      name: options.displayName
+    };
+    profile.personDescriptions.push(nameObject);
+    console.log(`[${logPrefix}] Added PersonName object directly to profile personDescriptions (no hash case)`);
   }
   
   if (emailHash) {
     // For communicationEndpoints, we need to add the actual Email object
     // instead of just the hash because o2m-conv requires objects, not just hash references
-    if (emailObject) {
-      profile.communicationEndpoints.push(emailObject);
-      console.log(`[${logPrefix}] Added Email object to profile communicationEndpoints`);
-    } else {
-      // Fallback to loading the object if we don't have it
-      try {
-        console.log(`[${logPrefix}] Loading Email object from hash: ${emailHash}`);
-        const { obj: loadedEmail } = await getObject(emailHash as unknown as SHA256Hash<any>);
-        profile.communicationEndpoints.push(loadedEmail);
-        console.log(`[${logPrefix}] Added loaded Email object to profile communicationEndpoints`);
-      } catch (error) {
-        console.error(`[${logPrefix}] Failed to load Email object from hash, using hash reference as fallback`);
-        profile.communicationEndpoints.push(emailHash);
-        console.log(`[${logPrefix}] Added Email hash to profile: ${emailHash}`);
-      }
-    }
+    const emailObject = {
+      $type$: 'Email',
+      email: options.email || 'no-email@example.com'
+    };
+    profile.communicationEndpoints.push(emailObject);
+    console.log(`[${logPrefix}] Added fresh Email object directly to profile communicationEndpoints`);
+  } else if (options.email) {
+    // If we somehow don't have a hash but do have an email, add it directly
+    const emailObject = {
+      $type$: 'Email',
+      email: options.email
+    };
+    profile.communicationEndpoints.push(emailObject);
+    console.log(`[${logPrefix}] Added Email object directly to profile communicationEndpoints (no hash case)`);
   }
   
-  if (orgNameHash) {
-    // We need to use actual objects for personDescriptions, not just hash references
-    if (orgNameObject) {
+  if (isAI) {
+    if (orgNameHash) {
+      // Always create a fresh org name object rather than using hash references
+      const orgNameObject = {
+        $type$: 'OrganisationName',
+        name: options.llmData?.provider || 'AI Provider'
+      };
       profile.personDescriptions.push(orgNameObject);
-      console.log(`[${logPrefix}] Added OrganisationName object to profile personDescriptions`);
-    } else {
-      try {
-        console.log(`[${logPrefix}] Loading OrganisationName object from hash: ${orgNameHash}`);
-        const { obj: loadedOrgName } = await getObject(orgNameHash as unknown as SHA256Hash<any>);
-        profile.personDescriptions.push(loadedOrgName);
-        console.log(`[${logPrefix}] Added loaded OrganisationName object to profile personDescriptions`);
-      } catch (error) {
-        console.error(`[${logPrefix}] Failed to load OrganisationName object, using hash reference as fallback`);
-        profile.personDescriptions.push(orgNameHash);
-        console.log(`[${logPrefix}] Added OrganisationName hash to profile: ${orgNameHash}`);
-      }
+      console.log(`[${logPrefix}] Added fresh OrganisationName object directly to profile personDescriptions`);
+    } else if (options.llmData && options.llmData.provider) {
+      // If we somehow don't have a hash but do have provider info, add it directly
+      const orgNameObject = {
+        $type$: 'OrganisationName',
+        name: options.llmData.provider || 'LLM Provider'
+      };
+      profile.personDescriptions.push(orgNameObject);
+      console.log(`[${logPrefix}] Added OrganisationName object directly to profile personDescriptions (no hash case)`);
     }
   }
   
@@ -467,21 +479,14 @@ export async function createContact(
   const someoneData = (someone as any).pSomeone;
   const someoneIdHash = someoneData?.idHash || someone.idHash;
   
-  // Add Someone to contacts using the Someone ID
-  // This is how one.leute does it - use the Someone ID, not the Person ID
-  await leuteModel.addSomeoneElse(someoneIdHash as unknown as SHA256IdHash<Someone>);
-  
-  // Log all contacts right at this point
-  try {
-    if (typeof leuteModel.others === 'function') {
-      const otherContacts = await leuteModel.others();
-      console.log(`[${logPrefix}] CURRENT CONTACTS after addSomeoneElse: ${otherContacts.length} contacts`);
-      otherContacts.forEach(contact => {
-        console.log(`[${logPrefix}] - Contact: personId=${contact.personId}, someoneId=${contact.idHash}`);
-      });
-    }
-  } catch (err) {
-    console.log(`[${logPrefix}] Error getting leuteModel.others():`, err);
+  // Explicitly save the LeuteModel to ensure the contact is persisted
+  // Add the Someone ID to contacts using the Someone ID 
+  // Use AppModel.addContact if available, otherwise log an error
+  if (appModel) {
+    await appModel.addContact(someoneIdHash);
+    console.log(`[${logPrefix}] Added contact to contacts list using AppModel.addContact`);
+  } else {
+    console.error(`[${logPrefix}] Cannot add contact to contacts list - AppModel not provided. The contact was created but not added to contacts.`);
   }
   
   // STEP 7: Verify the Someone can be retrieved
@@ -494,12 +499,13 @@ export async function createContact(
     throw new Error(error);
   }
   
+  console.log(`[${logPrefix}] Successfully created contact: ${options.displayName || email} (${personId})`);
+  
   // Return all the IDs for reference
   return {
     personId,
     someoneId: someone.idHash,
-    profileId: profile.idHash,
-    ...(llmHash ? { llmId: llmHash } : {})
+    profileId: profile.idHash
   };
 }
 
@@ -509,13 +515,13 @@ export async function createContact(
  * This function inspects the relationship between Person and Someone objects
  * to identify common issues in the Refinio ONE object relationships.
  * 
- * @param leuteModel The LeuteModel instance
  * @param personId The Person ID to inspect
+ * @param leuteModel The LeuteModel instance
  * @returns A diagnostic report about the Person-Someone relationship
  */
 export async function diagnoseContactCreation(
-  leuteModel: any, // Using 'any' type to avoid TypeScript errors with different LeuteModel implementations
-  personId: SHA256IdHash<Person>
+  personId: SHA256IdHash<Person>,
+  leuteModel: any // Using 'any' type to avoid TypeScript errors with different LeuteModel implementations
 ): Promise<{
   personExists: boolean;
   someoneExists: boolean;
@@ -567,7 +573,7 @@ export async function diagnoseContactCreation(
         diagnostics.push(`Profile found with ID: ${profile.idHash}`);
         
         // Check for PersonName and Email
-        const names = await profile.getPersonDescriptionsWithType?.('PersonName') || [];
+        const names = profile.descriptionsOfType ? profile.descriptionsOfType('PersonName') : [];
         diagnostics.push(`Found ${names.length} PersonName descriptions`);
         
         const emails = await profile.getCommunicationEndpointsWithType?.('Email') || [];
@@ -657,4 +663,26 @@ export async function diagnoseContactCreation(
   }
   
   return result;
-} 
+}
+
+/**
+ * Creates a Someone ID from a Person ID
+ * @param personId The ID of the person
+ * @returns A promise that resolves to the Someone ID
+ */
+async function createSomeoneIdFromPersonId(personId: string): Promise<string> {
+  // In the actual implementation, this would use the proper hash function
+  // For now, we'll use a simple prefix to simulate the ID creation
+  return `someone-${personId}`;
+}
+
+/**
+ * Creates a Profile ID from a Person ID
+ * @param personId The ID of the person
+ * @returns A promise that resolves to the Profile ID
+ */
+async function createProfileIdFromPersonId(personId: string): Promise<string> {
+  // In the actual implementation, this would use the proper hash function
+  // For now, we'll use a simple prefix to simulate the ID creation
+  return `profile-${personId}`;
+}

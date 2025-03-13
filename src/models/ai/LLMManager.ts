@@ -500,13 +500,41 @@ export class LLMManager {
           console.log('[LLMManager] Starting channel creation, t+0ms');
           
           try {
-            // Use our new helper method with timeout protection
-            const channelId = await this.createChannelWithTimeout('llm', 8000);
-            console.log(`[LLMManager] Channel creation operation completed, result: ${channelId ? 'success' : 'failure'}`);
+            // Create channel with error diagnostics
+            if (!this.channelManager) {
+              throw new Error('Channel manager not available for LLM channel creation');
+            }
+            
+            // Log all available methods for diagnostics
+            console.log('[LLMManager] Available methods on channelManager:', 
+              Object.getOwnPropertyNames(Object.getPrototypeOf(this.channelManager))
+                .filter(name => typeof (this.channelManager as any)[name] === 'function')
+            );
+            
+            // Check if createChannel method exists
+            if (typeof (this.channelManager as any).createChannel !== 'function') {
+              console.error('[LLMManager] createChannel method not found on channelManager');
+              console.log('[LLMManager] Trying alternative channel creation methods...');
+              
+              // Try alternative methods if they exist
+              if (typeof (this.channelManager as any).addChannel === 'function') {
+                const channelId = await (this.channelManager as any).addChannel('llm');
+                console.log(`[LLMManager] Channel "llm" created successfully with ID: ${channelId}`);
+              } else if (typeof (this.channelManager as any).newChannel === 'function') {
+                const channelId = await (this.channelManager as any).newChannel('llm');
+                console.log(`[LLMManager] Channel "llm" created successfully with ID: ${channelId}`);
+              } else {
+                throw new Error('No method found to create a channel - ChannelManager API mismatch');
+              }
+            } else {
+              // Standard method exists
+              const channelId = await (this.channelManager as any).createChannel('llm');
+              console.log(`[LLMManager] Channel "llm" created successfully with ID: ${channelId}`);
+            }
           } catch (channelError) {
             console.error('[LLMManager] Error creating LLM channel:', channelError);
             console.error('[LLMManager] Stack trace:', channelError instanceof Error ? channelError.stack : 'No stack trace available');
-            // Continue despite error - return empty models array
+            throw channelError; // Propagate the error rather than silently continuing
           }
           
           return models; // Return empty array since channel was just created
@@ -1360,46 +1388,53 @@ export class LLMManager {
     }
   }
 
-  /**
-   * Private helper to create a channel with timeout protection
-   * This method provides better diagnostics and avoids hanging indefinitely
-   */
-  private async createChannelWithTimeout(channelName: string, timeoutMs = 5000): Promise<string | null> {
-    console.log(`[LLMManager] Creating channel "${channelName}" with ${timeoutMs}ms timeout`);
+  // Replace createChannelWithTimeout with a direct creation method
+  private async createChannel(channelName: string): Promise<string> {
+    console.log(`[LLMManager] Creating channel "${channelName}"`);
+    
+    if (!this.channelManager) {
+      const error = new Error('Channel manager not available');
+      console.error(`[LLMManager] ${error.message}`);
+      throw error;
+    }
     
     try {
-      if (!this.channelManager) {
-        console.warn('[LLMManager] Channel manager not available');
-        return null;
-      }
+      // Log all available methods for diagnostics
+      console.log('[LLMManager] Available methods on channelManager:', 
+        Object.getOwnPropertyNames(Object.getPrototypeOf(this.channelManager))
+          .filter(name => typeof (this.channelManager as any)[name] === 'function')
+      );
       
-      // Create promises for channel creation and timeout
-      const channelPromise = new Promise<string>(async (resolve, reject) => {
-        try {
-          console.log(`[LLMManager] Starting channelManager.createChannel("${channelName}")`);
-          const channelId = await (this.channelManager as any).createChannel(channelName);
+      // Check if createChannel method exists
+      if (typeof (this.channelManager as any).createChannel !== 'function') {
+        console.error('[LLMManager] createChannel method not found on channelManager');
+        console.log('[LLMManager] Trying alternative channel creation methods...');
+        
+        // Try alternative methods if they exist
+        if (typeof (this.channelManager as any).addChannel === 'function') {
+          console.log(`[LLMManager] Using addChannel method for "${channelName}"`);
+          const channelId = await (this.channelManager as any).addChannel(channelName);
           console.log(`[LLMManager] Channel "${channelName}" created successfully with ID: ${channelId}`);
-          resolve(channelId);
-        } catch (error) {
-          console.error(`[LLMManager] Error creating channel "${channelName}":`, error);
-          reject(error);
+          return channelId;
+        } else if (typeof (this.channelManager as any).newChannel === 'function') {
+          console.log(`[LLMManager] Using newChannel method for "${channelName}"`);
+          const channelId = await (this.channelManager as any).newChannel(channelName);
+          console.log(`[LLMManager] Channel "${channelName}" created successfully with ID: ${channelId}`);
+          return channelId;
+        } else {
+          throw new Error('No method found to create a channel - ChannelManager API mismatch');
         }
-      });
-      
-      const timeoutPromise = new Promise<string>((_, reject) => {
-        setTimeout(() => {
-          const error = new Error(`Channel "${channelName}" creation timed out after ${timeoutMs}ms`);
-          console.error(`[LLMManager] ${error.message}`);
-          reject(error);
-        }, timeoutMs);
-      });
-      
-      // Race the promises to ensure we don't hang indefinitely
-      return await Promise.race([channelPromise, timeoutPromise]);
+      } else {
+        // Standard method exists
+        console.log(`[LLMManager] Starting channelManager.createChannel("${channelName}")`);
+        const channelId = await (this.channelManager as any).createChannel(channelName);
+        console.log(`[LLMManager] Channel "${channelName}" created successfully with ID: ${channelId}`);
+        return channelId;
+      }
     } catch (error) {
       console.error(`[LLMManager] Failed to create channel "${channelName}":`, error);
       console.error(`[LLMManager] Stack trace:`, error instanceof Error ? error.stack : 'No stack trace available');
-      return null;
+      throw error; // Propagate the error
     }
   }
 }
