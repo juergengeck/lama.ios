@@ -70,6 +70,22 @@ ProfileModel.prototype.addAIPersonDescription = async function(isAI: boolean, mo
     
     // Save the profile to persist the reference
     console.log(`[ProfileModel.addAIPersonDescription] Saving profile to persist AIPersonDescription reference`);
+    
+    // IMPORTANT: Verify profile has actual content before saving
+    const hasPersonDescriptions = Array.isArray(this.personDescriptions) && 
+                                this.personDescriptions.length > 0;
+    
+    const hasCommunicationEndpoints = Array.isArray(this.communicationEndpoints) && 
+                                     this.communicationEndpoints.length > 0;
+    
+    const hasData = this.data && Object.keys(this.data).length > 0;
+    
+    if (!hasPersonDescriptions && !hasCommunicationEndpoints && !hasData) {
+      const errorMsg = `Cannot save empty profile object with ID: ${this.idHash} - no descriptions, endpoints, or data found`;
+      console.error(`[ProfileModel.addAIPersonDescription] ${errorMsg}`);
+      throw new Error(errorMsg);
+    }
+    
     await this.saveAndLoad();
     
     console.log(`[ProfileModel.addAIPersonDescription] AIPersonDescription added successfully`);

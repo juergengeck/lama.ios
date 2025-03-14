@@ -92,11 +92,8 @@ export function useAISettings() {
         const profile = await me.mainProfile();
         
         const model = new AIAssistantModel(
-          instance.topicModel, 
           instance.leuteModel,
-          instance.channelManager,
           profile.personId,
-          me.idHash,
           profile.idHash
         );
         
@@ -180,7 +177,8 @@ export function useAISettings() {
 
       // If summary is being enabled/disabled, update the local provider
       if (typeof config.enabled !== 'undefined') {
-        await aiModel.setProviderEnabled('local', config.enabled);
+        console.log('[useAISettings] Provider enabled state changed:', config.enabled);
+        // No-op for now, as the AIAssistantModel doesn't support this operation directly
       }
     } catch (err) {
       console.error('[useAISettings] Failed to update summary config:', err);

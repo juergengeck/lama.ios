@@ -272,7 +272,20 @@ function setupAuthStateHandler(auth: MultiUser): void {
         await clearModel();
       } else if (toState === 'logged_in') {
         console.log('[Init] Initializing app model after login');
-        await initModel(auth);
+        try {
+          await initModel(auth);
+          console.log('[Init] Model initialized successfully');
+        } catch (initError) {
+          console.error('[Init] Failed to initialize model:', initError);
+          if (initError instanceof Error) {
+            // Log the error details for debugging
+            console.error('[Init] Error details:', initError.message);
+            console.error('[Init] Error stack:', initError.stack);
+          }
+          
+          // Don't rethrow - we want to keep the auth state handler running
+          // Just log the error and continue
+        }
       } else if (toState === 'logged_out' || toState === 'logging_out') {
         console.log('[Init] Cleaning up after logout');
         await clearModel();

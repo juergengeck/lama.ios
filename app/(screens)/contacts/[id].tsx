@@ -6,7 +6,14 @@ import { useTranslation } from 'react-i18next';
 import { useInstance } from '@src/providers/app';
 import { Namespaces } from '@src/i18n/namespaces';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
+import ProfileModelClass from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
+import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
+import { getObjectByIdHash, getCurrentVersion } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 
 // Debug Helper component
 const DebugInfo = ({ title, data, expanded = false }: { title: string, data: any, expanded?: boolean }) => {
@@ -223,7 +230,9 @@ export default function ContactDetailsScreen() {
           
           // Add to contacts
           try {
-            await instance.leuteModel.addSomeoneElse(personId);
+            // Cast to proper SHA256IdHash<Someone> type for addSomeoneElse
+            // Need to cast to unknown first to satisfy TypeScript
+            await instance.leuteModel.addSomeoneElse(personId as unknown as SHA256IdHash<Someone>);
             addDebugLog("Added person to contacts. Getting updated contacts list.");
             
             // Get updated contacts list
@@ -292,19 +301,74 @@ export default function ContactDetailsScreen() {
         addDebugLog("Attempting to get main profile with someone.mainProfile()");
         let profile;
         try {
+          // Use the Someone.mainProfile() method directly - this already handles proper profile loading
           profile = await someone.mainProfile();
-          addDebugLog(`Profile from mainProfile: ${profile ? 'found' : 'not found'}`);
+          
+          if (!profile) {
+            throw new Error('No profile returned from mainProfile()');
+          }
+          
+          addDebugLog(`Successfully loaded profile with ID: ${profile.idHash}`);
+          
+          // Log the loaded profile structure for debugging
+          addDebugLog(`Profile details:`);
+          addDebugLog(`- Person ID: ${profile.personId}`);
+          addDebugLog(`- Description count: ${Array.isArray(profile.personDescriptions) ? profile.personDescriptions.length : 0}`);
+          addDebugLog(`- Communication endpoints count: ${Array.isArray(profile.communicationEndpoints) ? profile.communicationEndpoints.length : 0}`);
+          addDebugLog(`- Has data: ${profile.data ? 'yes' : 'no'}`);
+          if (profile.data) {
+            addDebugLog(`- Data fields: ${Object.keys(profile.data).join(', ')}`);
+          }
+          
+          // Optional: Check if we need to inspect raw object version data for debugging
+          if (profile.personDescriptions.length === 0 && profile.communicationEndpoints.length === 0) {
+            addDebugLog(`WARNING: Profile has no descriptions or endpoints, inspecting raw version data...`);
+            
+            // First, get the profile ID hash
+            const profileIdHash = await someone.mainProfile();
+            
+            // DIRECT APPROACH: Get the raw version data directly for debugging only
+            const result = await getObjectByIdHash(profileIdHash.idHash);
+            const currentVersion = await getCurrentVersion(profileIdHash.idHash);
+            
+            addDebugLog(`DIRECT VERSION DATA for ${profileIdHash.idHash}:`);
+            addDebugLog(`Result object: ${JSON.stringify(result.obj)}`);
+            addDebugLog(`Hash: ${result.hash}`);
+            addDebugLog(`Status: ${result.status}`);
+            addDebugLog(`Timestamp: ${result.timestamp}`);
+            addDebugLog(`Current version object: ${JSON.stringify(currentVersion?.obj)}`);
+            addDebugLog(`Current version hash: ${currentVersion?.hash}`);
+            
+            // Log the actual Profile object structure
+            if (result.obj) {
+              const profileObj = result.obj;
+              addDebugLog(`Profile Object Properties for ${profileIdHash.idHash}:`);
+              addDebugLog(`Type: ${profileObj.$type$}`);
+              addDebugLog(`Version hash: ${profileObj.$versionHash$}`);
+              addDebugLog(`Profile ID: ${profileObj.profileId}`);
+              addDebugLog(`Person ID: ${profileObj.personId}`);
+              addDebugLog(`Owner: ${profileObj.owner}`);
+              addDebugLog(`Communication endpoint count: ${Array.isArray(profileObj.communicationEndpoint) ? profileObj.communicationEndpoint.length : 'not an array'}`);
+              addDebugLog(`Person description count: ${Array.isArray(profileObj.personDescription) ? profileObj.personDescription.length : 'not an array'}`);
+            }
+          }
+          
           logObjectDetails('[Profile]', profile);
         } catch (profileError) {
-          addDebugLog(`Error getting mainProfile: ${profileError}`);
+          addDebugLog(`Error getting/loading profile: ${profileError}`);
           // Try alternative approaches if mainProfile fails
           if (someone.profiles && typeof someone.profiles === 'function') {
             try {
               const allProfiles = await someone.profiles();
               addDebugLog(`Found ${allProfiles.length} profiles via profiles() method`);
               if (allProfiles.length > 0) {
-                profile = allProfiles[0];
-                addDebugLog(`Using first profile from profiles() method`);
+                // Get the profile ID hash
+                const profileIdHash = allProfiles[0];
+                
+                // Use ProfileModelClass to get a properly initialized profile with all data loaded
+                profile = await ProfileModelClass.constructFromLatestVersion(profileIdHash.idHash);
+                
+                addDebugLog(`Using first profile from profiles() method and loading latest version`);
               }
             } catch (e) {
               addDebugLog(`Error getting profiles: ${e}`);
@@ -319,11 +383,13 @@ export default function ContactDetailsScreen() {
           return;
         }
         
-        addDebugLog(`Profile retrieved. Type: ${profile.$type$}, ID: ${profile.idHash}`);
+        // Use casting for accessing $type$ on the profile
+        const profileType = (profile as any).$type$ || 'Unknown Type';
+        addDebugLog(`Profile retrieved. Type: ${profileType}, ID: ${profile.idHash}`);
         
         // Store profile for debugging
         const safeProfile = {
-          $type$: profile.$type$ || 'Unknown Type',
+          $type$: (profile as any).$type$ || 'Unknown Type',
           idHash: profile.idHash || 'Unknown idHash',
           personId: profile.personId || 'Unknown personId',
           personDescriptions: profile.personDescriptions || [],

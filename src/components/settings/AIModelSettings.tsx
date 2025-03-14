@@ -398,11 +398,16 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         
         // Setup the AI contact
         console.log(`[AIModelSettings] Setting up AI contact with personId: ${aiPersonId}, name: ${displayName}`);
-        await aiAssistantModel.setupAIContact(
-          aiPersonId,
-          displayName,
-          aiMetadata,
-          undefined,
+        await aiAssistantModel.createAIContact(
+          {
+            displayName: displayName,
+            personId: aiPersonId,
+            llmData: {
+              name: importedModel.name,
+              type: importedModel.modelType,
+              provider: importedModel.provider || 'lama'
+            }
+          },
           appModel
         );
         
@@ -554,11 +559,16 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         
         // Setup the AI contact
         console.log(`[AIModelSettings] Setting up AI contact with personId: ${aiPersonId}, name: ${displayName}`);
-        await aiAssistantModel.setupAIContact(
-          aiPersonId,
-          displayName,
-          aiMetadata,
-          undefined,
+        await aiAssistantModel.createAIContact(
+          {
+            displayName: displayName,
+            personId: aiPersonId,
+            llmData: {
+              name: importedModel.name,
+              type: importedModel.modelType,
+              provider: importedModel.provider || 'lama'
+            }
+          },
           appModel
         );
         

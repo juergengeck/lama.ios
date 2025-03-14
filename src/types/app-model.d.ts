@@ -7,8 +7,9 @@
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 
+// Use interface augmentation instead of class redeclaration to prevent 'duplicate identifier' error
 declare module '@src/models/AppModel' {
-  export class AppModel {
+  interface AppModel {
     /**
      * Add a contact directly to the leute.other array and save it
      * @param someoneId The Someone ID to add to contacts

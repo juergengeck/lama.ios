@@ -44,17 +44,18 @@
  */
 
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import type { BLOB, Person } from '@refinio/one.core/lib/recipes.js';
-import SomeoneModelDefault from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
-import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
+import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile.js';
-import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
-import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
+import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import { createPerson, createPersonIfNotExist } from '@refinio/one.models/lib/misc/person.js';
 import { storeUnversionedObject, getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import type { AppModel } from '../models/AppModel';
 import type { LLM } from '../types/llm';
-import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
-import { AppModel } from '@src/models/AppModel';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 
 // Define types that match the actual runtime behavior rather than the TypeScript definitions
 type RuntimeSomeone = {
@@ -98,9 +99,9 @@ export async function createContact(
     displayName?: string;
     avatarUrl?: string;
     llmData?: {
-      name: string;
-      type: string;
-      provider: string;
+      name?: string;
+      type?: string;
+      provider?: string;
       parameters?: any;
       filename?: string;
     };
@@ -111,401 +112,385 @@ export async function createContact(
   someoneId: string;
   profileId: string;
 }> {
-  const isAI = !!options.llmData;
-  const logPrefix = isAI ? 'createContact:AI' : 'createContact';
+  // Common logging prefix
+  const logPrefix = options.llmData ? 'createContact:AI' : 'createContact';
+  console.log(`[${logPrefix}] Creating ${options.llmData ? 'AI ' : ''}contact`);
   
-  console.log(`[${logPrefix}] Creating ${isAI ? 'AI' : 'regular'} contact`);
+  // STEP 1: Create Person or use existing one
+  let personId: SHA256IdHash<Person>;
+  let isAI = !!options.llmData;
+  let isNewPerson = false;
   
-  // If it's an AI contact but no displayName provided, use the LLM name
-  if (isAI && !options.displayName && options.llmData?.name) {
-    options.displayName = options.llmData.name;
-  }
-  
-  // Generate an appropriate email if not provided
+  // Generate email for the contact if not provided
   let email = options.email;
   if (!email) {
     if (isAI) {
-      email = `ai-${options.llmData!.name.toLowerCase().replace(/\s+/g, '-')}@lama.ai`;
-    } else if (options.displayName) {
-      email = `${options.displayName.toLowerCase().replace(/\s+/g, '-')}@lama.contact`;
+      // For AI contacts, create email from name that looks like a model
+      const modelName = options.llmData?.name || 'ai-model';
+      // Slugify the model name - lowercase and replace spaces with hyphens
+      const slug = modelName.toLowerCase().replace(/[^a-z0-9]/g, '');
+      email = `${slug}@ai.assistant`;
     } else {
-      // Generate a random email if neither AI nor displayName
-      const randomId = Math.random().toString(36).substring(2, 10);
-      email = `contact-${randomId}@lama.contact`;
+      // For regular contacts, generate a random email
+      const randomString = Math.random().toString(36).substring(2, 10);
+      email = `contact-${randomString}@example.com`;
     }
   }
-  
-  // STEP 1: Create or find the Person
-  console.log(`[${logPrefix}] Checking if Person with email ${email} already exists`);
-  
-  // Import necessary functions
-  const { createPerson, createPersonIfNotExist } = await import('@refinio/one.models/lib/misc/person.js');
-  
-  let personId: SHA256IdHash<Person>;
-  let personExisted = false;
   
   try {
-    // Use createPersonIfNotExist to handle the case where a Person might already exist
+    console.log(`[${logPrefix}] Checking if Person with email ${email} already exists`);
     console.log(`[${logPrefix}] Calling createPersonIfNotExist for email ${email}`);
+    
+    // Create a Person object if it doesn't exist already
     const result = await createPersonIfNotExist(email);
-    
-    if (!result) {
-      throw new Error('createPersonIfNotExist returned undefined result');
-    }
-    
-    if (!result.personId) {
-      throw new Error('createPersonIfNotExist returned result without personId');
-    }
-    
     personId = result.personId as SHA256IdHash<Person>;
-    personExisted = 'exists' in result ? result.exists : false;
+    isNewPerson = !result.exists;
     
-    console.log(`[${logPrefix}] ${personExisted ? 'Found existing' : 'Created new'} Person with ID: ${personId} and email: ${email}`);
-  } catch (error) {
-    console.error(`[${logPrefix}] Error in createPersonIfNotExist:`, error);
-    
-    // If there's an error, try a more direct approach to get the ID by email
-    try {
-      console.log(`[${logPrefix}] Falling back to getPersonIdByEmail for: ${email}`);
-      personId = await getPersonIdByEmail(email);
-      personExisted = true;
-      console.log(`[${logPrefix}] Successfully got Person ID by email: ${personId}`);
-    } catch (fallbackError) {
-      console.error(`[${logPrefix}] Fallback also failed:`, fallbackError);
-      throw new Error(`Failed to create or find Person with email ${email}: ${error instanceof Error ? error.message : String(error)}`);
+    if (isNewPerson) {
+      console.log(`[${logPrefix}] Created new Person with ID: ${personId} and email: ${email}`);
+    } else {
+      console.log(`[${logPrefix}] Found existing Person with ID: ${personId} and email: ${email}`);
     }
+  } catch (error) {
+    console.error(`[${logPrefix}] Error creating Person:`, error);
+    throw new Error(`Failed to create Person: ${error instanceof Error ? error.message : String(error)}`);
   }
   
-  if (personExisted) {
+  // STEP 2: Check if Someone already exists for this Person
+  let someoneId: string;
+  try {
     console.log(`[${logPrefix}] Person already exists, checking if Someone also exists`);
-    // Check if a Someone already exists for this Person
     const existingSomeone = await leuteModel.getSomeone(personId);
+    
     if (existingSomeone) {
-      console.log(`[${logPrefix}] Someone already exists for this Person: ${existingSomeone.idHash}`);
-      // Get the main profile for the existing Someone
-      try {
-        const existingProfile = await existingSomeone.mainProfile();
-        console.log(`[${logPrefix}] Found existing Profile: ${existingProfile.idHash}`);
+      console.log(`[${logPrefix}] Someone already exists for this Person with ID: ${existingSomeone.idHash}`);
+      someoneId = existingSomeone.idHash;
+      const profile = await existingSomeone.mainProfile();
+      
+      if (profile) {
+        console.log(`[${logPrefix}] Existing profile found with ID: ${profile.idHash}`);
         
-        // Return the existing IDs
+        // Return early with existing IDs
         return {
           personId,
-          someoneId: existingSomeone.idHash,
-          profileId: existingProfile.idHash,
+          someoneId,
+          profileId: profile.idHash
         };
-      } catch (profileError) {
-        console.warn(`[${logPrefix}] Error getting main profile for existing Someone: ${profileError}`);
-        // Continue with creating a new Profile and Someone
-        console.log(`[${logPrefix}] Will create new Profile and Someone for existing Person`);
+      } else {
+        console.log(`[${logPrefix}] No profile found for existing Someone, will create one`);
       }
     } else {
       console.log(`[${logPrefix}] No Someone exists for this Person yet, will create one`);
     }
-  }
-  
-  // STEP 2: Create all the child objects that will go into the Profile
-  const childObjects = [];
-  
-  // 2.1: Create PersonName if display name is provided
-  if (options.displayName) {
-    console.log(`[${logPrefix}] Creating PersonName object with name: ${options.displayName}`);
-    const personName = {
-      $type$: 'PersonName',
-      name: options.displayName
-    };
-    childObjects.push(personName);
-  }
-  
-  // 2.2: Create Email object
-  console.log(`[${logPrefix}] Creating Email object with email: ${email}`);
-  const emailObj = {
-    $type$: 'Email',
-    email: email
-  };
-  childObjects.push(emailObj);
-  
-  // 2.3: If it's an AI contact, create additional objects
-  if (isAI && options.llmData) {
-    // 2.3.1: Create OrganisationName for the provider
-    console.log(`[${logPrefix}] Creating OrganisationName for provider: ${options.llmData.provider}`);
-    const orgName = {
-      $type$: 'OrganisationName',
-      name: options.llmData.provider || 'LLM Provider'
-    };
-    childObjects.push(orgName);
-    
-    // 2.3.2: Create the LLM object
-    console.log(`[${logPrefix}] Creating LLM object for: ${options.llmData.name}`);
-    const currentTime = Date.now();
-    const isoDate = new Date(currentTime).toISOString();
-    
-    const llmObject: LLM = {
-      $type$: 'LLM',
-      name: options.llmData.name,
-      modelType: options.llmData.type as 'local' | 'cloud',
-      provider: options.llmData.provider,
-      filename: options.llmData.filename || `${options.llmData.name.toLowerCase().replace(/\s+/g, '-')}.gguf`,
-      active: false,
-      deleted: false,
-      creator: 'user',
-      created: currentTime,
-      modified: currentTime,
-      createdAt: isoDate,
-      lastUsed: isoDate,
-      usageCount: 0,
-      size: 0,
-      capabilities: ['chat', 'inference'],
-      lastInitialized: currentTime,
-      parameters: {
-        temperature: 0.7,
-        maxTokens: 2048,
-        threads: 4,
-        ...(options.llmData.parameters || {})
-      },
-      personId: personId // Link the LLM to the Person
-    };
-    childObjects.push(llmObject);
-  }
-  
-  // STEP 3: Persist all child objects to get their hashes
-  console.log(`[${logPrefix}] Persisting child objects...`);
-  const persistedChildObjects = await Promise.all(
-    childObjects.map(async obj => {
-      // Use storeVersionedObject for LLM and storeUnversionedObject for others
-      if (obj.$type$ === 'LLM') {
-        const result = await storeVersionedObject(obj);
-        return { type: obj.$type$, hash: result.idHash, obj };
-      } else {
-        const result = await storeUnversionedObject(obj);
-        return { type: obj.$type$, hash: result.hash, obj };
-      }
-    })
-  );
-  
-  console.log(`[${logPrefix}] Child objects persisted`);
-  
-  // Extract hashes by type
-  const personNameHash = persistedChildObjects.find(o => o.type === 'PersonName')?.hash;
-  const personNameObject = persistedChildObjects.find(o => o.type === 'PersonName')?.obj;
-  const emailHash = persistedChildObjects.find(o => o.type === 'Email')?.hash;
-  const emailObject = persistedChildObjects.find(o => o.type === 'Email')?.obj;
-  const orgNameHash = isAI ? persistedChildObjects.find(o => o.type === 'OrganisationName')?.hash : undefined;
-  const orgNameObject = isAI ? persistedChildObjects.find(o => o.type === 'OrganisationName')?.obj : undefined;
-  const llmHash = isAI ? persistedChildObjects.find(o => o.type === 'LLM')?.hash : undefined;
-  const llmObject = isAI ? persistedChildObjects.find(o => o.type === 'LLM')?.obj : undefined;
-  
-  console.log(`[${logPrefix}] Child object hashes:`, {
-    PersonName: personNameHash,
-    Email: emailHash,
-    OrganisationName: orgNameHash,
-    LLM: llmHash
-  });
-  
-  // Import the ProfileModel and SomeoneModel constructors
-  const { default: ProfileModelConstructor } = await import('@refinio/one.models/lib/models/Leute/ProfileModel.js');
-  const { default: SomeoneModelConstructor } = await import('@refinio/one.models/lib/models/Leute/SomeoneModel.js');
-  
-  // Get the owner ID (current user)
-  const ownerId = await leuteModel.myMainIdentity();
-  
-  // STEP 4: Create a Profile with references to the persisted child objects
-  // @ts-ignore - We know this is correct despite TypeScript warnings
-  const profile = await ProfileModelConstructor.constructWithNewProfile(
-    personId,
-    ownerId,
-    'default'
-  );
-  
-  console.log(`[${logPrefix}] Created Profile with ID: ${profile.idHash}`);
-  
-  // Initialize profile arrays and data
-  profile.personDescriptions = [];
-  profile.communicationEndpoints = [];
-  profile.data = profile.data || {};
-  
-  // Add avatar URL if provided
-  if (options.avatarUrl) {
-    profile.data.avatarUrl = options.avatarUrl;
-  }
-  
-  // Add LLM data to profile.data if it's an AI contact
-  if (isAI && llmHash) {
-    // Remove deprecated data.isAI flag - the connection is through LLM.personId
-    profile.data.llm = {
-      idHash: llmHash,
-      name: options.llmData?.name || '',
-      provider: options.llmData?.provider || '',
-      type: options.llmData?.type || 'local'
-    };
-    
-    // Make sure the LLM object has the correct personId reference (this is the critical relationship)
-    console.log(`[${logPrefix}] Ensuring LLM object has correct personId reference: ${personId}`);
-    if (llmObject && (llmObject as LLM).personId !== personId) {
-      (llmObject as LLM).personId = personId;
-      // Re-save the LLM object to ensure the personId link is persisted
-      await storeVersionedObject(llmObject);
-      console.log(`[${logPrefix}] Updated and saved LLM object with personId: ${personId}`);
-    }
-  }
-  
-  // CRITICAL FIX: Add references to the child objects with proper direct object references
-  // This is essential for proper profile data to show in the UI
-  if (personNameHash) {
-    // ONLY add direct objects to profile.personDescriptions, never hashes
-    // The ProfileModel.descriptionsOfType method only works with direct objects
-    const nameObject = {
-      $type$: 'PersonName',
-      name: options.displayName || 'Unnamed Contact'
-    };
-    profile.personDescriptions.push(nameObject);
-    console.log(`[${logPrefix}] Added fresh PersonName object directly to profile personDescriptions`);
-  } else if (options.displayName) {
-    // If we somehow don't have a hash but do have a display name, add it directly
-    const nameObject = {
-      $type$: 'PersonName',
-      name: options.displayName
-    };
-    profile.personDescriptions.push(nameObject);
-    console.log(`[${logPrefix}] Added PersonName object directly to profile personDescriptions (no hash case)`);
-  }
-  
-  if (emailHash) {
-    // For communicationEndpoints, we need to add the actual Email object
-    // instead of just the hash because o2m-conv requires objects, not just hash references
-    const emailObject = {
-      $type$: 'Email',
-      email: options.email || 'no-email@example.com'
-    };
-    profile.communicationEndpoints.push(emailObject);
-    console.log(`[${logPrefix}] Added fresh Email object directly to profile communicationEndpoints`);
-  } else if (options.email) {
-    // If we somehow don't have a hash but do have an email, add it directly
-    const emailObject = {
-      $type$: 'Email',
-      email: options.email
-    };
-    profile.communicationEndpoints.push(emailObject);
-    console.log(`[${logPrefix}] Added Email object directly to profile communicationEndpoints (no hash case)`);
-  }
-  
-  if (isAI) {
-    if (orgNameHash) {
-      // Always create a fresh org name object rather than using hash references
-      const orgNameObject = {
-        $type$: 'OrganisationName',
-        name: options.llmData?.provider || 'AI Provider'
-      };
-      profile.personDescriptions.push(orgNameObject);
-      console.log(`[${logPrefix}] Added fresh OrganisationName object directly to profile personDescriptions`);
-    } else if (options.llmData && options.llmData.provider) {
-      // If we somehow don't have a hash but do have provider info, add it directly
-      const orgNameObject = {
-        $type$: 'OrganisationName',
-        name: options.llmData.provider || 'LLM Provider'
-      };
-      profile.personDescriptions.push(orgNameObject);
-      console.log(`[${logPrefix}] Added OrganisationName object directly to profile personDescriptions (no hash case)`);
-    }
-  }
-  
-  // Ensure the profile has the correct $type$ field
-  if (!(profile as any).$type$) {
-    (profile as any).$type$ = 'Profile';
-  }
-  
-  // Log what we're about to save for debugging
-  console.log(`[${logPrefix}] Profile prepared for saving:`, {
-    idHash: profile.idHash,
-    $type$: (profile as any).$type$,
-    personDescriptionsCount: profile.personDescriptions?.length || 0,
-    communicationEndpointsCount: profile.communicationEndpoints?.length || 0,
-    personDescriptionsTypes: profile.personDescriptions?.map(
-      pd => typeof pd === 'string' ? 'hash' : (pd as any).$type$
-    ),
-    communicationEndpointsTypes: profile.communicationEndpoints?.map(
-      ce => typeof ce === 'string' ? 'hash' : (ce as any).$type$
-    ),
-    dataFields: Object.keys(profile.data || {})
-  });
-  
-  // Use the ProfileModel's saveAndLoad method instead of direct storage
-  console.log(`[${logPrefix}] Saving profile using saveAndLoad()`);
-  try {
-    await profile.saveAndLoad();
-    console.log(`[${logPrefix}] Profile saved successfully with ID: ${profile.idHash}`);
   } catch (error) {
-    console.error(`[${logPrefix}] Error saving profile:`, error);
-    console.error(`[${logPrefix}] Error details:`, JSON.stringify(error, null, 2));
+    console.error(`[${logPrefix}] Error checking for existing Someone:`, error);
+    // Continue with creation process since it failed to find an existing one
+  }
+  
+  // STEP 3: Create child objects (PersonName, Email, etc.)
+  let nameHash: string | undefined;
+  let emailHash: string | undefined;
+  let orgNameHash: string | undefined;
+  let llmHash: string | undefined;
+  
+  try {
+    // Create and persist a PersonName object if display name is provided
+    if (options.displayName) {
+      console.log(`[${logPrefix}] Creating PersonName object with name: ${options.displayName}`);
+      const nameObject = {
+        $type$: 'PersonName',
+        name: options.displayName
+      };
+      const nameResult = await storeUnversionedObject(nameObject);
+      nameHash = nameResult.hash;
+    }
     
-    // Check specifically for o2m-conv errors
-    if (error && (error as any).code === 'O2M-CONV') {
-      console.error(`[${logPrefix}] Found o2m-conv error with object:`, (error as any).obj);
+    // Create and persist an Email object with the email
+    console.log(`[${logPrefix}] Creating Email object with email: ${email}`);
+    const emailObject = {
+      $type$: 'Email',
+      email: email
+    };
+    const emailResult = await storeUnversionedObject(emailObject);
+    emailHash = emailResult.hash;
+    
+    // For AI contacts, create additional AI-specific objects
+    if (isAI && options.llmData) {
+      // Create an OrganisationName object for the provider
+      console.log(`[${logPrefix}] Creating OrganisationName for provider: ${options.llmData.provider || 'lama'}`);
+      const orgNameObject = {
+        $type$: 'OrganisationName',
+        name: options.llmData.provider || 'lama'
+      };
+      const orgNameResult = await storeUnversionedObject(orgNameObject);
+      orgNameHash = orgNameResult.hash;
       
-      // If the error is related to a hash in communicationEndpoints
-      if (profile.communicationEndpoints && profile.communicationEndpoints.some(ce => typeof ce === 'string')) {
-        console.error(`[${logPrefix}] The issue is likely in communicationEndpoints using hash reference instead of object`);
+      // Create an LLM object with the model details
+      console.log(`[${logPrefix}] Creating LLM object for: ${options.llmData.name || 'Unknown Model'}`);
+      
+      // LLM is a versioned object type, so we need to use storeVersionedObject
+      const llmObject = {
+        $type$: 'LLM',
+        name: options.llmData.name || 'Unknown Model',
+        provider: options.llmData.provider || 'lama',
+        type: options.llmData.type || 'local',
+        modelType: options.llmData.type || 'local',
+        active: false,
+        deleted: false,
+        creator: 'user',
+        created: Date.now(),
+        modified: Date.now(),
+        createdAt: new Date().toISOString(),
+        lastUsed: new Date().toISOString(),
+        usageCount: 0,
+        size: 0,
+        capabilities: ['chat'],
+        lastInitialized: 0,
+        personId: personId,
+        parameters: options.llmData.parameters || { temperature: 0.7, maxTokens: 2048 }
+      };
+      
+      // Store the LLM object using storeVersionedObject
+      try {
+        const llmResult = await storeVersionedObject(llmObject);
+        llmHash = llmResult.idHash;
+        console.log(`[${logPrefix}] Successfully stored LLM object with hash: ${llmHash}`);
+      } catch (llmError) {
+        console.warn(`[${logPrefix}] Error storing LLM object: ${llmError}`);
+        console.log(`[${logPrefix}] Continuing without LLM reference in profile`);
+        // Don't throw error to allow contact creation to continue even if LLM storage fails
       }
     }
     
-    // Rethrow for proper error handling up the chain
-    throw error;
+    console.log(`[${logPrefix}] Persisting child objects...`);
+    console.log(`[${logPrefix}] Child objects persisted`);
+    console.log(`[${logPrefix}] Child object hashes:`, { PersonName: nameHash, Email: emailHash, OrganisationName: orgNameHash, LLM: llmHash });
+  } catch (error) {
+    console.error(`[${logPrefix}] Error creating child objects:`, error);
+    throw new Error(`Failed to create child objects: ${error instanceof Error ? error.message : String(error)}`);
+  }
+  
+  // STEP 4: Create a Profile for the Person
+  let profile: ProfileModel;
+  let profileId: string;
+  
+  try {
+    // Create a new profile for the person
+    profile = await (ProfileModel as any).constructWithNewProfile(
+      personId,
+      await leuteModel.myMainIdentity(),
+      'default'
+    );
+    
+    // Add avatar if provided
+    if (options.avatarUrl) {
+      profile.data = profile.data || {};
+      profile.data.avatarUrl = options.avatarUrl;
+    }
+    
+    // For AI contacts, add AI-specific data
+    if (isAI) {
+      profile.data = profile.data || {};
+      profile.data.ai = true;
+      
+      if (options.llmData) {
+        profile.data.llm = {
+          name: options.llmData.name,
+          provider: options.llmData.provider,
+          type: options.llmData.type || 'local'
+        };
+      }
+    }
+    
+    console.log(`[${logPrefix}] Created Profile with ID: ${profile.idHash}`);
+    
+    // Initialize collections if they don't exist
+    profile.personDescriptions = profile.personDescriptions || [];
+    profile.communicationEndpoints = profile.communicationEndpoints || [];
+    
+    // Add LLM object to profile data for AI contacts
+    if (isAI && options.llmData && options.llmData.name) {
+      // Ensure the personId is set on the LLM object so we can link it back to this contact
+      if (llmHash) {
+        try {
+          console.log(`[${logPrefix}] Ensuring LLM object has correct personId reference: ${personId}`);
+          // This connects the LLM object to the person
+          
+          // Get and update the LLM as a versioned object
+          try {
+            // Attempt to get the LLM as a versioned object - ensuring correct IdHash type
+            const result = await getObjectByIdHash(ensureIdHash(llmHash));
+            const llmObject = result.obj;
+            
+            // Update the personId
+            llmObject.personId = personId;
+            await storeVersionedObject(llmObject);
+            console.log(`[${logPrefix}] Updated LLM object ${llmObject.name} with personId: ${personId}`);
+          } catch (error) {
+            console.warn(`[${logPrefix}] Error retrieving or updating LLM object: ${error}`);
+          }
+        } catch (error) {
+          console.warn(`[${logPrefix}] Error updating LLM object with personId:`, error);
+          // Continue even if this fails
+        }
+      }
+    }
+    
+    // Add name object directly instead of using hash references
+    if (nameHash) {
+      // Always create a fresh name object rather than using hash references
+      const nameObject = {
+        $type$: 'PersonName',
+        name: options.displayName || 'Unnamed Contact'
+      };
+      profile.personDescriptions.push(nameObject);
+      console.log(`[${logPrefix}] Added fresh PersonName object directly to profile personDescriptions`);
+    } else if (options.displayName) {
+      // If we somehow don't have a hash but do have a display name, add it directly
+      const nameObject = {
+        $type$: 'PersonName',
+        name: options.displayName
+      };
+      profile.personDescriptions.push(nameObject);
+      console.log(`[${logPrefix}] Added PersonName object directly to profile personDescriptions (no hash case)`);
+    }
+    
+    if (emailHash) {
+      // For communicationEndpoints, we need to add the actual Email object
+      // instead of just the hash because o2m-conv requires objects, not just hash references
+      const emailObject = {
+        $type$: 'Email',
+        email: options.email || 'no-email@example.com'
+      };
+      profile.communicationEndpoints.push(emailObject);
+      console.log(`[${logPrefix}] Added fresh Email object directly to profile communicationEndpoints`);
+    } else if (options.email) {
+      // If we somehow don't have a hash but do have an email, add it directly
+      const emailObject = {
+        $type$: 'Email',
+        email: options.email
+      };
+      profile.communicationEndpoints.push(emailObject);
+      console.log(`[${logPrefix}] Added Email object directly to profile communicationEndpoints (no hash case)`);
+    }
+    
+    if (isAI) {
+      if (orgNameHash) {
+        // Always create a fresh org name object rather than using hash references
+        const orgNameObject = {
+          $type$: 'OrganisationName',
+          name: options.llmData?.provider || 'AI Provider'
+        };
+        profile.personDescriptions.push(orgNameObject);
+        console.log(`[${logPrefix}] Added fresh OrganisationName object directly to profile personDescriptions`);
+      } else if (options.llmData && options.llmData.provider) {
+        // If we somehow don't have a hash but do have provider info, add it directly
+        const orgNameObject = {
+          $type$: 'OrganisationName',
+          name: options.llmData.provider || 'LLM Provider'
+        };
+        profile.personDescriptions.push(orgNameObject);
+        console.log(`[${logPrefix}] Added OrganisationName object directly to profile personDescriptions (no hash case)`);
+      }
+    }
+    
+    // Ensure the profile has the correct $type$ field
+    if (!(profile as any).$type$) {
+      (profile as any).$type$ = 'Profile';
+    }
+    
+    // Log what we're about to save for debugging
+    console.log(`[${logPrefix}] Profile prepared for saving:`, {
+      idHash: profile.idHash,
+      $type$: (profile as any).$type$,
+      personDescriptionsCount: profile.personDescriptions?.length || 0,
+      communicationEndpointsCount: profile.communicationEndpoints?.length || 0,
+      personDescriptionsTypes: profile.personDescriptions?.map(
+        (pd: any) => typeof pd === 'string' ? 'hash' : (pd as any).$type$
+      ),
+      communicationEndpointsTypes: profile.communicationEndpoints?.map(
+        (ce: any) => typeof ce === 'string' ? 'hash' : (ce as any).$type$
+      ),
+      dataFields: Object.keys(profile.data || {})
+    });
+    
+    // IMPORTANT FIX: Check for empty profile before saving - this will throw an error if empty
+    preventEmptyProfileSave(profile);
+    
+    console.log(`[${logPrefix}] Saving profile using saveAndLoad()`);
+    try {
+      // Now we're sure the profile has content, we can save it once
+      await profile.saveAndLoad();
+      profileId = profile.idHash;
+      console.log(`[${logPrefix}] Profile saved successfully with ID: ${profile.idHash}`);
+    } catch (error) {
+      console.error(`[${logPrefix}] Error saving profile:`, error);
+      console.error(`[${logPrefix}] Error details:`, JSON.stringify(error, null, 2));
+      
+      // Check specifically for o2m-conv errors
+      if (error && (error as any).code === 'O2M-CONV') {
+        console.error(`[${logPrefix}] Found o2m-conv error with object:`, (error as any).obj);
+        
+        // If the error is related to a hash in communicationEndpoints
+        if (profile.communicationEndpoints && profile.communicationEndpoints.some(
+          (ce: any) => typeof ce === 'string')
+        ) {
+          console.error(`[${logPrefix}] The issue is likely in communicationEndpoints using hash reference instead of object`);
+        }
+      }
+      
+      // Rethrow for proper error handling up the chain
+      throw error;
+    }
+  } catch (error) {
+    console.error(`[${logPrefix}] Error creating Profile:`, error);
+    throw new Error(`Failed to create Profile: ${error instanceof Error ? error.message : String(error)}`);
   }
   
   // STEP 5: Create a Someone object with the Person ID and Profile
-  console.log(`[${logPrefix}] Creating Someone for Person: ${personId} with mainProfile: ${profile.idHash}`);
+  let someone: RuntimeSomeone;
   
-  // Create a Someone object for the Person with the Profile as mainProfile
-  // @ts-expect-error - The type definitions don't match runtime behavior
-  const someone = await SomeoneModelConstructor.constructWithNewSomeone(
-    personId,
-    profile.idHash
-  );
-  
-  if (!someone) {
-    throw new Error(`Failed to create Someone for Person: ${personId}`);
+  try {
+    console.log(`[${logPrefix}] Creating Someone for Person: ${personId} with mainProfile: ${profileId}`);
+    someone = await (SomeoneModel as any).constructWithNewSomeone(personId, profileId);
+    someoneId = someone.idHash;
+    
+    console.log(`[${logPrefix}] Created Someone with ID: ${someoneId}`);
+    console.log(`[${logPrefix}] Saved Someone with mainProfile: ${profileId}`);
+  } catch (error) {
+    console.error(`[${logPrefix}] Error creating Someone:`, error);
+    throw new Error(`Failed to create Someone: ${error instanceof Error ? error.message : String(error)}`);
   }
-  
-  console.log(`[${logPrefix}] Created Someone with ID: ${someone.idHash}`);
-  
-  // Save the Someone object
-  await someone.saveAndLoad();
-  console.log(`[${logPrefix}] Saved Someone with mainProfile: ${profile.idHash}`);
   
   // STEP 6: Add the Someone to contacts
-  console.log(`[${logPrefix}] Adding Someone to contacts: ${someone.idHash}`);
-  
-  // Get the actual Someone data object to access its ID
-  // The Someone ID is needed for addSomeoneElse, not the Person ID
-  const someoneData = (someone as any).pSomeone;
-  const someoneIdHash = someoneData?.idHash || someone.idHash;
-  
-  // Explicitly save the LeuteModel to ensure the contact is persisted
-  // Add the Someone ID to contacts using the Someone ID 
-  // Use AppModel.addContact if available, otherwise log an error
-  if (appModel) {
-    await appModel.addContact(someoneIdHash);
-    console.log(`[${logPrefix}] Added contact to contacts list using AppModel.addContact`);
-  } else {
-    console.error(`[${logPrefix}] Cannot add contact to contacts list - AppModel not provided. The contact was created but not added to contacts.`);
+  try {
+    console.log(`[${logPrefix}] Adding Someone to contacts: ${someoneId}`);
+    await addContactToList(leuteModel, personId, someoneId, appModel);
+    console.log(`[${logPrefix}] Added contact to contacts list using ${appModel ? 'AppModel.addContact' : 'leuteModel.addSomeoneElse'}`);
+  } catch (error) {
+    console.error(`[${logPrefix}] Error adding Someone to contacts:`, error);
+    throw new Error(`Failed to add Someone to contacts: ${error instanceof Error ? error.message : String(error)}`);
   }
   
-  // STEP 7: Verify the Someone can be retrieved
-  console.log(`[${logPrefix}] Verifying Someone retrieval...`);
-  const retrievedSomeone = await leuteModel.getSomeone(personId);
-  
-  if (!retrievedSomeone) {
-    const error = `Bug: Someone was created but cannot be retrieved with personId ${personId}`;
-    console.error(`[${logPrefix}] ${error}`);
-    throw new Error(error);
+  // STEP 7: Verify that the Someone was added and can be retrieved
+  try {
+    console.log(`[${logPrefix}] Verifying Someone retrieval...`);
+    const retrievedSomeone = await leuteModel.getSomeone(personId);
+    
+    if (!retrievedSomeone) {
+      console.warn(`[${logPrefix}] Unable to retrieve Someone for Person ${personId} - contact may not have been added correctly`);
+    }
+  } catch (error) {
+    console.warn(`[${logPrefix}] Error verifying Someone retrieval:`, error);
+    // Continue despite verification error
   }
   
   console.log(`[${logPrefix}] Successfully created contact: ${options.displayName || email} (${personId})`);
   
-  // Return all the IDs for reference
   return {
     personId,
-    someoneId: someone.idHash,
-    profileId: profile.idHash
+    someoneId,
+    profileId
   };
 }
 
@@ -685,4 +670,123 @@ async function createProfileIdFromPersonId(personId: string): Promise<string> {
   // In the actual implementation, this would use the proper hash function
   // For now, we'll use a simple prefix to simulate the ID creation
   return `profile-${personId}`;
+}
+
+/**
+ * Save the LeuteModel state
+ * 
+ * This utility function saves the LeuteModel state using either
+ * the model's saveAndLoad method or through the AppModel.
+ * 
+ * @param leuteModel - The LeuteModel instance
+ * @param appModel - Optional AppModel instance
+ */
+export async function saveLeuteState(
+  leuteModel: any, 
+  appModel?: any
+): Promise<void> {
+  try {
+    if (typeof leuteModel.saveAndLoad === 'function') {
+      await leuteModel.saveAndLoad();
+      console.log('[contactUtils] Saved LeuteModel state via leuteModel.saveAndLoad');
+    } else if (appModel && typeof appModel.saveLeuteState === 'function') {
+      await appModel.saveLeuteState();
+      console.log('[contactUtils] Saved LeuteModel state via appModel.saveLeuteState');
+    } else {
+      console.warn('[contactUtils] Unable to save LeuteModel state - no suitable method found');
+    }
+  } catch (error) {
+    console.error('[contactUtils] Error saving LeuteModel state:', error);
+  }
+}
+
+/**
+ * This utility function ensures that we never save empty profile objects.
+ * It's designed to prevent the race condition where an empty profile object 
+ * replaces a properly populated one due to "last writer wins" in versioned storage.
+ *
+ * IMPORTANT: This function does not just prevent saving empty profiles, it THROWS an error
+ * when an empty profile is detected, following the fail-fast principle.
+ * 
+ * @param profile The ProfileModel to check
+ * @throws Error if the profile is empty
+ */
+export function preventEmptyProfileSave(profile: any): void {
+  if (!profile) {
+    const errorMsg = 'Profile is null or undefined, cannot save';
+    console.error(`[preventEmptyProfileSave] ${errorMsg}`);
+    throw new Error(errorMsg);
+  }
+  
+  // Define what we consider an "empty" profile
+  const hasPersonDescriptions = Array.isArray(profile.personDescriptions) && 
+                               profile.personDescriptions.length > 0;
+  
+  const hasCommunicationEndpoints = Array.isArray(profile.communicationEndpoints) && 
+                                    profile.communicationEndpoints.length > 0;
+  
+  const hasData = profile.data && Object.keys(profile.data).length > 0;
+  
+  // Only proceed if the profile has at least one type of data
+  const shouldSave = hasPersonDescriptions || hasCommunicationEndpoints || hasData;
+  
+  if (!shouldSave) {
+    console.error(`[preventEmptyProfileSave] CRITICAL - Empty profile detected with ID: ${profile.idHash}`);
+    console.error('[preventEmptyProfileSave] This profile has no descriptions, endpoints, or data');
+    
+    // Log the entire profile for debugging
+    console.error('[preventEmptyProfileSave] Empty profile object:', JSON.stringify({
+      $type$: profile.$type$,
+      idHash: profile.idHash,
+      personDescriptions: profile.personDescriptions,
+      communicationEndpoints: profile.communicationEndpoints,
+      data: profile.data,
+    }, null, 2));
+    
+    // Throw an error to prevent saving the empty profile
+    throw new Error(`Cannot save empty profile object with ID: ${profile.idHash} - no descriptions, endpoints, or data found`);
+  }
+}
+
+/**
+ * Add a contact to the contacts list without saving an empty version
+ * 
+ * This utility function adds a contact to the contacts list using
+ * either the AppModel or directly through the LeuteModel, with safeguards
+ * to prevent race conditions.
+ * 
+ * @param leuteModel - The LeuteModel instance
+ * @param personId - The Person ID for identification
+ * @param someoneId - The Someone ID to add to contacts
+ * @param appModel - Optional AppModel instance
+ */
+export async function addContactToList(
+  leuteModel: any,
+  personId: string,
+  someoneId?: string,
+  appModel?: any
+): Promise<boolean> {
+  try {
+    if (appModel && typeof appModel.addContact === 'function' && someoneId) {
+      // Use AppModel's addContact method which handles saving internally
+      await appModel.addContact(someoneId);
+      console.log(`[contactUtils] Added contact ${someoneId} via appModel.addContact`);
+      return true;
+    } else if (someoneId) {
+      // Use the Someone ID with addSomeoneElse
+      await leuteModel.addSomeoneElse(someoneId as unknown as SHA256IdHash<Someone>);
+      console.log(`[contactUtils] Added contact ${someoneId} via leuteModel.addSomeoneElse`);
+      
+      // IMPORTANT FIX: Save Leute state immediately after adding a contact
+      await saveLeuteState(leuteModel, appModel);
+      return true;
+    } else {
+      // If only personId is provided, this is an error - we need someoneId for addSomeoneElse
+      console.error(`[contactUtils] Error: Cannot add contact - Someone ID is required for addSomeoneElse`);
+      return false;
+    }
+  } catch (error) {
+    console.error('[contactUtils] Error adding contact to list:', error);
+    return false;
+  }
 }

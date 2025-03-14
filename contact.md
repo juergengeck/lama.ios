@@ -139,11 +139,12 @@ This document outlines the architecture and implementation of contacts and conne
   1. Create a standard Person object with only the required fields
   2. Store it using `storeVersionedObject` to get a result with idHash
   3. Use the idHash from the result: `const personId = ensureIdHash<Person>(result.idHash)`
-  4. Register the contact with `leuteModel.addSomeoneElse(personId)`
-  5. Get the `Someone` object: `const someone = await leuteModel.getSomeone(personId)`
-  6. Create or get its profile: `const profile = await leuteModel.createProfileForPerson(personId)`
-  7. Add AI-specific descriptors to the profile
-  8. Save the profile: `await profile.saveAndLoad()`
+  4. Create a Someone object: `const someone = await SomeoneModel.constructWithNewSomeone(personId, profileId)`
+  5. Register the contact with `leuteModel.addSomeoneElse(someone.idHash)`
+  6. Get the `Someone` object: `const someone = await leuteModel.getSomeone(personId)`
+  7. Create or get its profile: `const profile = await leuteModel.createProfileForPerson(personId)`
+  8. Add AI-specific descriptors to the profile
+  9. Save the profile: `await profile.saveAndLoad()`
 
 ### Best Practices
 - Avoid storing objects with incorrect types or extra fields

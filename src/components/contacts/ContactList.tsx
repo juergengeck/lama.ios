@@ -16,10 +16,12 @@ import { useTranslation } from 'react-i18next';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { getObjectByIdHash, getCurrentVersion } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
-import AIAssistantModel, { isAIProfileAsync } from '../../models/AIAssistantModel';
+import type AIAssistantModel from '../../models/AIAssistantModel';
 
 /**
  * Interface for the profile data that might not be in the type definitions
@@ -80,6 +82,68 @@ interface SomeonePreview {
   avatar?: string;
 }
 
+/**
+ * Check if a profile belongs to an AI/LLM assistant
+ * This is a local implementation that doesn't require importing from AIAssistantModel
+ * 
+ * @param profile The profile to check
+ * @returns True if the profile is an AI profile
+ */
+async function isAIProfileAsync(profile: ProfileModel): Promise<boolean> {
+  // No profile, not an AI
+  if (!profile) {
+    return false;
+  }
+
+  // Check for AI flag in profile data
+  if (profile.data && profile.data.ai === true) {
+    return true;
+  }
+  
+  // Check for AI/LLM objects in person descriptions
+  if (profile.personDescriptions && Array.isArray(profile.personDescriptions)) {
+    // Check for AIPersonDescription type
+    const hasAIDescription = profile.personDescriptions.some(
+      (desc: any) => desc && (desc.$type$ === 'AIPersonDescription' || (desc.ai === true && desc.llm))
+    );
+    
+    if (hasAIDescription) {
+      return true;
+    }
+    
+    // Check for LLM object directly
+    const hasLLM = profile.personDescriptions.some(
+      (desc: any) => desc && desc.$type$ === 'LLM'
+    );
+    
+    if (hasLLM) {
+      return true;
+    }
+  }
+  
+  // Check email patterns associated with AI models
+  if (profile.communicationEndpoints && Array.isArray(profile.communicationEndpoints)) {
+    const hasAIEmail = profile.communicationEndpoints.some((endpoint: any) => {
+      if (endpoint && endpoint.$type$ === 'Email' && endpoint.email) {
+        const email = endpoint.email.toLowerCase();
+        return email.endsWith('@ai.assistant') || 
+                email.endsWith('@ai.model') || 
+                email.includes('assistant') || 
+                email.includes('model') || 
+                email.includes('ai-');
+      }
+      return false;
+    });
+    
+    if (hasAIEmail) {
+      return true;
+    }
+  }
+  
+  // Not detected as AI
+  return false;
+}
+
 export default function ContactList({ leuteModel, channelManager, aiModel }: ContactListProps) {
   const { t } = useTranslation('contacts');
   const router = useRouter();
@@ -108,6 +172,9 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
         throw new Error('No main profile found');
       }
       
+     // // get the profile version hash - removed because getObjectFromIdHash is not defined
+     // const profileVersion = getObjectFromIdHash(profile.idHash);
+
       // Try getting PersonName from personDescriptions
       if (profile.descriptionsOfType) {
         const names = profile.descriptionsOfType('PersonName');
@@ -197,13 +264,30 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
         throw new Error('Failed to get current user model');
       }
       
-      const mainProfile = await meModel.mainProfile();
+      // Get the profile ID hash first
+      const profileIdHash = await meModel.mainProfile();
       
-      if (!mainProfile) {
-        throw new Error('Failed to get main profile for current user');
+      if (!profileIdHash) {
+        throw new Error('Failed to get main profile ID for current user');
       }
       
-      console.log('[ContactList] Current user profile loaded');
+      console.log(`[ContactList] Got profile ID hash: ${profileIdHash.idHash}, now loading version info...`);
+      
+      // STRAIGHT APPROACH: Get the raw version data directly 
+      const result = await getObjectByIdHash(profileIdHash.idHash);
+      
+      // Get the current version directly
+      const currentVersion = await getCurrentVersion(profileIdHash.idHash);
+      
+      console.log(`[ContactList] DIRECT VERSION DATA:`, {
+        result: result, 
+        resultJson: JSON.stringify(result),
+        currentVersion: currentVersion,
+        currentVersionJson: currentVersion ? JSON.stringify(currentVersion) : "null"
+      });
+      
+      // Cast the result to the expected type for compatibility
+      const mainProfile = result.obj as unknown as ProfileModel;
       
       // Create the me contact entry
       setMe({
@@ -224,26 +308,66 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
         try {
           console.log(`[ContactList] Processing contact with ID: ${someoneModel.idHash}`);
           
+          // Load the profile directly from the SomeoneModel - this already uses constructFromLatestVersion internally
           const profile = await (someoneModel as SomeoneModelWithMethods).mainProfile();
+          
           if (!profile) {
             console.error(`[ContactList] No profile found for contact ${someoneModel.idHash}`);
             throw new Error(`No profile found for contact ${someoneModel.idHash}`);
           }
           
-          console.log(`[ContactList] Found profile ${profile.idHash} for contact ${someoneModel.idHash}`);
+          console.log(`[ContactList] Successfully loaded profile for contact ${someoneModel.idHash}`);
           
-          // Log profile details for debugging
-          const profileData = {
-            hasPersonDescriptions: Array.isArray(profile.personDescriptions) && profile.personDescriptions.length > 0,
-            personDescriptionsCount: profile.personDescriptions?.length || 0,
-            hasCommunicationEndpoints: Array.isArray(profile.communicationEndpoints) && profile.communicationEndpoints.length > 0,
-            communicationEndpointsCount: profile.communicationEndpoints?.length || 0,
-            dataFields: Object.keys(profile.data || {}),
-            hasLLMData: !!profile.data?.llm
-          };
+          // Log the loaded profile structure for debugging
+          console.log(`[ContactList] Profile details:`, {
+            idHash: profile.idHash,
+            personDescriptionsCount: Array.isArray(profile.personDescriptions) ? profile.personDescriptions.length : 0,
+            communicationEndpointsCount: Array.isArray(profile.communicationEndpoints) ? profile.communicationEndpoints.length : 0,
+            hasData: profile.data ? 'yes' : 'no',
+            dataFields: profile.data ? Object.keys(profile.data) : []
+          });
           
-          console.log(`[ContactList] Profile data for ${someoneModel.idHash}:`, profileData);
+          // Optional: Check if we need to inspect raw object version data
+          if (profile.personDescriptions.length === 0 && profile.communicationEndpoints.length === 0) {
+            console.log(`[ContactList] WARNING: Profile has no descriptions or endpoints, inspecting raw version data...`);
+            
+            // Get the profile ID hash first
+            const profileIdHash = await (someoneModel as SomeoneModelWithMethods).mainProfile();
+            
+            // DIRECT APPROACH: Get the raw version data directly for debugging only
+            const result = await getObjectByIdHash(profileIdHash.idHash);
+            const currentVersion = await getCurrentVersion(profileIdHash.idHash);
+            
+            console.log(`[ContactList] DIRECT VERSION DATA for ${profileIdHash.idHash}:`, {
+              resultObj: result.obj ? JSON.stringify(result.obj) : "null",
+              hash: result.hash,
+              status: result.status,
+              timestamp: result.timestamp,
+              currentVersionObj: currentVersion?.obj ? JSON.stringify(currentVersion.obj) : "null",
+              currentVersionHash: currentVersion?.hash
+            });
+            
+            // Log the actual Profile object structure
+            if (result.obj) {
+              const profileObj = result.obj;
+              console.log(`[ContactList] Profile Object Properties for ${profileIdHash.idHash}:`, {
+                type: profileObj.$type$,
+                versionHash: profileObj.$versionHash$,
+                profileId: profileObj.profileId,
+                personId: profileObj.personId,
+                owner: profileObj.owner,
+                communicationEndpointCount: Array.isArray(profileObj.communicationEndpoint) ? profileObj.communicationEndpoint.length : 'not an array',
+                personDescriptionCount: Array.isArray(profileObj.personDescription) ? profileObj.personDescription.length : 'not an array',
+                hasValidStructure: 
+                  profileObj.$type$ === 'Profile' && 
+                  typeof profileObj.profileId === 'string' &&
+                  Array.isArray(profileObj.communicationEndpoint) &&
+                  Array.isArray(profileObj.personDescription)
+              });
+            }
+          }
           
+          // Get the contact display name
           const name = await getDisplayName(someoneModel as SomeoneModelWithMethods);
           console.log(`[ContactList] Resolved display name for contact ${someoneModel.idHash}: "${name}"`);
           
@@ -251,7 +375,8 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
             name,
             mainProfile: profile,
             model: someoneModel,
-            avatar: undefined
+            avatar: undefined,
+            isAI: await isAIProfileAsync(profile)
           } as SomeonePreview;
         } catch (contactError) {
           console.error(`[ContactList] Error processing contact ${someoneModel.idHash}:`, contactError);
@@ -262,16 +387,11 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
         }
       });
       
-      // Wait for all promises to resolve
-      const contactPreviews = await Promise.all(contactPromises);
+      // Filter out failed contacts
+      const contacts = (await Promise.all(contactPromises)).filter(a => a !== null) as SomeonePreview[];
       
-      // Filter out any null entries and sort alphabetically
-      const validContacts = contactPreviews
-        .filter((contact): contact is SomeonePreview => contact !== null)
-        .sort((a, b) => a.name.localeCompare(b.name));
-      
-      console.log(`[ContactList] Processed ${validContacts.length} valid contacts`);
-      setOthers(validContacts);
+      console.log(`[ContactList] Processed ${contacts.length} valid contacts`);
+      setOthers(contacts);
     } catch (error) {
       console.error('[ContactList] Error loading contacts:', error);
       setError(`Failed to load contacts: ${error instanceof Error ? error.message : String(error)}`);

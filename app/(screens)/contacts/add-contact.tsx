@@ -7,6 +7,7 @@ import { useInstance } from '@src/providers/app';
 import { Namespaces } from '@src/i18n/namespaces';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import QRCodeScanner from '@src/components/contacts/QRCodeScanner';
 import { InviteManager } from '@src/models/contacts/InviteManager';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
@@ -110,11 +111,13 @@ export default function AddContactScreen() {
         const someoneId = await instance.leuteModel.createSomeoneWithShallowIdentity(email.trim());
         console.log(`[Contact Creation] Created Someone with ID: ${someoneId}`);
         
-        // Ensure person is added to contacts to establish all necessary relationships
-        await instance.leuteModel.addSomeoneElse(someoneId as unknown as SHA256IdHash<Person>);
-        console.log(`[Contact Creation] Added Person to contacts to establish relationship`);
+        // Step 2: Add the Someone to contacts
+        // Use proper type casting for the Someone ID
+        await instance.leuteModel.addSomeoneElse(someoneId as SHA256IdHash<Someone>);
+        console.log(`[Contact Creation] Added Someone to contacts list`);
         
-        // Step 2: Get the Someone object to update with name if provided
+        // Step 3: Get the Someone object to update with name if provided
+        // getSomeone takes a Person ID - we need to correctly type it
         const someone = await instance.leuteModel.getSomeone(someoneId as unknown as SHA256IdHash<Person>);
         console.log(`[Contact Creation] Retrieved Someone object with ID: ${someoneId}`);
         
@@ -124,11 +127,11 @@ export default function AddContactScreen() {
           await someone.saveAndLoad();
           console.log(`[Contact Creation] Someone object saved successfully`);
         
-          // Step 3: Get the main profile to update with name
+          // Step 4: Get the main profile to update with name
           const mainProfile = await someone.mainProfile();
           console.log(`[Contact Creation] Retrieved main profile for Someone ${someoneId}`);
           
-          // Step 4: Update profile with name if provided
+          // Step 5: Update profile with name if provided
           if (name.trim()) {
             console.log(`[Contact Creation] Updating profile with name: ${name.trim()}`);
             
@@ -160,8 +163,8 @@ export default function AddContactScreen() {
           }
         }
         
-        // Success - navigate back
-        router.back();
+        // Success - navigate to contacts list instead of back
+        router.push('/(screens)/contacts');
         
       } catch (error) {
         // Handle specific creation errors
@@ -195,11 +198,13 @@ export default function AddContactScreen() {
       console.log(`[Contact Creation] Adding contact by hash: ${hash}`);
       
       try {
-        // Add the person to contacts - this will create a Someone object
-        await instance.leuteModel.addSomeoneElse(hash as SHA256IdHash<Person>);
-        console.log(`[Contact Creation] Added person to contacts`);
+        // Add the person to contacts - note this hash could be a Someone ID or Person ID
+        // Use proper type casting for the ID
+        await instance.leuteModel.addSomeoneElse(hash as SHA256IdHash<Someone>);
+        console.log(`[Contact Creation] Added Someone to contacts`);
         
         // Get the Someone object to inspect
+        // getSomeone takes a Person ID - we need to correctly type it
         const someone = await instance.leuteModel.getSomeone(hash as SHA256IdHash<Person>);
         console.log(`[Contact Creation] Retrieved Someone object for ${hash}`);
         
@@ -245,8 +250,8 @@ export default function AddContactScreen() {
           }
         }
         
-        // Success - navigate back
-        router.back();
+        // Success - navigate to contacts list instead of back
+        router.push('/(screens)/contacts');
         
       } catch (error) {
         // Handle specific hash-based addition errors
@@ -344,8 +349,8 @@ export default function AddContactScreen() {
       const success = await inviteManager.processInvite(data);
       
       if (success) {
-        // If successful, navigate back
-        router.back();
+        // If successful, navigate to contacts list
+        router.push('/(screens)/contacts');
       } else {
         // If failed, show the error and go back to input
         setScanning(false);

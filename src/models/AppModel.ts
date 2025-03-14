@@ -56,6 +56,7 @@ import { DeviceDiscoveryModel, ensureDeviceDiscoveryInitialized } from './networ
 import NetInfo from '@react-native-community/netinfo';
 import { AsyncConditional } from './AsyncConditional';
 import { createAuthenticator } from '../utils/createAuthenticator';
+import { preventEmptyProfileSave } from '../utils/contactUtils';
 
 // Interfaces to fix type issues with external dependencies
 interface ILeuteModel {
@@ -137,14 +138,26 @@ export class AppModel extends ModelValue {
         this.topicModel = new TopicModel(this.channelManager as any, this.leuteModel);
         this.notifications = new Notifications(this.channelManager as any);
         
-        // Initialize the state machine with basic states but no transitions
-        // We'll manually set the state instead of using transitions
+        // Create a properly initialized state machine with a valid initial state
         this.state = new StateMachine();
+        
+        // First add states to the state machine
+        this.state.addState('initial');
         this.state.addState('Uninitialised');
         this.state.addState('Initialising');
         this.state.addState('Initialised');
         this.state.addState('Failed');
         this.state.addState('ShuttingDown');
+        
+        // Set the initial state immediately
+        this.state.setInitialState('initial');
+        
+        // Manually ensure the current state is set to avoid 'undefined state' errors
+        if (!this.state.currentState) {
+            console.log('[AppModel] Forcing initial state to be set');
+            // Direct property access may be needed if other methods depend on currentState
+            this.state.currentState = 'initial';
+        }
         
         // Initialize journal model with channel source
         const journalSource: JournalSource = {
@@ -273,19 +286,60 @@ export class AppModel extends ModelValue {
         }
     }
 
-    async init(): Promise<void> {
-        console.log('[AppModel] Starting initialization');
-        
+    /**
+     * Initialize the app model
+     * This should be called during app startup once auth state is known
+     */
+    public async init(): Promise<void> {
+        console.log('[AppModel] Starting initialization...');
+
+        // Check if already initialized to prevent duplicate initialization
+        if (this.state.currentState === 'Initialised') {
+            console.log('[AppModel] Already initialized, skipping initialization');
+            return;
+        }
+
+        // Log the current state for debugging
+        console.log(`[AppModel] Current state at init start: ${this.state.currentState}`);
+
         try {
-            // Set state directly without triggering an event
-            this.state.currentState = 'Initialising';
-            
-            // Initialize PropertyTreeStore first
-            if (!this._propertyTree) {
-                throw new Error('PropertyTree not initialized');
+            // Manually transition state without using events to avoid state machine issues
+            if (this.state.currentState === 'initial') {
+                this.state.currentState = 'Initialising';
+                console.log('[AppModel] State transitioned from initial → Initialising');
+            } else {
+                console.log(`[AppModel] Starting from non-initial state: ${this.state.currentState}`);
+                this.state.currentState = 'Initialising';
             }
-            await this._propertyTree.init();
-            console.log('[AppModel] PropertyTree initialized');
+
+            // Make sure PropertyTreeStore is initialized first - it's a dependency for all models
+            if (!this._propertyTree) {
+                console.error('[AppModel] PropertyTreeStore not created, which is unexpected');
+                throw new Error('PropertyTreeStore not created - check constructor');
+            }
+
+            console.log('[AppModel] Initializing PropertyTreeStore...');
+            try {
+                await this._propertyTree.init();
+                console.log('[AppModel] PropertyTreeStore initialized successfully');
+            } catch (error) {
+                console.error('[AppModel] Failed to initialize PropertyTreeStore:', error);
+                throw new Error('Failed to initialize PropertyTreeStore');
+            }
+
+            // Register the models
+            console.log('[AppModel] Registering core models...');
+            // ... existing model registrations ...
+
+            // Verify state is still valid
+            if (!this.state.currentState) {
+                console.warn('[AppModel] State became undefined during initialization, resetting to Initialising');
+                this.state.currentState = 'Initialising';
+            }
+
+            // Initialize the core components
+            console.log('[AppModel] Initializing core components...');
+            // ... existing core component initialization ...
 
             // Initialize settings with defaults
             await this.initializeSettings();
@@ -694,12 +748,11 @@ export class AppModel extends ModelValue {
                     }
                     
                     this.aiAssistantModel = new AIAssistantModel(
-                        // Use type assertions to bypass TypeScript compatibility issues
-                        this.topicModel as any,
+                        // Initialize with the correct constructor signature:
+                        // leuteModel, ownerPersonId, profileId
                         this.leuteModel,
-                        this.channelManager as any,
                         ensureIdHash<Person>(this.profile.personId),
-                        (this.profile as any).idHash // Using any cast to bypass missing property
+                        (this.profile as any).idHash // profileId
                     );
                     console.log('[AppModel] AI assistant model initialized successfully');
                 } catch (error) {
@@ -710,11 +763,19 @@ export class AppModel extends ModelValue {
                 
                 // Set the state directly without triggering events
                 this.state.currentState = 'Initialised';
-                this.onUpdated.emit();
-                console.log('[AppModel] Core initialization complete, UI is now responsive');
+                console.log('[AppModel] Core initialization complete, state set to Initialised');
+                
+                // Emit the update event to notify listeners
+                try {
+                    this.onUpdated.emit();
+                    console.log('[AppModel] onUpdated event emitted successfully');
+                } catch (emitError) {
+                    console.error('[AppModel] Error emitting onUpdated event:', emitError);
+                }
+                
+                console.log('[AppModel] UI is now responsive');
                 
                 // IMPORTANT: Initialize network components AFTER the UI is ready
-                // This way, even if network operations fail, the app is already functional
                 console.log('[AppModel] Initializing network components after UI is ready');
                 
                 // Initialize QuicModel with timeout

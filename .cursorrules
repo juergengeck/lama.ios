@@ -9,18 +9,18 @@
    - Create a Person object (either directly or via API)
    - Create a Profile for the Person using `ProfileModel.constructWithNewProfile`
    - Create a Someone object with `SomeoneModel.constructWithNewSomeone`
-   - Add the Person to contacts with `leuteModel.addSomeoneElse(personId)`
+   - Add the Someone to contacts with `leuteModel.addSomeoneElse(someone.idHash)`
    - Never assume one object type exists just because a related object exists
 
 3. Note the key implementation details:
-   - Despite the TypeScript definition, `addSomeoneElse` takes a Person ID, not a Someone ID
-   - `addSomeoneElse` only adds a Person ID to a contacts list, it does not create a Someone
+   - `addSomeoneElse` takes a Someone ID, as its TypeScript definition indicates
+   - `addSomeoneElse` only adds a Someone ID to a contacts list, it does not create a Someone
    - To create a proper Someone object, use `SomeoneModel.constructWithNewSomeone`
    
 4. Handle existing Person objects as a normal case, not an error condition
 
 5. Always verify data integrity after creation operations:
-   - Example: After adding a Person to contacts, verify Someone retrieval with `getSomeone(personId)`
+   - Example: After adding a Someone to contacts, verify Someone retrieval with `getSomeone(personId)`
    - Throw clear error messages if creation or verification fails
 
 6. Do not implement workarounds for missing relationships - fix the root cause instead

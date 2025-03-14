@@ -18,36 +18,46 @@ async function testAIContactCreation() {
     
     // Create parameters for AIAssistantModel initialization
     const ownerPersonId = await appModel.leuteModel.myMainIdentity();
-    const profileId = (await appModel.leuteModel.myProfile()).idHash;
+    const profile = await appModel.leuteModel.myProfile();
+    if (!profile) {
+      throw new Error('Could not get user profile');
+    }
+    const profileId = profile.idHash;
     
     // Initialize AIAssistantModel with the correct parameters
     console.log('Initializing AIAssistantModel...');
     const aiAssistantModel = new AIAssistantModel(
-      appModel.topicModel,
       appModel.leuteModel,
-      appModel.channelManager,
       ownerPersonId,
       profileId
     );
+    
+    // Initialize with the channel manager
+    await aiAssistantModel.initialize(appModel.channelManager);
     
     // Test AI contact creation
     console.log('Creating AI contact...');
     const displayName = 'Test AI Assistant';
     
-    const success = await aiAssistantModel.setupAIContact(
-      ownerPersonId, // Using owner as person ID for test
-      displayName,
+    const result = await aiAssistantModel.createAIContact(
       {
-        name: 'Test LLM',
-        type: 'local',
-        provider: 'lama',
-        parameters: {
-          temperature: 0.7,
-          maxTokens: 2048,
-          threads: 4
+        displayName: displayName,
+        personId: ownerPersonId, // Using owner as person ID for test
+        llmData: {
+          name: 'Test LLM',
+          type: 'local',
+          provider: 'lama',
+          parameters: {
+            temperature: 0.7,
+            maxTokens: 2048,
+            threads: 4
+          }
         }
-      }
+      },
+      appModel
     );
+    
+    const success = result && result.personId && result.someoneId && result.profileId;
     
     console.log(`AI contact creation ${success ? 'succeeded' : 'failed'}`);
     
@@ -58,10 +68,10 @@ async function testAIContactCreation() {
     // Try to find our AI contact
     const aiContact = contacts.find(someone => {
       try {
-        const profile = someone.mainProfile();
-        if (profile && profile.descriptionsOfType) {
-          const personNames = profile.descriptionsOfType('PersonName');
-          return personNames.some(name => name.name === displayName);
+        const someoneProfile = someone.mainProfile();
+        if (someoneProfile && typeof someoneProfile.descriptionsOfType === 'function') {
+          const personNames = someoneProfile.descriptionsOfType('PersonName');
+          return personNames.some((personName: any) => personName.name === displayName);
         }
       } catch (e) {
         console.error('Error inspecting contact:', e);
