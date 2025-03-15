@@ -81,18 +81,22 @@ export async function testUDPConnectivity(
     
     // Set up a promise that resolves when we receive a response or timeout
     const testPromise = new Promise<any>((resolve) => {
-      const timeoutId = setTimeout(() => {
+      const timeoutId = setTimeout(async () => {
         resolve({ 
           success: false, 
           error: 'UDP connectivity test timed out' 
         });
         
         // Close the socket after timeout
-        socket.close().catch(e => console.error('Error closing socket:', e));
+        try {
+          await socket.close();
+        } catch (e) {
+          console.error('Error closing socket:', e);
+        }
       }, timeout);
       
       // Listen for messages
-      const messageHandler = (msg: Uint8Array, rinfo: any) => {
+      const messageHandler = async (msg: Uint8Array, rinfo: any) => {
         // If we get a response from the target, the test is successful
         if (rinfo.address === targetAddress && rinfo.port === targetPort) {
           clearTimeout(timeoutId);
@@ -103,7 +107,11 @@ export async function testUDPConnectivity(
           });
           
           // Close the socket after success
-          socket.close().catch(e => console.error('Error closing socket:', e));
+          try {
+            await socket.close();
+          } catch (e) {
+            console.error('Error closing socket:', e);
+          }
         }
       };
       
@@ -141,33 +149,26 @@ export async function testUDPLoopback(): Promise<any> {
     
     let port = 0;
     try {
-      // First try using standard address() method
+      // Try using the address() method
       console.log('[UDPSingleton] Getting socket address...');
       const addressInfo = receiverSocket.address();
-      console.log('[UDPSingleton] Socket address info:', addressInfo);
       
-      if (typeof addressInfo === 'object' && 'port' in addressInfo) {
+      if (addressInfo) {
+        console.log('[UDPSingleton] Socket address info:', addressInfo);
         port = addressInfo.port;
         console.log('[UDPSingleton] Got port from address():', port);
       } else {
-        console.error('[UDPSingleton] Address info does not contain port', addressInfo);
+        console.error('[UDPSingleton] Address() returned null');
       }
     } catch (addressError) {
       console.error('[UDPSingleton] Error getting address info:', addressError);
       
-      // Fallback: try accessing internal socket property
-      try {
-        const boundInfo = (receiverSocket as any)._boundInfo;
-        console.log('[UDPSingleton] Socket _boundInfo:', boundInfo);
-        
-        if (boundInfo && typeof boundInfo.port === 'number') {
-          port = boundInfo.port;
-          console.log('[UDPSingleton] Got port from _boundInfo:', port);
-        } else {
-          console.error('[UDPSingleton] No valid port in _boundInfo');
-        }
-      } catch (fallbackError) {
-        console.error('[UDPSingleton] Error getting port from fallback method:', fallbackError);
+      // If direct properties are available as fallback
+      if (receiverSocket.port && typeof receiverSocket.port === 'number') {
+        port = receiverSocket.port;
+        console.log('[UDPSingleton] Got port directly from socket.port:', port);
+      } else {
+        console.error('[UDPSingleton] No valid port in socket properties');
       }
     }
     
@@ -194,18 +195,22 @@ export async function testUDPLoopback(): Promise<any> {
     
     // Set up a promise that resolves when we receive the message or timeout
     const testPromise = new Promise<any>((resolve) => {
-      const timeoutId = setTimeout(() => {
+      const timeoutId = setTimeout(async () => {
         resolve({ 
           success: false, 
           error: 'UDP loopback test timed out' 
         });
         
         // Close sockets after timeout
-        receiverSocket.close().catch(e => console.error('Error closing receiver socket:', e));
+        try {
+          await receiverSocket.close();
+        } catch (e) {
+          console.error('Error closing receiver socket:', e);
+        }
       }, 5000);
       
       // Listen for messages
-      const messageHandler = (msg: Uint8Array) => {
+      const messageHandler = async (msg: Uint8Array) => {
         const messageStr = new TextDecoder().decode(msg);
         if (messageStr === 'LOOPBACK_TEST') {
           clearTimeout(timeoutId);
@@ -216,7 +221,11 @@ export async function testUDPLoopback(): Promise<any> {
           });
           
           // Close sockets after success
-          receiverSocket.close().catch(e => console.error('Error closing receiver socket:', e));
+          try {
+            await receiverSocket.close();
+          } catch (e) {
+            console.error('Error closing receiver socket:', e);
+          }
         }
       };
       
@@ -231,7 +240,11 @@ export async function testUDPLoopback(): Promise<any> {
     await senderSocket.send(testMessage, port, '127.0.0.1');
     
     // Clean up sender right away
-    senderSocket.close().catch(e => console.error('Error closing sender socket:', e));
+    try {
+      await senderSocket.close();
+    } catch (e) {
+      console.error('Error closing sender socket:', e);
+    }
     
     return await testPromise;
   } catch (error) {
@@ -384,8 +397,17 @@ export async function testUDPModule(): Promise<any> {
     
     // Cleanup
     console.log('[UDPModule Test] Cleaning up...');
-    await senderSocket.close().catch(e => console.error('[UDPModule Test] Error closing sender socket:', e));
-    await receiverSocket.close().catch(e => console.error('[UDPModule Test] Error closing receiver socket:', e));
+    try {
+      await senderSocket.close();
+    } catch (e) {
+      console.error('[UDPModule Test] Error closing sender socket:', e);
+    }
+    
+    try {
+      await receiverSocket.close();
+    } catch (e) {
+      console.error('[UDPModule Test] Error closing receiver socket:', e);
+    }
     
     // Calculate performance metrics
     const endTime = Date.now();

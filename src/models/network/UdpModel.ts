@@ -76,7 +76,7 @@ export interface UdpSocket {
   closed: boolean;
   bound: boolean;
   bindingInProgress?: boolean;
-  address?: string;
+  boundAddress?: string;
   port?: number;
   options: UdpSocketOptions;
   createdAt?: number; // Timestamp when the socket was created
@@ -84,7 +84,7 @@ export interface UdpSocket {
   on: (event: string, listener: (...args: any[]) => void) => void;
   removeListener: (event: string, listener: (...args: any[]) => void) => void;
   send: (msg: Buffer | string | Uint8Array, port: number, address: string) => Promise<void>;
-  close: () => void;
+  close: () => void | Promise<void>;
   bind: (port: number, address?: string) => Promise<void>;
   addMembership: (multicastAddress: string, multicastInterface?: string) => void | Promise<void>;
   dropMembership: (multicastAddress: string, multicastInterface?: string) => void | Promise<void>;
@@ -92,6 +92,7 @@ export interface UdpSocket {
   setTTL: (ttl: number) => void | Promise<void>;
   setMulticastTTL: (ttl: number) => void | Promise<void>;
   setMulticastLoopback: (flag: boolean) => void | Promise<void>;
+  address: () => { address: string; port: number; family: string } | null;
 }
 
 /**
@@ -516,7 +517,7 @@ export class UdpModel extends Model {
       closed: false,
       bound: false,
       bindingInProgress: false,
-      address: undefined,
+      boundAddress: undefined,
       port: undefined,
       options: normalizedOptions,
       createdAt: Date.now(),
@@ -586,6 +587,17 @@ export class UdpModel extends Model {
       },
       setMulticastLoopback: (flag: boolean): void => {
         console.error('[UdpModel] setMulticastLoopback not implemented');
+      },
+      address: (): { address: string; port: number; family: string } | null => {
+        // Return the address information if the socket is bound
+        if (socket.bound && socket.boundAddress && socket.port) {
+          return {
+            address: socket.boundAddress,
+            port: socket.port,
+            family: socket.options.type === 'udp6' ? 'IPv6' : 'IPv4'
+          };
+        }
+        return null;
       }
     };
     
@@ -623,7 +635,7 @@ export class UdpModel extends Model {
       
       // Check if socket is already bound
       if (socket.bound) {
-        console.log(`[UdpModel] Socket ${socketId} already bound to ${socket.address}:${socket.port}, skipping bind`);
+        console.log(`[UdpModel] Socket ${socketId} already bound to ${socket.boundAddress}:${socket.port}, skipping bind`);
         return Promise.resolve();
       }
       
@@ -671,7 +683,7 @@ export class UdpModel extends Model {
         // Update socket state
         socket.bound = true;
         socket.bindingInProgress = false;
-        socket.address = address;
+        socket.boundAddress = address;
         socket.port = port;
         
         // If we bound to port 0 (ephemeral), try to get the actual port assigned
@@ -1067,33 +1079,35 @@ export class UdpModel extends Model {
     if (instance._initializing) {
       debug('Initialization in progress, waiting...');
       
-      // Wait for initialization to complete or timeout after 10 seconds
+      // Create a Promise that resolves when initialization completes or times out
       await new Promise<void>((resolve) => {
-        // Set a timeout in case initialization takes too long
+        // Create a flag to prevent multiple resolutions
+        let hasResolved = false;
+        
+        // Set up a single resolve function that ensures we only resolve once
+        const safeResolve = () => {
+          if (!hasResolved) {
+            hasResolved = true;
+            clearTimeout(timeout);
+            resolve();
+          }
+        };
+        
+        // Create listeners
+        instance.onUdpReady.listen(() => {
+          safeResolve();
+        });
+        
+        instance.onUdpError.listen(() => {
+          safeResolve();
+        });
+        
+        // Set a timeout to resolve anyway if initialization takes too long
         const timeout = setTimeout(() => {
           console.warn('[UdpModel] ensureInitialized: Waited too long for initialization to complete');
-          resolve();
+          safeResolve();
         }, 10000);
-        
-        // Create listeners using the proper OEvent.listen() method
-        const readyUnlisten = instance.onUdpReady.listen(() => {
-          clearTimeout(timeout);
-          resolve();
-        });
-        
-        const errorUnlisten = instance.onUdpError.listen(() => {
-          clearTimeout(timeout);
-          resolve();
-        });
-        
-        // Clean up listeners when done
-        setTimeout(() => {
-          readyUnlisten();
-          errorUnlisten();
-        }, 10100);
       });
-      
-      return instance;
     }
     
     // Not initialized or initializing, so initialize
@@ -1532,7 +1546,7 @@ export class UdpModel extends Model {
       const socket = this._sockets.get(socketId);
       if (socket) {
         socket.bound = true;
-        socket.address = event.address;
+        socket.boundAddress = event.address;
         socket.port = event.port;
       }
       return;
@@ -1548,7 +1562,7 @@ export class UdpModel extends Model {
       const socket = this._sockets.get(socketId);
       if (socket) {
         socket.bound = true;
-        socket.address = event.address;
+        socket.boundAddress = event.address;
         socket.port = event.port;
       }
       
@@ -1656,9 +1670,9 @@ export class UdpModel extends Model {
       return null;
     }
     
-    if (socket.bound && socket.address && socket.port) {
+    if (socket.bound && socket.boundAddress && socket.port) {
       return {
-        address: socket.address,
+        address: socket.boundAddress,
         port: socket.port,
         family: socket.options.type === 'udp6' ? 'IPv6' : 'IPv4'
       };

@@ -11,12 +11,12 @@ This document outlines the architecture and implementation of contacts and conne
 - Profile objects contain structured descriptions (`personDescriptions`) to store contact details like names, emails, and phone numbers
 
 ### Contact Creation and Storage
-- Contacts are stored using ONE's object storage system through `storeUnversionedObject`
+- Contacts are stored using ONE's object storage system through `storeVersionedObject`
 - A properly formed `Person` object MUST only contain fields defined in the one.core `Person` type
   - The `$type$: 'Person'` field is required
   - The `email` field is required for a valid Person object
   - Custom properties should NOT be added directly to the Person object
-- The hash returned from `storeUnversionedObject` must be properly cast to `SHA256IdHash<Person>`
+- The result returned from `storeVersionedObject` contains an `idHash` property that should be properly cast to `SHA256IdHash<Person>`
 - API methods include `me()`, `others()`, `addSomeoneElse()`, etc. for manipulating contacts
 
 ### AI Contact Creation - Correct Implementation

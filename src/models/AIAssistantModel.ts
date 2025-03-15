@@ -7,7 +7,7 @@
 import { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { Person, BLOB } from '@refinio/one.core/lib/recipes.js';
 import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
-import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import { storeUnversionedObject, getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
@@ -18,13 +18,24 @@ import type { Topic } from '../types/models';
 import type { ChannelManager, TopicRoom } from '../types/models';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import { LLM } from '../types/llm';
-import { 
-  createContact, 
+
+import {
+  createContact,
   getPersonIdByEmail,
-  addContactToList,
-  saveLeuteState
+  saveLeuteState,
+  inspectProfileRelatedObjects,
+  type CreateContactResult
 } from '../utils/contactUtils';
 import type { AppModel } from './AppModel';
+
+// Helper type for internal use only - not exposed in the component interface
+interface SomeoneModelWithMethods extends SomeoneModel {
+  getMainProfileDisplayName(): Promise<string>;
+  mainProfile(): Promise<ProfileModel>;
+  profiles(): Promise<ProfileModel[]>;
+  leuteModel?: any;
+  personId: SHA256IdHash<Person>;
+}
 
 // Define AIAssistantTopic interface
 interface AIAssistantTopic extends Topic {
@@ -106,21 +117,14 @@ export function mapToAIPersonDescription(llmData: AIModelData): AIPersonDescript
 }
 
 /**
- * Creates a Someone object with a profile for a given Person.
+ * Create a new Someone with a profile for the specified person
  * 
- * This function follows the proper sequence for Refinio ONE objects:
- * 1. Check if Someone already exists for the Person
- * 2. Create a Profile for the Person with direct objects (not hashes)
- * 3. Create a Someone object and link it to the Profile
- * 4. Add the Someone to contacts 
- * 5. Save the LeuteModel state to persist changes
- * 
- * @param leuteModel - The LeuteModel instance
- * @param personId - The ID of the person
- * @param logFn - Optional logging function
- * @param options - Optional configuration options
- * @param appModel - Optional AppModel instance
- * @returns The Someone object
+ * @param leuteModel The leute model
+ * @param personId The person ID to create a Someone for
+ * @param logFn Optional logging function
+ * @param options Optional display name and avatar URL
+ * @param appModel Optional app model
+ * @returns The created Someone
  */
 export async function createSomeoneWithProfile(
   leuteModel: LeuteModel, 
@@ -132,104 +136,79 @@ export async function createSomeoneWithProfile(
   },
   appModel?: AppModel
 ): Promise<SomeoneModel> {
-  // Simple error wrapper to reduce code redundancy
+  const logPrefix = '[createSomeoneWithProfile]';
+  logFn(`${logPrefix} Starting to create Someone for Person ${personId}`);
+  
   const handleError = (msg: string, error?: any) => {
-    const errorMsg = `${msg}: ${error instanceof Error ? error.message : String(error)}`;
-    console.error(errorMsg);
+    const errorMsg = `${logPrefix} ${msg}: ${error ? (error.message || error) : 'unknown error'}`;
+    logFn(errorMsg);
     throw new Error(errorMsg);
   };
   
-  logFn(`[createSomeoneWithProfile] Starting for Person ID: ${personId}`);
-  
-  // STEP 1: Check if Someone already exists
-    const existingSomeone = await leuteModel.getSomeone(personId);
-    if (existingSomeone) {
-    logFn(`[createSomeoneWithProfile] Someone already exists for Person ${personId}`);
-    return existingSomeone;
-    }
-    
   try {
-    // STEP 2: Create Profile
-    logFn(`[createSomeoneWithProfile] Creating Profile for Person ${personId}`);
-    
-    // Create Profile
-    const profile = await (ProfileModel as any).constructWithNewProfile(
-      personId,
-    await leuteModel.myMainIdentity(),
-      'default'
-    );
-  
-    // Set up profile data with direct objects, not hashes
-    profile.data = profile.data || {};
-    profile.personDescriptions = profile.personDescriptions || [];
-    profile.communicationEndpoints = profile.communicationEndpoints || [];
-    
-    // Add avatar if provided
-    if (options?.avatarUrl) {
-      profile.data.avatarUrl = options.avatarUrl;
+    // First, get the leute model
+    if (!leuteModel) {
+      handleError('LeuteModel is required but was null or undefined');
     }
     
-    // Add display name if provided - directly as an object, not a hash
-    if (options?.displayName) {
-      profile.personDescriptions.push({
-        $type$: 'PersonName',
-        name: options.displayName
-      });
-      logFn(`[createSomeoneWithProfile] Added PersonName to profile`);
-    }
+    // Step 1: Create the Someone object
+    logFn(`${logPrefix} Creating Someone for Person ${personId}`);
+    let someone;
     
-    // IMPORTANT: Verify profile has actual content before saving
-    const hasPersonDescriptions = Array.isArray(profile.personDescriptions) && 
-                                profile.personDescriptions.length > 0;
-    
-    const hasCommunicationEndpoints = Array.isArray(profile.communicationEndpoints) && 
-                                     profile.communicationEndpoints.length > 0;
-    
-    const hasData = profile.data && Object.keys(profile.data).length > 0;
-    
-    if (!hasPersonDescriptions && !hasCommunicationEndpoints && !hasData) {
-      const errorMsg = `Cannot save empty profile object with ID: ${profile.idHash} - no descriptions, endpoints, or data found`;
-      logFn(`[createSomeoneWithProfile] CRITICAL ERROR: ${errorMsg}`);
-      throw new Error(errorMsg);
-    }
-    
-    // Save profile
-    await profile.saveAndLoad?.() || storeVersionedObject(profile);
-    
-    // STEP 3: Create Someone and link to Profile
-    logFn(`[createSomeoneWithProfile] Creating Someone for Person ${personId}`);
-    
-    // Create Someone
-    const someone = await (SomeoneModel as any).constructWithNewSomeone(
-    personId.toString(), 
-      profile.idHash
-    );
-  
-    // Add Person ID to identities if needed
-  if (typeof someone.addIdentity === 'function') {
-    const identities = someone.identities ? someone.identities() : [];
-    if (!identities.includes(personId)) {
-      await someone.addIdentity(personId);
-        await someone.saveAndLoad?.() || storeVersionedObject(someone);
-        logFn(`[createSomeoneWithProfile] Added Person ID to Someone's identities`);
+    try {
+      if (typeof (SomeoneModel as any).constructWithNewSomeone === 'function') {
+        someone = await (SomeoneModel as any).constructWithNewSomeone(personId);
+        logFn(`${logPrefix} Created Someone using constructWithNewSomeone for Person ${personId}`);
+      } else if (typeof (SomeoneModel as any).constructFromLatestVersion === 'function') {
+        someone = await (SomeoneModel as any).constructFromLatestVersion(personId);
+        logFn(`${logPrefix} Created Someone using constructFromLatestVersion for Person ${personId}`);
+      } else {
+        someone = new (SomeoneModel as any)(personId);
+        logFn(`${logPrefix} Created Someone using constructor for Person ${personId}`);
       }
+    } catch (error) {
+      handleError(`Failed to create Someone for Person ${personId}`, error);
     }
     
-    // STEP 4: Add to contacts
-    logFn(`[createSomeoneWithProfile] Adding Someone to contacts`);
+    // Step 2: Create a profile for the Someone
+    logFn(`${logPrefix} Creating profile for Someone with ID ${someone.idHash}`);
+    let profile;
     
-    // Use utility function to add contact to list
-    await addContactToList(leuteModel, personId, someone.idHash, appModel);
+    try {
+      if (typeof someone.createProfile === 'function') {
+        profile = await someone.createProfile('default-profile', personId, await leuteModel.myMainIdentity());
+        logFn(`${logPrefix} Created profile using createProfile for Someone ${someone.idHash}`);
+      } else if (typeof ProfileModel.constructWithNewProfile === 'function') {
+        profile = await ProfileModel.constructWithNewProfile(
+          personId,
+          await leuteModel.myMainIdentity(),
+          'default-profile'
+        );
+        logFn(`${logPrefix} Created profile using constructWithNewProfile for Person ${personId}`);
+      } else {
+        handleError('Could not find a method to create a profile');
+      }
+    } catch (error) {
+      handleError(`Failed to create profile for Someone ${someone.idHash}`, error);
+    }
     
-    // STEP 5: Save LeuteModel state to persist changes
-    await saveLeuteState(leuteModel, appModel);
-  
-    logFn(`[createSomeoneWithProfile] Successfully created Someone for Person ${personId}`);
+    // Step 3: Add the Someone to the contacts list
+    logFn(`${logPrefix} Adding Someone ${someone.idHash} to contacts`);
+    try {
+      await leuteModel.addSomeoneElse(someone.idHash);
+      logFn(`${logPrefix} Added Someone ${someone.idHash} to contacts successfully`);
+    } catch (error) {
+      handleError(`Failed to add Someone ${someone.idHash} to contacts`, error);
+    }
+    
+    // No longer need this as we're adding the contact directly to contacts above
+    // await addContactToList(leuteModel, personId, someone.idHash, appModel);
+    
+    // Return the Someone
     return someone;
   } catch (error) {
-    handleError(`[createSomeoneWithProfile] Failed to create Someone for Person ${personId}`, error);
-    // This return is never reached but keeps TypeScript happy
-    throw error;
+    handleError('Unexpected error in createSomeoneWithProfile', error);
+    throw error; // This will never be reached but TypeScript requires it
   }
 }
 
@@ -244,6 +223,7 @@ export default class AIAssistantModel {
   private _profileId: SHA256IdHash<Profile>;
   private model: LLM | null = null;
   private llamaInstance: any = null;
+  private appModel?: AppModel;
   
   /**
    * Constructor for AIAssistantModel
@@ -251,15 +231,24 @@ export default class AIAssistantModel {
    * @param leuteModel - The LeuteModel instance
    * @param ownerPersonId - The owner's person ID
    * @param profileId - The owner's profile ID
+   * @param appModel - Optional app model
    */
   constructor(
     leuteModel: LeuteModel | any,
     ownerPersonId: SHA256IdHash<Person> | any,
-    profileId: SHA256IdHash<Profile> | any
+    profileId: SHA256IdHash<Profile> | any,
+    appModel?: AppModel
   ) {
+    console.log('[AIAssistantModel] Creating new AIAssistantModel instance');
     this.leuteModel = leuteModel;
     this._ownerPersonId = ownerPersonId;
     this._profileId = profileId;
+    
+    // Store appModel reference for access to LLMManager
+    if (appModel) {
+      console.log('[AIAssistantModel] AppModel provided, will be able to use LLMManager');
+      this.appModel = appModel;
+    }
   }
   
   /**
@@ -288,82 +277,140 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Create an AI contact with the specified display name and metadata
-   *
-   * @param options - Contact creation options
-   * @param appModel - Optional AppModel reference
-   * @returns The newly created contact information
+   * Creates an AI contact with the specified email and LLM data
+   * 
+   * @param email - The email address for the AI contact or an object containing email and other data
+   * @param llmData - Optional LLM data to associate with the contact
+   * @returns The created contact information
    */
   async createAIContact(
-    options: {
-      displayName: string;
-      email?: string;
-      avatarUrl?: string;
-      personId?: SHA256IdHash<Person>;
+    email: string | {
+      displayName?: string;
+      email: string;
       llmData?: {
         name?: string;
         type?: string;
         provider?: string;
-        parameters?: any;
-        filename?: string;
-      };
-    }, 
-    appModel?: AppModel
-  ): Promise<{
-    personId: SHA256IdHash<Person>;
-    someoneId: string;
-    profileId: string;
-  }> {
-    console.log(`[AIAssistantModel] Creating AI contact: ${options.displayName}`);
+        model?: string;
+        parameters?: string[];
+      }
+    },
+    llmDataOrAppModel?: {
+      name?: string;
+      modelName?: string;
+      provider?: string;
+      type?: string;
+      model?: string;
+      parameters?: string[];
+    } | any
+  ): Promise<{ personId: SHA256IdHash<Person>; someoneId: SHA256IdHash<Someone> }> {
+    console.log('[AIAssistantModel] Creating AI contact with input:', email);
+    
+    // Handle both string and object formats for email parameter
+    let emailString: string;
+    let llmData: any;
+    
+    if (typeof email === 'string') {
+      // Old format: email is a string, llmData is the second parameter
+      emailString = email;
+      llmData = llmDataOrAppModel;
+    } else {
+      // New format: email is an object with email, displayName, and llmData
+      emailString = email.email;
+      llmData = email.llmData;
+      
+      // Log for clarity
+      console.log(`[AIAssistantModel] Using email: ${emailString} from object parameter`);
+    }
+    
+    // Ensure email follows the recommended format for AI contacts
+    if (emailString.includes('@lama.ai')) {
+      // Convert @lama.ai to @llama.local as per guidelines
+      emailString = emailString.replace('@lama.ai', '@llama.local');
+      console.log(`[AIAssistantModel] Reformatted email to follow standards: ${emailString}`);
+    }
     
     try {
-      // Generate email if not provided
-      const finalEmail = options.email || this.generateModelEmail(options.displayName);
+      // Check if a Person with this email already exists
+      const existingId = await getPersonIdByEmail(emailString);
       
-      // Prepare LLM data with defaults
-      const llmData = {
-        name: options.llmData?.name || options.displayName,
-        type: options.llmData?.type || 'ai-assistant',
-        provider: options.llmData?.provider || 'lama',
-        parameters: options.llmData?.parameters || {
-          temperature: 0.7,
-          maxTokens: 2048,
-          threads: 4
-        },
-        filename: options.llmData?.filename || `${options.displayName.toLowerCase().replace(/\s+/g, '-')}.gguf`
+      if (existingId) {
+        console.log('[AIAssistantModel] Person already exists with ID:', existingId);
+        
+        // Get the Someone for this Person
+        const someone = await this.leuteModel.getSomeone(existingId as SHA256IdHash<Person>);
+        
+        if (someone) {
+          console.log('[AIAssistantModel] Someone already exists with ID:', someone.idHash);
+          return {
+            personId: existingId as SHA256IdHash<Person>,
+            someoneId: someone.idHash as SHA256IdHash<Someone>
+          };
+        }
+        
+        // Person exists but Someone doesn't - create Someone
+        console.log('[AIAssistantModel] Person exists but Someone does not, creating Someone...');
+      }
+      
+      // Properly structure the LLM data with required fields for ONE system
+      // This maps the input data to the exact structure required by the ONE object system
+      const structuredLlmData = {
+        // Required fields that must be present for a valid LLM object
+        // The LLM interface uses 'name' as the primary identifier
+        name: llmData?.model || llmData?.modelName || llmData?.name, 
+        provider: llmData?.provider || 'Unknown',
+        // Include other fields that might be present in the input
+        type: llmData?.type || 'local',
+        // Optional parameters that might be needed by the system
+        parameters: llmData?.parameters || ['temperature', 'maxTokens']
       };
       
-      // Use the consolidated createContact function
+      // Log the exact data structure to verify it's correct
+      console.log('[AIAssistantModel] Structured LLM data:', structuredLlmData);
+      console.log('[AIAssistantModel] Structured LLM data has name field:', !!structuredLlmData.name);
+      
+      if (!structuredLlmData.name) {
+        // Fail fast if essential fields are missing
+        const error = new Error('Cannot create AI contact: LLM data is missing required name field');
+        console.error('[AIAssistantModel] LLM data validation error:', error);
+        throw error;
+      }
+      
+      // Create the contact with the AI flag and properly structured LLM data
       const result = await createContact(
+        emailString,
         this.leuteModel,
         {
-          email: finalEmail,
-          displayName: options.displayName,
-          avatarUrl: options.avatarUrl,
-          llmData: llmData
+          isAI: true,
+          displayName: typeof email === 'object' ? email.displayName : undefined,
+          llmData: structuredLlmData
         },
-        appModel
+        this.appModel // Pass appModel to ensure proper access to LLMManager
       );
       
-      console.log(`[AIAssistantModel] Successfully created AI contact: ${options.displayName}`);
-      return result;
+      console.log('[AIAssistantModel] Contact created successfully:', {
+        personId: result.personId,
+        someoneId: result.someoneId
+      });
+      
+      // Verify the Someone was created and can be retrieved
+      const someone = await this.leuteModel.getSomeone(result.personId as SHA256IdHash<Person>);
+      
+      if (!someone) {
+        console.error('[AIAssistantModel] Failed to retrieve created Someone');
+        throw new Error('Failed to retrieve created Someone');
+      }
+      
+      console.log('[AIAssistantModel] Successfully verified Someone retrieval:', someone.idHash);
+      
+      return {
+        personId: result.personId as SHA256IdHash<Person>,
+        someoneId: someone.idHash as SHA256IdHash<Someone>
+      };
     } catch (error) {
-      const errorMsg = `Failed to create AI contact: ${error instanceof Error ? error.message : String(error)}`;
-      console.error(errorMsg);
-      throw new Error(errorMsg);
+      console.error('[AIAssistantModel] Error creating AI contact:', error);
+      throw error;
     }
-  }
-
-  /**
-   * Generate a standardized email for an AI model based on its display name
-   * 
-   * @param displayName - The display name of the AI model
-   * @returns A standardized email address
-   */
-  private generateModelEmail(displayName: string): string {
-    // Remove special characters and spaces, convert to lowercase
-    const sanitizedName = displayName.toLowerCase().replace(/[^a-z0-9]/g, '');
-    return `${sanitizedName}@ai.assistant`;
   }
 
   /**
@@ -390,7 +437,7 @@ export default class AIAssistantModel {
       for (const contact of allContacts) {
         try {
           // Get the profile for this contact
-          const profile = await contact.mainProfile();
+          const profile = await (contact as SomeoneModelWithMethods).mainProfile();
           
           if (!profile) {
             console.log(`[AIAssistantModel] Contact ${contact.idHash} has no profile`);
@@ -399,8 +446,8 @@ export default class AIAssistantModel {
           
           // Check if this is an AI profile using the async method for accuracy
           // Pass 'this' as the AIAssistantModel instance to use the class implementation
-          if (await this.isAIContact(contact.personId)) {
-            console.log(`[AIAssistantModel] Found AI contact: ${profile.displayName || 'Unknown'}`);
+          if (await this.isAIContact((contact as SomeoneModelWithMethods).personId)) {
+            console.log(`[AIAssistantModel] Found AI contact: ${(profile as any).displayName || 'Unknown'}`);
             aiContacts.push(contact);
           }
         } catch (error) {
@@ -417,93 +464,119 @@ export default class AIAssistantModel {
   }
   
   /**
-   * Check if a person ID corresponds to an AI contact
+   * Check if a person ID corresponds to an AI/LLM contact
    * 
-   * @param personId - The person ID to check
-   * @returns True if the person is an AI contact, false otherwise
+   * This is the preferred method to check if a contact is an AI,
+   * as it properly checks the LLM objects that reference the person.
+   * It will retry up to 3 times before throwing an error.
+   * 
+   * @param personId - The ID of the person to check
+   * @returns True if the person is an AI, false otherwise
+   * @throws Error if the operation fails after 3 attempts or if deprecated AI indicators are found
    */
   async isAIContact(personId: SHA256IdHash<Person>): Promise<boolean> {
-    try {
-      // Get the Someone for the person
-      const someone = await this.leuteModel.getSomeone(personId);
-      if (!someone) {
+    const maxRetries = 3;
+    let attempt = 0;
+    let lastError: Error | null = null;
+    
+    while (attempt < maxRetries) {
+      attempt++;
+      try {
+        console.log(`[AIAssistantModel.isAIContact] Checking if ${personId} is an AI contact (attempt ${attempt}/${maxRetries})`);
+        
+        // First check if we have an app model to access LLMManager
+        const appModel = (this as any).appModel;
+        
+        if (appModel?.llmManager) {
+          // Use LLMManager's method to check if this person is associated with an LLM
+          // This will already handle its own retries
+          // We pass the personId directly, as it's a SHA256 hash string and LLMManager expects a string
+          return await appModel.llmManager.isPersonAssociatedWithLLM(personId);
+        }
+        
+        // If we don't have access to LLMManager, fall back to checking the profile
+        const someone = await this.leuteModel.getSomeone(personId);
+        if (!someone) {
+          return false;
+        }
+        
+        const profile = await someone.mainProfile();
+        
+        // This will throw an error if older style indicators are found
+        // The isAIProfile method no longer returns true for backward compatibility
+        this.isAIProfile(profile);
+        
+        // If we reach here, no old indicators were found, and we couldn't check with LLMManager
+        // This is not an error, but we can't determine if it's an AI without LLMManager
+        console.warn(`[AIAssistantModel.isAIContact] No LLMManager available to check if ${personId} is an AI contact`);
         return false;
+      } catch (error) {
+        // If this is an error about deprecated AI indicators, immediately rethrow it
+        if (error instanceof Error && error.message.includes('DEPRECATED')) {
+          throw error;
+        }
+        
+        lastError = error instanceof Error ? error : new Error(String(error));
+        console.error(`[AIAssistantModel.isAIContact] Error checking if ${personId} is an AI contact (attempt ${attempt}/${maxRetries}):`, error);
+        
+        // Only wait between retries, not after the last attempt
+        if (attempt < maxRetries) {
+          await new Promise(resolve => setTimeout(resolve, 100 * attempt)); // Exponential backoff
+        }
       }
-      
-      // Get the profile and check if it's an AI profile
-      const profile = await someone.mainProfile();
-      if (!profile) {
-        return false;
-      }
-      
-      return this.isAIProfile(profile);
-    } catch (error) {
-      console.warn(`[AIAssistantModel] Error checking if ${personId} is an AI contact:`, error);
-      return false;
     }
+    
+    // If we've reached this point, all attempts failed
+    throw new Error(`[AIAssistantModel.isAIContact] Failed to check if person ${personId} is an AI contact after ${maxRetries} attempts: ${lastError?.message || 'Unknown error'}`);
   }
 
   /**
    * Check if a profile belongs to an AI/LLM
    * 
    * This is the core implementation that determines if a profile
-   * is an AI/LLM based on various indicators.
+   * is an AI/LLM based on LLM references. It now throws errors when
+   * encountering older style indicators to help identify and fix these bugs.
    * 
    * @param profile - The profile to check
-   * @returns True if the profile is for an AI/LLM, false otherwise
+   * @returns True if the profile is for an AI/LLM (via proper LLMManager check), false otherwise
+   * @throws Error if older style AI indicators are found
    */
   isAIProfile(profile: ProfileModel): boolean {
     // No profile, not an AI
     if (!profile) {
-    return false;
-  }
+      return false;
+    }
 
-    // Check for AI flag in profile data
-    if (profile.data && profile.data.ai === true) {
-      return true;
+    // ERROR: Check for AI flag in profile data - this is a bug
+    const profileData = (profile as any).data;
+    if (profileData && profileData.ai === true) {
+      throw new Error(`[AIAssistantModel] DEPRECATED: Found profile.data.ai=true in profile ${profile.idHash}. This is a bug that needs to be fixed. LLM objects should reference Person IDs, not the other way around.`);
     }
     
-    // Check for AI/LLM objects in person descriptions
+    // ERROR: Check for old AI indicators in personDescriptions
     if (profile.personDescriptions && Array.isArray(profile.personDescriptions)) {
-      // Check for AIPersonDescription type
-      const hasAIDescription = profile.personDescriptions.some(
-        desc => desc && (desc.$type$ === 'AIPersonDescription' || (desc.ai === true && desc.llm))
-      );
+      const profileImpl = profile as any;
       
-      if (hasAIDescription) {
-      return true;
-    }
-    
-      // Check for LLM object directly
-      const hasLLM = profile.personDescriptions.some(
-        desc => desc && desc.$type$ === 'LLM'
-      );
-      
-      if (hasLLM) {
-        return true;
-      }
-    }
-    
-    // Check email patterns associated with AI models
-    if (profile.communicationEndpoints && Array.isArray(profile.communicationEndpoints)) {
-      const hasAIEmail = profile.communicationEndpoints.some(endpoint => {
-        if (endpoint && endpoint.$type$ === 'Email' && endpoint.email) {
-          const email = endpoint.email.toLowerCase();
-          return email.endsWith('@ai.assistant') || 
-                 email.endsWith('@ai.model') || 
-                 email.includes('assistant') || 
-                 email.includes('model') || 
-                 email.includes('ai-');
+      for (let i = 0; i < profileImpl.personDescriptions.length; i++) {
+        const desc = profileImpl.personDescriptions[i];
+        
+        // Check for AIPersonDescription or AIMarker objects
+        if (typeof desc === 'object' && desc) {
+          if (desc.$type$ === 'AIPersonDescription' || desc.$type$ === 'AIMarker') {
+            throw new Error(`[AIAssistantModel] DEPRECATED: Found ${desc.$type$} in profile ${profile.idHash}. This is a bug that needs to be fixed. LLM objects should reference Person IDs, not the other way around.`);
+          }
+          
+          // Check for any object with ai=true property
+          if (desc.ai === true) {
+            throw new Error(`[AIAssistantModel] DEPRECATED: Found object with ai=true in profile ${profile.idHash}. This is a bug that needs to be fixed. LLM objects should reference Person IDs, not the other way around.`);
+          }
         }
-        return false;
-      });
-      
-      if (hasAIEmail) {
-      return true;
       }
     }
     
-    // Not detected as AI
+    // At this point, no errors were thrown, and we don't perform any checks
+    // This method is just a quick check, and we always prefer the async version
+    // that will call LLMManager.isPersonAssociatedWithLLM
     return false;
   }
   
@@ -575,5 +648,156 @@ export default class AIAssistantModel {
     // Implementation would handle new messages
     // For now, just log that we would handle a message
     console.log(`[AIAssistantModel.handleNewMessage] Would handle message in channel: ${channelId}`);
+  }
+
+  /**
+   * Asynchronously check if a profile belongs to an AI/LLM by checking LLM references
+   * 
+   * This more complete check will query LLM objects to see if any reference
+   * the profile's person ID. It will throw errors when encountering older style
+   * AI indicators to help identify and fix these bugs.
+   * 
+   * @param profile - The profile to check
+   * @returns Promise resolving to true if the profile is for an AI/LLM, false otherwise
+   * @throws Error if older style AI indicators are found or if the check fails after retries
+   */
+  async isAIProfileAsync(profile: ProfileModel): Promise<boolean> {
+    // First do the quick check - this will throw for old indicators
+    this.isAIProfile(profile);
+    
+    // If we've reached here, no old indicators were found, proceed with LLM check
+    const maxRetries = 3;
+    let attempt = 0;
+    let lastError: Error | null = null;
+    
+    while (attempt < maxRetries) {
+      attempt++;
+      try {
+        console.log(`[AIAssistantModel.isAIProfileAsync] Checking LLM references for profile ${profile.idHash} (attempt ${attempt}/${maxRetries})`);
+        
+        // Get the person ID from the profile
+        const personId = (profile as any).personId;
+        if (!personId) {
+          console.warn(`[AIAssistantModel.isAIProfileAsync] Profile ${profile.idHash} has no personId property`);
+          return false;
+        }
+        
+        // Check if we have a channelManager to query LLM objects
+        // Type cast leuteModel to access channelManager
+        const channelManager = (this.leuteModel as any)?.channelManager;
+        if (!channelManager) {
+          console.warn(`[AIAssistantModel.isAIProfileAsync] No channelManager available in leuteModel`);
+          return false;
+        }
+        
+        // Look for LLM channel
+        const llmChannels = await channelManager.channels({ type: 'llm' });
+        if (!llmChannels || llmChannels.length === 0) {
+          console.warn(`[AIAssistantModel.isAIProfileAsync] No LLM channels found`);
+          return false;
+        }
+        
+        // Create an iterator for LLM objects
+        for (const channel of llmChannels) {
+          const iterator = await channelManager.objectIteratorWithType(channel.id, 'LLM');
+          
+          // Iterate through LLM objects to find one that references this personId
+          for await (const llm of iterator) {
+            if (llm?.personId === personId) {
+              console.log(`[AIAssistantModel.isAIProfileAsync] Found LLM object referencing personId ${personId}`);
+              return true;
+            }
+          }
+        }
+        
+        // No matching LLM found
+        console.log(`[AIAssistantModel.isAIProfileAsync] No LLM objects reference personId ${personId}`);
+        return false;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        console.error(`[AIAssistantModel.isAIProfileAsync] Error checking LLM references (attempt ${attempt}/${maxRetries}):`, error);
+        
+        // Only wait between retries, not after the last attempt
+        if (attempt < maxRetries) {
+          await new Promise(resolve => setTimeout(resolve, 100 * attempt)); // Exponential backoff
+        }
+      }
+    }
+    
+    // If we've reached this point, all attempts failed
+    throw new Error(`[AIAssistantModel.isAIProfileAsync] Failed to check LLM references after ${maxRetries} attempts: ${lastError?.message || 'Unknown error'}`);
+  }
+
+  /**
+   * Get all available LLM models, including those with associated contacts
+   * @returns Promise<Array<LLM>> Array of LLM models with contact information
+   */
+  async getAvailableModels(): Promise<Array<LLM & { contactId?: string; hasContact?: boolean }>> {
+    console.log('[AIAssistantModel] Getting available models');
+    
+    if (!this.appModel) {
+      console.warn('[AIAssistantModel] No app model available');
+      return [];
+    }
+    
+    // Get all models from the LLM manager
+    let models: Array<LLM & { contactId?: string; hasContact?: boolean }> = [];
+    try {
+      const modelManager = this.appModel.getModelManager();
+      if (modelManager) {
+        const llms = await modelManager.listModels();
+        console.log(`[AIAssistantModel] Found ${llms.length} models from LLM manager`);
+        
+        // Convert to our extended type
+        models = llms.map(llm => ({
+          ...llm,
+          contactId: undefined,
+          hasContact: false
+        }));
+      }
+    } catch (error) {
+      console.error('[AIAssistantModel] Error getting models from LLM manager:', error);
+    }
+    
+    // Now get the contacts to match with models
+    try {
+      if (this.appModel.leuteModel) {
+        // Get all contacts
+        const contacts = await this.appModel.leuteModel.others();
+        console.log(`[AIAssistantModel] Found ${contacts.length} contacts to check for AI models`);
+        
+        // Check each contact to see if it's associated with an AI model
+        for (const contact of contacts) {
+          try {
+            const profile = await contact.mainProfile();
+            
+            if (profile && profile.descriptors && profile.descriptors.ai) {
+              console.log(`[AIAssistantModel] Found AI contact: ${profile.name || contact.idHash}`);
+              
+              // Try to find a matching model
+              const matchingModelIndex = models.findIndex(m => m.personId === profile.personId);
+              
+              if (matchingModelIndex >= 0) {
+                // Update the model with contact information
+                models[matchingModelIndex].contactId = contact.idHash;
+                models[matchingModelIndex].hasContact = true;
+                console.log(`[AIAssistantModel] Matched contact to model: ${models[matchingModelIndex].name}`);
+              } else {
+                // This is an AI contact without a matching model
+                // Could potentially create a stub model here if needed
+                console.log(`[AIAssistantModel] AI contact has no matching model: ${profile.name || profile.personId}`);
+              }
+            }
+          } catch (profileError) {
+            console.warn(`[AIAssistantModel] Error getting profile for contact ${contact.idHash}:`, profileError);
+          }
+        }
+      }
+    } catch (contactsError) {
+      console.error('[AIAssistantModel] Error getting contacts:', contactsError);
+    }
+    
+    console.log(`[AIAssistantModel] Returning ${models.length} models`);
+    return models;
   }
 }

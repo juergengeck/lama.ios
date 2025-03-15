@@ -248,6 +248,20 @@ export default function SettingsScreen() {
           <AIModelSettings key="ai-model-settings-fixed" />
         </View>
 
+        {/* Data Management */}
+        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
+          {t('settings.dataManagement.title').toUpperCase()}
+        </Text>
+        <View style={themedStyles.settingsSection}>
+          <List.Item
+            title={t('settings.dataManagement.export.title')}
+            description={t('settings.dataManagement.export.description')}
+            onPress={() => router.push('/(screens)/data-management')}
+            left={props => <List.Icon {...props} icon="database-export" />}
+            right={props => <List.Icon {...props} icon="chevron-right" />}
+          />
+        </View>
+
         {/* Device Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
           {t('settings.device.title', { defaultValue: 'DEVICE SETTINGS' }).toUpperCase()}

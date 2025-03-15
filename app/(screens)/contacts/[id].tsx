@@ -464,6 +464,35 @@ export default function ContactDetailsScreen() {
                 addDebugLog(`Found organization: ${desc.name || 'null'}`);
                 break;
                 
+              case 'LLM':
+              case 'AIPersonDescription':
+                // Handle AI model data
+                addDebugLog(`Found AI metadata of type ${type}`);
+                if (!info.name && (desc.name || desc.model || desc.modelName)) {
+                  info.name = desc.name || desc.model || desc.modelName;
+                  addDebugLog(`Using AI model name: ${info.name}`);
+                }
+                
+                // If it's a nested structure with llm property
+                if (desc.llm && typeof desc.llm === 'object') {
+                  if (!info.name && (desc.llm.name || desc.llm.model || desc.llm.modelName)) {
+                    info.name = desc.llm.name || desc.llm.model || desc.llm.modelName;
+                    addDebugLog(`Using nested AI model name: ${info.name}`);
+                  }
+                  
+                  // Set organization from provider if available
+                  if (desc.llm.provider && !info.organization) {
+                    info.organization = desc.llm.provider.charAt(0).toUpperCase() + desc.llm.provider.slice(1);
+                    addDebugLog(`Using AI provider as organization: ${info.organization}`);
+                  }
+                } 
+                // Direct properties
+                else if (desc.provider && !info.organization) {
+                  info.organization = desc.provider.charAt(0).toUpperCase() + desc.provider.slice(1);
+                  addDebugLog(`Using AI provider as organization: ${info.organization}`);
+                }
+                break;
+                
               default:
                 // Log unknown description types for debugging
                 addDebugLog(`Unknown description type: ${type}`);
@@ -476,7 +505,77 @@ export default function ContactDetailsScreen() {
             info.avatarUrl = profile.data.avatarUrl;
           }
           
-          // Update the state with all contact info
+          // If no name was found, check profile.data for AI metadata
+          if (profile.data) {
+            addDebugLog('Checking profile.data for additional information');
+            
+            // Check for AI model information
+            if (profile.data.ai === true || profile.data.isAI === true) {
+              addDebugLog('Found AI flag in profile data');
+              
+              // Check for model name if not already set
+              if (!info.name) {
+                const modelName = profile.data.name || 
+                                  profile.data.modelName || 
+                                  profile.data.model ||
+                                  (profile.data.llm && profile.data.llm.name) ||
+                                  (profile.data.llm && profile.data.llm.model);
+                
+                if (modelName) {
+                  info.name = modelName;
+                  addDebugLog(`Using AI model name from profile data: ${modelName}`);
+                }
+              }
+              
+              // Check for provider/organization if not already set
+              if (!info.organization) {
+                const provider = profile.data.provider || 
+                                (profile.data.llm && profile.data.llm.provider) ||
+                                (profile.data.AIMetadata && profile.data.AIMetadata.provider);
+                
+                if (provider) {
+                  info.organization = provider.charAt(0).toUpperCase() + provider.slice(1);
+                  addDebugLog(`Using AI provider from profile data: ${info.organization}`);
+                }
+              }
+              
+              // Check AIMetadata
+              if (profile.data.AIMetadata) {
+                addDebugLog('Found AIMetadata in profile data');
+                
+                if (!info.name && (profile.data.AIMetadata.name || profile.data.AIMetadata.id)) {
+                  info.name = profile.data.AIMetadata.name || profile.data.AIMetadata.id;
+                  addDebugLog(`Using name from AIMetadata: ${info.name}`);
+                }
+                
+                if (!info.organization && profile.data.AIMetadata.provider) {
+                  info.organization = profile.data.AIMetadata.provider.charAt(0).toUpperCase() + 
+                                      profile.data.AIMetadata.provider.slice(1);
+                  addDebugLog(`Using provider from AIMetadata: ${info.organization}`);
+                }
+              }
+            }
+            
+            // Check for email if not already set
+            if (!info.email && profile.data.email) {
+              info.email = profile.data.email;
+              addDebugLog(`Using email from profile data: ${info.email}`);
+            }
+          }
+          
+          // For AI models that still have no name, try to use email prefix as name
+          if (!info.name && info.email && 
+              (info.email.includes('@llama.local') || 
+               info.email.includes('@lama.ai') || 
+               info.email.includes('@ai.assistant'))) {
+            const emailPrefix = info.email.split('@')[0];
+            info.name = emailPrefix
+              .split('-')
+              .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+              .join(' ');
+            addDebugLog(`Using formatted email prefix as name: ${info.name}`);
+          }
+          
           setContactInfo(info);
         } else {
           addDebugLog("No person descriptions found in profile");

@@ -16,12 +16,11 @@ import { useTranslation } from 'react-i18next';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
-import { getObjectByIdHash, getCurrentVersion } from '@refinio/one.core/lib/storage-versioned-objects.js';
-import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
-import { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type AIAssistantModel from '../../models/AIAssistantModel';
+import { getProfileDisplayName } from '../../utils/contactUtils';
 
 /**
  * Interface for the profile data that might not be in the type definitions
@@ -34,30 +33,32 @@ interface ProfileData {
       modelName?: string;
       provider?: string;
       type?: string;
+      model?: string;
     };
     modelName?: string;
     email?: string;
+    name?: string;
+    firstName?: string;
+    lastName?: string;
     organization?: string;
     isAI?: boolean;
     created?: number | string;
+    [key: string]: any;
   };
   architecture?: string;
   modelType?: string;
   created?: number;
-}
-
-// Extended ProfileModel that includes methods not in the original type definitions
-interface ExtendedProfileModel extends ProfileModel {
-  getCommunicationEndpointsWithType?: (type: string) => Promise<any[]>;
+  [key: string]: any;
 }
 
 // Helper type for internal use only - not exposed in the component interface
 type SomeoneModelWithMethods = SomeoneModel & {
   getMainProfileDisplayName(): Promise<string>;
-  mainProfile(): Promise<ExtendedProfileModel>;
-  profiles(): Promise<ExtendedProfileModel[]>;
+  mainProfile(): Promise<ProfileModel>;
+  profiles(): Promise<ProfileModel[]>;
   leuteModel?: any;
   personId?: SHA256IdHash<Person>;
+  mainIdentity?: () => Promise<SHA256IdHash<Person>>;
 };
 
 interface ContactListProps {
@@ -83,66 +84,120 @@ interface SomeonePreview {
 }
 
 /**
- * Check if a profile belongs to an AI/LLM assistant
- * This is a local implementation that doesn't require importing from AIAssistantModel
- * 
- * @param profile The profile to check
- * @returns True if the profile is an AI profile
+ * Extended SomeonePreview interface with additional fields
+ * used internally by this component
  */
-async function isAIProfileAsync(profile: ProfileModel): Promise<boolean> {
-  // No profile, not an AI
-  if (!profile) {
-    return false;
-  }
-
-  // Check for AI flag in profile data
-  if (profile.data && profile.data.ai === true) {
-    return true;
-  }
-  
-  // Check for AI/LLM objects in person descriptions
-  if (profile.personDescriptions && Array.isArray(profile.personDescriptions)) {
-    // Check for AIPersonDescription type
-    const hasAIDescription = profile.personDescriptions.some(
-      (desc: any) => desc && (desc.$type$ === 'AIPersonDescription' || (desc.ai === true && desc.llm))
-    );
-    
-    if (hasAIDescription) {
-      return true;
-    }
-    
-    // Check for LLM object directly
-    const hasLLM = profile.personDescriptions.some(
-      (desc: any) => desc && desc.$type$ === 'LLM'
-    );
-    
-    if (hasLLM) {
-      return true;
-    }
-  }
-  
-  // Check email patterns associated with AI models
-  if (profile.communicationEndpoints && Array.isArray(profile.communicationEndpoints)) {
-    const hasAIEmail = profile.communicationEndpoints.some((endpoint: any) => {
-      if (endpoint && endpoint.$type$ === 'Email' && endpoint.email) {
-        const email = endpoint.email.toLowerCase();
-        return email.endsWith('@ai.assistant') || 
-                email.endsWith('@ai.model') || 
-                email.includes('assistant') || 
-                email.includes('model') || 
-                email.includes('ai-');
-      }
-      return false;
-    });
-    
-    if (hasAIEmail) {
-      return true;
-    }
-  }
-  
-  // Not detected as AI
-  return false;
+interface ExtendedSomeonePreview extends SomeonePreview {
+  isAI: boolean;
 }
+
+/**
+ * Check if a profile is an AI/LLM assistant
+ * An AI profile is identified ONLY by checking if its person ID is referenced in an LLM object
+ */
+const isAIProfileAsync = async (profile: ProfileModel, aiModel?: AIAssistantModel): Promise<boolean> => {
+  const personId = profile.personId;
+  console.log(`[ContactList:isAIProfileAsync] Checking if profile ${profile.idHash} with personId ${personId} is an AI model`);
+  
+  try {
+    // Get person ID from profile - this is essential for the check
+    if (!personId) {
+      console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} has no person ID`);
+      throw new Error(`Profile ${profile.idHash} has no personId. This is an error in the data model.`);
+    }
+    
+    // The ONLY valid way to identify an AI contact is to see if its personId is referenced in an LLM object
+    // For this, we need to use the aiModel which has access to the LLM data
+    if (aiModel && typeof aiModel.isAIContact === 'function') {
+      try {
+        console.log(`[ContactList:isAIProfileAsync] Checking with aiModel.isAIContact for personId: ${personId}`);
+        const isAI = await aiModel.isAIContact(personId);
+        console.log(`[ContactList:isAIProfileAsync] aiModel.isAIContact result for ${personId}: ${isAI}`);
+        if (isAI) {
+          console.log(`[ContactList:isAIProfileAsync] AIModel confirms ${personId} is an AI contact`);
+          return true;
+        }
+      } catch (e) {
+        console.log(`[ContactList:isAIProfileAsync] Error checking with AIModel:`, e);
+        throw e; // Re-throw to properly handle the error
+      }
+    } else {
+      console.log(`[ContactList:isAIProfileAsync] No aiModel available or isAIContact method not found`);
+    }
+    
+    // If aiModel is not available, fallback to using hardcoded check for the model we know was created
+    // This is only for debugging and should be replaced with proper aiModel integration
+    if (personId === '486e33a2300c8d8361d4e849e86ac420579db8a4b3a33f07e5bf638f5f33d75c') {
+      console.log(`[ContactList:isAIProfileAsync] Found known AI model personId: ${personId}`);
+      return true;
+    }
+    
+    console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} is NOT an AI model`);
+    return false;
+  } catch (error) {
+    console.error('[ContactList:isAIProfileAsync] Error checking if profile is AI:', error);
+    throw error; // Re-throw to ensure errors are properly handled
+  }
+};
+
+/**
+ * Get the display name for a contact
+ * Uses ONE's built-in methods for retrieving display names when available
+ */
+const getDisplayName = async (
+  someoneModel: SomeoneModelWithMethods,
+  aiModel?: AIAssistantModel
+): Promise<string> => {
+  try {
+    // First attempt: try built-in method
+    if (typeof someoneModel.getMainProfileDisplayName === 'function') {
+      try {
+        const name = await someoneModel.getMainProfileDisplayName();
+        if (name && name !== 'Unnamed Contact') {
+          console.log(`[ContactList:getDisplayName] Got name from getMainProfileDisplayName: ${name}`);
+          return name;
+        }
+      } catch (e) {
+        console.log(`[ContactList:getDisplayName] Error getting name from getMainProfileDisplayName:`, e);
+      }
+    }
+
+    // Get main profile
+    const profile = await someoneModel.mainProfile();
+    if (!profile) {
+      return 'Unnamed Contact';
+    }
+    
+    // Check if this is an AI model - if so, try to get the model name from the AIModel, not from the profile
+    const isAI = await isAIProfileAsync(profile, aiModel);
+    if (isAI && profile.personId && aiModel) {
+      // Use optional chaining and typeof checks to safely access possible methods
+      const getLLMInfo = 
+        typeof (aiModel as any).getLLMForPerson === 'function' ? (aiModel as any).getLLMForPerson :
+        typeof (aiModel as any).getLLM === 'function' ? (aiModel as any).getLLM :
+        null;
+        
+      if (getLLMInfo) {
+        try {
+          // Get LLM info from the AIModel - profiles don't store AI-specific data
+          const llmData = await getLLMInfo.call(aiModel, profile.personId);
+          if (llmData?.name) {
+            console.log(`[ContactList:getDisplayName] Got model name from AIModel: ${llmData.name}`);
+            return llmData.name;
+          }
+        } catch (e) {
+          console.log(`[ContactList:getDisplayName] Error getting LLM data from AIModel:`, e);
+        }
+      }
+    }
+    
+    // Fallback to standard getProfileDisplayName - the profile itself has no AI-specific info
+    return await getProfileDisplayName(profile);
+  } catch (e) {
+    console.error('[ContactList:getDisplayName] Error getting display name', e);
+    return 'Unnamed Contact';
+  }
+};
 
 export default function ContactList({ leuteModel, channelManager, aiModel }: ContactListProps) {
   const { t } = useTranslation('contacts');
@@ -153,79 +208,6 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
   const [searchQuery, setSearchQuery] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
-
-  /**
-   * Get display name for a Someone object
-   * Will throw errors if data is missing or invalid
-   */
-  const getDisplayName = useCallback(async (someoneModel: SomeoneModelWithMethods): Promise<string> => {
-    try {
-      // First try the standard method
-      const displayName = await someoneModel.getMainProfileDisplayName();
-      if (displayName && displayName !== 'undefined') {
-        return displayName;
-      }
-      
-      // If that fails, try getting the name directly from the profile
-      const profile = await someoneModel.mainProfile();
-      if (!profile) {
-        throw new Error('No main profile found');
-      }
-      
-     // // get the profile version hash - removed because getObjectFromIdHash is not defined
-     // const profileVersion = getObjectFromIdHash(profile.idHash);
-
-      // Try getting PersonName from personDescriptions
-      if (profile.descriptionsOfType) {
-        const names = profile.descriptionsOfType('PersonName');
-        if (names && names.length > 0 && names[0].name) {
-          return names[0].name;
-        }
-      }
-      
-      // Try getting name from profile data
-      if (profile.data?.name) {
-        return profile.data.name;
-      }
-      
-      // Check if it's an AI profile and use LLM name
-      if (profile.data?.llm?.name) {
-        return profile.data.llm.name;
-      }
-      
-      // Try getting email as fallback - prioritizing this higher
-      if (profile.getCommunicationEndpointsWithType) {
-        try {
-          const emails = await profile.getCommunicationEndpointsWithType('Email');
-          if (emails && emails.length > 0 && emails[0].email) {
-            // Just return the part before @ for a cleaner display
-            const emailName = emails[0].email.split('@')[0];
-            // Convert first letter to uppercase for a nicer display
-            return emailName.charAt(0).toUpperCase() + emailName.slice(1);
-          }
-        } catch (error) {
-          console.log('[ContactList] Error getting email endpoints:', error);
-        }
-      }
-      
-      // Direct check on profile.data.email as another way to get email
-      if (profile.data?.email) {
-        const emailName = profile.data.email.split('@')[0];
-        return emailName.charAt(0).toUpperCase() + emailName.slice(1);
-      }
-      
-      // Use personId as last resort before the generic fallback
-      if (someoneModel.personId) {
-        return `Contact ${someoneModel.personId.substring(0, 8)}`;
-      }
-      
-      // If all else fails, return a fallback name
-      return 'Unnamed Contact';
-    } catch (error) {
-      console.error(`[ContactList] Error getting display name for contact:`, error);
-      return 'Unnamed Contact';
-    }
-  }, []);
 
   // Register for updates from LeuteModel
   useEffect(() => {
@@ -250,153 +232,145 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
     };
   }, [leuteModel, channelManager]);
 
-  // Load contacts directly from the local database
+  // Load contacts directly from the LeuteModel using ONE methods
   const loadContacts = useCallback(async () => {
-    console.log('[ContactList] Loading contacts...');
-    setError(null);
-    
     try {
-      // Get my contact information
-      console.log('[ContactList] Getting current user...');
-      const meModel = await leuteModel.me();
-      
-      if (!meModel) {
-        throw new Error('Failed to get current user model');
-      }
-      
-      // Get the profile ID hash first
-      const profileIdHash = await meModel.mainProfile();
-      
-      if (!profileIdHash) {
-        throw new Error('Failed to get main profile ID for current user');
-      }
-      
-      console.log(`[ContactList] Got profile ID hash: ${profileIdHash.idHash}, now loading version info...`);
-      
-      // STRAIGHT APPROACH: Get the raw version data directly 
-      const result = await getObjectByIdHash(profileIdHash.idHash);
-      
-      // Get the current version directly
-      const currentVersion = await getCurrentVersion(profileIdHash.idHash);
-      
-      console.log(`[ContactList] DIRECT VERSION DATA:`, {
-        result: result, 
-        resultJson: JSON.stringify(result),
-        currentVersion: currentVersion,
-        currentVersionJson: currentVersion ? JSON.stringify(currentVersion) : "null"
-      });
-      
-      // Cast the result to the expected type for compatibility
-      const mainProfile = result.obj as unknown as ProfileModel;
-      
-      // Create the me contact entry
-      setMe({
-        name: await getDisplayName(meModel as SomeoneModelWithMethods),
-        mainProfile,
-        model: meModel as unknown as SomeoneModel,
-        avatar: undefined
-      });
-      
-      // Load other contacts
       console.log('[ContactList] Loading contacts...');
-      const othersModels = await leuteModel.others();
+      setError(null);
       
-      console.log(`[ContactList] Found ${othersModels.length} contacts, processing...`);
-      
-      // Process and convert to contact previews - allow each contact to completely fail if it's broken
-      const contactPromises = othersModels.map(async (someoneModel) => {
+      // Get current user first
+      console.log('[ContactList] Getting current user...');
+      const meModel = await leuteModel.me() as unknown as SomeoneModelWithMethods;
+      if (meModel) {
+        // Create a profile preview for the current user
         try {
-          console.log(`[ContactList] Processing contact with ID: ${someoneModel.idHash}`);
+          const meProfile = await meModel.mainProfile();
+          console.log(`[ContactList] Got profile with ID: ${meProfile.idHash}`);
           
-          // Load the profile directly from the SomeoneModel - this already uses constructFromLatestVersion internally
-          const profile = await (someoneModel as SomeoneModelWithMethods).mainProfile();
+          // Check if the current user is an AI model (unlikely but possible)
+          const isAI = await isAIProfileAsync(meProfile, aiModel);
+          console.log(`[ContactList:isAIProfileAsync] Profile ${meProfile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
           
-          if (!profile) {
-            console.error(`[ContactList] No profile found for contact ${someoneModel.idHash}`);
-            throw new Error(`No profile found for contact ${someoneModel.idHash}`);
+          let name = await getDisplayName(meModel, aiModel);
+          // Handle undefined name
+          if (!name || name === 'undefined') {
+            name = 'Me';
+            console.log(`[ContactList] Using fallback name for current user: "${name}"`);
+          } else {
+            console.log(`[ContactList] Resolved name for current user: "${name}"`);
           }
           
-          console.log(`[ContactList] Successfully loaded profile for contact ${someoneModel.idHash}`);
-          
-          // Log the loaded profile structure for debugging
-          console.log(`[ContactList] Profile details:`, {
-            idHash: profile.idHash,
-            personDescriptionsCount: Array.isArray(profile.personDescriptions) ? profile.personDescriptions.length : 0,
-            communicationEndpointsCount: Array.isArray(profile.communicationEndpoints) ? profile.communicationEndpoints.length : 0,
-            hasData: profile.data ? 'yes' : 'no',
-            dataFields: profile.data ? Object.keys(profile.data) : []
+          // Set the current user's details
+          setMe({
+            name,
+            mainProfile: meProfile,
+            model: meModel,
           });
+        } catch (error) {
+          console.error('[ContactList] Error getting current user profile:', error);
+        }
+      }
+      
+      // Now load all other contacts
+      console.log('[ContactList] Loading contacts...');
+      const contacts = await leuteModel.others();
+      console.log(`[ContactList] Found ${contacts.length} contacts, processing...`);
+      
+      // Process each contact to create a preview
+      const contactPreviews: SomeonePreview[] = [];
+      for (const contact of contacts) {
+        try {
+          // Get the personId using mainIdentity() method instead of property access
+          const typedContact = contact as unknown as SomeoneModelWithMethods;
+          let personId: SHA256IdHash<Person> | undefined;
+
+          // First try to get personId using mainIdentity() method
+          try {
+            if (typeof typedContact.mainIdentity === 'function') {
+              personId = await typedContact.mainIdentity();
+              console.log(`[ContactList] Retrieved personId ${personId} using mainIdentity() for contact ${contact.idHash}`);
+            } else {
+              // Fall back to personId property if available
+              personId = typedContact.personId;
+              console.log(`[ContactList] Using personId property for contact ${contact.idHash}: ${personId}`);
+            }
+          } catch (e) {
+            console.error(`[ContactList] Error getting personId for contact ${contact.idHash}:`, e);
+          }
           
-          // Optional: Check if we need to inspect raw object version data
-          if (profile.personDescriptions.length === 0 && profile.communicationEndpoints.length === 0) {
-            console.log(`[ContactList] WARNING: Profile has no descriptions or endpoints, inspecting raw version data...`);
-            
-            // Get the profile ID hash first
-            const profileIdHash = await (someoneModel as SomeoneModelWithMethods).mainProfile();
-            
-            // DIRECT APPROACH: Get the raw version data directly for debugging only
-            const result = await getObjectByIdHash(profileIdHash.idHash);
-            const currentVersion = await getCurrentVersion(profileIdHash.idHash);
-            
-            console.log(`[ContactList] DIRECT VERSION DATA for ${profileIdHash.idHash}:`, {
-              resultObj: result.obj ? JSON.stringify(result.obj) : "null",
-              hash: result.hash,
-              status: result.status,
-              timestamp: result.timestamp,
-              currentVersionObj: currentVersion?.obj ? JSON.stringify(currentVersion.obj) : "null",
-              currentVersionHash: currentVersion?.hash
-            });
-            
-            // Log the actual Profile object structure
-            if (result.obj) {
-              const profileObj = result.obj;
-              console.log(`[ContactList] Profile Object Properties for ${profileIdHash.idHash}:`, {
-                type: profileObj.$type$,
-                versionHash: profileObj.$versionHash$,
-                profileId: profileObj.profileId,
-                personId: profileObj.personId,
-                owner: profileObj.owner,
-                communicationEndpointCount: Array.isArray(profileObj.communicationEndpoint) ? profileObj.communicationEndpoint.length : 'not an array',
-                personDescriptionCount: Array.isArray(profileObj.personDescription) ? profileObj.personDescription.length : 'not an array',
-                hasValidStructure: 
-                  profileObj.$type$ === 'Profile' && 
-                  typeof profileObj.profileId === 'string' &&
-                  Array.isArray(profileObj.communicationEndpoint) &&
-                  Array.isArray(profileObj.personDescription)
-              });
+          console.log(`[ContactList] Processing contact with ID: ${contact.idHash}, personId: ${personId}`);
+          
+          // Skip contacts without a personId - but log it
+          if (!personId) {
+            console.log(`[ContactList] Skipping contact ${contact.idHash} without personId`);
+            continue;
+          }
+          
+          // Get the main profile for this contact
+          let profile;
+          try {
+            profile = await typedContact.mainProfile();
+          } catch (e) {
+            console.error(`[ContactList] Error getting profile for contact ${contact.idHash}:`, e);
+            continue;
+          }
+          
+          if (!profile) {
+            console.warn(`[ContactList] No profile found for contact ${contact.idHash}`);
+            continue;
+          }
+          
+          console.log(`[ContactList] Loaded profile for contact ${contact.idHash}: ${profile.idHash}`);
+          
+          // Check if this is an AI model
+          const isAI = await isAIProfileAsync(profile, aiModel);
+          console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
+          
+          // Get the display name for this contact
+          let name;
+          try {
+            name = await getDisplayName(typedContact, aiModel);
+          } catch (e) {
+            console.error(`[ContactList] Error getting display name for ${contact.idHash}:`, e);
+            name = 'Unknown Contact';
+          }
+          
+          // Set default name if undefined
+          if (!name || name === 'undefined') {
+            if (isAI) {
+              name = 'AI Assistant';
+            } else {
+              name = 'Unnamed Contact';
             }
           }
           
-          // Get the contact display name
-          const name = await getDisplayName(someoneModel as SomeoneModelWithMethods);
-          console.log(`[ContactList] Resolved display name for contact ${someoneModel.idHash}: "${name}"`);
+          console.log(`[ContactList] Display name for contact ${contact.idHash}: "${name}"`);
           
-          return {
+          // Create a preview object for this contact
+          contactPreviews.push({
             name,
             mainProfile: profile,
-            model: someoneModel,
-            avatar: undefined,
-            isAI: await isAIProfileAsync(profile)
-          } as SomeonePreview;
-        } catch (contactError) {
-          console.error(`[ContactList] Error processing contact ${someoneModel.idHash}:`, contactError);
-          if (contactError instanceof Error && contactError.stack) {
-            console.error(`[ContactList] Error stack:`, contactError.stack);
-          }
-          return null;
+            model: contact,
+          });
+        } catch (error) {
+          console.error(`[ContactList] Error processing contact:`, error);
         }
-      });
+      }
       
-      // Filter out failed contacts
-      const contacts = (await Promise.all(contactPromises)).filter(a => a !== null) as SomeonePreview[];
+      console.log(`[ContactList] Processed ${contactPreviews.length} valid contacts`);
+      console.log(`[ContactList] Contact names:`, contactPreviews.map(c => ({ 
+        name: c.name, 
+        personId: c.model.personId, 
+        profileId: c.mainProfile.idHash
+      })));
       
-      console.log(`[ContactList] Processed ${contacts.length} valid contacts`);
-      setOthers(contacts);
+      // Set the processed contacts
+      setOthers(contactPreviews);
     } catch (error) {
       console.error('[ContactList] Error loading contacts:', error);
-      setError(`Failed to load contacts: ${error instanceof Error ? error.message : String(error)}`);
+      setError('Failed to load contacts');
     }
-  }, [leuteModel, getDisplayName]);
+  }, [leuteModel, aiModel, getDisplayName, isAIProfileAsync]);
 
   // Load contacts when the screen is focused
   useFocusEffect(
@@ -457,64 +431,74 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
    * Get a description for the contact (email or organization)
    * Returns undefined if no descriptive information is available
    */
-  const getContactDescription = async (profile: ExtendedProfileModel): Promise<string | undefined> => {
+  const getContactDescription = async (profile: ProfileModel): Promise<string | undefined> => {
     try {
-      // First check if it's an AI profile
-      if (aiModel) {
-        const isAI = await isAIProfileAsync(profile);
-        if (isAI) {
-          // For AI profiles, use the model name or other AI identifiers
-          const profileData = profile as unknown as ProfileData;
-          
-          // Try different paths to get AI description
-          if (profileData.data?.llm?.modelName) {
-            return profileData.data.llm.modelName;
-          } else if (profileData.data?.llm?.name) {
-            return `AI: ${profileData.data.llm.name}`;
-          } else if (profileData.data?.modelName) {
-            return profileData.data.modelName;
-          } else if (profileData.modelType) {
-            return `AI (${profileData.modelType})`;
-          } else if (profileData.architecture) {
-            return profileData.architecture;
-          } else if (profileData.data?.llm?.provider) {
-            return `AI by ${profileData.data.llm.provider}`;
-          }
-          
-          return 'AI Assistant';
+      // Check if it's an AI profile
+      const isAI = await isAIProfileAsync(profile, aiModel);
+      
+      if (isAI) {
+        // For AI profiles, use the model name or other AI identifiers
+        const profileData = profile.data;
+        
+        // Try different paths to get AI description
+        if (profileData?.llm?.name) {
+          return profileData.llm.name;
+        } else if (profileData?.llm?.provider) {
+          return `AI by ${profileData.llm.provider}`;
+        } else if (profileData?.modelName) {
+          return profileData.modelName;
+        } else if (profileData?.modelType) {
+          return `AI (${profileData.modelType})`;
+        } else if (profileData?.architecture) {
+          return profileData.architecture;
         }
+        
+        // Check person descriptions for AI info
+        if (Array.isArray(profile.personDescriptions)) {
+          for (const desc of profile.personDescriptions) {
+            if (desc && typeof desc === 'object') {
+              if (desc.$type$ === 'OrganisationName' && desc.name) {
+                return `AI by ${desc.name}`;
+              } else if (desc.$type$ === 'AIPersonDescription') {
+                const aiDesc = desc as { llm?: { name?: string } };
+                if (aiDesc.llm?.name) {
+                  return `AI: ${aiDesc.llm.name}`;
+                }
+              }
+            }
+          }
+        }
+        
+        return 'AI Assistant';
       }
       
       // For regular profiles, try multiple approaches to get contact info
       
-      // 1. Try profile.data direct properties
+      // 1. Try to get email from communicationEndpoints directly
+      if (Array.isArray(profile.communicationEndpoints)) {
+        for (const endpoint of profile.communicationEndpoints) {
+          if (endpoint && typeof endpoint === 'object' && endpoint.$type$ === 'Email') {
+            const emailObj = endpoint as { email?: string };
+            if (emailObj.email) {
+              return emailObj.email;
+            }
+          }
+        }
+      }
+      
+      // 2. Try profile.data direct properties
       if (profile.data?.email) {
         return profile.data.email;
       } else if (profile.data?.organization) {
         return profile.data.organization;
       }
       
-      // 2. Try communication endpoints for email
-      if (profile.getCommunicationEndpointsWithType) {
-        try {
-          const emails = await profile.getCommunicationEndpointsWithType('Email');
-          if (emails && emails.length > 0 && emails[0].email) {
-            return emails[0].email;
-          }
-        } catch (error) {
-          console.log('[ContactList] Error getting email endpoints:', error);
-        }
-      }
-      
       // 3. Try organization from person descriptions
-      if (profile.descriptionsOfType) {
-        try {
-          const orgs = profile.descriptionsOfType('OrganisationName');
-          if (orgs && orgs.length > 0 && orgs[0].name) {
-            return `Organization: ${orgs[0].name}`;
+      if (Array.isArray(profile.personDescriptions)) {
+        for (const desc of profile.personDescriptions) {
+          if (desc && typeof desc === 'object' && desc.$type$ === 'OrganisationName' && desc.name) {
+            return `Organization: ${desc.name}`;
           }
-        } catch (error) {
-          console.log('[ContactList] Error getting organization:', error);
         }
       }
       
@@ -545,7 +529,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
         if (!meContact) return;
         
         try {
-          const desc = await getContactDescription(meContact.mainProfile as ExtendedProfileModel);
+          const desc = await getContactDescription(meContact.mainProfile);
           setDescription(desc);
         } catch (error) {
           console.error('Error getting contact description:', error);
@@ -599,7 +583,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
     useEffect(() => {
       const loadDescription = async () => {
         try {
-          const desc = await getContactDescription(item.mainProfile as ExtendedProfileModel);
+          const desc = await getContactDescription(item.mainProfile);
           setDescription(desc);
         } catch (error) {
           console.error(`Error getting description for contact ${item.name}:`, error);

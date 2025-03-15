@@ -24,6 +24,9 @@ import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { createPerson, createPersonIfNotExist } from '@refinio/one.models/lib/misc/person.js';
 import { createSomeoneWithProfile } from '../AIAssistantModel';
 
+// Import contact utilities
+import { getPersonIdByEmail } from '../../utils/contactUtils';
+
 /**
  * Metadata for LLM models during import
  */
@@ -180,6 +183,9 @@ export class LLMManager {
    * Event emitted when models are updated
    */
   public readonly onModelsUpdated = new OEvent<() => void>();
+
+  // Cache of known models to preserve state between queries
+  private knownModels: Map<string, LLM> = new Map();
 
   private constructor(
     private readonly ownerPersonId: SHA256IdHash<Person>,
@@ -445,28 +451,19 @@ export class LLMManager {
       
       console.log(`[LLMManager] Successfully created LLM object with name: ${llm.name}`);
       
-      // 8. Store the model metadata
+      // 8. Setup identity for the LLM model (create a person and associate it)
+      console.log(`[LLMManager] Setting up identity for LLM model`);
+      const llmWithIdentity = await this.setupLLMWithIdentity(llm);
+      console.log(`[LLMManager] Identity setup complete, personId: ${llmWithIdentity.personId || 'undefined'}`);
+      
+      // 9. Store the model metadata
       console.log(`[LLMManager] Storing model metadata`);
-      await this.storeModel(llm);
-      console.log(`[LLMManager] Successfully stored model metadata`);
+      await this.storeModel(llmWithIdentity);
+      console.log(`[LLMManager] Successfully stored model metadata in ONE core system`);
       
-      // Verify the metadata was stored correctly
-      const metadataFilename = originalFilename.replace(/\.[^/.]+$/, "") + '.json';
-      const metadataPath = `${modelsDirectory}/${metadataFilename}`;
-      try {
-        const metadataFileInfo = await FileSystem.getInfoAsync(metadataPath);
-        if (metadataFileInfo.exists) {
-          console.log(`[LLMManager] Verified metadata file exists at ${metadataPath}`);
-        } else {
-          console.warn(`[LLMManager] VERIFICATION FAILED - metadata file not found at ${metadataPath}`);
-        }
-      } catch (err) {
-        console.error(`[LLMManager] Error verifying metadata file:`, err);
-      }
-      
-      // 9. Notify listeners
+      // 10. Notify listeners
       this.onModelsUpdated.emit();
-      return llm;
+      return llmWithIdentity;
     } catch (error: any) {
       console.error(`[LLMManager] Error importing model:`, error);
       throw error;
@@ -477,114 +474,175 @@ export class LLMManager {
    * List all models owned by this user
    */
   async listModels(): Promise<LLM[]> {
-    const models: LLM[] = [];
+    console.log('[LLMManager] Listing models from one.core storage');
+    
     try {
-      console.log('[LLMManager] Listing models from one.core storage');
-      
-      // Set up channel query for LLM objects
-      try {
-        // Add timing information for debugging
-        const startTime = Date.now();
+      // First check if we have any models in our cache
+      if (this.knownModels.size > 0) {
+        console.log(`[LLMManager] Found ${this.knownModels.size} models in cache`);
+        const cachedModels = Array.from(this.knownModels.values()).filter(model => !model.deleted);
         
-        if (!this.channelManager) {
-          console.warn('[LLMManager] Channel manager not available');
-          return models;
-        }
+        // Log the models we're returning from cache
+        console.log(`[LLMManager] Returning ${cachedModels.length} models from cache:`, 
+          cachedModels.map(m => ({ name: m.name, personId: m.personId?.substring(0, 10) + '...' })));
         
-        console.log('[LLMManager] Getting channels with type=llm, t+0ms');
-        const channels = await this.channelManager.channels({ type: 'llm' });
-        console.log(`[LLMManager] Channels query completed in ${Date.now() - startTime}ms, found ${channels?.length || 0} channels`);
-        
-        if (!channels || channels.length === 0) {
-          console.log('[LLMManager] No LLM channel found, creating one');
-          console.log('[LLMManager] Starting channel creation, t+0ms');
-          
-          try {
-            // Create channel with error diagnostics
-            if (!this.channelManager) {
-              throw new Error('Channel manager not available for LLM channel creation');
-            }
-            
-            // Log all available methods for diagnostics
-            console.log('[LLMManager] Available methods on channelManager:', 
-              Object.getOwnPropertyNames(Object.getPrototypeOf(this.channelManager))
-                .filter(name => typeof (this.channelManager as any)[name] === 'function')
-            );
-            
-            // Check if createChannel method exists
-            if (typeof (this.channelManager as any).createChannel !== 'function') {
-              console.error('[LLMManager] createChannel method not found on channelManager');
-              console.log('[LLMManager] Trying alternative channel creation methods...');
-              
-              // Try alternative methods if they exist
-              if (typeof (this.channelManager as any).addChannel === 'function') {
-                const channelId = await (this.channelManager as any).addChannel('llm');
-                console.log(`[LLMManager] Channel "llm" created successfully with ID: ${channelId}`);
-              } else if (typeof (this.channelManager as any).newChannel === 'function') {
-                const channelId = await (this.channelManager as any).newChannel('llm');
-                console.log(`[LLMManager] Channel "llm" created successfully with ID: ${channelId}`);
-              } else {
-                throw new Error('No method found to create a channel - ChannelManager API mismatch');
-              }
-            } else {
-              // Standard method exists
-              const channelId = await (this.channelManager as any).createChannel('llm');
-              console.log(`[LLMManager] Channel "llm" created successfully with ID: ${channelId}`);
-            }
-          } catch (channelError) {
-            console.error('[LLMManager] Error creating LLM channel:', channelError);
-            console.error('[LLMManager] Stack trace:', channelError instanceof Error ? channelError.stack : 'No stack trace available');
-            throw channelError; // Propagate the error rather than silently continuing
-          }
-          
-          return models; // Return empty array since channel was just created
-        }
-        
-        // Query for LLM objects using the channelManager
-        console.log('[LLMManager] Querying for LLM objects');
-        const iteratorStart = Date.now();
-        console.log('[LLMManager] Starting channelManager.objectIterator call');
-        const iterator = await this.channelManager.objectIterator({
-          channel: channels[0],
-          type: 'LLM'
-        });
-        console.log(`[LLMManager] Iterator creation completed in ${Date.now() - iteratorStart}ms`);
-        
-        console.log('[LLMManager] Starting to iterate through objects');
-        const iterationStart = Date.now();
-        let result = await iterator.next();
-        while (!result.done) {
-          const modelData = result.value;
-          
-          // Verify this is a valid LLM object
-          if (modelData && modelData.$type$ === 'LLM') {
-            console.log(`[LLMManager] Found model: ${modelData.name}, file: ${modelData.filename}`);
-            
-            // Check if model file exists if it's a local model
-            if (modelData.localModel && modelData.localModel.path) {
-              const modelFileInfo = await FileSystem.getInfoAsync(modelData.localModel.path);
-              if (modelFileInfo.exists) {
-                models.push(modelData as LLM);
-              } else {
-                console.warn(`[LLMManager] Model file for ${modelData.name} not found at ${modelData.localModel.path}`);
-              }
-            } else {
-              // Not a local model or no path specified
-              models.push(modelData as LLM);
-            }
-          }
-          
-          result = await iterator.next();
-        }
-      } catch (error) {
-        console.error('[LLMManager] Error querying one.core storage:', error);
-        // Don't throw, attempt to load from filesystem as fallback for backward compatibility
+        return cachedModels;
       }
       
-      return models;
+      console.log('[LLMManager] No models in cache, performing thorough storage search');
+      
+      // Check if channel manager is available
+      if (!this.channelManager) {
+        console.warn('[LLMManager] Channel manager not available');
+        return [];
+      }
+      
+      // Get all LLM channels
+      console.log('[LLMManager] Getting channels with type=llm');
+      const channels = await this.channelManager.channels({ type: 'llm' });
+      console.log(`[LLMManager] Found ${channels?.length || 0} LLM channels`);
+      
+      if (!channels || channels.length === 0) {
+        console.log('[LLMManager] No LLM channels found, creating one');
+        await this.createChannel('llm');
+        return [];
+      }
+      
+      // Try to find models in each channel
+      const models: LLM[] = [];
+      
+      // Log channel details for debugging
+      console.log('[LLMManager] Channel details:', channels.map(c => ({
+        id: c.id,
+        type: c.type,
+        name: c.name,
+        owner: c.owner ? c.owner.substring(0, 10) + '...' : 'none'
+      })));
+      
+      // Try all available approaches to find models
+      try {
+        // 1. First try looking through all LLM channels one by one
+        for (const channel of channels) {
+          console.log(`[LLMManager] Searching channel ${channel.id} for LLM objects`);
+          
+          try {
+            // Method 1: Use getObjectsWithType (most direct approach)
+            console.log(`[LLMManager] Trying getObjectsWithType on channel ${channel.id}`);
+            const objects = await this.channelManager.getObjectsWithType('LLM', { channelId: channel.id });
+            
+            if (objects && objects.length > 0) {
+              console.log(`[LLMManager] Found ${objects.length} LLM objects in channel ${channel.id}`);
+              
+              // Process each object
+              for (const obj of objects) {
+                if (obj.deleted) continue;
+                
+                console.log(`[LLMManager] Processing LLM: ${obj.name || 'unnamed'}`);
+                
+                // Add to cache and result list
+                const idHash = (obj as any).$versionHash$ || (obj as any).idHash || 
+                             (obj as any).hash || obj.name;
+                if (idHash) {
+                  this.knownModels.set(String(idHash), obj as LLM);
+                  models.push(obj as LLM);
+                }
+              }
+            } else {
+              // Method 2: Try using objectIterator for a more thorough search
+              console.log(`[LLMManager] No objects found with getObjectsWithType, trying objectIterator`);
+              
+              const iterator = await this.channelManager.objectIterator({
+                channelId: channel.id,
+                type: 'LLM'
+              });
+              
+              let count = 0;
+              let result = await iterator.next();
+              
+              while (!result.done) {
+                const modelData = result.value;
+                count++;
+                
+                if (!modelData) {
+                  result = await iterator.next();
+                  continue;
+                }
+                
+                console.log(`[LLMManager] Found potential LLM: type=${modelData.$type$}, name=${modelData.name || 'unnamed'}`);
+                
+                // More lenient validation - accept anything that looks like an LLM object
+                if (modelData.$type$ === 'LLM' || 
+                    (modelData.name && (modelData.filename || modelData.modelType))) {
+                  // Skip deleted models
+                  if (modelData.deleted === true) {
+                    result = await iterator.next();
+                    continue;
+                  }
+                  
+                  // Add to our cache
+                  const idHash = (modelData as any).$versionHash$ || (modelData as any).idHash || 
+                               (modelData as any).hash || modelData.name;
+                               
+                  if (idHash) {
+                    this.knownModels.set(String(idHash), modelData as LLM);
+                    models.push(modelData as LLM);
+                    console.log(`[LLMManager] Added model to results: ${modelData.name}`);
+                  }
+                }
+                
+                result = await iterator.next();
+              }
+              
+              console.log(`[LLMManager] Processed ${count} objects in channel ${channel.id} with iterator`);
+            }
+          } catch (channelError) {
+            console.warn(`[LLMManager] Error processing channel ${channel.id}:`, channelError);
+          }
+        }
+        
+        // If we didn't find any models in LLM channels, try the recovery approach
+        if (models.length === 0) {
+          console.log('[LLMManager] No models found in LLM channels, attempting recovery');
+          const recoveredModels = await this.recoverModelsFromStorage();
+          if (recoveredModels.length > 0) {
+            console.log(`[LLMManager] Recovery found ${recoveredModels.length} models`);
+            models.push(...recoveredModels);
+          }
+        }
+        
+        // Log the final result
+        if (models.length > 0) {
+          console.log('[LLMManager] Models found:', models.map(m => ({
+            name: m.name,
+            type: m.modelType,
+            personId: m.personId ? m.personId.substring(0, 10) + '...' : 'none'
+          })));
+        } else {
+          console.log('[LLMManager] No models found in any channel');
+        }
+        
+        return models;
+      } catch (error) {
+        console.error('[LLMManager] Error during model search:', error);
+        
+        // Last resort: try recovery if we haven't already
+        if (models.length === 0) {
+          try {
+            console.log('[LLMManager] Attempting recovery after error');
+            const recoveredModels = await this.recoverModelsFromStorage();
+            if (recoveredModels.length > 0) {
+              return recoveredModels;
+            }
+          } catch (recoveryError) {
+            console.error('[LLMManager] Recovery also failed:', recoveryError);
+          }
+        }
+        
+        return models;
+      }
     } catch (error) {
-      console.error('[LLMManager] Error listing models:', error);
-      return models;
+      console.error('[LLMManager] Error in listModels:', error);
+      return [];
     }
   }
 
@@ -596,42 +654,51 @@ export class LLMManager {
     console.log('[LLMManager] Deleting model:', modelId);
     
     try {
-      // Get the instance hash from the ownerPersonId
-      const instanceHash = this.ownerPersonId.split('-')[0];
+      // Find the model in the ONE core storage system
+      console.log('[LLMManager] Looking for model in ONE core storage');
       
-      // Define models directory path - same as used in other methods
-      const modelsDirectory = FileSystem.documentDirectory + `lama/${instanceHash}/private/models`;
+      // Get all models from ONE core storage
+      const models = await this.listModels();
       
-      // Check if modelId has a file extension
-      const hasExtension = /\.[^/.]+$/.test(modelId);
+      // Find the model by ID or filename
+      const model = models.find(m => 
+        (m as any).idHash === modelId || 
+        m.filename === modelId || 
+        m.filename === `${modelId}.gguf` || 
+        m.name === modelId
+      );
       
-      // Get the metadata filename - remove extension if present
-      const metadataFilename = hasExtension ? modelId.replace(/\.[^/.]+$/, "") : modelId;
-      const metadataPath = `${modelsDirectory}/${metadataFilename}.json`;
-      
-      // Check if metadata file exists
-      const metadataInfo = await FileSystem.getInfoAsync(metadataPath);
-      if (!metadataInfo.exists) {
-        console.error('[LLMManager] Model metadata not found:', metadataPath);
+      if (!model) {
+        console.error('[LLMManager] Model not found in ONE core storage:', modelId);
         return;
       }
 
-      // Load metadata to get model file path
-      const metadataContent = await FileSystem.readAsStringAsync(metadataPath);
-      const modelData = JSON.parse(metadataContent) as LLM;
+      console.log(`[LLMManager] Found model to delete: ${model.name} (${(model as any).idHash})`);
       
       // Delete model file if it exists
-      if (modelData.localModel && modelData.localModel.path) {
-        const modelFileInfo = await FileSystem.getInfoAsync(modelData.localModel.path);
+      if (model.localModel && model.localModel.path) {
+        const modelFileInfo = await FileSystem.getInfoAsync(model.localModel.path);
         if (modelFileInfo.exists) {
-          await FileSystem.deleteAsync(modelData.localModel.path);
-          console.log('[LLMManager] Deleted model file:', modelData.localModel.path);
+          await FileSystem.deleteAsync(model.localModel.path);
+          console.log('[LLMManager] Deleted model file:', model.localModel.path);
         }
       }
       
-      // Delete metadata file
-      await FileSystem.deleteAsync(metadataPath);
-      console.log('[LLMManager] Deleted model metadata:', metadataPath);
+      // Delete the LLM object from the ONE core storage
+      try {
+        // Store a tombstone version of the LLM object (marking it as deleted)
+        const tombstone = {
+          ...model,
+          deleted: true,
+          active: false
+        };
+        
+        await storeVersionedObject(tombstone);
+        console.log('[LLMManager] Stored tombstone for model in ONE core storage');
+      } catch (error) {
+        console.error('[LLMManager] Error deleting model from ONE core storage:', error);
+        throw error;
+      }
       
       // Notify listeners
       this.onModelsUpdated.emit();
@@ -891,13 +958,27 @@ export class LLMManager {
     };
     
     // Copy optional properties directly
-    if (params.personId) result.personId = params.personId;
+    if (params.personId) {
+      // Verify personId is a valid SHA256 hash
+      if (typeof params.personId !== 'string' || params.personId.length !== 64) {
+        throw new Error(`Invalid personId: ${params.personId}. Must be a 64-character SHA256 hash.`);
+      }
+      result.personId = params.personId;
+      console.log(`[LLMManager.createLLM] Setting personId to: ${result.personId}`);
+    }
     if (params.architecture) result.architecture = params.architecture;
     if (params.contextLength) result.contextLength = params.contextLength;
     if (params.threads) result.threads = params.threads;
     if (params.quantization) result.quantization = params.quantization;
     if (params.localModel) result.localModel = params.localModel;
     if (params.$versionHash$) result.$versionHash$ = params.$versionHash$;
+    if (params.provider) result.provider = params.provider;
+    
+    // If the caller passed a 'model' field as part of the params object,
+    // store it in the 'name' property since the LLM interface doesn't have a 'model' field
+    if ((params as any).model && !params.name) {
+      result.name = (params as any).model;
+    }
     
     console.log(`[LLMManager.createLLM] Created LLM object:`, {
       name: result.name,
@@ -956,6 +1037,14 @@ export class LLMManager {
           idHash: result.idHash,
           success: !!result.obj
         });
+        
+        // Add to cache with idHash as key
+        if (result.idHash && result.obj) {
+          const storedModel = result.obj as LLM;
+          storedModel.$versionHash$ = result.idHash; // Store the version hash for future reference
+          this.knownModels.set(result.idHash, storedModel);
+          console.log(`[LLMManager.storeModel] Added model to cache with ID: ${result.idHash}`);
+        }
       } catch (storeError) {
         console.error('[LLMManager.storeModel] Failed to store model in one.core system:', storeError);
         console.error('[LLMManager.storeModel] Error details:', JSON.stringify(storeError, null, 2));
@@ -1214,92 +1303,53 @@ export class LLMManager {
   }
 
   /**
-   * Set up an identity for the LLM
-   * @param model LLM model to set up identity for
-   * @returns Updated model with identity
+   * Set up an LLM with an identity (person) in the system
+   * 
+   * This links the LLM to a contact that users can interact with
+   * 
+   * @param model The LLM model to set up with identity
+   * @returns The updated LLM model
    */
   private async setupLLMWithIdentity(model: LLM): Promise<LLM> {
     try {
-      console.log(`[LLMManager] Setting up identity for ${model.name}`);
+      console.log(`[LLMManager.setupLLMWithIdentity] Setting up identity for model: ${model.name}`);
       
-      // Ensure the model has all required fields before proceeding
-      const validatedModel = this.createLLM(model);
+      // Generate email address for the model
+      const email = this.generateAIEmail(model);
       
-      // Generate the email using our standardized format
-      const email = this.generateAIEmail(validatedModel);
-      let modelPersonId: string;
+      // Step 1: Check if a contact with this email already exists
+      let personId: string | undefined;
       
       try {
-        // Create or retrieve Person
-        const existingResult = await createPersonIfNotExist(email);
-        modelPersonId = existingResult.personId;
-        const typedPersonId = ensureIdHash<Person>(modelPersonId);
-        
-        if (existingResult.exists) {
-          console.log(`[LLMManager] AI identity already exists: ${email} (${modelPersonId})`);
-        } else {
-          console.log(`[LLMManager] Created new AI identity: ${email} (${modelPersonId})`);
-        }
-        
-        // Check if they already have a proper Someone object with Profile
-        const existingSomeone = await this.leuteModel.getSomeone(typedPersonId);
-        
-        if (existingSomeone) {
-          console.log(`[LLMManager] AI identity already exists in contacts with proper relationship structure`);
-          
-          // Update the profile with AI-specific information if needed
-          const profile = await existingSomeone.mainProfile();
-          if (profile) {
-            await this.createProfileForLLM(profile, validatedModel);
-          }
-        } else {
-          // Use the shared createSomeoneWithProfile function instead of reimplementing the logic
-          console.log(`[LLMManager] Creating proper AI contact structure for: ${email}`);
-          
-          // Create a logger for easier debugging
-          const logger = {
-            info: (msg: string) => console.log(`[LLMManager] ${msg}`),
-            warn: (msg: string) => console.warn(`[LLMManager] ${msg}`),
-            error: (msg: string, err?: any) => console.error(`[LLMManager] ${msg}`, err)
-          };
-          
-          // Use the shared helper function that correctly follows ONE architecture principles
-          const someone = await createSomeoneWithProfile(
-            this.leuteModel,
-            typedPersonId,
-            logger,
-            // The channelManager parameter is optional, so we can pass undefined
-            undefined
-          );
-          
-          console.log(`[LLMManager] Successfully created Someone with proper relationships`);
-          
-          // Update the profile with AI-specific information
-          const profile = await someone.mainProfile();
-          if (profile) {
-            await this.createProfileForLLM(profile, validatedModel);
-          } else {
-            console.error(`[LLMManager] Failed to get mainProfile for created Someone`);
-          }
-        }
-        
-        // Update the model with the personId
-        const modelWithIdentity = this.createLLM({
-          ...validatedModel,
-          personId: modelPersonId
-        });
-        
-        // Store the updated model
-        await this.storeModel(modelWithIdentity);
-        
-        return modelWithIdentity;
-      } catch (error: any) {
-        // For all errors, log and rethrow
-        console.error('[LLMManager] Error setting up AI identity:', error);
-        throw new Error(`Failed to create or retrieve Person for LLM: ${error.message || String(error)}`);
+        personId = await getPersonIdByEmail(email);
+        console.log(`[LLMManager.setupLLMWithIdentity] Person already exists with ID: ${personId}`);
+      } catch (error) {
+        console.log(`[LLMManager.setupLLMWithIdentity] Person does not exist, will create one for email ${email}`);
       }
+      
+      // If person doesn't exist, create it
+      if (!personId) {
+        personId = await this.createLLMPerson(model);
+        console.log(`[LLMManager.setupLLMWithIdentity] Created new person with ID: ${personId}`);
+      }
+      
+      // Verify personId is a valid SHA256 hash
+      if (!personId || typeof personId !== 'string' || personId.length !== 64) {
+        throw new Error(`Invalid personId: ${personId}. Must be a 64-character SHA256 hash.`);
+      }
+      
+      // Step 2: Update the LLM model with the person ID reference
+      model.personId = personId;
+      console.log(`[LLMManager.setupLLMWithIdentity] Set model.personId to: ${model.personId}`);
+      
+      // Step 3: Save the updated model
+      await this.storeModel(model);
+      console.log(`[LLMManager.setupLLMWithIdentity] Updated and stored model with personId: ${model.personId}`);
+      
+      return model;
+      
     } catch (error) {
-      console.error('[LLMManager] Error in setupLLMWithIdentity:', error);
+      console.error(`[LLMManager.setupLLMWithIdentity] Error setting up identity:`, error);
       throw error;
     }
   }
@@ -1435,6 +1485,220 @@ export class LLMManager {
       console.error(`[LLMManager] Failed to create channel "${channelName}":`, error);
       console.error(`[LLMManager] Stack trace:`, error instanceof Error ? error.stack : 'No stack trace available');
       throw error; // Propagate the error
+    }
+  }
+
+  /**
+   * Check if a person ID is associated with an LLM object
+   * 
+   * This utility method scans all LLM objects to see if any reference
+   * the given person ID, allowing us to determine if a contact is an AI.
+   * 
+   * @param personId The person ID to check
+   * @returns Promise resolving to true if an LLM references this person, false otherwise
+   * @throws Error if the operation fails after 3 attempts
+   */
+  public async isPersonAssociatedWithLLM(personId: string): Promise<boolean> {
+    const maxRetries = 3;
+    let attempt = 0;
+    let lastError: Error | null = null;
+    
+    while (attempt < maxRetries) {
+      attempt++;
+      try {
+        console.log(`[LLMManager.isPersonAssociatedWithLLM] Checking if person ${personId} is associated with an LLM (attempt ${attempt}/${maxRetries})`);
+        
+        // Verify personId is a valid hash
+        if (!personId || typeof personId !== 'string' || personId.length !== 64) {
+          throw new Error(`Invalid personId: ${personId}. Must be a 64-character SHA256 hash.`);
+        }
+        
+        // Get all LLM objects
+        const models = await this.listModels();
+        
+        // Check if any model references this person ID
+        const isAssociated = models.some(model => model.personId === personId);
+        
+        console.log(`[LLMManager.isPersonAssociatedWithLLM] Person ${personId} is ${isAssociated ? '' : 'not '}associated with an LLM`);
+        
+        return isAssociated;
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        console.error(`[LLMManager.isPersonAssociatedWithLLM] Error checking for LLM association (attempt ${attempt}/${maxRetries}):`, error);
+        
+        // Only wait between retries, not after the last attempt
+        if (attempt < maxRetries) {
+          await new Promise(resolve => setTimeout(resolve, 100 * attempt)); // Exponential backoff
+        }
+      }
+    }
+    
+    // If we've reached this point, all attempts failed
+    throw new Error(`Failed to check if person ${personId} is associated with an LLM after ${maxRetries} attempts: ${lastError?.message || 'Unknown error'}`);
+  }
+
+  /**
+   * Last resort recovery method that searches all channels for LLM objects
+   * using much more permissive criteria.
+   * @returns Promise resolving to array of recovered LLM objects
+   */
+  async recoverModelsFromStorage(): Promise<LLM[]> {
+    console.log('[LLMManager] Attempting to recover models from storage (last resort method)');
+    
+    // Early exit if no channel manager is available
+    if (!this.channelManager) {
+      console.warn('[LLMManager] Cannot recover models: no channel manager available');
+      return [];
+    }
+    
+    try {
+      // Get ALL channels regardless of type
+      console.log('[LLMManager] Retrieving all available channels for recovery');
+      const allChannels = await this.channelManager.channels({});
+      console.log(`[LLMManager] Found ${allChannels?.length || 0} total channels for recovery search`);
+      
+      if (!allChannels || allChannels.length === 0) {
+        console.log('[LLMManager] No channels available for recovery');
+        return [];
+      }
+      
+      // Sort channels to prioritize those most likely to contain LLM objects
+      const sortedChannels = [...allChannels].sort((a, b) => {
+        // Prioritize 'llm' type channels first
+        if (a.type === 'llm' && b.type !== 'llm') return -1;
+        if (a.type !== 'llm' && b.type === 'llm') return 1;
+        
+        // Then prioritize by most recent update time, if available
+        const aTime = a.updatedAt || a.createdAt || 0;
+        const bTime = b.updatedAt || b.createdAt || 0;
+        return bTime - aTime; // More recent first
+      });
+      
+      console.log('[LLMManager] Sorted channels for recovery, will check in priority order');
+      
+      // Search for models in each channel
+      const recoveredModels: LLM[] = [];
+      let searchedChannels = 0;
+      
+      for (const channel of sortedChannels) {
+        searchedChannels++;
+        console.log(`[LLMManager] Recovery: searching channel ${searchedChannels}/${sortedChannels.length}: ${channel.id} (type: ${channel.type || 'unknown'})`);
+        
+        try {
+          // First try with objectIterator to get all objects
+          const iterator = await this.channelManager.objectIterator({
+            channelId: channel.id
+          });
+          
+          let count = 0;
+          let result = await iterator.next();
+          
+          while (!result.done) {
+            count++;
+            const obj = result.value;
+            
+            if (!obj) {
+              result = await iterator.next();
+              continue;
+            }
+            
+            // Use very permissive criteria to identify potential LLM objects
+            if (
+              // Check for official type
+              obj.$type$ === 'LLM' || 
+              // Or any object with name and key LLM properties
+              (obj.name && (
+                obj.modelType || 
+                obj.filename || 
+                obj.api || 
+                obj.personId || 
+                (obj.parameters && typeof obj.parameters === 'object')
+              ))
+            ) {
+              // Skip if marked as deleted
+              if (obj.deleted === true) {
+                result = await iterator.next();
+                continue;
+              }
+              
+              console.log(`[LLMManager] Recovery: Found potential LLM in channel ${channel.id}: ${obj.name}`);
+              
+              // Create a proper LLM object with all required fields
+              const model: LLM = {
+                $type$: 'LLM',
+                name: obj.name,
+                modelType: obj.modelType || 'local',
+                filename: obj.filename || '',
+                parameters: obj.parameters ? { ...obj.parameters } : {},
+                personId: obj.personId || undefined,
+                deleted: false,
+                // Required fields with default values if not found in the original object
+                active: obj.active !== undefined ? obj.active : true,
+                creator: obj.creator || 'system',
+                created: obj.created || Date.now(),
+                modified: obj.modified || Date.now(),
+                createdAt: obj.createdAt || new Date().toISOString(),
+                lastUsed: obj.lastUsed || new Date().toISOString(),
+                usageCount: obj.usageCount || 0,
+                size: obj.size || 0,
+                capabilities: obj.capabilities || [],
+                lastInitialized: obj.lastInitialized || 0
+              };
+              
+              // Store any additional properties in parameters to preserve data
+              if (obj.api) {
+                if (!model.parameters) {
+                  model.parameters = {};
+                }
+                (model.parameters as any).apiEndpoint = obj.api;
+              }
+              
+              // Add to our cache and results
+              const idHash = (obj as any).$versionHash$ || (obj as any).idHash || 
+                           (obj as any).hash || obj.name;
+              
+              if (idHash) {
+                // Only add if we don't already have it
+                if (!this.knownModels.has(String(idHash))) {
+                  console.log(`[LLMManager] Recovery: Adding model ${model.name} to results`);
+                  this.knownModels.set(String(idHash), model);
+                  recoveredModels.push(model);
+                } else {
+                  console.log(`[LLMManager] Recovery: Model ${model.name} already in cache, skipping`);
+                }
+              }
+            }
+            
+            result = await iterator.next();
+          }
+          
+          console.log(`[LLMManager] Recovery: Processed ${count} objects in channel ${channel.id}`);
+          
+          // If we've found models and already checked at least 3 channels, we can stop
+          // to avoid excessive processing time
+          if (recoveredModels.length > 0 && searchedChannels >= 3) {
+            console.log(`[LLMManager] Recovery: Found ${recoveredModels.length} models after checking ${searchedChannels} channels, stopping search`);
+            break;
+          }
+        } catch (channelError) {
+          console.warn(`[LLMManager] Recovery: Error searching channel ${channel.id}:`, channelError);
+        }
+      }
+      
+      console.log(`[LLMManager] Recovery: Completed search of ${searchedChannels}/${sortedChannels.length} channels, found ${recoveredModels.length} models`);
+      
+      if (recoveredModels.length > 0) {
+        console.log('[LLMManager] Recovery: Found models:', recoveredModels.map(m => ({
+          name: m.name, 
+          type: m.modelType,
+          personId: m.personId ? m.personId.substring(0, 10) + '...' : 'none'
+        })));
+      }
+      
+      return recoveredModels;
+    } catch (error) {
+      console.error('[LLMManager] Recovery: Error during storage recovery:', error);
+      return [];
     }
   }
 }
