@@ -149,9 +149,17 @@
             "title": "API Key",
             "description": "Your API key for cloud services"
           },
+          "endpoint": {
+            "title": "API Endpoint",
+            "description": "Service endpoint (e.g., https://api.anthropic.com/v1/messages)"
+          },
           "maxTokens": {
             "title": "Max Tokens",
             "description": "Maximum number of tokens to generate"
+          },
+          "temperature": {
+            "title": "Temperature",
+            "description": "Controls randomness (0.0 - 1.0, lower is more deterministic)"
           },
           "enabled": "Enable Cloud AI"
         },

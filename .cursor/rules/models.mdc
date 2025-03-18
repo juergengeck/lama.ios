@@ -1,6 +1,6 @@
 ---
 description: one.core and one.models provide infrastructure for us to use
-globs: /Users/gecko/src/one.core/src/util/recipe-checks.ts
+globs: 
 alwaysApply: false
 ---
 

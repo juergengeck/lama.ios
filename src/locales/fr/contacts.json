@@ -63,6 +63,9 @@
       "delete": "Erreur lors de la suppression du contact"
     }
   },
+  "contextMenu": {
+    "createTopic": "Créer un sujet"
+  },
   "me": "Votre contact",
   "others": "Autres contacts",
   "noContacts": "Aucun contact disponible",

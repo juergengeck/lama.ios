@@ -63,6 +63,9 @@
       "delete": "Fehler beim Löschen des Kontakts"
     }
   },
+  "contextMenu": {
+    "createTopic": "Thema erstellen"
+  },
   "me": "Dein Kontakt",
   "others": "Andere Kontakte",
   "noContacts": "Keine Kontakte verfügbar",

@@ -12,7 +12,7 @@ import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 // Extend the ProfileModel type to include our new methods
 declare module '@refinio/one.models/lib/models/Leute/ProfileModel.js' {
   interface ProfileModel {
-    addAIPersonDescription(isAI: boolean, modelId: string): Promise<void>;
+    addAIPersonDescription(isAI: boolean, modelName: string): Promise<void>;
   }
 }
 
@@ -23,9 +23,9 @@ declare module '@refinio/one.models/lib/models/Leute/ProfileModel.js' {
  * and then adds a reference to the profile's personDescriptions array.
  * 
  * @param isAI - Whether this profile represents an AI assistant
- * @param modelId - ID of the associated LLM model
+ * @param modelName - Name of the associated LLM model
  */
-ProfileModel.prototype.addAIPersonDescription = async function(isAI: boolean, modelId: string): Promise<void> {
+ProfileModel.prototype.addAIPersonDescription = async function(isAI: boolean, modelName: string): Promise<void> {
   console.log(`[ProfileModel.addAIPersonDescription] Creating AIPersonDescription for profile ${this.idHash}`);
   
   try {
@@ -33,7 +33,7 @@ ProfileModel.prototype.addAIPersonDescription = async function(isAI: boolean, mo
     const aiPersonDescription = {
       $type$: 'AIPersonDescription',
       isAI,
-      modelId
+      modelName: modelName
     };
     
     // Store the AIPersonDescription as a versioned object

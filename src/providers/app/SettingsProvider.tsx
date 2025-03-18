@@ -1,7 +1,7 @@
 import React, { createContext, useContext, useCallback, useState, useEffect } from 'react';
 import { useColorScheme } from 'react-native';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
-import type { AIProviderConfig, AISummaryConfig } from '@src/types/ai';
+import type { AIProviderConfig, AISummaryConfig, CloudAISettings, LocalAISettings } from '@src/types/ai';
 import type { DeviceConfig, DeviceSettingsGroup } from '@src/types/device';
 import { defaultDeviceConfig } from '@src/types/device';
 import { useInstance } from './useInstance';
@@ -237,7 +237,7 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       });
       
       // Set default AI settings
-      setProviderConfigs({});
+      setProviderConfigs(defaultProviderConfigs);
       setSummaryConfig(defaultSummaryConfig);
       
       setIsLoading(false);
@@ -283,33 +283,123 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
     }
   }, [instance?.propertyTree]);
 
-  const updateProvider = useCallback(async (
-    providerId: string, 
-    config: Partial<AIProviderConfig>
-  ) => {
-    if (!instance?.propertyTree) return;
+  const updateProvider = (providerId: string, updates: Partial<AIProviderConfig>): Promise<void> => {
+    console.log(`[SettingsProvider] Updating provider ${providerId} with:`, updates);
     
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      const newConfigs = {
-        ...providerConfigs,
-        [providerId]: {
-          ...providerConfigs[providerId],
-          ...config,
-        },
-      };
-      
-      await instance.propertyTree.setValue('aiProviders', JSON.stringify(newConfigs));
-      setProviderConfigs(newConfigs);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update provider');
-      throw err;
-    } finally {
-      setIsLoading(false);
-    }
-  }, [instance?.propertyTree, providerConfigs]);
+    return new Promise<void>((resolve, reject) => {
+      setProviderConfigs(prevConfigs => {
+        try {
+          console.log(`[SettingsProvider] Previous provider configs:`, prevConfigs);
+          
+          // Find the provider to update
+          const currentProvider = prevConfigs[providerId];
+          if (!currentProvider) {
+            console.error(`[SettingsProvider] Provider with ID ${providerId} not found`);
+            return prevConfigs;
+          }
+          
+          // Create a deep copy of the current provider configuration to avoid direct mutation
+          const updatedProvider = JSON.parse(JSON.stringify(currentProvider));
+          
+          // Properly merge nested settings
+          if (updates.settings) {
+            updatedProvider.settings = {
+              ...updatedProvider.settings,
+              ...updates.settings,
+            };
+            
+            // Ensure the API key and endpoint are properly set if provided for cloud provider
+            if (providerId === 'cloud') {
+              if ('apiKey' in updates.settings) {
+                console.log(`[SettingsProvider] Setting API key for provider ${providerId}`);
+                (updatedProvider.settings as CloudAISettings).apiKey = updates.settings.apiKey as string;
+              }
+              
+              if ('endpoint' in updates.settings) {
+                console.log(`[SettingsProvider] Setting endpoint for provider ${providerId}`);
+                (updatedProvider.settings as CloudAISettings).endpoint = updates.settings.endpoint as string;
+              }
+            }
+          }
+          
+          // Apply other updates
+          const newProvider = {
+            ...updatedProvider,
+            ...updates,
+            settings: updatedProvider.settings, // Keep our updated settings
+            lastUpdate: Date.now(),
+          };
+          
+          console.log(`[SettingsProvider] New provider config:`, newProvider);
+          
+          // Save to propertyTree for persistence - using setValue instead of setProperty
+          if (instance && instance.propertyTree) {
+            const path = `settings.ai.providers.${providerId}`;
+            console.log(`[SettingsProvider] Saving provider config to ${path}`);
+            
+            // Use setValue with JSON.stringify instead of setProperty
+            instance.propertyTree.setValue(path, JSON.stringify(newProvider)).catch((error: Error) => {
+              console.error(`[SettingsProvider] Error saving provider config:`, error);
+            });
+            
+            // Also update the aiProviders master record
+            const newConfigs = {
+              ...prevConfigs,
+              [providerId]: newProvider
+            };
+            
+            // Save all providers in one entry
+            instance.propertyTree.setValue('aiProviders', JSON.stringify(newConfigs)).catch((error: Error) => {
+              console.error(`[SettingsProvider] Error saving all providers:`, error);
+            });
+          } else {
+            console.warn('[SettingsProvider] No propertyTree available, provider config not saved');
+          }
+          
+          // Check if enabling a provider
+          if (updates.enabled === true && !currentProvider.enabled) {
+            console.log(`[SettingsProvider] Provider ${providerId} has been enabled`);
+            
+            // Check if we should create topics
+            const shouldCreateTopics = 
+              (providerId === 'cloud' && (newProvider.settings as CloudAISettings)?.apiKey) ||
+              (providerId === 'local' && (newProvider.settings as LocalAISettings)?.modelPath);
+            
+            if (shouldCreateTopics) {
+              console.log(`[SettingsProvider] Provider ${providerId} has required settings, initializing AI topics`);
+              
+              // Get the aiAssistantModel from instance safely
+              const appInstance = instance as any;
+              
+              // Initialize AI topics if the AIAssistantModel is available
+              if (appInstance.aiAssistantModel) {
+                console.log('[SettingsProvider] AIAssistantModel found, initializing AI topics');
+                appInstance.aiAssistantModel.initializeAITopics().catch((error: Error) => {
+                  console.error('[SettingsProvider] Error initializing AI topics:', error);
+                  // Don't throw, just log the error to avoid failing the settings update
+                });
+              } else {
+                console.warn('[SettingsProvider] AIAssistantModel not available, cannot initialize AI topics');
+              }
+            }
+          }
+          
+          // Create new configs object with updated provider
+          const newConfigs = {
+            ...prevConfigs,
+            [providerId]: newProvider
+          };
+          
+          resolve();
+          return newConfigs;
+        } catch (error) {
+          console.error('[SettingsProvider] Error updating provider config:', error);
+          reject(error);
+          return prevConfigs;
+        }
+      });
+    });
+  };
 
   const updateSummary = useCallback(async (config: Partial<AISummaryConfig>) => {
     if (!instance?.propertyTree) return;

@@ -2,9 +2,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { GenerateParams, GenerateResult, ModelState } from '../../models/ai/types';
 import type { LocalAISettings, LLM } from '@/types/llm';
 import { LLMManager } from '../../models/ai/LLMManager';
-import { LlamaModel } from '../../models/ai/LlamaModel';
-import type { AIAssistantModel } from '../../models/AIAssistantModel';
+import type LlamaModel from '../../models/ai/LlamaModel';
+import type AIAssistantModel from '../../models/AIAssistantModel';
 import { useOne } from '@src/providers/app/OneProvider';
+import { useAppModel } from '../useAppModel';
 
 interface UseLLMOptions {
   model?: LLM;
@@ -17,19 +18,25 @@ export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
   const aiModel = model as unknown as AIAssistantModel;
   const modelRef = useRef<LlamaModel>();
   const [state, setState] = useState<ModelState>('loading');
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     const initialize = async () => {
       try {
-        if (!aiModel || !appModel?.channelManager) {
+        if (!aiModel || !appModel) {
           throw new Error('No AI model or app model configured');
         }
 
-        const llmManager = await LLMManager.getInstance(
-          aiModel.ownerPersonId,
-          aiModel.ownerSomeoneId,
-          appModel.channelManager
-        );
+        // Get the LLMManager from the AppModel
+        let llmManager;
+        try {
+          llmManager = appModel.getModelManager();
+          console.log('[useLLM] Got LLMManager from AppModel');
+        } catch (e) {
+          console.error('[useLLM] Error getting LLMManager from AppModel:', e);
+          setError('Failed to get LLM manager');
+          return;
+        }
 
         const modelPath = await llmManager.getModelPath(model?.$versionHash$ || '');
         if (!modelPath) {

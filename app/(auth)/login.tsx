@@ -46,8 +46,20 @@ export default function LoginScreen() {
 
     try {
       console.log('[Login] Attempting login with:', { username, appName: APP_CONFIG.name });
+      
+      // Log before loginOrRegister
+      console.log('[Login] Calling authenticator.loginOrRegister');
+      console.log('[Login] Parameters:', { 
+        username: username, 
+        passwordLength: password.length,
+        appName: APP_CONFIG.name 
+      });
+      
       await authenticator.loginOrRegister(username, password, APP_CONFIG.name);
+      
       console.log('[Login] Login successful');
+      console.log('[Login] Auth state after login:', authenticator.authState.currentState);
+      
       router.replace(routes.tabs.journal);
     } catch (err) {
       console.error('[Login] Login failed:', err);

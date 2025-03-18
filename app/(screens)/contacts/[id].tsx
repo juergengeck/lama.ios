@@ -6,13 +6,12 @@ import { useTranslation } from 'react-i18next';
 import { useInstance } from '@src/providers/app';
 import { Namespaces } from '@src/i18n/namespaces';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { ensureIdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import ProfileModelClass from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { getObjectByIdHash, getCurrentVersion } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
-import { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 
 // Debug Helper component
@@ -94,13 +93,23 @@ export default function ContactDetailsScreen() {
     personDescriptions: any[] | null;
     logs: string[];
     contactsList: any[] | null;
+    personIdDetails: {
+      personObject: any | null;
+      emailHash: string | null;
+      personHash: string | null;
+    };
   }>({
     personId: null,
     someone: null,
     profile: null,
     personDescriptions: null,
     logs: ["Initializing contact details screen"],
-    contactsList: null
+    contactsList: null,
+    personIdDetails: {
+      personObject: null,
+      emailHash: null,
+      personHash: null
+    }
   });
   
   const addDebugLog = (message: string) => {
@@ -174,229 +183,70 @@ export default function ContactDetailsScreen() {
       }
       
       try {
-        // Try to get the Someone object for this contact
-        const personId = id as SHA256IdHash<Person>;
-        addDebugLog(`Using personId: ${personId}`);
-        setDebugInfo(prev => ({ ...prev, personId: personId as string }));
+        console.log('[ContactDetailsScreen] Loading contact info for id:', id);
         
-        // Get all contacts - these are properly constructed Someone objects
-        const contacts = await instance.leuteModel.others();
-        addDebugLog(`Found ${contacts.length} contacts in leuteModel.others()`);
-        setDebugInfo(prev => ({ ...prev, contactsList: contacts }));
-        
-        // Log all contacts for debugging with more detail
-        contacts.forEach((contact: any, index: number) => {
-          // Get all methods and properties
-          const proto = Object.getPrototypeOf(contact) || {};
-          const methods = Object.getOwnPropertyNames(proto);
-          const props = Object.keys(contact);
-          
-          addDebugLog(`Contact #${index + 1} - idHash: ${contact.idHash}, type: ${contact.$type$}`);
-          addDebugLog(`Contact #${index + 1} - Methods: ${methods.join(', ')}`);
-          addDebugLog(`Contact #${index + 1} - Properties: ${props.join(', ')}`);
-          
-          // Add detailed logging for each contact
-          if (contact.mainIdentity && typeof contact.mainIdentity === 'function') {
-            try {
-              const mainIdentity = contact.mainIdentity();
-              addDebugLog(`Contact #${index + 1} - mainIdentity: ${mainIdentity}`);
-            } catch (e) {
-              addDebugLog(`Contact #${index + 1} - Error getting mainIdentity: ${e}`);
-            }
-          }
-        });
-        
-        // First, try to find the contact in the others() list which should have proper Someone objects
-        let someone = null;
-        for (const contact of contacts) {
-          if (contact.identities && typeof contact.identities === 'function') {
-            const identities = contact.identities();
-            if (identities) {
-              for (const identity of identities) {
-                if (identity === personId) {
-                  someone = contact;
-                  addDebugLog(`Found contact in contacts list with identity matching personId`);
-                  break;
-                }
-              }
-            }
-            if (someone) break;
-          }
+        if (!id) {
+          throw new Error('No contact ID provided');
         }
         
-        // If not found in contacts, add to contacts and try again
-        if (!someone) {
-          addDebugLog("Contact not found in contacts list. Adding to contacts and trying again.");
-          
-          // Add to contacts
-          try {
-            // Cast to proper SHA256IdHash<Someone> type for addSomeoneElse
-            // Need to cast to unknown first to satisfy TypeScript
-            await instance.leuteModel.addSomeoneElse(personId as unknown as SHA256IdHash<Someone>);
-            addDebugLog("Added person to contacts. Getting updated contacts list.");
-            
-            // Get updated contacts list
-            const updatedContacts = await instance.leuteModel.others();
-            addDebugLog(`Found ${updatedContacts.length} contacts after adding.`);
-            
-            // Try to find the contact again
-            for (const contact of updatedContacts) {
-              if (contact.identities && typeof contact.identities === 'function') {
-                const identities = contact.identities();
-                if (identities) {
-                  for (const identity of identities) {
-                    if (identity === personId) {
-                      someone = contact;
-                      addDebugLog(`Found contact in updated contacts list`);
-                      break;
-                    }
-                  }
-                }
-                if (someone) break;
-              }
-            }
-          } catch (addError) {
-            addDebugLog(`Error adding person to contacts: ${addError}`);
-          }
+        // First get the Someone object for this ID
+        if (!instance?.leuteModel) {
+          throw new Error('LeuteModel not available');
         }
         
-        // If not found in contacts or after adding, try direct getSomeone approach
-        if (!someone) {
-          addDebugLog("Trying direct getSomeone approach");
-          try {
-            someone = await instance.leuteModel.getSomeone(personId);
-            logObjectDetails('[Direct getSomeone]', someone);
-            
-            if (someone) {
-              addDebugLog(`Someone object retrieved via direct getSomeone. IdHash: ${someone.idHash}`);
-            } else {
-              addDebugLog("Direct getSomeone returned null");
-            }
-          } catch (e) {
-            addDebugLog(`Error in direct getSomeone: ${e}`);
-          }
-        }
+        addDebugLog(`Getting Someone with ID: ${id}`);
         
-        if (!someone) {
-          addDebugLog("Could not find Someone object for this person in contacts list.");
-          setError(t('details.errors.not_found'));
-          setLoading(false);
-          return;
-        }
-        
-        logObjectDetails('[Someone]', someone);
-        const someoneInfo = {
-          $type$: someone.$type$ || 'Unknown Type',
-          idHash: someone.idHash || 'Unknown idHash',
-          personId: personId,
-          hasMainIdentity: typeof someone.mainIdentity === 'function',
-          hasMainProfile: typeof someone.mainProfile === 'function',
-          methods: Object.getOwnPropertyNames(Object.getPrototypeOf(someone) || {}),
-          properties: Object.keys(someone)
-        };
-        
-        setDebugInfo(prev => ({ ...prev, someone: someoneInfo }));
-        
-        // Get the profile to display name and other details
-        addDebugLog("Attempting to get main profile with someone.mainProfile()");
-        let profile;
+        // Load all contacts for comparison
         try {
-          // Use the Someone.mainProfile() method directly - this already handles proper profile loading
-          profile = await someone.mainProfile();
-          
-          if (!profile) {
-            throw new Error('No profile returned from mainProfile()');
-          }
-          
-          addDebugLog(`Successfully loaded profile with ID: ${profile.idHash}`);
-          
-          // Log the loaded profile structure for debugging
-          addDebugLog(`Profile details:`);
-          addDebugLog(`- Person ID: ${profile.personId}`);
-          addDebugLog(`- Description count: ${Array.isArray(profile.personDescriptions) ? profile.personDescriptions.length : 0}`);
-          addDebugLog(`- Communication endpoints count: ${Array.isArray(profile.communicationEndpoints) ? profile.communicationEndpoints.length : 0}`);
-          addDebugLog(`- Has data: ${profile.data ? 'yes' : 'no'}`);
-          if (profile.data) {
-            addDebugLog(`- Data fields: ${Object.keys(profile.data).join(', ')}`);
-          }
-          
-          // Optional: Check if we need to inspect raw object version data for debugging
-          if (profile.personDescriptions.length === 0 && profile.communicationEndpoints.length === 0) {
-            addDebugLog(`WARNING: Profile has no descriptions or endpoints, inspecting raw version data...`);
-            
-            // First, get the profile ID hash
-            const profileIdHash = await someone.mainProfile();
-            
-            // DIRECT APPROACH: Get the raw version data directly for debugging only
-            const result = await getObjectByIdHash(profileIdHash.idHash);
-            const currentVersion = await getCurrentVersion(profileIdHash.idHash);
-            
-            addDebugLog(`DIRECT VERSION DATA for ${profileIdHash.idHash}:`);
-            addDebugLog(`Result object: ${JSON.stringify(result.obj)}`);
-            addDebugLog(`Hash: ${result.hash}`);
-            addDebugLog(`Status: ${result.status}`);
-            addDebugLog(`Timestamp: ${result.timestamp}`);
-            addDebugLog(`Current version object: ${JSON.stringify(currentVersion?.obj)}`);
-            addDebugLog(`Current version hash: ${currentVersion?.hash}`);
-            
-            // Log the actual Profile object structure
-            if (result.obj) {
-              const profileObj = result.obj;
-              addDebugLog(`Profile Object Properties for ${profileIdHash.idHash}:`);
-              addDebugLog(`Type: ${profileObj.$type$}`);
-              addDebugLog(`Version hash: ${profileObj.$versionHash$}`);
-              addDebugLog(`Profile ID: ${profileObj.profileId}`);
-              addDebugLog(`Person ID: ${profileObj.personId}`);
-              addDebugLog(`Owner: ${profileObj.owner}`);
-              addDebugLog(`Communication endpoint count: ${Array.isArray(profileObj.communicationEndpoint) ? profileObj.communicationEndpoint.length : 'not an array'}`);
-              addDebugLog(`Person description count: ${Array.isArray(profileObj.personDescription) ? profileObj.personDescription.length : 'not an array'}`);
-            }
-          }
-          
-          logObjectDetails('[Profile]', profile);
-        } catch (profileError) {
-          addDebugLog(`Error getting/loading profile: ${profileError}`);
-          // Try alternative approaches if mainProfile fails
-          if (someone.profiles && typeof someone.profiles === 'function') {
-            try {
-              const allProfiles = await someone.profiles();
-              addDebugLog(`Found ${allProfiles.length} profiles via profiles() method`);
-              if (allProfiles.length > 0) {
-                // Get the profile ID hash
-                const profileIdHash = allProfiles[0];
-                
-                // Use ProfileModelClass to get a properly initialized profile with all data loaded
-                profile = await ProfileModelClass.constructFromLatestVersion(profileIdHash.idHash);
-                
-                addDebugLog(`Using first profile from profiles() method and loading latest version`);
-              }
-            } catch (e) {
-              addDebugLog(`Error getting profiles: ${e}`);
-            }
-          }
+          const contacts = await instance.leuteModel.others();
+          addDebugLog(`Loaded ${contacts.length} contacts for comparison`);
+          setDebugInfo(prev => ({ ...prev, contactsList: contacts }));
+        } catch (e) {
+          addDebugLog(`Error loading contacts list: ${e}`);
         }
         
+        const someoneId = ensureIdHash(id);
+        const someone = await instance.leuteModel.getSomeone(someoneId);
+        
+        if (!someone) {
+          throw new Error(`Contact not found with ID: ${id}`);
+        }
+        
+        addDebugLog(`Found Someone with ID: ${id}`);
+        
+        // Store raw Someone object for debugging
+        const someoneSafe = {
+          idHash: someone.idHash,
+          personId: (someone as any).personId,
+          mainProfile: (someone as any).mainProfile,
+        };
+        setDebugInfo(prev => ({ ...prev, someone: someoneSafe }));
+        
+        // Get the main profile for this contact
+        if (typeof (someone as any).mainProfile !== 'function') {
+          throw new Error('Invalid Someone object - mainProfile method missing');
+        }
+        
+        const profileId = await (someone as any).mainProfile();
+        if (!profileId) {
+          throw new Error('Contact has no main profile');
+        }
+        
+        addDebugLog(`Found main profile ID: ${profileId}`);
+        
+        // Get the profile object
+        const profile = new ProfileModelClass(profileId);
         if (!profile) {
-          addDebugLog("Error: Profile object not found");
-          setError(t('details.errors.no_profile'));
-          setLoading(false);
-          return;
+          throw new Error('Profile not found');
         }
         
-        // Use casting for accessing $type$ on the profile
-        const profileType = (profile as any).$type$ || 'Unknown Type';
-        addDebugLog(`Profile retrieved. Type: ${profileType}, ID: ${profile.idHash}`);
+        addDebugLog(`Loaded profile object: ${profile.idHash}`);
         
-        // Store profile for debugging
+        // Get the profile data for debugging
         const safeProfile = {
-          $type$: (profile as any).$type$ || 'Unknown Type',
-          idHash: profile.idHash || 'Unknown idHash',
-          personId: profile.personId || 'Unknown personId',
-          personDescriptions: profile.personDescriptions || [],
-          hasData: !!profile.data,
-          dataKeys: profile.data ? Object.keys(profile.data) : [],
-          methods: Object.getOwnPropertyNames(Object.getPrototypeOf(profile) || {}),
-          properties: Object.keys(profile)
+          idHash: profile.idHash,
+          personId: profile.personId,
+          data: profile.data || null,
         };
         setDebugInfo(prev => ({ ...prev, profile: safeProfile }));
         
@@ -579,6 +429,60 @@ export default function ContactDetailsScreen() {
           setContactInfo(info);
         } else {
           addDebugLog("No person descriptions found in profile");
+        }
+        
+        // Get the Person ID of the contact using mainIdentity if available
+        let contactPersonId;
+        if (typeof (someone as any).mainIdentity === 'function') {
+          contactPersonId = await (someone as any).mainIdentity();
+          addDebugLog(`Got Person ID via mainIdentity: ${contactPersonId || 'null'}`);
+        } else {
+          contactPersonId = (someone as any).personId;
+          addDebugLog(`Got Person ID via direct property: ${contactPersonId || 'null'}`);
+        }
+        
+        setDebugInfo(prev => ({ ...prev, personId: contactPersonId }));
+        
+        // Fetch the actual Person object to examine its hash and email
+        if (contactPersonId) {
+          try {
+            const personObj = await getObjectByIdHash(contactPersonId);
+            if (personObj) {
+              // Cast to any to access properties safely
+              const personAny = personObj as any;
+              
+              const safePerson = { 
+                $type$: personAny.$type$ || null,
+                idHash: personAny.idHash || null,
+                email: personAny.email || null
+              };
+              
+              // Calculate hashes to determine where duplicates might be coming from
+              const emailHash = personAny.email 
+                ? personAny.email.substring(0, 12) + '...' 
+                : null;
+                
+              const personHash = personAny.idHash ? 
+                personAny.idHash.slice(0, 12) + '...' : null;
+              
+              addDebugLog(`Person object found with email: ${personAny.email || 'null'}`);
+              addDebugLog(`Email value: ${personAny.email || 'null'}`);
+              addDebugLog(`Person hash: ${personHash || 'null'}`);
+              
+              setDebugInfo(prev => ({ 
+                ...prev, 
+                personIdDetails: {
+                  personObject: safePerson,
+                  emailHash: personAny.email || null,
+                  personHash
+                }
+              }));
+            } else {
+              addDebugLog(`Person object not found for ID: ${contactPersonId}`);
+            }
+          } catch (error) {
+            addDebugLog(`Error fetching Person object: ${error}`);
+          }
         }
         
         setLoading(false);
@@ -796,6 +700,27 @@ export default function ContactDetailsScreen() {
       
       <DebugInfo title="Log Messages" data={debugInfo.logs} expanded={true} />
       <DebugInfo title="Person ID" data={debugInfo.personId} />
+      
+      {/* New content addressing details */}
+      <View style={styles.contentAddressingInfo}>
+        <Text variant="titleSmall" style={{ marginLeft: 16, marginBottom: 8 }}>
+          Content Addressing Details:
+        </Text>
+        <List.Item
+          title={debugInfo.personIdDetails?.emailHash || 'Not available'}
+          description="Email (used to generate Person ID)"
+          left={props => <List.Icon {...props} icon="email-fast" />}
+          style={styles.contactItem}
+        />
+        <List.Item
+          title={debugInfo.personIdDetails?.personHash || 'Not available'}
+          description="Person Hash (ID hash of Person object)"
+          left={props => <List.Icon {...props} icon="identifier" />}
+          style={styles.contactItem}
+        />
+      </View>
+      
+      <DebugInfo title="Person Object" data={debugInfo.personIdDetails?.personObject} />
       <DebugInfo title="Contacts List" data={debugInfo.contactsList} />
       <DebugInfo title="Someone Object" data={debugInfo.someone} />
       <DebugInfo title="Profile Object" data={debugInfo.profile} />
@@ -866,5 +791,12 @@ const styles = StyleSheet.create({
   },
   debugScrollView: {
     maxHeight: 200,
+  },
+  contentAddressingInfo: {
+    marginVertical: 16,
+    backgroundColor: 'rgba(0, 0, 0, 0.03)',
+    borderRadius: 8,
+    paddingTop: 8,
+    paddingBottom: 8,
   },
 }); 

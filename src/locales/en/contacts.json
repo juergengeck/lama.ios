@@ -63,6 +63,9 @@
       "delete": "Error deleting contact"
     }
   },
+  "contextMenu": {
+    "createTopic": "Create Topic"
+  },
   "me": "Your Contact",
   "others": "Other Contacts",
   "noContacts": "No contacts available",

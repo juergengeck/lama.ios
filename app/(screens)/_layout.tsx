@@ -194,6 +194,23 @@ export default function ScreensLayout() {
                     ),
                 }}
             />
+            
+            {/* Topic screens */}
+            <Stack.Screen
+                name="topics/new"
+                options={{
+                    headerTitle: t('topics:new', { defaultValue: 'New Topic' }),
+                    headerLargeTitle: false,
+                    headerLeft: () => (
+                        <IconButton
+                            icon="arrow-left"
+                            onPress={() => router.back()}
+                            size={24}
+                            style={{ margin: 0 }}
+                        />
+                    ),
+                }}
+            />
         </Stack>
     );
 } 

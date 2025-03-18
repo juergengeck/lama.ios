@@ -15,6 +15,7 @@ import { serializeWithType } from '@refinio/one.core/lib/util/promise.js';
 import { AppModel } from '@src/models/AppModel';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import { createContact } from '../../utils/contactUtils';
 
 // Define a simple type for our QR code data
 // This mirrors how we would naturally structure the data in one.core
@@ -30,23 +31,6 @@ export enum InviteFormat {
   QR_CODE = 'qrcode',
   DEEP_LINK = 'deeplink',
   TEXT = 'text'
-}
-
-/**
- * Create a Someone ID hash from a Person ID hash
- * This creates a minimal Someone object with the immutable fields
- * and calculates its ID hash using the content-addressing system
- */
-async function createSomeoneIdFromPersonId(personId: SHA256IdHash<Person>): Promise<SHA256IdHash<Someone>> {
-  // Create a minimal Someone object with just the required immutable fields
-  const someoneObj = {
-    $type$: 'Someone',
-    someoneId: personId,
-    // Add other required immutable fields if needed
-  };
-  
-  // Calculate the ID hash directly from the object
-  return await calculateIdHashOfObj(someoneObj) as SHA256IdHash<Someone>;
 }
 
 export class InviteManager {
@@ -105,52 +89,64 @@ export class InviteManager {
   }
   
   /**
-   * Process received invite data and add the contact
-   * @param inviteDataString JSON string from QR code or link
+   * Process an invitation by creating a contact from the invite data
+   * 
+   * @param inviteDataString JSON string containing invitation data
    * @returns True if successful, false otherwise
    */
   async processInvite(inviteDataString: string): Promise<boolean> {
-    if (!this.model.leuteModel) {
-      throw new Error('LeuteModel not available');
-    }
-
     try {
-      // Parse the invite data
-      const data = JSON.parse(inviteDataString);
+      console.log('[InviteManager] Processing invite data:', inviteDataString);
       
-      // Validate the data - should have a proper one.core type structure
-      if (!data.$type$ || data.$type$ !== 'ContactInvite' || !data.personId) {
-        console.error('Invalid invite data format');
+      // Decode and parse the invite data
+      let inviteDataObj: ContactInviteData;
+      try {
+        const jsonData = atob(inviteDataString);
+        inviteDataObj = JSON.parse(jsonData);
+        
+        if (!inviteDataObj || inviteDataObj.$type$ !== 'ContactInvite') {
+          throw new Error('Invalid invite format');
+        }
+      } catch (e) {
+        console.error('[InviteManager] Failed to parse invite data:', e);
         return false;
       }
       
-      // Add the contact to our system using LeuteModel
-      // First create a Someone ID from the Person ID
-      const personIdHash = ensureIdHash<Person>(data.personId);
-      const someoneIdHash = await createSomeoneIdFromPersonId(personIdHash);
-      await this.model.addContact(someoneIdHash);
-      console.log('[InviteManager] Successfully added contact from invite');
+      console.log('[InviteManager] Parsed invite data:', inviteDataObj);
       
-      // Ensure the contact is saved to persistent storage
+      // Get person ID from invite
+      const personIdHash = ensureIdHash<Person>(inviteDataObj.personId);
+      
+      // First check if we already have a Someone for this Person
       try {
-        // Use type assertion to access saveLeuteState which might be available on AppModel but not on base Model
-        const modelWithSave = this.model as unknown as { saveLeuteState?: () => Promise<void> };
-        if (modelWithSave.saveLeuteState) {
-          await modelWithSave.saveLeuteState();
-          console.log('[InviteManager] Explicitly saved LeuteModel state to persist contact');
-        } else {
-          // Trigger the onUpdated event which should prompt a save
-          (this.model.leuteModel as any).onUpdated.emit();
-          console.log('[InviteManager] Triggered LeuteModel save via onUpdated event');
+        const existingSomeone = await this.model.leuteModel.getSomeone(personIdHash);
+        if (existingSomeone) {
+          console.log(`[InviteManager] Contact already exists, adding to contacts`);
+          await this.model.leuteModel.addSomeoneElse(existingSomeone.idHash);
+          return true;
         }
-      } catch (saveError) {
-        console.warn('[InviteManager] Warning: Failed to explicitly save contact:', saveError);
-        // Continue anyway since the contact was already added
+      } catch (error) {
+        console.log(`[InviteManager] No existing Someone found, will create new`);
       }
       
+      // Generate a fake email from the person ID for creating the contact
+      // This ensures we have a valid format for the contact creation function
+      const email = `invite-${personIdHash}@invite.local`;
+      
+      // Create the contact using the canonical contact creation function
+      const result = await createContact(
+        email,
+        this.model.leuteModel,
+        {
+          displayName: inviteDataObj.displayName || 'Invited Contact',
+          isAI: false
+        }
+      );
+      
+      console.log('[InviteManager] Successfully created contact from invite');
       return true;
     } catch (error) {
-      console.error('Failed to process invite:', error);
+      console.error('[InviteManager] Failed to process invite:', error);
       return false;
     }
   }

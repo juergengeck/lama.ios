@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { useInstance } from '@src/providers/app/useInstance';
+import type { AppModel } from '../models/AppModel';
 
 /**
  * Hook to access the AppModel from anywhere in the component tree
@@ -7,12 +8,12 @@ import { useInstance } from '@src/providers/app/useInstance';
  * @returns {Object} Object containing the AppModel instance
  */
 export const useAppModel = () => {
-  const [appModel, setAppModel] = useState(null);
+  const [appModel, setAppModel] = useState<AppModel | null>(null);
   const { instance } = useInstance();
 
   useEffect(() => {
     if (instance) {
-      setAppModel(instance);
+      setAppModel(instance as unknown as AppModel);
     }
   }, [instance]);
 

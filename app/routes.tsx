@@ -27,6 +27,9 @@ type Routes = {
     inquiriesAndStudies: string;
     udpDiagnostic: string;
     quicTest: string;
+    addContact: string;
+    editContact: string;
+    contactDetails: string;
   };
 };
 
@@ -56,6 +59,9 @@ export const routes: Routes = {
     inquiriesAndStudies: '/(screens)/inquiries-and-studies',
     udpDiagnostic: '/(screens)/udp-diagnostic',
     quicTest: '/(screens)/quic-test',
+    addContact: '/(screens)/contacts/add-contact',
+    editContact: '/(screens)/contacts/edit',
+    contactDetails: '/(screens)/contacts',
   },
 };
 

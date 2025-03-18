@@ -12,6 +12,9 @@ import QRCodeScanner from '@src/components/contacts/QRCodeScanner';
 import { InviteManager } from '@src/models/contacts/InviteManager';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import Constants from 'expo-constants';
+import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 
 // Add an interface for the person description types
 interface PersonDescription {
@@ -76,7 +79,7 @@ export default function AddContactScreen() {
   // Create invite manager if needed for QR scanning
   const appId = Constants.expoConfig?.slug || 'lama';
   const inviteManager = instance 
-    ? new InviteManager(instance, appId) 
+    ? new InviteManager(instance as any, appId) 
     : null;
 
   const handleAddContact = async () => {
@@ -107,32 +110,35 @@ export default function AddContactScreen() {
       
       try {
         // Step 1: Create a Someone with shallow identity
-        // This creates a Person, Someone and initial Profile in one step
+        // This creates a Person, Profile, and Someone in one step
         const someoneId = await instance.leuteModel.createSomeoneWithShallowIdentity(email.trim());
         console.log(`[Contact Creation] Created Someone with ID: ${someoneId}`);
         
         // Step 2: Add the Someone to contacts
-        // Use proper type casting for the Someone ID
-        await instance.leuteModel.addSomeoneElse(someoneId as SHA256IdHash<Someone>);
+        await instance.leuteModel.addSomeoneElse(someoneId);
         console.log(`[Contact Creation] Added Someone to contacts list`);
         
-        // Step 3: Get the Someone object to update with name if provided
-        // getSomeone takes a Person ID - we need to correctly type it
-        const someone = await instance.leuteModel.getSomeone(someoneId as unknown as SHA256IdHash<Person>);
+        // Step 3: Get the Someone object directly using the someone ID (not Person ID)
+        console.log(`[Contact Creation] Retrieving Someone from contacts list`);
+        
+        // Get all contacts and find the one we just added
+        const contacts = await instance.leuteModel.others();
+        const someone = contacts.find(c => c.idHash === someoneId);
+        
+        if (!someone) {
+          console.error(`[Contact Creation] Couldn't find Someone with ID ${someoneId} in contacts list`);
+          throw new Error('Contact was added but cannot be retrieved. This may indicate an issue with the contact system.');
+        }
+        
         console.log(`[Contact Creation] Retrieved Someone object with ID: ${someoneId}`);
         
-        if (someone) {
-          // Ensure Someone is properly persisted before proceeding
-          console.log(`[Contact Creation] Saving Someone object to ensure persistence`);
-          await someone.saveAndLoad();
-          console.log(`[Contact Creation] Someone object saved successfully`);
-        
-          // Step 4: Get the main profile to update with name
+        // Step 4: Update the profile with name if provided
+        if (name.trim()) {
+          // Get the main profile
           const mainProfile = await someone.mainProfile();
           console.log(`[Contact Creation] Retrieved main profile for Someone ${someoneId}`);
           
-          // Step 5: Update profile with name if provided
-          if (name.trim()) {
+          if (mainProfile) {
             console.log(`[Contact Creation] Updating profile with name: ${name.trim()}`);
             
             // Add or update PersonName description
@@ -156,14 +162,14 @@ export default function AddContactScreen() {
               mainProfile.personDescriptions.push(nameDesc);
             }
             
-            // The critical part - save the profile changes to storage
+            // Save the profile changes
             console.log(`[Contact Creation] Saving profile changes to persistent storage`);
             await mainProfile.saveAndLoad();
             console.log(`[Contact Creation] Profile changes saved successfully`);
           }
         }
         
-        // Success - navigate to contacts list instead of back
+        // Success - navigate to contacts list
         router.push('/(screens)/contacts');
         
       } catch (error) {
@@ -198,59 +204,40 @@ export default function AddContactScreen() {
       console.log(`[Contact Creation] Adding contact by hash: ${hash}`);
       
       try {
-        // Add the person to contacts - note this hash could be a Someone ID or Person ID
-        // Use proper type casting for the ID
+        // Add the hash to contacts - this could be either a Someone or Person ID
+        // The LeuteModel.addSomeoneElse expects a Someone ID
         await instance.leuteModel.addSomeoneElse(hash as SHA256IdHash<Someone>);
         console.log(`[Contact Creation] Added Someone to contacts`);
         
-        // Get the Someone object to inspect
-        // getSomeone takes a Person ID - we need to correctly type it
-        const someone = await instance.leuteModel.getSomeone(hash as SHA256IdHash<Person>);
-        console.log(`[Contact Creation] Retrieved Someone object for ${hash}`);
+        // Get the contacts and find the one we just added
+        const contacts = await instance.leuteModel.others();
+        const someone = contacts.find(c => c.idHash === hash);
         
-        // Ensure Someone is properly persisted 
-        if (someone) {
-          console.log(`[Contact Creation] Saving Someone object to ensure persistence`);
-          await someone.saveAndLoad();
-          console.log(`[Contact Creation] Someone object saved successfully`);
-        
+        if (!someone) {
+          // If we can't find by Someone ID, try to get it by Person ID
+          console.log(`[Contact Creation] Couldn't find Someone with ID ${hash}, trying Person ID lookup`);
+          const someoneByPerson = await instance.leuteModel.getSomeone(hash as SHA256IdHash<Person>);
+          
+          if (!someoneByPerson) {
+            throw new Error(`Could not retrieve contact with ID ${hash}`);
+          }
+          
+          console.log(`[Contact Creation] Retrieved Someone by Person ID: ${hash}`);
+          
+          // Update the name if provided
+          if (name.trim() && someoneByPerson) {
+            await updateContactName(someoneByPerson);
+          }
+        } else {
+          console.log(`[Contact Creation] Retrieved Someone directly by ID: ${hash}`);
+          
           // Update the name if provided
           if (name.trim()) {
-            // Get the main profile
-            const mainProfile = await someone.mainProfile();
-            console.log(`[Contact Creation] Retrieved main profile for Person ${hash}`);
-            
-            console.log(`[Contact Creation] Updating profile with name: ${name.trim()}`);
-            
-            // Add or update PersonName description
-            const hasNameDesc = mainProfile.personDescriptions.some(
-              (desc: PersonDescription) => desc.$type$ === 'PersonName'
-            );
-            
-            if (hasNameDesc) {
-              // Update existing name
-              for (const desc of mainProfile.personDescriptions) {
-                if (desc.$type$ === 'PersonName') {
-                  desc.name = name.trim();
-                  console.log(`[Contact Creation] Updated existing PersonName description`);
-                  break;
-                }
-              }
-            } else {
-              // Add new name description
-              const nameDesc = { $type$: 'PersonName', name: name.trim() };
-              console.log(`[Contact Creation] Adding new PersonName description`);
-              mainProfile.personDescriptions.push(nameDesc);
-            }
-            
-            // Save the profile changes
-            console.log(`[Contact Creation] Saving profile changes to persistent storage`);
-            await mainProfile.saveAndLoad();
-            console.log(`[Contact Creation] Profile changes saved successfully`);
+            await updateContactName(someone);
           }
         }
         
-        // Success - navigate to contacts list instead of back
+        // Success - navigate to contacts list
         router.push('/(screens)/contacts');
         
       } catch (error) {
@@ -269,6 +256,48 @@ export default function AddContactScreen() {
       }
     } finally {
       setIsLoading(false);
+    }
+  };
+  
+  // Helper function to update a contact's name
+  const updateContactName = async (someone: SomeoneModel) => {
+    try {
+      // Get the main profile
+      const mainProfile = await someone.mainProfile();
+      console.log(`[Contact Creation] Retrieved main profile for Someone ${someone.idHash}`);
+      
+      if (mainProfile) {
+        console.log(`[Contact Creation] Updating profile with name: ${name.trim()}`);
+        
+        // Add or update PersonName description
+        const hasNameDesc = mainProfile.personDescriptions.some(
+          (desc: PersonDescription) => desc.$type$ === 'PersonName'
+        );
+        
+        if (hasNameDesc) {
+          // Update existing name
+          for (const desc of mainProfile.personDescriptions) {
+            if (desc.$type$ === 'PersonName') {
+              desc.name = name.trim();
+              console.log(`[Contact Creation] Updated existing PersonName description`);
+              break;
+            }
+          }
+        } else {
+          // Add new name description
+          const nameDesc = { $type$: 'PersonName', name: name.trim() };
+          console.log(`[Contact Creation] Adding new PersonName description`);
+          mainProfile.personDescriptions.push(nameDesc);
+        }
+        
+        // Save the profile changes
+        console.log(`[Contact Creation] Saving profile changes to persistent storage`);
+        await mainProfile.saveAndLoad();
+        console.log(`[Contact Creation] Profile changes saved successfully`);
+      }
+    } catch (error) {
+      console.error(`[Contact Creation] Error updating contact name: ${error}`);
+      throw error;
     }
   };
   

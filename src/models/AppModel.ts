@@ -27,7 +27,7 @@ import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authen
 import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 // Import implementation classes normally
 import { Model as ModelValue } from '@refinio/one.models/lib/models/Model.js';
-import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects';
+import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects'; import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import { getDefaultKeys } from '@refinio/one.core/lib/keychain/keychain';
 import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
@@ -103,7 +103,7 @@ interface IJournalSourceRetrieveFn {
 /**
  * AppModel - Main application model
  */
-export class AppModel extends ModelValue {
+export class AppModel extends ModelValue implements Model {
     public readonly questionnaireModel: QuestionnaireModel;
     public readonly onUpdated = new OEvent<() => void>();
     public readonly leuteModel: LeuteModel;
@@ -125,6 +125,9 @@ export class AppModel extends ModelValue {
     private _deviceSettingsService?: DeviceSettingsService;
     
     public state = new StateMachine();
+    
+    // Store the typed person ID for later use in channel creation
+    private _typedPersonId?: string;
     
     constructor(commServerUrl: string) {
         super();
@@ -291,275 +294,225 @@ export class AppModel extends ModelValue {
      * This should be called during app startup once auth state is known
      */
     public async init(): Promise<void> {
-        console.log('[AppModel] Starting initialization...');
-
-        // Check if already initialized to prevent duplicate initialization
-        if (this.state.currentState === 'Initialised') {
-            console.log('[AppModel] Already initialized, skipping initialization');
-            return;
-        }
-
-        // Log the current state for debugging
-        console.log(`[AppModel] Current state at init start: ${this.state.currentState}`);
-
+        console.log('[AppModel] Initializing model');
+        
+        // Make instance available globally for components that need direct access
+        // like AIAssistantModel when called from component contexts
+        (globalThis as any).__APP_MODEL_INSTANCE__ = this;
+        console.log('[AppModel] Instance made available globally');
+        
         try {
-            // Manually transition state without using events to avoid state machine issues
-            if (this.state.currentState === 'initial') {
-                this.state.currentState = 'Initialising';
-                console.log('[AppModel] State transitioned from initial → Initialising');
-            } else {
-                console.log(`[AppModel] Starting from non-initial state: ${this.state.currentState}`);
-                this.state.currentState = 'Initialising';
+            // Check if already initialized to prevent duplicate initialization
+            if (this.state.currentState === 'Initialised') {
+                console.log('[AppModel] Already initialized, skipping initialization');
+                return;
             }
 
-            // Make sure PropertyTreeStore is initialized first - it's a dependency for all models
-            if (!this._propertyTree) {
-                console.error('[AppModel] PropertyTreeStore not created, which is unexpected');
-                throw new Error('PropertyTreeStore not created - check constructor');
-            }
+            // Log the current state for debugging
+            console.log(`[AppModel] Current state at init start: ${this.state.currentState}`);
 
-            console.log('[AppModel] Initializing PropertyTreeStore...');
             try {
-                await this._propertyTree.init();
-                console.log('[AppModel] PropertyTreeStore initialized successfully');
-            } catch (error) {
-                console.error('[AppModel] Failed to initialize PropertyTreeStore:', error);
-                throw new Error('Failed to initialize PropertyTreeStore');
-            }
+                // Manually transition state without using events to avoid state machine issues
+                if (this.state.currentState === 'initial') {
+                    this.state.currentState = 'Initialising';
+                    console.log('[AppModel] State transitioned from initial → Initialising');
+                } else {
+                    console.log(`[AppModel] Starting from non-initial state: ${this.state.currentState}`);
+                    this.state.currentState = 'Initialising';
+                }
 
-            // Register the models
-            console.log('[AppModel] Registering core models...');
-            // ... existing model registrations ...
+                // Make sure PropertyTreeStore is initialized first - it's a dependency for all models
+                if (!this._propertyTree) {
+                    console.error('[AppModel] PropertyTreeStore not created, which is unexpected');
+                    throw new Error('PropertyTreeStore not created - check constructor');
+                }
 
-            // Verify state is still valid
-            if (!this.state.currentState) {
-                console.warn('[AppModel] State became undefined during initialization, resetting to Initialising');
-                this.state.currentState = 'Initialising';
-            }
-
-            // Initialize the core components
-            console.log('[AppModel] Initializing core components...');
-            // ... existing core component initialization ...
-
-            // Initialize settings with defaults
-            await this.initializeSettings();
-            console.log('[AppModel] Settings initialized');
-
-            // Continue with rest of initialization
-            if (!this.auth) {
-                throw new Error('Cannot initialize app model - auth not set');
-            }
-
-            console.log('[AppModel] Checking instance context');
-            const instanceId = getInstanceIdHashCore();
-            if (!instanceId) {
-                throw new Error('Instance ID not available');
-            }
-
-            // Initialize LeuteModel first
-            console.log('[AppModel] Initializing LeuteModel');
-            
-            try {
-                console.log('[AppModel] Starting LeuteModel initialization');
-                
-                // Add detailed error handler for LeuteModel initialization
+                console.log('[AppModel] Initializing PropertyTreeStore...');
                 try {
-                    await this.leuteModel.init();
-                    console.log('[AppModel] LeuteModel initialized successfully');
+                    await this._propertyTree.init();
+                    console.log('[AppModel] PropertyTreeStore initialized successfully');
+                } catch (error) {
+                    console.error('[AppModel] Failed to initialize PropertyTreeStore:', error);
+                    throw new Error('Failed to initialize PropertyTreeStore');
+                }
+
+                // Register the models
+                console.log('[AppModel] Registering core models...');
+                // ... existing model registrations ...
+
+                // Verify state is still valid
+                if (!this.state.currentState) {
+                    console.warn('[AppModel] State became undefined during initialization, resetting to Initialising');
+                    this.state.currentState = 'Initialising';
+                }
+
+                // Initialize the core components
+                console.log('[AppModel] Initializing core components...');
+                // ... existing core component initialization ...
+
+                // Initialize settings with defaults
+                await this.initializeSettings();
+                console.log('[AppModel] Settings initialized');
+
+                // Continue with rest of initialization
+                if (!this.auth) {
+                    throw new Error('Cannot initialize app model - auth not set');
+                }
+
+                console.log('[AppModel] Checking instance context');
+                const instanceId = getInstanceIdHashCore();
+                if (!instanceId) {
+                    throw new Error('Instance ID not available');
+                }
+
+                // Initialize objectEvents first, following one.leute pattern
+                console.log('[AppModel] Initializing objectEvents');
+                try {
+                    // Use the direct import syntax for objectEvents that works with your codebase
+                    const objectEventsLib = require('@refinio/one.models/lib/misc/ObjectEventDispatcher.js');
+                    const objectEvents = objectEventsLib.objectEvents || objectEventsLib.default;
                     
-                    // Check if the Leute object exists and log its structure
-                    const leuteObj = (this.leuteModel as any).leute;
-                    if (leuteObj) {
-                        console.log('[AppModel] Leute object structure:');
-                        console.log(`[AppModel]   $type$: ${leuteObj.$type$}`);
-                        console.log(`[AppModel]   appId: ${leuteObj.appId}`);
-                        console.log(`[AppModel]   me: ${leuteObj.me}`);
-                        console.log(`[AppModel]   other.length: ${leuteObj.other?.length || 0}`);
-                        console.log(`[AppModel]   group.length: ${leuteObj.group?.length || 0}`);
-                        
-                        // Log the full "other" array to see what contacts are loaded
-                        if (Array.isArray(leuteObj.other)) {
-                            console.log('[AppModel] Leute.other array contents:');
-                            console.log(JSON.stringify(leuteObj.other, null, 2));
-                        } else {
-                            console.warn('[AppModel] Leute.other is not an array:', leuteObj.other);
-                        }
-                        
-                        // If other array is not defined or empty when it should have contacts,
-                        // this could indicate a persistence issue
-                        if (!leuteObj.other || leuteObj.other.length === 0) {
-                            console.warn('[AppModel] No contacts loaded from persistent storage');
-                        }
+                    if (!objectEvents) {
+                        throw new Error('objectEvents not found in module');
+                    }
+                    
+                    // Set priority override for object types
+                    if (typeof objectEvents.determinePriorityOverride === 'function') {
+                        objectEvents.determinePriorityOverride = (result: any) => {
+                            if (result.obj.$type$ === 'Person') {
+                                return 11;
+                            }
+                            if (result.obj.$type$ === 'Profile') {
+                                return 10;
+                            }
+                            return 0;
+                        };
+                    }
+                    
+                    // Initialize objectEvents if init method exists
+                    if (typeof objectEvents.init === 'function') {
+                        await objectEvents.init();
+                        console.log('[AppModel] objectEvents initialized successfully');
                     } else {
-                        console.warn('[AppModel] Leute object not available after initialization');
+                        console.warn('[AppModel] objectEvents has no init method, skipping initialization');
                     }
                 } catch (error) {
-                    console.error('[AppModel] Error initializing LeuteModel:', error);
-                    
-                    // Try to get more detailed error information
-                    if (error instanceof Error) {
-                        console.error('[AppModel] Error message:', error.message);
-                        console.error('[AppModel] Error stack:', error.stack);
-                        
-                        // Check if it's a FileNotFoundError, which could indicate first run
-                        if ((error as any).code === 'FileNotFoundError') {
-                            console.log('[AppModel] FileNotFoundError encountered - this may be normal on first run');
-                        }
-                    }
-                    
-                    // Continue with initialization despite the error
-                    console.warn('[AppModel] Continuing with initialization despite LeuteModel error');
+                    console.error('[AppModel] Error initializing objectEvents:', error);
+                    console.warn('[AppModel] Continuing despite objectEvents initialization failure');
                 }
-                
-                // Explicitly load contacts to ensure they're available
-                console.log('[AppModel] Loading contacts');
-                try {
-                    // Cast to any to avoid TypeScript errors with the unofficial API
-                    const leuteModelAny = this.leuteModel as any;
-                    const contacts = await leuteModelAny.others();
-                    console.log(`[AppModel] Successfully loaded ${contacts.length} contacts`);
-                    
-                    // Log details of each contact for debugging
-                    if (contacts.length > 0) {
-                        console.log('[AppModel] Contact details:');
-                        for (let i = 0; i < contacts.length; i++) {
-                            const someone: { personId: string; mainProfile: () => Promise<any> } = contacts[i];
-                            let contactInfo = `[AppModel] Contact ${i+1}: PersonId=${someone.personId}`;
-                            
-                            try {
-                                const mainProfile = await someone.mainProfile();
-                                if (mainProfile) {
-                                    // Try to get name
-                                    const nameDesc = mainProfile.personDescriptions?.find(
-                                        (desc: any) => desc?.$type$ === 'PersonName'
-                                    );
-                                    const displayName = nameDesc?.name || nameDesc?.displayName || 'Unknown';
-                                    
-                                    // Try to get email
-                                    const emailDesc = mainProfile.personDescriptions?.find(
-                                        (desc: any) => desc?.$type$ === 'Email'
-                                    );
-                                    const email = emailDesc?.address || 'No email';
-                                    
-                                    contactInfo += `, Name=${displayName}, Email=${email}`;
-                                }
-                            } catch (profileError) {
-                                contactInfo += ' (Error retrieving profile)';
-                            }
-                            
-                            console.log(contactInfo);
-                        }
-                        
-                        // Check if the Leute object that should be persisted contains the same contacts
-                        const leuteObjCheck = (this.leuteModel as any).leute;
-                        if (leuteObjCheck && Array.isArray(leuteObjCheck.other)) {
-                            console.log(`[AppModel] Leute.other array has ${leuteObjCheck.other.length} contacts`);
-                            
-                            // Check for mismatch between the API result and the internal state
-                            if (leuteObjCheck.other.length !== contacts.length) {
-                                console.warn('[AppModel] Contact count mismatch detected between others() API and internal leute.other array');
-                                console.warn('[AppModel] This may indicate a persistence issue');
-                                
-                                // Try to restore the contacts to the array
-                                const contactIds = contacts.map((someone: any) => someone.personId);
-                                console.log('[AppModel] Attempting to repair contacts array with IDs:', contactIds);
-                                
-                                leuteObjCheck.other = [...new Set([...leuteObjCheck.other, ...contactIds])];
-                                console.log(`[AppModel] Updated leute.other array to ${leuteObjCheck.other.length} contacts`);
-                                
-                                // Force a save to ensure this fixed state is persisted
-                                console.log('[AppModel] Forcing save of repaired leute object');
-                                await this.saveLeuteState();
-                            }
-                        }
-                        
-                        // Explicitly ensure the leute state is saved after loading
-                        await this.saveLeuteState();
 
-                        // Also run the contact array repair routine to ensure contacts persist
-                        await this.ensureContactsArray();
-                    }
-                } catch (contactsError) {
-                    console.error('[AppModel] Error loading contacts:', contactsError);
-                    console.warn('[AppModel] Continuing without contacts - chat functionality may be limited');
-                }
-                
-                // Initialize ChannelManager after LeuteModel is ready
-                console.log('[AppModel] Initializing ChannelManager');
-                try {
-                    await this.channelManager.init();
-                    console.log('[AppModel] ChannelManager initialized successfully');
-                } catch (channelInitError) {
-                    console.error('[AppModel] Error initializing ChannelManager:', channelInitError);
-                    console.warn('[AppModel] Continuing despite ChannelManager initialization failure');
-                    // Continue anyway - we'll have reduced functionality but the app can still work
-                }
-                
-                console.log('[AppModel] Continuing with app models');
-                
-                // Create essential channels with a maximum overall timeout
-                console.log('[AppModel] Creating essential channels');
+                // Initialize LeuteModel first
+                console.log('[AppModel] Initializing LeuteModel');
                 
                 try {
-                    // Create contacts channel directly without timeout handling
-                    console.log('[AppModel] Creating contact channel');
+                    console.log('[AppModel] Starting LeuteModel initialization');
                     
-                    // First check if the channel already exists
-                    const channels = await this.channelManager.channels({ type: 'contacts' });
-                    if (channels && channels.length > 0) {
-                        console.log('[AppModel] Found existing contacts channel, skipping creation');
-                    } else {
-                        // Get the user's person ID to use as owner
-                        const me = await this.leuteModel.me();
-                        const myProfile = await me.mainProfile();
-                        if (!myProfile) {
-                            console.error('[AppModel] Cannot create contacts channel - user profile not found');
-                            throw new Error('User profile not found for contacts channel creation');
-                        }
+                    // Add detailed error handler for LeuteModel initialization
+                    try {
+                        await this.leuteModel.init();
+                        console.log('[AppModel] LeuteModel initialized successfully');
                         
-                        const personId = myProfile.personId;
-                        console.log(`[AppModel] Using person ID as owner for contacts channel: ${personId}`);
-                        
-                        // Log all available methods for diagnostics
-                        console.log('[AppModel] Available methods on channelManager:', 
-                            Object.getOwnPropertyNames(Object.getPrototypeOf(this.channelManager))
-                                .filter(name => typeof (this.channelManager as any)[name] === 'function')
-                        );
-                        
-                        // Check if createChannel method exists
-                        let channelId: string;
-                        
-                        if (typeof (this.channelManager as any).createChannel !== 'function') {
-                            console.error('[AppModel] createChannel method not found on channelManager');
-                            console.log('[AppModel] Trying alternative channel creation methods...');
+                        // Check if the Leute object exists and log its structure
+                        const leuteObj = (this.leuteModel as any).leute;
+                        if (leuteObj) {
+                            console.log('[AppModel] Leute object structure:');
+                            console.log(`[AppModel]   $type$: ${leuteObj.$type$}`);
+                            console.log(`[AppModel]   appId: ${leuteObj.appId}`);
+                            console.log(`[AppModel]   me: ${leuteObj.me}`);
+                            console.log(`[AppModel]   other.length: ${leuteObj.other?.length || 0}`);
+                            console.log(`[AppModel]   group.length: ${leuteObj.group?.length || 0}`);
                             
-                            // Try alternative methods if they exist
-                            if (typeof (this.channelManager as any).addChannel === 'function') {
-                                console.log('[AppModel] Using addChannel method');
-                                channelId = await (this.channelManager as any).addChannel('contacts', personId);
-                            } else if (typeof (this.channelManager as any).newChannel === 'function') {
-                                console.log('[AppModel] Using newChannel method');
-                                channelId = await (this.channelManager as any).newChannel('contacts', personId);
+                            // Log the full "other" array to see what contacts are loaded
+                            if (Array.isArray(leuteObj.other)) {
+                                console.log('[AppModel] Leute.other array contents:');
+                                console.log(JSON.stringify(leuteObj.other, null, 2));
                             } else {
-                                throw new Error('No method found to create a channel - ChannelManager API mismatch');
+                                console.warn('[AppModel] Leute.other is not an array:', leuteObj.other);
+                            }
+                            
+                            // If other array is not defined or empty when it should have contacts,
+                            // this could indicate a persistence issue
+                            if (!leuteObj.other || leuteObj.other.length === 0) {
+                                console.warn('[AppModel] No contacts loaded from persistent storage');
                             }
                         } else {
-                            // Standard method exists
-                            console.log('[AppModel] Using createChannel method');
-                            // Create channel with proper owner ID (personId as a SHA-256 hash)
-                            // Note: ChannelManager.createChannel expects (channelId: string, owner?: SHA256IdHash<Person>)
-                            // not an object with type and owner properties
-                            channelId = await (this.channelManager as any).createChannel('contacts', personId);
+                            console.warn('[AppModel] Leute object not available after initialization');
+                        }
+                    } catch (error) {
+                        console.error('[AppModel] Error initializing LeuteModel:', error);
+                        
+                        // Try to get more detailed error information
+                        if (error instanceof Error) {
+                            console.error('[AppModel] Error message:', error.message);
+                            console.error('[AppModel] Error stack:', error.stack);
+                            
+                            // Check if it's a FileNotFoundError, which could indicate first run
+                            if ((error as any).code === 'FileNotFoundError') {
+                                console.log('[AppModel] FileNotFoundError encountered - this may be normal on first run');
+                            }
                         }
                         
-                        console.log(`[AppModel] Channel "contacts" created successfully with ID: ${channelId}`);
+                        // Continue with initialization despite the error
+                        console.warn('[AppModel] Continuing with initialization despite LeuteModel error');
                     }
                     
-                    // Create other essential channels here if needed
-                    console.log('[AppModel] Essential channel creation completed');
+                    // Explicitly load contacts to ensure they're available
+                    console.log('[AppModel] Loading contacts');
+                    try {
+                        // Cast to any to avoid TypeScript errors with the unofficial API
+                        const leuteModelAny = this.leuteModel as any;
+                        const contacts = await leuteModelAny.others();
+                        console.log(`[AppModel] Successfully loaded ${contacts.length} contacts`);
+                        
+                        // Ensure leute state is saved after loading
+                        await this.saveLeuteState();
+                    } catch (contactsError) {
+                        console.error('[AppModel] Error loading contacts:', contactsError);
+                        console.warn('[AppModel] Continuing without contacts - chat functionality may be limited');
+                    }
+                    
+                    // Initialize ChannelManager after LeuteModel is ready
+                    console.log('[AppModel] Initializing ChannelManager');
+                    try {
+                        await this.channelManager.init();
+                        console.log('[AppModel] ChannelManager initialized successfully');
+                    } catch (channelInitError) {
+                        console.error('[AppModel] Error initializing ChannelManager:', channelInitError);
+                        console.warn('[AppModel] Continuing despite ChannelManager initialization failure');
+                        // Continue anyway - we'll have reduced functionality but the app can still work
+                    }
+                    
+                    console.log('[AppModel] Continuing with app models');
+                    
+                    // Follow one.leute pattern: Create essential channels right after initialization
+                    console.log('[AppModel] Creating essential channels');
+                    
+                    try {
+                        // Get the user's person ID to use as channel owner (following one.leute pattern)
+                        const me = await this.leuteModel.me();
+                        console.log(`[AppModel] Me object exists: ${!!me}`);
+                        
+                        const myProfile = await me.mainProfile();
+                        console.log(`[AppModel] MyProfile object exists: ${!!myProfile}`);
+                        
+                        if (!myProfile) {
+                            console.error('[AppModel] User profile not found - skipping channel initialization');
+                        } else {
+                            // Store the typed person ID for later use when channels are needed
+                            const { ensureIdHash } = await import('@refinio/one.core/lib/util/type-checks.js');
+                            this._typedPersonId = ensureIdHash(myProfile.personId);
+                            console.log(`[AppModel] Stored typed person ID for later channel creation: ${this._typedPersonId}`);
+                        }
+                    } catch (error) {
+                        console.error('[AppModel] Error preparing for channel creation:', error);
+                    }
+                    
+                    console.log('[AppModel] Essential channel setup completed');
+                    
+                    // Continue with other essential channels and models initialization
                 } catch (error) {
-                    console.error('[AppModel] Error in channel creation:', error);
-                    throw error; // Propagate the error rather than silently continuing
+                    console.error('[AppModel] Error creating essential channels:', error);
+                    console.warn('[AppModel] Continuing despite channel creation failure');
                 }
                 
                 console.log('[AppModel] Moving past channel creation phase');
@@ -725,15 +678,29 @@ export class AppModel extends ModelValue {
                 console.log('[AppModel] Initializing LLMManager');
                 let modelManager;
                 try {
-                    // Direct initialization without timeout wrapping
-                    console.log('[AppModel] Starting LLMManager initialization');
-                    modelManager = await LLMManager.getInstance(
-                        ensureIdHash<Person>(this.profile.personId),
-                        this.channelManager as any,
-                        this.leuteModel
-                    );
+                    // Clear any existing instance to ensure we get a fresh one with our dependencies
+                    LLMManager.clearInstance();
+                    console.log('[AppModel] LLMManager instance cleared');
+                    
+                    // Log profile details before LLMManager initialization
+                    console.log(`[AppModel] Profile details for LLMManager initialization:`);
+                    console.log(`[AppModel]   - personId: ${this.profile?.personId}`);
+                    console.log(`[AppModel]   - idHash: ${(this.profile as any)?.idHash}`);
+                    console.log(`[AppModel]   - name: ${this.profile?.displayName || this.profile?.name}`);
+                    
+                    // Get a new instance with the LeuteModel properly injected
+                    console.log('[AppModel] Creating LLMManager with LeuteModel');
+                    modelManager = await LLMManager.getInstance(this.leuteModel);
                     this.setModelManager(modelManager);
                     console.log('[AppModel] LLMManager initialized successfully');
+                    
+                    // Verify the model manager is properly initialized
+                    console.log(`[AppModel] LLMManager instance verified: ${!!modelManager}`);
+                    console.log(`[AppModel] LLMManager has required methods: ${
+                        modelManager && 
+                        typeof modelManager.listModels === 'function' && 
+                        typeof modelManager.getModel === 'function'
+                    }`);
                 } catch (error) {
                     console.error('[AppModel] LLMManager initialization error:', error);
                     console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
@@ -749,10 +716,11 @@ export class AppModel extends ModelValue {
                     
                     this.aiAssistantModel = new AIAssistantModel(
                         // Initialize with the correct constructor signature:
-                        // leuteModel, ownerPersonId, profileId
+                        // leuteModel, ownerPersonId, profileId, appModel
                         this.leuteModel,
                         ensureIdHash<Person>(this.profile.personId),
-                        (this.profile as any).idHash // profileId
+                        (this.profile as any).idHash, // profileId
+                        this // Pass the appModel reference
                     );
                     console.log('[AppModel] AI assistant model initialized successfully');
                 } catch (error) {
@@ -838,7 +806,7 @@ export class AppModel extends ModelValue {
                 throw new Error(`App initialization failed: ${error instanceof Error ? error.message : String(error)}`);
             }
         } catch (error) {
-            console.error('[AppModel] Initialization failed:', error);
+            console.error('[AppModel] Error during initialization:', error);
             console.error('[AppModel] Error details:', error instanceof Error ? error.message : String(error));
             console.error('[AppModel] Stack trace:', error instanceof Error ? error.stack : 'No stack trace available');
             this.state.currentState = 'Failed';
@@ -1278,17 +1246,64 @@ export class AppModel extends ModelValue {
             const contacts = await leuteModelAny.others();
             console.log(`[AppModel] Found ${contacts.length} contacts via others() API`);
             
+            // Map personId to Someone objects to handle duplicate Person references
+            const personIdMap = new Map<string, any>();
+            const someoneIds = new Set<string>();
+            
+            // First, build the personId map to identify duplicates
+            for (const contact of contacts) {
+                try {
+                    // Skip contacts without mainIdentity method
+                    if (!contact.mainIdentity || typeof contact.mainIdentity !== 'function') {
+                        continue;
+                    }
+                    
+                    const personId = await contact.mainIdentity();
+                    if (personId) {
+                        // If we already have a Someone for this Person, handle the duplicate
+                        if (personIdMap.has(personId)) {
+                            const existing = personIdMap.get(personId);
+                            console.warn(`[AppModel] Duplicate Someone objects found for personId ${personId}:`);
+                            console.warn(`[AppModel]   - Existing: ${existing.idHash}`);
+                            console.warn(`[AppModel]   - Duplicate: ${contact.idHash}`);
+                            
+                            // Determine which one to keep - higher ID is most likely newer
+                            // This converts the hex string ID to a comparable value
+                            const existingIdValue = existing.idHash || '';
+                            const contactIdValue = contact.idHash || '';
+                            
+                            if (contactIdValue > existingIdValue) {
+                                // Keep the contact, discard the existing entry
+                                console.log(`[AppModel] Keeping Someone ${contact.idHash} (appears newer)`);
+                                personIdMap.set(personId, contact);
+                                someoneIds.delete(existing.idHash);
+                                someoneIds.add(contact.idHash);
+                            } else {
+                                // Keep the existing, discard the contact
+                                console.log(`[AppModel] Keeping Someone ${existing.idHash} (appears newer)`);
+                                // No need to update personIdMap as the existing entry is already there
+                                // Just don't add the contact ID to someoneIds
+                            }
+                        } else {
+                            // No duplicate, add this Someone to our tracking
+                            personIdMap.set(personId, contact);
+                            someoneIds.add(contact.idHash);
+                        }
+                    }
+                } catch (error) {
+                    console.warn(`[AppModel] Error getting personId for contact:`, error);
+                }
+            }
+            
+            console.log(`[AppModel] Found ${personIdMap.size} unique persons among ${contacts.length} contacts`);
+            
             // If there are API-accessible contacts but they're not in the leute.other array,
             // this indicates a desynchronization that needs repair
-            if (contacts.length > 0 && leuteObj.other.length !== contacts.length) {
-                console.warn('[AppModel] Contact count mismatch detected - repairing');
+            if (contacts.length > 0) {
+                console.log(`[AppModel] Repairing contacts list to ensure data consistency`);
                 
-                // Extract personIds from the contacts returned by the API
-                const contactIds = contacts.map((someone: any) => someone.personId);
-                console.log('[AppModel] Contact IDs from API:', contactIds);
-                
-                // Create a new array with unique contacts by combining existing and API contacts
-                leuteObj.other = [...new Set([...leuteObj.other, ...contactIds])];
+                // Replace the contacts array with deduplicated entries
+                leuteObj.other = Array.from(someoneIds);
                 console.log(`[AppModel] Repaired leute.other array now has ${leuteObj.other.length} contacts`);
             }
             
@@ -1311,45 +1326,119 @@ export class AppModel extends ModelValue {
     }
 
     /**
-     * Add a contact directly to the leute.other array and save it
-     * This works directly with the in-memory state rather than via potentially stale method calls
-     * @param someoneId The Someone ID to add to contacts
+     * Add a contact by Someone ID
+     * 
+     * @param someoneId The Someone ID to add
+     * @returns True if successful, false otherwise 
      */
-    async addContact(someoneId: string): Promise<boolean> {
+    async addContact(someoneId: SHA256IdHash<Someone>): Promise<boolean> {
         try {
-            // Get direct reference to the in-memory leute object
-            const leuteObj = (this.leuteModel as any).leute;
-            if (!leuteObj) {
-                console.error('[AppModel] Cannot add contact - leute object not available');
-                return false;
+            console.log(`[AppModel] Adding contact with Someone ID: ${someoneId}`);
+            
+            if (!this.leuteModel) {
+                throw new Error('[AppModel] CRITICAL: Cannot add contact - LeuteModel not available');
             }
             
-            // Ensure other array exists
+            // First check if this Someone ID is already in contacts
+            const leuteObj = (this.leuteModel as any).leute;
+            if (!leuteObj) {
+                throw new Error('[AppModel] CRITICAL: Cannot add contact - leute object not available');
+            }
+            
+            // Initialize the other array if it doesn't exist
             if (!Array.isArray(leuteObj.other)) {
-                console.warn('[AppModel] leute.other is not an array - initializing it');
+                console.log('[AppModel] Initializing empty leute.other array');
                 leuteObj.other = [];
             }
             
-            // Add the ID if it doesn't already exist
-            if (!leuteObj.other.includes(someoneId)) {
-                console.log(`[AppModel] Adding ${someoneId} to leute.other array`);
-                leuteObj.other.push(someoneId);
-                
-                // Log the current state of the array
-                console.log(`[AppModel] leute.other now contains ${leuteObj.other.length} contacts:`, 
-                            JSON.stringify(leuteObj.other));
-                
-                // Save the modified state
-                await this.saveLeuteState();
-                return true;
-            } else {
-                console.log(`[AppModel] Contact ${someoneId} already exists in leute.other`);
+            // Check if Someone ID is already in contacts
+            if (leuteObj.other.includes(someoneId)) {
+                console.log(`[AppModel] Someone ${someoneId} is already in contacts`);
                 return true;
             }
-        } catch (error) {
-            console.error('[AppModel] Error adding contact:', error);
+            
+            // Verify the Someone object exists before adding it to contacts
+            try {
+                // This check ensures the Someone object actually exists before we add its ID to contacts
+                const someoneObj = await getObjectByIdHash(someoneId);
+                if (!someoneObj) {
+                    console.error(`[AppModel] CRITICAL: Cannot add contact - Someone object with ID ${someoneId} does not exist`);
+                    return false;
+                }
+                
+                // If we get here, the Someone object exists, so add it to contacts
+                console.log(`[AppModel] Someone object exists, adding to contacts: ${someoneId}`);
+            } catch (error) {
+                console.error(`[AppModel] CRITICAL: Cannot add contact - Failed to verify Someone object: ${error}`);
+                return false;
+            }
+            
+            // Add the Someone to contacts
+            console.log(`[AppModel] Adding Someone ID to contacts: ${someoneId}`);
+            await this.leuteModel.addSomeoneElse(someoneId);
+            
+            // Verify the contact was added by checking if the ID is in the contacts list
+            // This is a read-only verification that does not create duplicates
+            const updatedLeuteObj = (this.leuteModel as any).leute;
+            if (!Array.isArray(updatedLeuteObj.other) || !updatedLeuteObj.other.includes(someoneId)) {
+                console.warn(`[AppModel] Warning: Contact ${someoneId} not found in contacts after adding`);
+            }
+            
+            // Save the state to persist the contact
+            await this.saveLeuteState();
+            console.log(`[AppModel] Successfully added and saved contact ${someoneId}`);
+            
+            return true;
+        } catch (verifyError) {
+            console.warn(`[AppModel] Warning: Could not verify contact was added:`, verifyError);
             return false;
         }
+    }
+
+    /**
+     * Gets (and creates if necessary) the contacts channel
+     * This is called only when the channel is actually needed, not during initialization
+     */
+    public async getContactsChannel(): Promise<string> {
+        console.log('[AppModel] Getting contacts channel');
+        
+        // First check if the channel already exists (most common case)
+        const existingChannels = await this.channelManager.channels({ channelId: 'contacts' });
+        
+        if (existingChannels && existingChannels.length > 0) {
+            const channelId = existingChannels[0].id;
+            console.log(`[AppModel] Using existing contacts channel with ID: ${channelId}`);
+            return channelId;
+        }
+        
+        // No existing channel, create it now
+        console.log('[AppModel] No existing contacts channel found, creating now');
+        
+        // Ensure we have a valid typed person ID
+        if (!this._typedPersonId) {
+            console.log('[AppModel] No typed person ID available, getting it now');
+            const me = await this.leuteModel.me();
+            
+            if (!me) {
+                throw new Error('Cannot create contacts channel - user not found');
+            }
+            
+            const myProfile = await me.mainProfile();
+            if (!myProfile) {
+                throw new Error('Cannot create contacts channel - user profile not found');
+            }
+            
+            const { ensureIdHash } = await import('@refinio/one.core/lib/util/type-checks.js');
+            this._typedPersonId = ensureIdHash(myProfile.personId);
+            console.log(`[AppModel] Got typed person ID: ${this._typedPersonId}`);
+        }
+        
+        // Create the channel directly - if this fails, the caller will get the exception
+        console.log(`[AppModel] Creating contacts channel with owner: ${this._typedPersonId}`);
+        const channelId = await (this.channelManager as any).createChannel('contacts', this._typedPersonId);
+        console.log(`[AppModel] Created contacts channel with ID: ${channelId}`);
+        
+        return channelId;
     }
 }
 

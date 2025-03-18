@@ -161,8 +161,6 @@ export async function initModel(auth: MultiUser): Promise<Model> {
       const me = await newModel.leuteModel.me();
       const profile = await me.mainProfile();
       const modelManager = await LLMManager.getInstance(
-          profile.personId,
-          newModel.channelManager,
           newModel.leuteModel
       );
       console.log('[Init] LLMManager initialized');
@@ -346,10 +344,12 @@ export async function createInstance(): Promise<MultiUser> {
       ])
     });
     
+    // Log successful MultiUser creation
+    console.log('[Init] MultiUser instance created successfully');
+    
     // Set up auth state handler
     setupAuthStateHandler(authenticator);
     
-    console.log('[Init] MultiUser instance created successfully');
     return authenticator;
   } catch (err) {
     console.error('[Init] Failed to create instance:', err);
