@@ -65,3 +65,53 @@ do not make assumptions. do not wait for second or third round to properly look.
 do not waste my time.
 
 invest more effort in understanding root causes and creating appropriate fixes rather than quick mitigations. we work in a controlled environment and prefer to fail fast so we can fix issues in our code properly. defensive programming and mitigation approaches are fundamentally adverse to code quality and should be avoided in favor of clean, direct solutions that address the actual problem.
+
+## TypeScript Compatibility with one.models and one.core
+
+When working with @refinio/one.models and @refinio/one.core packages, you may encounter TypeScript errors even when the runtime code is correct. These issues occur due to discrepancies between TypeScript definitions and actual implementations.
+
+### Common Issues and Solutions
+
+1. **Import Path Mismatches**
+   - Always verify the actual file location using `find node_modules/@refinio/one.models/lib -name "*.js"` 
+   - Example: QuestionnaireModel.js is at `one.models/lib/models/QuestionnaireModel.js` not in a subfolder
+
+2. **OEvent Type Handling**
+   - For event handler type mismatches, create wrapper adapters rather than using type assertions:
+   ```typescript
+   event: {
+     listen: (callback: (timeOfEarliestChange: Date) => void) => {
+       return channelManager.onUpdated.listen((channelInfoIdHash, channelId, channelOwner, timeOfEarliestChange) => {
+         callback(timeOfEarliestChange);
+       });
+     },
+     emit: (timeOfEarliestChange: Date) => {
+       console.warn('Unexpected call to emit on wrapper event');
+     }
+   } as OEvent<(timeOfEarliestChange: Date) => void>
+   ```
+
+3. **StateMachine Generic Types**
+   - Always use exact state and event names as string literals:
+   ```typescript
+   state: StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">
+   ```
+
+4. **Property Initialization**
+   - Use the definite assignment operator (!) for properties initialized during runtime:
+   ```typescript
+   public aiAssistantModel!: AIAssistantModel;
+   ```
+   - Use optional properties (?) for properties that may be undefined:
+   ```typescript
+   private _deviceDiscoveryModel?: DeviceDiscoveryModel;
+   ```
+
+5. **Network Model Imports**
+   - QuicModel, UdpModel, and DeviceDiscoveryModel are in the network directory
+   - Import from './network/[ModelName]' rather than directly
+
+### Debugging Tips
+- Always check the actual file locations in node_modules before assuming import paths
+- Use wrapper interfaces/adapters rather than excessive type casting
+- Add debug logging around model initialization and event handling

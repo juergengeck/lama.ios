@@ -9,6 +9,12 @@
  *    the propertyTree to ensure consistency.
  */
 
+// Import global references first - must be loaded before anything else
+import '@src/global/references';
+
+// Import preload module to ensure critical classes are loaded
+import '@src/initialization/preload';
+
 import { AppState, View, StyleSheet } from 'react-native';
 import { initializePlatform, createInstance } from '@src/initialization';
 import { OneProvider } from '@src/providers/app';
@@ -33,11 +39,14 @@ export default function RootLayout() {
 
     async function init() {
       try {
-        // Initialize platform
+        console.log('[Layout] Starting application initialization');
+        
+        // Initialize platform - this will be idempotent
         await initializePlatform();
         console.log('[Layout] Platform initialized');
 
-        // Create authenticator instance
+        // Create authenticator instance - this will also check if platform
+        // needs initialization first
         const auth = await createInstance();
         if (mounted) {
           setAuthenticator(auth);

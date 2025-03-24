@@ -28,10 +28,21 @@ export class ChatModel {
 
   /**
    * Enter a topic room to start chatting
+   * @throws Error if topic room cannot be entered or does not exist
    */
   async enterTopicRoom(topicId: string) {
-    this.currentTopicRoom = await this.topicModel.enterTopicRoom(topicId);
-    await this.refreshMessages();
+    if (!topicId) {
+      throw new Error('Topic ID is required');
+    }
+
+    try {
+      // Check if topic exists by attempting to enter the room
+      this.currentTopicRoom = await this.topicModel.enterTopicRoom(topicId);
+      await this.refreshMessages();
+    } catch (error) {
+      console.error('Failed to enter topic room:', error);
+      throw new Error('Failed to enter topic room: ' + (error instanceof Error ? error.message : 'Unknown error'));
+    }
   }
 
   /**
@@ -51,24 +62,48 @@ export class ChatModel {
 
   /**
    * Send a message in the current topic room
+   * @throws Error if topic room is not initialized or message sending fails
    */
   async sendMessage(text: string) {
-    if (!this.currentTopicRoom) return;
+    if (!this.currentTopicRoom) {
+      throw new Error('No active topic room. Please enter a topic room before sending messages.');
+    }
 
-    const myId = await this.leuteModel.myMainIdentity();
-    await this.currentTopicRoom.sendMessage(text.trim(), myId);
-    await this.refreshMessages();
+    if (!text.trim()) {
+      throw new Error('Message cannot be empty');
+    }
+
+    try {
+      const myId = await this.leuteModel.myMainIdentity();
+      await this.currentTopicRoom.sendMessage(text.trim(), myId);
+      await this.refreshMessages();
+    } catch (error) {
+      console.error('Failed to send message:', error);
+      throw new Error('Failed to send message: ' + (error instanceof Error ? error.message : 'Unknown error'));
+    }
   }
 
   /**
    * Send a message with attachments in the current topic room
+   * @throws Error if topic room is not initialized or message sending fails
    */
   async sendMessageWithAttachments(text: string, attachmentHashes: SHA256Hash[]) {
-    if (!this.currentTopicRoom) return;
+    if (!this.currentTopicRoom) {
+      throw new Error('No active topic room. Please enter a topic room before sending messages.');
+    }
 
-    const myId = await this.leuteModel.myMainIdentity();
-    await this.currentTopicRoom.sendMessageWithAttachmentAsHash(text.trim(), attachmentHashes, myId);
-    await this.refreshMessages();
+    if (!attachmentHashes.length && !text.trim()) {
+      throw new Error('Message and attachments cannot both be empty');
+    }
+
+    try {
+      const myId = await this.leuteModel.myMainIdentity();
+      await this.currentTopicRoom.sendMessageWithAttachmentAsHash(text.trim(), attachmentHashes, myId);
+      await this.refreshMessages();
+    } catch (error) {
+      console.error('Failed to send message with attachments:', error);
+      throw new Error('Failed to send message with attachments: ' + (error instanceof Error ? error.message : 'Unknown error'));
+    }
   }
 
   /**

@@ -20,6 +20,7 @@ export default function TopicScreen() {
   const { instance } = useInstance();
   const { t } = useTranslation(Namespaces.MESSAGES);
   const [isGenerating, setIsGenerating] = React.useState(false);
+  const [topicName, setTopicName] = React.useState<string>(t('topics.defaultName'));
 
   // Initialize chat model
   const [chatModel] = React.useState(() => 
@@ -36,9 +37,29 @@ export default function TopicScreen() {
   // Enter topic room when ID changes
   React.useEffect(() => {
     if (id) {
-      actions.enterTopicRoom(id as string).catch(console.error);
+      actions.enterTopicRoom(id as string)
+        .then(() => {
+          // Load the topic details after entering the room
+          if (instance?.topicModel) {
+            instance.topicModel.enterTopicRoom(id as string)
+              .then((topicRoom) => {
+                const topic = topicRoom.topic;
+                const topicAny = topic as any;
+                if (topicAny && topicAny.name) {
+                  console.log(`[TopicScreen] Loaded topic: ${topicAny.name}`);
+                  setTopicName(topicAny.name);
+                }
+              })
+              .catch((error: Error) => {
+                console.error(`[TopicScreen] Error loading topic details:`, error);
+              });
+          }
+        })
+        .catch((error: Error) => {
+          console.error(`[TopicScreen] Error entering topic room:`, error);
+        });
     }
-  }, [id, actions]);
+  }, [id, actions, instance?.topicModel]);
 
   const handleSendMessage = React.useCallback(async (content: string) => {
     if (!content.trim()) return;
@@ -67,7 +88,7 @@ export default function TopicScreen() {
         options={{
           header: () => (
             <ChatHeader
-              topicName={t('topics.defaultName')}
+              topicName={topicName}
               status={connectionStatus}
               onBack={handleBack}
             />

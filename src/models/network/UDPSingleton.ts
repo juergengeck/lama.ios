@@ -10,7 +10,8 @@
  * the UdpModel directly from src/models/network/index.ts.
  */
 
-import { getUdpModel, ensureUdpInitialized, UdpModel } from './index';
+// Fix circular dependency by importing directly from UdpModel instead of index
+import { UdpModel } from './UdpModel';
 import Debug from 'debug';
 
 // Enable debug logging for UDP
@@ -25,7 +26,8 @@ const debug = Debug('one:udp:singleton');
 export async function getUDPManager(): Promise<UdpModel> {
   try {
     debug('Getting UdpModel instance');
-    const model = await ensureUdpInitialized();
+    // Use UdpModel's static methods directly
+    const model = await UdpModel.ensureInitialized();
     return model;
   } catch (error) {
     debug('UdpModel initialization failed: %o', error);
@@ -44,7 +46,8 @@ export function resetUDPManager(): void {
   debug('Resetting UdpModel singleton');
   
   try {
-    const model = getUdpModel();
+    // Get model instance directly from UdpModel
+    const model = UdpModel.getInstance();
     
     // Don't await, just fire and forget
     model.shutdown().catch((error: Error | unknown) => {
@@ -74,7 +77,7 @@ export async function testUDPConnectivity(
   timeout: number = 5000
 ): Promise<any> {
   try {
-    const model = await ensureUdpInitialized();
+    const model = await UdpModel.ensureInitialized();
     
     // Create a socket for testing
     const socket = await model.createSocket({ type: 'udp4' });
@@ -141,7 +144,7 @@ export async function testUDPConnectivity(
  */
 export async function testUDPLoopback(): Promise<any> {
   try {
-    const model = await ensureUdpInitialized();
+    const model = await UdpModel.ensureInitialized();
     
     // Create a socket for listening
     let receiverSocket = await model.createSocket({ type: 'udp4' });
@@ -276,7 +279,7 @@ export async function testUDPModule(): Promise<any> {
     console.log('[UDPModule Test] Starting comprehensive UDP module test...');
     
     // First, ensure UDP is initialized
-    const model = await ensureUdpInitialized();
+    const model = await UdpModel.ensureInitialized();
     console.log('[UDPModule Test] UDP manager initialized successfully');
     
     // Track test steps

@@ -1,119 +1,113 @@
-# Person, Profile, Someone, and Topic Management
-
-This document outlines the detailed steps for creating and managing persons, profiles, someones, and topics in the system, as well as how to manage topic sequences.
+# Topics and Entity Management
 
 ## Table of Contents
 
-1. [Entity Relationship Overview](#entity-relationship-overview)
-2. [Creating a Person](#creating-a-person)
-3. [Creating a Someone](#creating-a-someone)
-4. [Creating a Profile](#creating-a-profile)
-5. [Creating a Topic](#creating-a-topic)
-6. [Managing Topic Sequences](#managing-topic-sequences)
-7. [Persistence Flow](#persistence-flow)
-8. [Person Description Types](#person-description-types)
-9. [Reading Objects from Storage](#reading-objects-from-storage)
-10. [Adding Contacts](#adding-contacts)
+1. [Topics](#topics)
+   - [Initialization](#initialization)
+   - [Topic ID Structure](#topic-id-structure)
+   - [Creating a Topic](#creating-a-topic)
+   - [Working with Topic Rooms](#working-with-topic-rooms)
+   - [Managing Topic Sequences](#managing-topic-sequences)
+   - [Channels vs Topics](#channels-vs-topics)
+2. [Entity Relationship Overview](#entity-relationship-overview)
+3. [Person Management](#person-management)
+   - [Creating a Person](#creating-a-person)
+   - [Person Description Types](#person-description-types)
+4. [Someone Management](#someone-management)
+   - [Creating a Someone](#creating-a-someone)
+   - [Adding Contacts](#adding-contacts)
+5. [Profile Management](#profile-management)
+   - [Creating a Profile](#creating-a-profile)
+   - [Managing Person Descriptions](#managing-person-descriptions)
+6. [Persistence Flow](#persistence-flow)
+   - [Someone Persistence](#someone-persistence)
+   - [Profile Persistence](#profile-persistence)
+   - [Topic Persistence](#topic-persistence)
+   - [Channel Persistence](#channel-persistence)
+   - [Message Persistence](#message-persistence)
+   - [General Object Persistence](#general-object-persistence)
+   - [Persistence Best Practices](#persistence-best-practices)
+7. [Reading Objects from Storage](#reading-objects-from-storage)
 
-## Entity Relationship Overview
+## Topics
 
-The system uses several related entities to represent users and communication:
+### Initialization
 
-- **Person**: Represents a user's identity in the system
-- **Someone**: A container that can hold multiple Person identities
-- **Profile**: A view/representation of a Person with specific details like name, avatar, etc.
-- **Topic**: A conversation channel between users
+When creating topics, it's necessary to send an initial message to trigger events from the storage system and to make the initialization work properly. This is a common pattern used throughout the codebase.
 
-The relationship hierarchy is:
-- A Someone can contain multiple Person identities
-- Each Person can have multiple Profiles
-- Topics connect Profiles/Persons for communication
+The typical flow when creating a topic is:
 
-## Creating a Person
+1. Create the topic using `topicModel.createOneToOneTopic` or similar methods
+2. Enter the topic room with `topicModel.enterTopicRoom`
+3. Send an initial message with `topicRoom.sendMessage`
 
-A Person is typically created as part of creating a Someone or directly through the LeuteModel.
+This sequence ensures that the topic is properly initialized in the storage system.
 
-### Programmatic Creation
-
-```typescript
-// A person is usually created when creating a Someone
-const someoneId = await leuteModel.createSomeoneWithShallowIdentity(email);
-const someone = await SomeoneModel.constructFromLatestVersion(someoneId);
-const personId = await someone.mainIdentity(); // This is the person ID
-```
-
-## Creating a Someone
-
-A Someone entity is a container that can hold multiple identities (Person entities). Creating a Someone typically also creates the main Person identity.
-
-### UI Flow
-
-1. Navigate to the Someone creation route (e.g., `/someone/create`)
-2. Fill in the required information (name, email, optional avatar)
-3. Submit the form to create the Someone
-
-### Programmatic Creation
+#### Example:
 
 ```typescript
-// Basic creation
-const someoneId = await leuteModel.createSomeoneWithShallowIdentity(email);
+// Create a topic between two identities
+await topicModel.createOneToOneTopic(mainIdentity, otherIdentity);
 
-// Creation with description (name, email, optional avatar)
-const someoneId = await createSomeoneWithDescription(
-    leuteModel,
-    name,
-    email,
-    imageHash // optional
-);
+// Enter the topic room
+const topicChannelId = [mainIdentity, otherIdentity].sort().join('<->');
+const topicRoom = await topicModel.enterTopicRoom(topicChannelId);
+
+// Send an initial message to trigger events and complete initialization
+await topicRoom.sendMessage("Initial topic setup message");
 ```
 
-The `createSomeoneWithDescription` utility function:
-1. Creates a Someone with a shallow identity
-2. Gets the Someone model
-3. Gets the main profile
-4. Adds person descriptions (name)
-5. Adds profile image if provided
-6. Adds email if provided
-7. Saves the profile changes
-8. Returns the main identity (Person ID)
+### Topic ID Structure
 
-## Creating a Profile
+Each topic has a unique ID that identifies it in the system. The format of the topic ID depends on the type of topic:
 
-A Profile represents a specific view of a Person and belongs to a Someone. A Someone can have multiple profiles for different contexts.
+1. **One-to-One Topics**: For direct conversations between two people, the topic ID follows this format:
+   ```
+   [personId1]<->[personId2]
+   ```
+   Where the person IDs are sorted alphabetically and joined with the `<->` delimiter.
 
-### UI Flow
+   Example:
+   ```typescript
+   // Creating a one-to-one topic ID manually
+   const topicChannelId = [myPersonId, otherPersonId].sort().join('<->');
+   ```
 
-1. Navigate to the Profile creation route (e.g., `/profile/create/:someoneId`)
-2. Select the Person identity if the Someone has multiple identities
-3. Fill in the required profile information (name, email, optional avatar)
-4. Submit the form to create the Profile
+2. **Group Topics**: For group conversations, the topic ID is typically the group name.
 
-### Programmatic Creation
+3. **System Topics**: Special topics like "everyone" or "glue" topics have specific IDs assigned during system initialization.
 
-```typescript
-// Create a profile for an existing Person
-const profile = await leuteModel.createProfileForPerson(
-    personId,
-    undefined, // options
-    someoneId
-);
+### Accessing Topic IDs
 
-// Or create a profile with a new identity for the Someone
-const profile = await leuteModel.createShallowIdentityForSomeone(someoneId);
+There are several ways to access a topic ID:
 
-// Using the utility function:
-const profile = await createProfile(
-    leuteModel,
-    someoneId,
-    personId // optional - if undefined, creates a new identity
-);
+1. **Directly from a Topic object**:
+   ```typescript
+   // Access the ID directly from a topic object
+   const topicId = topic.id;
+   ```
 
-// Update the profile with details
-await updateProfilePersonDescription(profile, profileDetails);
-await profile.saveAndLoad();
-```
+2. **Getting a topic hash by ID**:
+   ```typescript
+   // Get the topic hash from an ID
+   const topicHash = await topicModel.topics.queryHashById(topicId);
+   ```
 
-## Creating a Topic
+3. **Using React hooks** (in UI components):
+   ```typescript
+   // Get topic ID using the provided hook
+   const topicId = useTopicId(topicModel, myPersonId, otherPersonId);
+   ```
+
+The topic ID is used for:
+- Routing to chat views
+- Creating or entering topic rooms
+- Sending messages to specific conversations
+- Retrieving topic information
+
+For one-to-one conversations, the topic ID is deterministic - it will always be the same for the same two people, which allows the system to find existing conversations rather than creating duplicates.
+
+### Creating a Topic
 
 Topics are conversation channels between users. There are several types of topics:
 
@@ -121,8 +115,6 @@ Topics are conversation channels between users. There are several types of topic
 - Group topics
 - Everyone topics (system-wide)
 - Glue topics (for system messages)
-
-### Programmatic Creation
 
 ```typescript
 // Create a one-to-one topic
@@ -136,11 +128,29 @@ const everyoneTopic = await topicModel.createEveryoneTopic();
 const glueTopic = await topicModel.createGlueTopic();
 ```
 
-## Managing Topic Sequences
+### Working with Topic Rooms
+
+To interact with a topic (e.g., to send or receive messages), you need to enter a topic room:
+
+```typescript
+// Enter a topic room using the topic ID
+const topicRoom = await topicModel.enterTopicRoom(topicId);
+
+// Send a message in the topic room
+await topicRoom.sendMessage("Hello world!");
+
+// Send a message with attachments
+await topicRoom.sendMessageWithAttachmentAsHash(
+    "Check this out",
+    [attachmentHash],
+    undefined,
+    null
+);
+```
+
+### Managing Topic Sequences
 
 Topic sequences refer to the order and grouping of messages within a topic. The system handles messages in sequences based on the sender.
-
-### Message Sequence Logic
 
 Messages in a topic are grouped into sequences based on the author. A new sequence starts when:
 
@@ -149,7 +159,7 @@ Messages in a topic are grouped into sequences based on the author. A new sequen
 
 The sequence functionality helps in displaying messages in a chat-like interface, where consecutive messages from the same author are grouped together.
 
-### Implementing Sequence Logic
+#### Implementing Sequence Logic
 
 ```typescript
 function isFirstMessageInSequence(index: number): boolean {
@@ -161,7 +171,7 @@ function isFirstMessageInSequence(index: number): boolean {
 
 This function determines if a message starts a new sequence by checking if it has a different author than the previous message, or if it's the first message.
 
-### Topic Channel Settings
+#### Topic Channel Settings
 
 Topics can have various channel settings that affect how messages are handled:
 
@@ -177,55 +187,87 @@ These settings control:
 - Whether to append sender profile information
 - Whether to register sender profiles in the Leute system
 
-## Persistence Flow
+### Channels vs Topics
 
-Understanding when entities are persisted to the database is crucial for managing the flow correctly:
+Unlike topics, channels do not require an initial "welcome" message to work properly. Channels can be created with `channelManager.createChannel()` and will function correctly without an immediate message post.
 
-### Someone Persistence
+Topics are built on top of channels and have additional requirements:
+1. They need an initial message to properly trigger events in the storage system
+2. Each topic maintains a reference to its underlying channel using the channel's info hash (`SHA256IdHash<ChannelInfo>`)
+3. The channel info hash is obtained when creating the channel via `channelManager.createChannel()`
 
-1. **Initial Creation**: When calling `leuteModel.createSomeoneWithShallowIdentity()`, the Someone object is immediately persisted to the database.
+Example of proper channel creation and reference:
+```typescript
+// Create a channel and get its info hash
+const channelInfoIdHash = await channelManager.createChannel(channelId);
 
-2. **Profile Association**: The main profile is automatically created and persisted as part of the Someone creation process.
+// Create a topic that references the channel
+const topic: Topic = {
+    $type$: 'Topic',
+    id: channelId,
+    name: 'My Topic',
+    channel: channelInfoIdHash // Use the hash returned from createChannel
+};
+```
 
-3. **Updates**: After making changes to a Someone (like adding identities), you must call `await someoneModel.saveAndLoad()` to persist those changes.
+### Topic Creation Process
 
-### Profile Persistence
+1. **Check Existence**:
+   - Before creating a topic, check if it already exists using `findTopicById`
+   - If found, return the existing topic
 
-1. **Initial Creation**: Profiles are persisted when initially created through methods like `leuteModel.createProfileForPerson()` or `leuteModel.createShallowIdentityForSomeone()`.
+2. **Create Channel**:
+   - Create a new channel using `channelManager.createChannel`
+   - This returns a `SHA256IdHash<ChannelInfo>` that uniquely identifies the channel
+   - For system topics: Use predefined channel IDs ('everyone', 'glue')
+   - For group topics: Use the generated topic ID
 
-2. **Updates**: After making changes to a Profile (like updating descriptions, adding communication endpoints, etc.), you must explicitly call `await profile.saveAndLoad()` to persist those changes.
+3. **Create Topic**:
+   - Create a new Topic object with:
+     - Appropriate ID
+     - Human-readable name
+     - Channel reference using the channel info hash from step 2
 
-   ```typescript
-   // Example of updating and persisting profile changes
-   profile.personDescriptions.push({$type$: 'PersonName', name: name});
-   if (imageHash) {
-       profile.personDescriptions.push({
-           $type$: 'ProfileImage',
-           image: imageHash
-       });
-   }
-   await profile.saveAndLoad(); // This is when changes are actually saved to the database
-   ```
+4. **Cache Management**:
+   - Store the topic in the local cache
+   - Emit an update event to notify listeners
 
-3. **In UI Components**: In components like `ProfileCreate` and `CreateSomeone`, persistence occurs at the end of the workflow after all user inputs have been collected and processed.
+5. **Initialize Topic** (if needed):
+   - Send an initial message to trigger storage system events
+   - This step is required for proper topic initialization
 
-### Topic Persistence
+## Entity Relationship Overview
 
-1. **Creation**: Topics are persisted immediately upon creation via methods like `topicModel.createOneToOneTopic()` or `topicModel.createGroupTopic()`.
+The system uses several related entities to represent users and communication:
 
-2. **Channel Settings**: Channel settings are applied and persisted immediately when calling methods like `channelManager.setChannelSettingsMaxSize()`.
+- **Person**: Represents a user's identity in the system
+- **Someone**: A container that can hold multiple Person identities
+- **Profile**: A view/representation of a Person with specific details like name, avatar, etc.
+- **Topic**: A conversation channel between users
 
-### Best Practices
+The relationship hierarchy is:
+- A Someone can contain multiple Person identities
+- Each Person can have multiple Profiles
+- Topics connect Profiles/Persons for communication
 
-- Always call `saveAndLoad()` after modifying an entity to ensure changes are persisted
-- For bulk changes to an entity, make all changes before calling `saveAndLoad()` once
-- Be aware that some creation methods persist immediately, while updates require explicit saving
+## Person Management
 
-## Person Description Types
+### Creating a Person
+
+A Person is typically created as part of creating a Someone or directly through the LeuteModel.
+
+```typescript
+// A person is usually created when creating a Someone
+const someoneId = await leuteModel.createSomeoneWithShallowIdentity(email);
+const someone = await SomeoneModel.constructFromLatestVersion(someoneId);
+const personId = await someone.mainIdentity(); // This is the person ID
+```
+
+### Person Description Types
 
 Profiles store information about a person through a collection of PersonDescription objects. The system uses various PersonDescription types from the `@refinio/one.models/lib/recipes/Leute/PersonDescriptions.js` module.
 
-### Common PersonDescription Types
+#### Common PersonDescription Types
 
 1. **PersonName**: Stores the name of the person
    ```typescript
@@ -260,11 +302,157 @@ Profiles store information about a person through a collection of PersonDescript
    };
    ```
 
-### Adding Person Descriptions
+## Someone Management
+
+### Creating a Someone
+
+A Someone entity is a container that can hold multiple identities (Person entities). Creating a Someone typically also creates the main Person identity.
+
+#### UI Flow
+
+1. Navigate to the Someone creation route (e.g., `/someone/create`)
+2. Fill in the required information (name, email, optional avatar)
+3. Submit the form to create the Someone
+
+#### Programmatic Creation
+
+```typescript
+// Basic creation
+const someoneId = await leuteModel.createSomeoneWithShallowIdentity(email);
+
+// Creation with description (name, email, optional avatar)
+const someoneId = await createSomeoneWithDescription(
+    leuteModel,
+    name,
+    email,
+    imageHash // optional
+);
+```
+
+The `createSomeoneWithDescription` utility function:
+1. Creates a Someone with a shallow identity
+2. Gets the Someone model
+3. Gets the main profile
+4. Adds person descriptions (name)
+5. Adds profile image if provided
+6. Adds email if provided
+7. Saves the profile changes
+8. Returns the main identity (Person ID)
+
+### Adding Contacts
+
+Contacts (Someone entities) can be added to the system in two ways: manually through the UI or automatically through message exchanges.
+
+#### Manual Contact Creation
+
+Users can explicitly create new contacts through the UI:
+
+```typescript
+// Creating a contact manually
+const createSomeone = async () => {
+    // 1. Create a Someone entity with a shallow identity (Person)
+    const someoneIdHash = await leuteModel.createSomeoneWithShallowIdentity();
+    
+    // 2. Load the created Someone model
+    const someoneModel = await SomeoneModel.constructFromLatestVersion(someoneIdHash);
+    
+    // 3. Get the main profile of the Someone
+    const profile = await someoneModel.mainProfile();
+    
+    // 4. Update the profile with details
+    profile.personDescriptions.push({$type$: 'PersonName', name: 'Contact Name'});
+    profile.communicationEndpoints.push({$type$: 'Email', email: 'contact@example.com'});
+    
+    // 5. Persist the changes
+    await profile.saveAndLoad();
+};
+```
+
+#### Automatic Contact Registration from Messages
+
+The system can automatically register profiles of people who send messages as contacts:
+
+```typescript
+// In Topic Channel Settings (typically set during initialization)
+channelManager.setChannelSettingsAppendSenderProfile(topic.channel, true);
+channelManager.setChannelSettingsRegisterSenderProfileAtLeute(topic.channel, true);
+```
+
+These settings enable:
+1. `setChannelSettingsAppendSenderProfile`: Attaches the sender's profile information to messages
+2. `setChannelSettingsRegisterSenderProfileAtLeute`: Automatically adds the sender as a contact in the LeuteModel
+
+#### Contact Storage and Retrieval
+
+Contacts are stored in the system and can be retrieved in several ways:
+
+```typescript
+// Get all contacts (Someone objects)
+const allContacts = await leuteModel.others();
+
+// Specific contact retrieval
+const specificContact = await SomeoneModel.constructFromLatestVersion(someoneId);
+
+// Querying with filtering
+const contactsIterator = leuteModel.someoneIterator({
+    // Query options for filtering and pagination
+    limit: 20,
+    offset: 0,
+    // Additional filter criteria...
+});
+```
+
+## Profile Management
+
+### Creating a Profile
+
+A Profile represents a specific view of a Person and belongs to a Someone. A Someone can have multiple profiles for different contexts.
+
+#### UI Flow
+
+1. Navigate to the Profile creation route (e.g., `/profile/create/:someoneId`)
+2. Select the Person identity if the Someone has multiple identities
+3. Fill in the required profile information (name, email, optional avatar)
+4. Submit the form to create the Profile
+
+#### Programmatic Creation
+
+```typescript
+// Create a profile for an existing Person
+const profile = await leuteModel.createProfileForPerson(
+    personId,
+    undefined, // options
+    someoneId
+);
+
+// Or create a profile with a new identity for the Someone
+const profile = await leuteModel.createShallowIdentityForSomeone(someoneId);
+
+// Using the utility function:
+const profile = await createProfile(
+    leuteModel,
+    someoneId,
+    personId // optional - if undefined, creates a new identity
+);
+
+// Update the profile with details
+await updateProfilePersonDescription(profile, profileDetails);
+await profile.saveAndLoad();
+```
+
+### Managing Person Descriptions
+
+The Profile model contains an array of PersonDescription objects:
+
+```typescript
+profile.personDescriptions: PersonDescriptionTypes[]
+```
+
+#### Adding Person Descriptions
 
 There are several approaches for adding person descriptions to a profile:
 
-#### 1. Direct Addition
+##### 1. Direct Addition
 
 The simplest approach is to directly push a new description to the array:
 
@@ -285,7 +473,7 @@ profile.personDescriptions.push({
 await profile.saveAndLoad();
 ```
 
-#### 2. Update or Add Pattern
+##### 2. Update or Add Pattern
 
 For descriptions that should be unique per profile (like PersonName or ProfileImage), use a find-then-update-or-add pattern:
 
@@ -310,7 +498,7 @@ if (existingPersonName) {
 await profile.saveAndLoad();
 ```
 
-#### 3. Using Helper Functions
+##### 3. Using Helper Functions
 
 The system provides utility functions that handle the update-or-add pattern automatically:
 
@@ -325,49 +513,7 @@ await updateProfilePersonDescription(profile, {
 // The function handles persistence internally
 ```
 
-The implementation of such a helper typically looks like:
-
-```typescript
-async function updateProfilePersonDescription(
-    profile: ProfileModel,
-    profileDetails: ProfileDetails
-): Promise<void> {
-    // Handle name
-    const existingPersonName = profile.personDescriptions.find(
-        personDescriptor => personDescriptor.$type$ === 'PersonName'
-    ) as PersonName | undefined;
-
-    if (existingPersonName) {
-        existingPersonName.name = profileDetails.name;
-    } else {
-        profile.personDescriptions.push({
-            $type$: 'PersonName',
-            name: profileDetails.name
-        });
-    }
-
-    // Handle image
-    if (profileDetails.avatar) {
-        const imageHash = await saveImageAsBLOB(profileDetails.avatar);
-        const existingProfileImage = profile.personDescriptions.find(
-            personDescriptor => personDescriptor.$type$ === 'ProfileImage'
-        ) as ProfileImage | undefined;
-
-        if (existingProfileImage) {
-            existingProfileImage.image = imageHash;
-        } else {
-            profile.personDescriptions.push({
-                $type$: 'ProfileImage',
-                image: imageHash
-            });
-        }
-    }
-
-    // Handle other description types similarly...
-}
-```
-
-#### 4. Time-Series Descriptions
+##### 4. Time-Series Descriptions
 
 For descriptions that represent a time series (like status updates), always add a new entry with a timestamp:
 
@@ -403,7 +549,7 @@ const mostRecentStatus = allStatuses.reduce((latest, current) =>
 );
 ```
 
-### Retrieving Person Descriptions
+#### Retrieving Person Descriptions
 
 To retrieve descriptions of a specific type:
 
@@ -417,56 +563,231 @@ const personNames = profile.personDescriptions.filter(
 const profileImages = profile.descriptionsOfType('ProfileImage');
 ```
 
-### Managing PersonDescriptions
+## Persistence Flow
 
-The Profile model contains an array of PersonDescription objects:
+Understanding when and how to persist objects is crucial for maintaining data integrity and ensuring the system functions correctly. Different types of objects have different persistence patterns.
 
-```typescript
-profile.personDescriptions: PersonDescriptionTypes[]
-```
+### Someone Persistence
 
-This array can contain multiple descriptions of different types. When updating a profile:
-
-1. **Adding a new description**:
+1. **Initial Creation**: When calling `leuteModel.createSomeoneWithShallowIdentity()`, the Someone object is immediately persisted to the database.
    ```typescript
-   profile.personDescriptions.push({
-       $type$: 'PersonName', 
-       name: 'John Doe'
-   });
+   // Persisted automatically when created
+   const someoneId = await leuteModel.createSomeoneWithShallowIdentity(email);
    ```
 
-2. **Updating an existing description**:
+2. **Profile Association**: The main profile is automatically created and persisted as part of the Someone creation process.
+
+3. **Updates**: After making changes to a Someone (like adding identities), you must call `await someoneModel.saveAndLoad()` to persist those changes.
    ```typescript
-   const existingPersonName = profile.personDescriptions.find(
-       desc => desc.$type$ === 'PersonName'
-   ) as PersonName;
+   // After adding an identity or making other changes
+   someone.identities.push(newPersonId);
+   await someone.saveAndLoad(); // Explicit persistence required
+   ```
+
+4. **When to Persist**: Persist Someone objects:
+   - After initial creation (automatic)
+   - After adding or removing identities (manual)
+   - After changing any properties of the Someone object (manual)
+
+### Profile Persistence
+
+1. **Initial Creation**: Profiles are persisted when initially created through methods like `leuteModel.createProfileForPerson()` or `leuteModel.createShallowIdentityForSomeone()`.
+   ```typescript
+   // Persisted automatically when created
+   const profile = await leuteModel.createProfileForPerson(personId);
+   ```
+
+2. **Updates**: After making changes to a Profile (like updating descriptions, adding communication endpoints, etc.), you must explicitly call `await profile.saveAndLoad()` to persist those changes.
+   ```typescript
+   // Example of updating and persisting profile changes
+   profile.personDescriptions.push({$type$: 'PersonName', name: name});
+   if (imageHash) {
+       profile.personDescriptions.push({
+           $type$: 'ProfileImage',
+           image: imageHash
+       });
+   }
+   await profile.saveAndLoad(); // This is when changes are actually saved to the database
+   ```
+
+3. **In UI Components**: In components like `ProfileCreate` and `CreateSomeone`, persistence occurs at the end of the workflow after all user inputs have been collected and processed.
+
+4. **When to Persist**: Persist Profile objects:
+   - After initial creation (automatic)
+   - After adding, updating, or removing person descriptions (manual)
+   - After adding, updating, or removing communication endpoints (manual)
+   - After any changes to profile properties (manual)
+
+### Topic Persistence
+
+1. **Creation**: Topics are persisted immediately upon creation via methods like `topicModel.createOneToOneTopic()` or `topicModel.createGroupTopic()`.
+   ```typescript
+   // Persisted automatically when created
+   const topic = await topicModel.createOneToOneTopic(myPersonId, otherPersonId);
+   ```
+
+2. **Channel Settings**: Channel settings are applied and persisted immediately when calling methods like `channelManager.setChannelSettingsMaxSize()`.
+   ```typescript
+   // Settings are persisted automatically
+   channelManager.setChannelSettingsMaxSize(topic.channel, 1024 * 1024 * 100);
+   ```
+
+3. **Initialization**: Remember that topics require an initial message to be fully initialized. This initial message is also persisted automatically.
+   ```typescript
+   // Message is persisted automatically
+   await topicRoom.sendMessage("Initial topic setup message");
+   ```
+
+4. **When to Persist**: Persist Topic objects:
+   - After initial creation (automatic)
+   - When changing topic settings (automatic)
+   - After sending initial messages (automatic)
+
+### Channel Persistence
+
+1. **Creation**: Channels are persisted immediately upon creation with `channelManager.createChannel()`.
+   ```typescript
+   // Persisted automatically when created
+   const channelId = await channelManager.createChannel(channelName, owner);
+   ```
+
+2. **Settings**: Channel settings are applied and persisted immediately when configured.
+   ```typescript
+   // Settings are persisted automatically
+   channelManager.setChannelSettingsMaxSize(channelId, maxSize);
+   ```
+
+3. **Access Rights**: When adding or modifying access rights to a channel, those changes are persisted immediately.
+   ```typescript
+   // Access rights are persisted automatically
+   await createAccess([
+       {
+           id: channelIdHash,
+           person: [personId],
+           group: [],
+           mode: SET_ACCESS_MODE.ADD
+       }
+   ]);
+   ```
+
+4. **When to Persist**: Persist Channel objects:
+   - After initial creation (automatic)
+   - When changing channel settings (automatic)
+   - When modifying access rights (automatic)
+   - Unlike topics, channels don't require initial messages to function
+
+### Message Persistence
+
+1. **Sending Messages**: When sending a message through a topic room, the message is persisted automatically.
+   ```typescript
+   // Message is persisted automatically
+   await topicRoom.sendMessage("Hello world!");
+   ```
+
+2. **Messages with Attachments**: When sending messages with attachments, both the message and attachments are persisted automatically.
+   ```typescript
+   // All content is persisted automatically
+   await topicRoom.sendMessageWithAttachmentAsFile(
+       "Check this file",
+       [file],
+       undefined,
+       channelOwner
+   );
+   ```
+
+3. **Attachment Upload**: When uploading a file to be used as an attachment, it should be persisted before referencing it in a message.
+   ```typescript
+   // First persist the file
+   const blobDescriptor = await storeFileWithBlobDescriptor(file);
    
-   if (existingPersonName) {
-       existingPersonName.name = 'New Name';
+   // Then send a message referencing it (also automatically persisted)
+   await topicRoom.sendMessageWithAttachmentAsHash(
+       "Check this out",
+       [blobDescriptor.hash],
+       undefined,
+       null
+   );
+   ```
+
+4. **When to Persist**: Persist Message objects:
+   - When sending messages (automatic)
+   - When sending attachments (automatic)
+   - Before referencing external content in messages (manual)
+
+### General Object Persistence
+
+1. **Unversioned Objects**: For general objects that don't have special handling, use the storage API directly:
+   ```typescript
+   import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+   
+   // Persist a custom object
+   const myObject = { $type$: 'MyCustomType', data: 'Something' };
+   const result = await storeUnversionedObject(myObject);
+   ```
+
+2. **Binary Data (BLOBs)**: For binary data like images, files, etc.:
+   ```typescript
+   import { storeBlob } from '@refinio/one.core/lib/storage-blob.js';
+   
+   // Persist binary data
+   const blobHash = await storeBlob(arrayBuffer);
+   ```
+
+3. **When to Persist**: Persist general objects:
+   - Before referencing them in other objects
+   - As soon as they're created
+   - Before attempting to share them with other users
+
+### Persistence Best Practices
+
+1. **Batch Changes**: When making multiple changes to the same object, batch them together before persisting.
+   ```typescript
+   // Inefficient
+   profile.personDescriptions.push(desc1);
+   await profile.saveAndLoad();
+   profile.personDescriptions.push(desc2);
+   await profile.saveAndLoad();
+   
+   // Efficient
+   profile.personDescriptions.push(desc1);
+   profile.personDescriptions.push(desc2);
+   await profile.saveAndLoad(); // Single persistence operation
+   ```
+
+2. **Handle Errors**: Always handle persistence errors, as they might indicate storage problems or version conflicts.
+   ```typescript
+   try {
+       await profile.saveAndLoad();
+   } catch (error) {
+       console.error('Failed to save profile:', error);
+       // Implement appropriate error handling
    }
    ```
 
-3. **Helper functions**:
-   The system provides utility functions like `updateProfilePersonDescription()` which handle the logic of adding or updating descriptions:
+3. **Check Persistence Patterns**: Some objects persist automatically, others require explicit persistence:
+   - Automatic persistence: Topics, Channels, Messages, initial creation of Someone/Profile objects
+   - Manual persistence: Updates to existing Someone/Profile objects, custom objects
+
+4. **Persistence Timing**: Be mindful of when you persist objects:
+   - Persist as late as possible when making multiple related changes
+   - Persist as early as necessary when creating objects that will be referenced elsewhere
+   - Persist before sharing objects with other users or systems
+
+5. **Avoid Race Conditions**: When dealing with objects that might be modified concurrently, use locks or versioning checks:
    ```typescript
-   await updateProfilePersonDescription(profile, {
-       name: 'John Doe',
-       avatar: imageArrayBuffer,
-       personEmail: 'john@example.com'
-   });
+   const profile = await ProfileModel.constructFromLatestVersion(profileId);
+   // Apply changes...
+   
+   try {
+       await profile.saveAndLoad();
+   } catch (error) {
+       if (error.message.includes('version conflict')) {
+           // Handle version conflict - reload and try again
+       }
+   }
    ```
 
-Remember to call `profile.saveAndLoad()` after modifying personDescriptions to persist the changes.
-
-## Workflow Summary
-
-1. **Create a Someone**: This creates a container with a main Person identity (persisted immediately)
-2. **Create additional Profiles**: If needed, for different contexts (persisted on creation)
-3. **Update Profiles with details**: Then save changes with `saveAndLoad()` (explicit persistence)
-4. **Create Topics**: For communication between Persons (persisted immediately)
-5. **Manage message sequences**: The system handles this automatically based on message author
-
-Following this flow ensures proper user management, communication, and data persistence in the system.
+Following these persistence patterns ensures data integrity, minimizes storage operations, and helps prevent issues like data loss or inconsistency.
 
 ## Reading Objects from Storage
 
@@ -530,8 +851,6 @@ const specificProfile = await ProfileModel.constructFromLatestVersionByIdFields(
 );
 ```
 
-These model constructors internally use the basic storage functions but also set up the model's methods and event listeners.
-
 ### Loading and Monitoring Someone Data Example
 
 Here's an example of loading and monitoring Someone data for changes:
@@ -562,8 +881,6 @@ function loadAndMonitorSomeoneData(
 }
 ```
 
-This function not only loads the Someone data but also sets up a listener to monitor for updates, returning an unsubscribe function.
-
 ### Best Practices
 
 - Use the appropriate retrieval method based on the object type
@@ -572,71 +889,154 @@ This function not only loads the Someone data but also sets up a listener to mon
 - For objects that might change, consider using update listeners
 - When loading binary data (BLOBs), be mindful of memory usage for large files 
 
-## Adding Contacts
+## Workflow Summary
 
-Contacts (Someone entities) can be added to the system in two ways: manually through the UI or automatically through message exchanges.
+1. **Create a Someone**: This creates a container with a main Person identity (persisted immediately)
+2. **Create additional Profiles**: If needed, for different contexts (persisted on creation)
+3. **Update Profiles with details**: Then save changes with `saveAndLoad()` (explicit persistence)
+4. **Create Topics**: For communication between Persons (persisted immediately)
+5. **Manage message sequences**: The system handles this automatically based on message author
 
-### Manual Contact Creation
+Following this flow ensures proper user management, communication, and data persistence in the system.
 
-Users can explicitly create new contacts through the UI:
+# Topic System Documentation
+
+## Overview
+
+The topic system provides a higher-level abstraction over channels for managing communication spaces in the application. It is primarily implemented through the `TopicModel` class which handles topic creation and management.
+
+## Core Components
+
+### TopicModel
+
+The `TopicModel` class is the central component that manages all topic-related operations. It provides functionality for:
+
+- Creating and managing topics
+- Handling system topics (Everyone and Glue)
+- Creating group topics
+- Managing topic-channel relationships
+
+### Topic Types
 
 ```typescript
-// Creating a contact manually
-const createSomeone = async () => {
-    // 1. Create a Someone entity with a shallow identity (Person)
-    const someoneIdHash = await leuteModel.createSomeoneWithShallowIdentity();
-    
-    // 2. Load the created Someone model
-    const someoneModel = await SomeoneModel.constructFromLatestVersion(someoneIdHash);
-    
-    // 3. Get the main profile of the Someone
-    const profile = await someoneModel.mainProfile();
-    
-    // 4. Update the profile with details
-    profile.personDescriptions.push({$type$: 'PersonName', name: 'Contact Name'});
-    profile.communicationEndpoints.push({$type$: 'Email', email: 'contact@example.com'});
-    
-    // 5. Persist the changes
-    await profile.saveAndLoad();
-};
+interface Topic {
+    $type$: 'Topic';
+    id: string;
+    name: string;
+    channel: SHA256IdHash<ChannelInfo>;  // References the underlying channel
+}
 ```
 
-The UI for this functionality is typically accessed via an "Add Contact" button in the contacts list view.
+## Topic Identification Details
 
-### Automatic Contact Registration from Messages
+A topic's identity in the system is determined by multiple components:
 
-The system can automatically register profiles of people who send messages as contacts:
+1. **Topic ID**: A unique identifier for the topic
+   - For system topics: Fixed IDs ('EveryoneTopic', 'GlueTopic')
+   - For group topics: Generated as `topic-${timestamp}-${randomString}`
 
+2. **Topic Name**: Human-readable name for the topic
+   - Everyone topic: "Everyone"
+   - Glue topic: "System Messages"
+   - Group topics: User-provided name
+
+3. **Channel Reference**: Each topic is backed by a channel
+   - The channel is identified by its `SHA256IdHash<ChannelInfo>`
+   - This ensures proper linking between topics and their underlying channels
+
+## System Topics
+
+### Everyone Topic
+
+The "Everyone" topic is a system-wide topic accessible to all users:
 ```typescript
-// In Topic Channel Settings (typically set during initialization)
-channelManager.setChannelSettingsAppendSenderProfile(topic.channel, true);
-channelManager.setChannelSettingsRegisterSenderProfileAtLeute(topic.channel, true);
+{
+    $type$: 'Topic',
+    id: 'EveryoneTopic',
+    name: 'Everyone',
+    channel: channelInfoIdHash // Hash of the 'everyone' channel
+}
 ```
 
-These settings enable:
-1. `setChannelSettingsAppendSenderProfile`: Attaches the sender's profile information to messages
-2. `setChannelSettingsRegisterSenderProfileAtLeute`: Automatically adds the sender as a contact in the LeuteModel
+### Glue Topic
 
-When a message is received with an attached profile, the LeuteModel can register this profile as a contact if it doesn't already exist in the contacts list.
+The "Glue" topic is used for system messages:
+```typescript
+{
+    $type$: 'Topic',
+    id: 'GlueTopic',
+    name: 'System Messages',
+    channel: channelInfoIdHash // Hash of the 'glue' channel
+}
+```
 
-### Contact Storage and Retrieval
+## Topic Creation Process
 
-Contacts are stored in the system and can be retrieved in several ways:
+1. **Check Existence**:
+   - Before creating a topic, check if it already exists using `findTopicById`
+   - If found, return the existing topic
+
+2. **Create Channel**:
+   - Create a new channel using `channelManager.createChannel`
+   - This returns a `SHA256IdHash<ChannelInfo>` that uniquely identifies the channel
+   - For system topics: Use predefined channel IDs ('everyone', 'glue')
+   - For group topics: Use the generated topic ID
+
+3. **Create Topic**:
+   - Create a new Topic object with:
+     - Appropriate ID
+     - Human-readable name
+     - Channel reference using the channel info hash from step 2
+
+4. **Cache Management**:
+   - Store the topic in the local cache
+   - Emit an update event to notify listeners
+
+5. **Initialize Topic** (if needed):
+   - Send an initial message to trigger storage system events
+   - This step is required for proper topic initialization
+
+## Best Practices
+
+1. **Topic Creation**:
+   - Always check for existing topics before creating new ones
+   - Use appropriate topic types for different use cases
+   - Maintain consistent naming conventions
+
+2. **Channel Management**:
+   - Let the TopicModel handle channel creation
+   - Don't manipulate channels directly for topics
+   - Use the channel info hash for references
+
+3. **Cache Usage**:
+   - Check the local cache before querying channels
+   - Keep the cache updated when topics change
+   - Clear the cache during shutdown
+
+4. **Event Handling**:
+   - Listen for topic updates using `onUpdated` event
+   - Handle topic changes appropriately in the UI
+   - Clean up event listeners when no longer needed
+
+## Example Usage
 
 ```typescript
-// Get all contacts (Someone objects)
-const allContacts = await leuteModel.others();
+// Create the Everyone topic
+const everyoneTopic = await topicModel.createEveryoneTopic();
 
-// Specific contact retrieval
-const specificContact = await SomeoneModel.constructFromLatestVersion(someoneId);
+// Create the Glue topic
+const glueTopic = await topicModel.createGlueTopic();
 
-// Querying with filtering
-const contactsIterator = leuteModel.someoneIterator({
-    // Query options for filtering and pagination
-    limit: 20,
-    offset: 0,
-    // Additional filter criteria...
+// Create a group topic
+const groupTopic = await topicModel.createGroupTopic('Project Discussion');
+
+// Listen for topic updates
+const disconnect = topicModel.onUpdated.listen(() => {
+    // Handle topic changes
+    console.log('Topics were updated');
 });
-```
 
-The LeuteModel handles persistence of contacts internally. When adding a new contact (either manually or automatically), the model ensures the contact is properly stored and retrievable after system restarts. 
+// Clean up when done
+await topicModel.shutdown();
+disconnect();
+```

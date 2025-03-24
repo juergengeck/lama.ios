@@ -145,141 +145,48 @@ export async function getPersonIdForLLM(llm: LLM | string): Promise<SHA256IdHash
   // Get the model name - either from the object or use directly if string
   const modelName = typeof llm === 'string' ? llm : (llm.name || llm.filename || '');
   
-  // Log for debugging
-  console.log(`[getPersonIdForLLM] Getting Person ID for model: ${modelName}`);
-  
   // Normalize model name to email consistently
-  // This is the ONLY place in the system that defines how a model name maps to an email
-  const normalizedEmail = `${modelName.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}@llama.local`;
-  console.log(`[getPersonIdForLLM] Normalized email: ${normalizedEmail}`);
+  const normalizedEmail = normalizeModelNameToEmail(modelName);
   
-  // Create the canonical Person object that will be used for hashing
-  const personObj = { 
-    $type$: 'Person', 
-    email: normalizedEmail 
-  };
-  
-  // Calculate the hash - this is deterministic given the same input
-  const personId = await calculateIdHashOfObj(personObj) as SHA256IdHash<Person>;
-  console.log(`[getPersonIdForLLM] Person ID: ${personId}`);
-  
-  return personId;
+  // Calculate the Person ID hash
+  return await calculateIdHashOfObj({ $type$: 'Person', email: normalizedEmail }) as SHA256IdHash<Person>;
 }
 
 /**
- * Create a new contact
+ * Create a contact with proper Person, Profile, and Someone objects
  * 
- * This is the canonical way to create contacts in the system.
- * 
- * @param email Email address for contact
- * @param leuteModel LeuteModel instance to use
- * @param options Options for contact creation
- * @returns Created contact IDs and profile
+ * @param email Email address for the contact
+ * @param leuteModel LeuteModel instance
+ * @param options Additional options for contact creation
+ * @returns Created contact information
  */
 export async function createContact(
   email: string,
   leuteModel: any,
   options: CreateContactOptions = {}
 ): Promise<CreateContactResult> {
-  // Validate email parameter
-  if (!email || typeof email !== 'string') {
-    throw new Error('Email is required for contact creation and must be a string');
-  }
-
-  // Normalize the email to ensure consistency
+  // Normalize the email for consistency
   const normalizedEmail = normalizeEmailOrModelName(email);
-
-  // Double-check that we have a valid email after normalization
-  if (!normalizedEmail) {
-    throw new Error(`Failed to normalize email: ${email}`);
-  }
   
-  // 1. Create Person object with exact schema match
-  // The Person object in one.core expects an email property
-  console.log(`[createContact] Creating Person with email: ${normalizedEmail}`);
-  
-  // Create Person object with email - ensure the exact expected structure
-  const personObj = { 
-    $type$: 'Person', 
-    email: normalizedEmail,
-  };
-  
-  // Log for debugging
-  console.log(`[createContact] Person object structure: ${JSON.stringify(personObj)}`);
-  
-  // Store the Person object and declare personId in outer scope
-  let personId: SHA256IdHash<Person>;
-  try {
-    await storeVersionedObject(personObj);
-    console.log(`[createContact] Successfully stored Person object`);
-    
-    // Retrieve the hash ID
-    personId = await calculateIdHashOfObj(personObj) as SHA256IdHash<Person>;
-    console.log(`[createContact] Created Person with ID: ${personId}`);
-    
-    // Verify the Person object was stored correctly with email
-    try {
-      const storedPerson = await getObjectByIdHash(personId);
-      console.log(`[createContact] Retrieved Person: ${JSON.stringify(storedPerson)}`);
-      if (!storedPerson.obj || !storedPerson.obj.email) {
-        console.error(`[createContact] WARNING: Retrieved Person does not have email property!`);
-      }
-    } catch (verifyError) {
-      console.error(`[createContact] Error verifying Person: ${verifyError}`);
-    }
-  } catch (storeError) {
-    console.error(`[createContact] Error storing Person: ${storeError}`);
-    throw storeError;
-  }
+  // 1. Create Person object with email
+  const personObj = { $type$: 'Person', email: normalizedEmail };
+  await storeVersionedObject(personObj);
+  const personId = await calculateIdHashOfObj(personObj) as SHA256IdHash<Person>;
   
   // 2. Check for existing Someone
-  try {
-    console.log(`[createContact] Checking for existing Someone with personId: ${personId}`);
-    const existingSomeone = await leuteModel.getSomeone(personId);
-    
-    if (existingSomeone) {
-      console.log(`[createContact] Found existing Someone for personId: ${personId}`);
-      const profile = await existingSomeone.mainProfile();
-      return {
-        personId: personId,
-        someoneId: existingSomeone.idHash,
-        profileId: profile.idHash,
-        profile
-      };
-    }
-    
-    // Get all contacts and check if any have the same email
-    // This catches cases where different Person objects have the same email
-    const others = await leuteModel.others();
-    console.log(`[createContact] Checking ${others.length} existing contacts for matching email: ${normalizedEmail}`);
-    
-    for (const otherSomeone of others) {
-      try {
-        const otherProfile = await otherSomeone.mainProfile();
-        
-        // Check if this profile has matching communication endpoints
-        if (otherProfile && otherProfile.personDescriptions) {
-          for (const desc of otherProfile.personDescriptions) {
-            if (desc && desc.$type$ === 'Email' && desc.email === normalizedEmail) {
-              console.log(`[createContact] Found existing Someone with matching email: ${normalizedEmail}`);
-              return {
-                personId: otherSomeone.personId,
-                someoneId: otherSomeone.idHash,
-                profileId: otherProfile.idHash,
-                profile: otherProfile
-              };
-            }
-          }
-        }
-      } catch (profileError) {
-        console.error(`[createContact] Error checking profile for Someone:`, profileError);
-      }
-    }
-  } catch (error) {
-    console.log(`[createContact] No existing Someone found, continuing with creation`);
+  const existingSomeone = await leuteModel.getSomeone(personId);
+  
+  if (existingSomeone) {
+    const profile = await existingSomeone.mainProfile();
+    return {
+      personId,
+      someoneId: existingSomeone.idHash,
+      profileId: profile.idHash,
+      profile
+    };
   }
   
-  // 3. Create descriptors - use actual objects rather than hashes
+  // 3. Create descriptors
   const nameDescObj = {
     $type$: 'PersonName',
     name: options.displayName || normalizedEmail.split('@')[0]
@@ -291,25 +198,22 @@ export async function createContact(
   };
 
   // Store descriptor objects to get hashes
-  const nameDesc = await storeUnversionedObject(nameDescObj);
-  const emailDesc = await storeUnversionedObject(emailDescObj);
-
+  await storeUnversionedObject(nameDescObj);
+  await storeUnversionedObject(emailDescObj);
+  
   // Create array of descriptors
   const descriptorObjs = [nameDescObj, emailDescObj];
-  const descriptorHashes = [nameDesc.hash, emailDesc.hash];
-
+  
   if (options.isAI) {
     const orgDescObj = {
       $type$: 'OrganisationName',
       name: 'AI Model'
     };
     descriptorObjs.push(orgDescObj);
-    
-    const orgDesc = await storeUnversionedObject(orgDescObj);
-    descriptorHashes.push(orgDesc.hash);
+    await storeUnversionedObject(orgDescObj);
   }
   
-  // 4. Create Profile with descriptor objects rather than hashes
+  // 4. Create Profile with descriptor objects
   const profile = await ProfileModel.constructWithNewProfile(
     personId,
     personId,
@@ -319,7 +223,6 @@ export async function createContact(
   );
   
   profile.name = options.displayName || normalizedEmail.split('@')[0];
-  // Don't set personDescriptions again since we passed them in the constructor
   
   if (options.isAI && options.llmData) {
     profile.data = {
@@ -332,84 +235,23 @@ export async function createContact(
   await profile.saveAndLoad();
   
   // 5. Create Someone
-  let someone;
-  try {
-    console.log(`[createContact] Creating Someone directly using SomeoneModel.constructWithNewSomeone`);
-    
-    // Create the Someone using the SomeoneModel class method
-    // This ensures proper handling of all relationships 
-    someone = await (SomeoneModel as any).constructWithNewSomeone(
-      personId,  // Use the personId directly
-      profile.idHash  // Use the profile.idHash
-    );
-    
-    console.log(`[createContact] Successfully created Someone using SomeoneModel.constructWithNewSomeone`);
-    
-    // Save the Someone object
-    await someone.saveAndLoad();
-    console.log(`[createContact] Successfully saved Someone: ${someone.idHash}`);
-  } catch (someoneError) {
-    console.error(`[createContact] Error creating Someone:`, someoneError);
-    throw someoneError;
-  }
+  const someone = await (SomeoneModel as any).constructWithNewSomeone(
+    personId,
+    profile.idHash
+  );
   
-  // 6. Add to contacts
+  await someone.saveAndLoad();
+  
+  // 6. Add Someone to contacts
   await leuteModel.addSomeoneElse(someone.idHash);
   
-  // Verify creation - use personId (not someone.idHash) to retrieve Someone
-  try {
-    // Try to retrieve the Someone by the PERSON ID - not the Someone ID
-    // This matches how LeuteModel.getSomeone() is implemented
-    const createdSomeone = await leuteModel.getSomeone(personId);
-    
-    if (!createdSomeone) {
-      // Try once more with a brief delay
-      await new Promise(resolve => setTimeout(resolve, 100));
-      const retryResult = await leuteModel.getSomeone(personId);
-      
-      if (!retryResult) {
-        console.error(`[createContact] Someone not found after two attempts. PersonId: ${personId}`);
-        throw new Error('Failed to verify contact creation - Someone not found');
-      } else {
-        console.log(`[createContact] Successfully verified Someone creation on retry`);
-      }
-    } else {
-      console.log(`[createContact] Successfully verified Someone creation`);
-    }
-    
-    // Log detailed information about what we're returning
-    console.log(`[createContact] Return value details:`, {
-      personId: {
-        value: personId.toString(),
-        type: typeof personId.toString(),
-        originalType: Object.prototype.toString.call(personId),
-        originalValue: personId
-      },
-      someoneId: {
-        value: someone.idHash,
-        type: typeof someone.idHash
-      }
-    });
-  } catch (verifyError) {
-    console.error(`[createContact] Error verifying Someone:`, verifyError);
-    
-    // Continue anyway - the Someone was likely created successfully
-    console.warn(`[createContact] Continuing despite verification error`);
-  }
-  
-  // Return the results with the properly typed SHA256IdHash
   return {
-    personId: personId, // Return the actual SHA256IdHash<Person> object, not a string
+    personId,
     someoneId: someone.idHash,
     profileId: profile.idHash,
     profile
   };
 }
-
-/**
- * Helper function to find a Person by email
- * If not found, creates a new Person object
- */
 
 /**
  * Create an AI contact for an LLM
@@ -419,108 +261,261 @@ export async function createContact(
  * 
  * @param llm LLM object 
  * @param leuteModel LeuteModel instance
+ * @param options Additional options
  * @returns Created contact IDs
  */
 export async function createContactForLLM(
   llm: LLM, 
-  leuteModel: any
-): Promise<{ personId: SHA256IdHash<Person>; someoneId: string }> {
+  leuteModel: any,
+  options?: {
+    createTopic?: boolean;
+    topicModel?: any;
+    topicName?: string;
+  }
+): Promise<{ personId: SHA256IdHash<Person>; someoneId: string; topicId?: string }> {
   // 1. Get the canonical Person ID for this LLM
   const personId = await getPersonIdForLLM(llm);
-  console.log(`[createContactForLLM] Got Person ID for ${llm.name}: ${personId}`);
   
-  // 2. Check if a Someone already exists for this Person
-  try {
-    const existingSomeone = await leuteModel.getSomeone(personId);
-    if (existingSomeone) {
-      console.log(`[createContactForLLM] Found existing Someone for ${llm.name}: ${existingSomeone.idHash}`);
-      return {
-        personId: personId,
-        someoneId: existingSomeone.idHash
-      };
+  // 2. Create the contact using our standard contact creation function
+  const contact = await createContact(
+    typeof llm === 'string' ? llm : (llm.name || llm.filename || ''),
+    leuteModel,
+    {
+      displayName: llm.name,
+      isAI: true,
+      llmData: {
+        name: llm.name,
+        provider: llm.provider,
+        type: llm.modelType,
+        model: llm.filename
+      }
     }
-  } catch (error) {
-    console.log(`[createContactForLLM] No existing Someone for ${llm.name}, will create one`);
-  }
-  
-  // 3. Create a Person object with the canonical ID
-  const personObj = { 
-    $type$: 'Person', 
-    email: `${llm.name.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}@llama.local` 
-  };
-  await storeVersionedObject(personObj);
-  console.log(`[createContactForLLM] Stored Person for ${llm.name}`);
-  
-  // 4. Create descriptors for the Profile
-  const nameDescObj = {
-    $type$: 'PersonName',
-    name: llm.name
-  };
-  
-  const emailDescObj = {
-    $type$: 'Email',
-    email: personObj.email
-  };
-  
-  const orgDescObj = {
-    $type$: 'OrganisationName',
-    name: 'AI Model'
-  };
-  
-  // Store descriptor objects
-  await storeUnversionedObject(nameDescObj);
-  await storeUnversionedObject(emailDescObj);
-  await storeUnversionedObject(orgDescObj);
-  
-  const descriptorObjs = [nameDescObj, emailDescObj, orgDescObj];
-  
-  // 5. Create Profile
-  const profile = await ProfileModel.constructWithNewProfile(
-    personId,
-    personId,
-    'default',
-    [], // Empty communication endpoints
-    descriptorObjs // Pass descriptor objects
   );
   
-  profile.name = llm.name;
-  profile.data = {
-    ...(profile.data || {}),
-    llm: {
-      name: llm.name,
-      model: llm.filename,
-      provider: llm.provider || 'lama',
-      type: llm.modelType || 'local'
-    },
-    isAI: true
-  };
-  
-  await profile.saveAndLoad();
-  console.log(`[createContactForLLM] Created Profile for ${llm.name}: ${profile.idHash}`);
-  
-  // 6. Create Someone
-  const someone = await (SomeoneModel as any).constructWithNewSomeone(
-    personId,
-    profile.idHash
-  );
-  
-  await someone.saveAndLoad();
-  console.log(`[createContactForLLM] Created Someone for ${llm.name}: ${someone.idHash}`);
-  
-  // 7. Add to contacts
-  await leuteModel.addSomeoneElse(someone.idHash);
-  console.log(`[createContactForLLM] Added ${llm.name} to contacts`);
-  
-  // 8. Verify contact creation
-  const verifiedSomeone = await leuteModel.getSomeone(personId);
-  if (!verifiedSomeone) {
-    console.warn(`[createContactForLLM] Failed to verify Someone creation for ${llm.name}`);
-  } else {
-    console.log(`[createContactForLLM] Successfully verified Someone for ${llm.name}`);
+  // 3. Create topic if requested
+  let topicId: string | undefined;
+  if (options?.createTopic && options.topicModel) {
+    try {
+      topicId = await createTopicForLLM(
+        options.topicModel,
+        contact.personId,
+        contact.someoneId,
+        options.topicName || `Chat with ${llm.name}`
+      );
+    } catch (error) {
+      console.error('Failed to create topic for LLM:', error);
+    }
   }
   
   return {
-    personId: personId,
-    someoneId: someone.idHash
+    personId: contact.personId,
+    someoneId: contact.someoneId,
+    topicId
   };
+}
+
+/**
+ * Create a topic for communication with an LLM
+ * 
+ * @param topicModel TopicModel instance
+ * @param personId Person ID
+ * @param someoneId Someone ID
+ * @param topicName Name of the topic
+ * @returns Topic ID
+ */
+async function createTopicForLLM(
+  topicModel: any,
+  personId: SHA256IdHash<Person>,
+  someoneId: string,
+  topicName: string = "Chat with AI"
+): Promise<string> {
+  if (!topicModel) {
+    throw new Error('TopicModel is required to create a topic');
+  }
+  
+  // Get the ChannelManager from the TopicModel
+  const channelManager = (topicModel as any).channelManager;
+  if (!channelManager) {
+    throw new Error('ChannelManager not available from TopicModel');
+  }
+  
+  // Check if a topic with this name already exists
+  try {
+    // Generate a consistent topicId for this AI chat
+    const topicId = `AI_Chat_${personId}`;
+    
+    // Check if topic already exists
+    const existingTopic = await topicModel.topics.queryById(topicId);
+    if (existingTopic) {
+      console.log(`[createTopicForLLM] Found existing topic: ${existingTopic.id}`);
+      
+      // Ensure the Someone is a participant
+      if (existingTopic.addParticipant) {
+        await existingTopic.addParticipant(someoneId);
+        await existingTopic.saveAndLoad();
+      }
+      
+      return existingTopic.id;
+    }
+    
+    // Create the topic using the createGroupTopic method if available
+    if (typeof topicModel.createGroupTopic === 'function') {
+      // First make sure the channel exists and is in cache
+      const channelInfoIdHash = await channelManager.createChannel(topicId);
+      const channelInfo = await channelManager.getObjects({
+        channelInfoIdHash: channelInfoIdHash
+      });
+      
+      if (!channelInfo || channelInfo.length === 0) {
+        throw new Error(`Failed to get channel info for topic ${topicId}`);
+      }
+      
+      // Now create the topic
+      const topic = await topicModel.createGroupTopic(topicName);
+      
+      // Add the Someone to the topic
+      if (topic?.addParticipant) {
+        await topic.addParticipant(someoneId);
+        await topic.saveAndLoad();
+      }
+      
+      return topic.id;
+    }
+    
+    throw new Error('TopicModel.createGroupTopic is required to create a topic - fallback not supported');
+  } catch (error) {
+    console.error('[createTopicForLLM] Error creating topic:', error);
+    throw error;
+  }
+}
+
+/**
+ * Deduplicate Someone objects based on their Person ID
+ * This ensures we only have one contact per unique Person
+ * 
+ * @param contacts Array of Someone objects from leuteModel.others()
+ * @returns Deduplicated array keeping only the most recent Someone per Person
+ */
+export async function deduplicateByPersonId(contacts: any[]): Promise<any[]> {
+  console.log(`[deduplicateByPersonId] Deduplicating ${contacts.length} Someone objects`);
+  
+  // Map to track which Someone to use for each Person ID (most recent one)
+  const personIdToSomeone = new Map<string, {someone: any, timestamp: number}>();
+  
+  // Process each contact to find Person ID
+  for (const contact of contacts) {
+    try {
+      // Get the Person ID for this contact
+      let personId;
+      
+      if (typeof contact.mainIdentity === 'function') {
+        personId = await contact.mainIdentity();
+      } else {
+        personId = contact.personId;
+      }
+      
+      if (personId) {
+        const personIdStr = personId.toString();
+        const timestamp = contact.modified || contact.created || 0;
+        
+        // If this is a newer Someone for the same Person ID, use this one
+        if (!personIdToSomeone.has(personIdStr) || 
+            personIdToSomeone.get(personIdStr)!.timestamp < timestamp) {
+          personIdToSomeone.set(personIdStr, {
+            someone: contact,
+            timestamp
+          });
+        }
+      }
+    } catch (error) {
+      console.error(`[deduplicateByPersonId] Error processing contact:`, error);
+    }
+  }
+  
+  // Extract the deduplicated Someone objects
+  const deduplicated = Array.from(personIdToSomeone.values()).map(entry => entry.someone);
+  
+  console.log(`[deduplicateByPersonId] Original: ${contacts.length}, Deduplicated: ${deduplicated.length}`);
+  return deduplicated;
+}
+
+/**
+ * Options for getting a profile display name
+ */
+export interface GetProfileDisplayNameOptions {
+  /** Fallback name to use if no name is found in the profile */
+  fallbackName?: string;
+  /** Whether to fall back to email if no name is found */
+  fallbackToEmail?: boolean;
+}
+
+/**
+ * Get the display name for a profile
+ * 
+ * @param profile The profile to get the display name for
+ * @param options Options for getting the display name
+ * @returns The display name for the profile
+ */
+export async function getProfileDisplayName(
+  profile: any, 
+  options: GetProfileDisplayNameOptions = {}
+): Promise<string> {
+  try {
+    // Default options
+    const opts = {
+      fallbackName: 'Unnamed Contact',
+      fallbackToEmail: true,
+      ...options
+    };
+    
+    // Check profile data.name first
+    if (profile.data && profile.data.name) {
+      return profile.data.name;
+    }
+    
+    // Check profile.name
+    if (profile.name) {
+      return profile.name;
+    }
+    
+    // Check personDescriptions for PersonName
+    if (profile.personDescriptions && Array.isArray(profile.personDescriptions)) {
+      for (const desc of profile.personDescriptions) {
+        // If it's an object
+        if (typeof desc === 'object' && desc.$type$ === 'PersonName' && desc.name) {
+          return desc.name;
+        }
+        
+        // If it's a hash reference, would need to load - skip for now
+      }
+    }
+    
+    // For AI profiles, check LLM data
+    if (profile.data?.llm?.name) {
+      return profile.data.llm.name;
+    }
+    
+    // Fall back to email if enabled
+    if (opts.fallbackToEmail) {
+      // Check profile.data.email
+      if (profile.data?.email) {
+        return profile.data.email;
+      }
+      
+      // Check personDescriptions for Email
+      if (profile.personDescriptions && Array.isArray(profile.personDescriptions)) {
+        for (const desc of profile.personDescriptions) {
+          if (typeof desc === 'object' && desc.$type$ === 'Email' && desc.email) {
+            return desc.email;
+          }
+        }
+      }
+    }
+    
+    // Return fallback name if nothing else works
+    return opts.fallbackName;
+  } catch (error) {
+    console.error('[getProfileDisplayName] Error getting display name:', error);
+    return options.fallbackName || 'Unnamed Contact';
+  }
 }

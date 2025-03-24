@@ -21,7 +21,7 @@ import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type AIAssistantModel from '../../models/AIAssistantModel';
-import { getProfileDisplayName } from '../../utils/contactUtils';
+import { getProfileDisplayName, deduplicateByPersonId } from '../../utils/contactUtils';
 import { routes } from '../../../app/routes';
 import LamaIcon from '@src/assets/images/lama.one.svg';
 import { AppModel } from '../../models/AppModel';
@@ -286,7 +286,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
           console.log(`[ContactList:isAIProfileAsync] Profile ${meProfile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
           
           // Use proper personId
-          const myPersonId = meModel.personId || (typeof meModel.mainIdentity === 'function' ? await meModel.mainIdentity() : undefined);
+          const myPersonId = meModel.personId || (meModel.mainIdentity && typeof meModel.mainIdentity === 'function' ? await meModel.mainIdentity() : undefined);
           
           // Get display name with direct access to aiAssistant
           let name;
@@ -310,8 +310,12 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       
       // Now load all other contacts
       console.log('[ContactList] Loading contacts...');
-      const contacts = await leuteModel.others();
-      console.log(`[ContactList] Found ${contacts.length} contacts, processing...`);
+      let contacts = await leuteModel.others();
+      console.log(`[ContactList] Found ${contacts.length} contacts before deduplication`);
+      
+      // Deduplicate contacts by Person ID
+      contacts = await deduplicateByPersonId(contacts);
+      console.log(`[ContactList] After deduplication: ${contacts.length} unique contacts`);
       
       // Process each contact to create a preview
       const contactPreviews: ExtendedSomeonePreview[] = [];
@@ -323,7 +327,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
 
           // First try to get personId using mainIdentity() method
           try {
-            if (typeof typedContact.mainIdentity === 'function') {
+            if (typedContact.mainIdentity && typeof typedContact.mainIdentity === 'function') {
               personId = await typedContact.mainIdentity();
               console.log(`[ContactList] Retrieved personId ${personId} using mainIdentity() for contact ${contact.idHash}`);
             } else {
@@ -407,6 +411,60 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       
       // Set the processed contacts
       setOthers(contactPreviews);
+      
+      // Diagnostic logging - print the personId for each contact
+      console.log("======= CONTACT DIAGNOSTIC LOG =======");
+      console.log(`Total contacts found: ${contactPreviews.length}`);
+      
+      // Group contacts by Person ID for analysis
+      const personIdGroups = new Map();
+      
+      // Count by Person ID
+      for (const preview of contactPreviews) {
+        try {
+          // Get Person ID for this contact
+          const someone = preview.model as SomeoneModelWithMethods;
+          let personId = '<unknown>';
+          
+          if (someone.mainIdentity && typeof someone.mainIdentity === 'function') {
+            const id = await someone.mainIdentity();
+            personId = id ? id.toString() : '<unknown>';
+          } else if (someone.personId) {
+            personId = someone.personId.toString();
+          }
+          
+          // Add to group
+          if (!personIdGroups.has(personId)) {
+            personIdGroups.set(personId, []);
+          }
+          personIdGroups.get(personId).push({
+            someoneId: someone.idHash,
+            name: preview.name,
+            isAI: preview.isAI
+          });
+        } catch (error) {
+          console.error('Error getting Person ID:', error);
+        }
+      }
+      
+      // Print all person groups
+      console.log("Person ID groups (duplicate contacts have same Person ID):");
+      for (const [personId, contacts] of personIdGroups.entries()) {
+        console.log(`Person ID: ${personId}`);
+        console.log(`  Has ${contacts.length} Someone objects`);
+        for (const contact of contacts) {
+          console.log(`  - Someone ID: ${contact.someoneId} | Name: ${contact.name} | AI: ${contact.isAI ? 'YES' : 'No'}`);
+        }
+      }
+      
+      // Check for AI contacts specifically
+      const aiContacts = contactPreviews.filter(c => c.isAI);
+      console.log(`AI Contacts Found: ${aiContacts.length}`);
+      for (const ai of aiContacts) {
+        console.log(`- AI: ${ai.name} | Someone ID: ${ai.model.idHash}`);
+      }
+      
+      console.log("======= END DIAGNOSTIC LOG =======");
     } catch (error) {
       console.error('[ContactList] Error loading contacts:', error);
       setError('Failed to load contacts');
@@ -492,7 +550,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       
       // Get the contact's personId using the standard method
       const someone = contact.model as SomeoneModelWithMethods;
-      if (typeof someone.mainIdentity !== 'function') {
+      if (!someone.mainIdentity || typeof someone.mainIdentity !== 'function') {
         throw new Error(`Contact ${contact.name} has no mainIdentity method`);
       }
       
@@ -503,12 +561,70 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       
       console.log(`[ContactList] Got personId for contact: ${personId}`);
       
-      // Get current user's personId
-      const me = await leuteModel.me();
-      const myPersonId = (me as any).personId;
+      // Get current user's personId - try multiple approaches
+      let myPersonId;
+      
+      // First try from appModel directly (if available)
+      if (appModel && appModel._typedPersonId) {
+        console.log(`[ContactList] Using typed person ID from appModel: ${appModel._typedPersonId}`);
+        myPersonId = appModel._typedPersonId;
+      }
+      // Then try from profile
+      else if (appModel && appModel.profile && appModel.profile.personId) {
+        console.log(`[ContactList] Using personId from appModel.profile: ${appModel.profile.personId}`);
+        myPersonId = appModel.profile.personId;
+      }
+      // Then try from leuteModel.me()
+      else {
+        console.log(`[ContactList] Getting personId from leuteModel.me()`);
+        try {
+          const me = await leuteModel.me();
+          console.log(`[ContactList] Got me from leuteModel:`, me);
+          
+          if (me) {
+            // Try direct property
+            if (me.personId) {
+              console.log(`[ContactList] Using personId property: ${me.personId}`);
+              myPersonId = me.personId;
+            } 
+            // Try mainIdentity method
+            else if (typeof me.mainIdentity === 'function') {
+              console.log(`[ContactList] Using mainIdentity method`);
+              myPersonId = await me.mainIdentity();
+              console.log(`[ContactList] Got personId from mainIdentity: ${myPersonId}`);
+            }
+            // Try getting from mainProfile
+            else if (typeof me.mainProfile === 'function') {
+              console.log(`[ContactList] Using mainProfile method`);
+              const profile = await me.mainProfile();
+              if (profile && profile.personId) {
+                console.log(`[ContactList] Got personId from mainProfile: ${profile.personId}`);
+                myPersonId = profile.personId;
+              }
+            }
+          }
+        } catch (meError) {
+          console.error(`[ContactList] Error getting me:`, meError);
+        }
+      }
+      
+      if (!myPersonId) {
+        // Final fallback - use hard-coded instance owner information
+        // This is a last resort when all other methods fail
+        console.warn(`[ContactList] All personId retrieval methods failed, using instance owner fallback`);
+        
+        // Try getting it from any 'me' contact in the list
+        if (me && me.model && typeof me.model.mainIdentity === 'function') {
+          myPersonId = await me.model.mainIdentity();
+          console.log(`[ContactList] Got instance owner personId from me contact: ${myPersonId}`);
+        }
+      }
+      
       if (!myPersonId) {
         throw new Error('Could not get current user personId');
       }
+      
+      console.log(`[ContactList] Using myPersonId: ${myPersonId} for topic creation`);
       
       // Navigate to the new topic screen with contact info
       router.push({
@@ -516,7 +632,8 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
         params: {
           contactId: contact.model.idHash,
           contactPersonId: personId,
-          contactName: contact.name
+          contactName: contact.name,
+          myPersonId: typeof myPersonId === 'string' ? myPersonId : String(myPersonId)
         }
       });
     } catch (error) {
@@ -524,7 +641,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       // We want to see the exact error for debugging
       alert(`Failed to create topic: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }, [leuteModel, router]);
+  }, [leuteModel, router, appModel, me]);
 
   /**
    * Get a description for the contact (email or organization)
@@ -677,13 +794,14 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
     
     return (
       <>
-        <List.Subheader>{t('me')}</List.Subheader>
+        <List.Subheader style={styles.listSubheader}>{t('me')}</List.Subheader>
         <List.Item
           title={meContact.name}
           description={description}
           left={props => renderAvatar(props, meContact)}
           right={() => renderContactMenu(meContact)}
           onPress={() => handleContactPress(meContact)}
+          style={styles.listItem}
         />
         <Divider />
       </>
@@ -725,6 +843,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
         left={props => renderAvatar(props, item)}
         right={() => renderContactMenu(item)}
         onPress={() => onPress(item)}
+        style={styles.listItem}
       />
     );
   });
@@ -849,5 +968,11 @@ const styles = StyleSheet.create({
   rightComponentContainer: {
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  listItem: {
+    paddingLeft: 8, // Align with the search bar
+  },
+  listSubheader: {
+    paddingLeft: 16, // Align with the search bar
   },
 });

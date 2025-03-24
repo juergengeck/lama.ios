@@ -57,14 +57,6 @@ declare module '@refinio/one.models/lib/models/ai/ModelManager.js' {
   }
 }
 
-declare module '@refinio/one.models/lib/misc/StateMachine.js' {
-  export type StateMachine<TState, TEvent> = {
-    state: TState;
-    canTransition: (event: TEvent) => boolean;
-    transition: (event: TEvent) => void;
-  };
-}
-
 declare module '@refinio/one.models/lib/models/Authenticator/Authenticator.js' {
   export type AuthState = 'initial' | 'authenticating' | 'authenticated' | 'error';
   export type AuthEvent = 'login' | 'logout' | 'error';

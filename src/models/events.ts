@@ -4,6 +4,9 @@
  * This file contains utilities for debugging event emissions in the application.
  */
 
+// Import our utils message bus for debug events
+import messageBusUtils from '../utils/message-bus';
+
 /**
  * Patch the emit method of an OEvent to add debugging
  * @param event The OEvent to patch
@@ -42,7 +45,9 @@ export function debugEvent<T extends Function>(event: any, eventName: string): a
     if (typeof originalListen === 'function') {
         event.listen = function(this: any, listener: Function) {
             console.log(`[EventDebug] Adding listener to event '${eventName}'`);
-            const result = originalListen.call(this, function(this: any, ...args: any[]) {
+            
+            // Call original listen but capture disconnect function
+            const disconnectFn = originalListen.call(this, function(this: any, ...args: any[]) {
                 console.log(`[EventDebug] Listener for event '${eventName}' called with ${args.length} arguments`);
                 try {
                     const listenerResult = listener.apply(this, args);
@@ -57,7 +62,29 @@ export function debugEvent<T extends Function>(event: any, eventName: string): a
             const listenerCount = event._listeners ? event._listeners.length : 'unknown';
             console.log(`[EventDebug] Event '${eventName}' now has ${listenerCount} listeners`);
             
-            return result;
+            // Create a wrapper around the disconnect function to track when it's called
+            if (typeof disconnectFn === 'function') {
+                return function disconnectWithLogging() {
+                    console.log(`[EventDebug] Removing listener from event '${eventName}'`);
+                    
+                    // Call the original disconnect function
+                    try {
+                        disconnectFn();
+                        
+                        // Log the new count after removal
+                        const newCount = event._listeners ? event._listeners.length : 'unknown';
+                        console.log(`[EventDebug] Event '${eventName}' now has ${newCount} listeners after removal`);
+                        
+                        // Emit a specific event to our message bus for tracking
+                        messageBusUtils.debugLog('EVENT_DEBUG', 'events.ts', `Listener removed from ${eventName}, remaining: ${newCount}`);
+                    } catch (error) {
+                        console.error(`[EventDebug] Error removing listener from event '${eventName}':`, error);
+                        throw error;
+                    }
+                };
+            }
+            
+            return disconnectFn;
         };
     }
     

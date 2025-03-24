@@ -18,7 +18,6 @@ module.exports = {
     projectRoot,
     path.resolve(workspaceRoot, 'one.core'),
     path.resolve(workspaceRoot, 'one.models'),
-    path.resolve(workspaceRoot, 'one.leute'),
     path.resolve(projectRoot, 'node_modules/llama.rn'),
     ...(hasWorkspaceIsomorphicGecko ? [isomorphicGeckoWorkspacePath] : [])
   ],
@@ -31,7 +30,6 @@ module.exports = {
       '@': path.resolve(projectRoot, 'src'),
       '@refinio/one.core': path.resolve(workspaceRoot, 'one.core'),
       '@refinio/one.models': path.resolve(workspaceRoot, 'one.models'),
-      '@refinio/one.leute': path.resolve(workspaceRoot, 'one.leute'),
       'expo-asset': path.resolve(projectRoot, 'node_modules/expo-asset'),
       'isomorphic-gecko': hasWorkspaceIsomorphicGecko 
         ? isomorphicGeckoWorkspacePath 
@@ -43,7 +41,6 @@ module.exports = {
       path.resolve(projectRoot, 'node_modules'),
       path.resolve(workspaceRoot, 'one.core/node_modules'),
       path.resolve(workspaceRoot, 'one.models/node_modules'),
-      path.resolve(workspaceRoot, 'one.leute/node_modules'),
       workspaceRoot
     ],
     unstable_enableSymlinks: true,

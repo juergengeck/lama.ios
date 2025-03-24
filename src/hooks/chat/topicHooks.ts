@@ -31,9 +31,29 @@ export function useTopicId(
   useEffect(() => {
     if (!myPersonId || !otherPersonId) return;
 
-    topicModel.createOneToOneTopic(myPersonId, otherPersonId)
-      .then(topic => setTopicId(topic.id))
-      .catch(console.error);
+    async function createTopic() {
+      try {
+        // Get the ChannelManager from the TopicModel
+        const channelManager = (topicModel as any).channelManager;
+        if (!channelManager) {
+          console.error('ChannelManager not available from TopicModel');
+          return;
+        }
+
+        // Try to create the topic safely, which will return existing topic if it exists
+        // This is the reliable way to get a topic - createOneToOneTopic is idempotent
+        // and will return existing topic if found
+        const topic = await topicModel.createOneToOneTopic(
+          myPersonId as SHA256IdHash<Person>, 
+          otherPersonId as SHA256IdHash<Person>
+        );
+        setTopicId(topic.id);
+      } catch (error) {
+        console.error('Error creating one-to-one topic:', error);
+      }
+    }
+
+    createTopic();
   }, [topicModel, myPersonId, otherPersonId]);
 
   return topicId;

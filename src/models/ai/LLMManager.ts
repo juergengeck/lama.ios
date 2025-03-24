@@ -780,6 +780,7 @@ export class LLMManager {
   async setupLLMWithIdentity(llmId: SHA256IdHash<LLM>, personData?: { 
     email?: string; 
     name?: string;
+    createTopic?: boolean;
   }): Promise<SHA256IdHash<Person> | undefined> {
     console.log(`[LLMManager.setupLLMWithIdentity] Setting up identity for LLM: ${llmId}`);
     
@@ -797,57 +798,41 @@ export class LLMManager {
         return llm.personId as SHA256IdHash<Person>;
       }
       
+      // Get the canonical personId and update the model immediately
+      const personId = await getPersonIdForLLM(llm);
+      llm.personId = personId;
+      await this.storeModel(llm);
+      console.log(`[LLMManager.setupLLMWithIdentity] Updated LLM with personId: ${personId}`);
+      
       // Make sure we have a LeuteModel to work with
       if (!this.leuteModel) {
-        console.error('[LLMManager.setupLLMWithIdentity] No LeuteModel available');
-        
-        // Try accessing through AppModel as a fallback
         const app = getAppContext();
-        if (app?.aiAssistantModel) {
-          try {
-            console.log(`[LLMManager.setupLLMWithIdentity] Using AIAssistantModel to create identity for model: ${llm.name}`);
-            
-            // Use canonical PersonID generation
-            const personId = await getPersonIdForLLM(llm);
-            
-            // Check if Someone already exists
-            const existingSomeone = await app.leuteModel.getSomeone(personId);
-            if (existingSomeone) {
-              console.log(`[LLMManager.setupLLMWithIdentity] Found existing Someone: ${existingSomeone.idHash}`);
-              llm.personId = personId;
-              await this.storeModel(llm);
-              return personId;
-            }
-            
-            // Create Contact using canonical function
-            const result = await createContactForLLM(llm, app.leuteModel);
-            
-            if (result && result.personId) {
-              // Update the LLM with the person ID
-              llm.personId = result.personId;
-              await this.storeModel(llm);
-              
-              console.log(`[LLMManager.setupLLMWithIdentity] Updated LLM ${llm.name} with personId: ${result.personId}`);
-              return result.personId;
-            }
-          } catch (createError) {
-            console.error('[LLMManager.setupLLMWithIdentity] Error creating AI contact via AIAssistantModel:', createError);
-          }
+        if (!app?.leuteModel) {
+          console.error('[LLMManager.setupLLMWithIdentity] No LeuteModel available');
+          return personId; // Still return the personId since we updated the model
         }
-        
-        return undefined;
       }
       
       // Use canonical contact creation
       console.log(`[LLMManager.setupLLMWithIdentity] Creating contact for LLM: ${llm.name}`);
-      const result = await createContactForLLM(llm, this.leuteModel);
+      try {
+        const leuteModelToUse = this.leuteModel || getAppContext()?.leuteModel;
+        const app = getAppContext();
+        const topicModel = app?.topicModel;
+        
+        // Create the contact and optionally a topic
+        await createContactForLLM(llm, leuteModelToUse, {
+          createTopic: personData?.createTopic || false,
+          topicModel,
+          topicName: `Chat with ${llm.name}`
+        });
+        console.log(`[LLMManager.setupLLMWithIdentity] Created contact for ${llm.name}`);
+      } catch (error) {
+        console.error(`[LLMManager.setupLLMWithIdentity] Error creating contact: ${error}`);
+        // Continue anyway - we at least updated the model with the personId
+      }
       
-      // Update the LLM with the person ID
-      llm.personId = result.personId;
-      await this.storeModel(llm);
-      
-      console.log(`[LLMManager.setupLLMWithIdentity] Created person with ID: ${result.personId}`);
-      return result.personId;
+      return personId;
     } catch (error) {
       console.error(`[LLMManager.setupLLMWithIdentity] Error setting up identity for LLM ${llmId}:`, error);
       return undefined;
@@ -859,9 +844,13 @@ export class LLMManager {
    * This is used to link an LLM model to a contact in the system
    * 
    * @param llmId The ID of the LLM model to ensure has a personId
+   * @param options Additional options for the operation
    * @returns The personId if successful, undefined otherwise
    */
-  public async ensureLLMHasPersonId(llmId: SHA256IdHash<LLM>): Promise<SHA256IdHash<Person> | undefined> {
+  public async ensureLLMHasPersonId(
+    llmId: SHA256IdHash<LLM>, 
+    options?: { createTopic?: boolean }
+  ): Promise<SHA256IdHash<Person> | undefined> {
     try {
       // Get the LLM model
       const llm = await this.getModel(llmId);
@@ -876,9 +865,11 @@ export class LLMManager {
         return llm.personId as SHA256IdHash<Person>;
       }
       
-      // Get the personId using the canonical function
-      console.log(`[LLMManager.ensureLLMHasPersonId] Getting Person ID for model: ${llm.name}`);
+      // Get the personId using the canonical function and immediately update the model
       const personId = await getPersonIdForLLM(llm);
+      llm.personId = personId;
+      await this.storeModel(llm);
+      console.log(`[LLMManager.ensureLLMHasPersonId] Updated model with personId: ${personId}`);
       
       // Check if we already have a Someone for this Person
       if (this.leuteModel) {
@@ -886,38 +877,58 @@ export class LLMManager {
           const existingSomeone = await this.leuteModel.getSomeone(personId);
           if (existingSomeone) {
             console.log(`[LLMManager.ensureLLMHasPersonId] Found existing Someone: ${existingSomeone.idHash}`);
-            llm.personId = personId;
-            await this.storeModel(llm);
+            
+            // If we want to create a topic for an existing contact
+            if (options?.createTopic) {
+              const app = getAppContext();
+              const topicModel = app?.topicModel;
+              
+              if (topicModel) {
+                try {
+                  await createContactForLLM(llm, this.leuteModel, {
+                    createTopic: true, 
+                    topicModel,
+                    topicName: `Chat with ${llm.name}`
+                  });
+                  console.log(`[LLMManager.ensureLLMHasPersonId] Created topic for existing contact: ${llm.name}`);
+                } catch (topicError) {
+                  console.error(`[LLMManager.ensureLLMHasPersonId] Error creating topic:`, topicError);
+                }
+              }
+            }
+            
             return personId;
           }
         } catch (error) {
-          console.log(`[LLMManager.ensureLLMHasPersonId] No existing Someone found`);
+          // No existing Someone found, will create one
         }
       }
       
-      // Try to use AIAssistantModel to create a contact for this LLM
+      // Create a contact for this LLM
+      console.log(`[LLMManager.ensureLLMHasPersonId] Creating contact for LLM: ${llm.name}`);
       try {
-        const app = getAppContext();
-        if (app?.aiAssistantModel) {
-          console.log(`[LLMManager.ensureLLMHasPersonId] Using canonical createContactForLLM for ${llm.name}`);
-          
-          // Use createContactForLLM instead of directly calling aiAssistantModel.createAIContact
-          const result = await createContactForLLM(llm, app.leuteModel || this.leuteModel);
-          
-          if (result && result.personId) {
-            // Update the LLM with the person ID
-            console.log(`[LLMManager.ensureLLMHasPersonId] Updating model with personId: ${result.personId}`);
-            llm.personId = result.personId;
-            await this.storeModel(llm);
-            return result.personId;
-          }
+        const leuteModelToUse = this.leuteModel || (getAppContext()?.leuteModel);
+        if (!leuteModelToUse) {
+          console.error('[LLMManager.ensureLLMHasPersonId] No LeuteModel available to create contact');
+          return personId; // Return the personId anyway since we set it on the model
         }
+        
+        // Get the topic model if creating a topic
+        const topicModel = options?.createTopic ? getAppContext()?.topicModel : undefined;
+        
+        // Create the contact and optionally a topic
+        await createContactForLLM(llm, leuteModelToUse, {
+          createTopic: options?.createTopic || false,
+          topicModel,
+          topicName: `Chat with ${llm.name}`
+        });
+        console.log(`[LLMManager.ensureLLMHasPersonId] Created contact for ${llm.name}`);
       } catch (error) {
-        console.warn(`[LLMManager.ensureLLMHasPersonId] Error using AIAssistantModel: ${error}`);
+        console.error(`[LLMManager.ensureLLMHasPersonId] Error creating contact: ${error}`);
+        // Continue anyway - we at least updated the model with the personId
       }
       
-      // Fall back to setupLLMWithIdentity which tries to use LeuteModel directly
-      return await this.setupLLMWithIdentity(llmId);
+      return personId;
     } catch (error) {
       console.error(`[LLMManager.ensureLLMHasPersonId] Error ensuring LLM has person ID: ${error}`);
       return undefined;

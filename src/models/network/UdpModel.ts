@@ -150,6 +150,10 @@ export class UdpModel extends Model {
    */
   private static _lastCleanupTimestamp: number = 0;
   
+  // Cache of recently seen unknown socket IDs to avoid log spam
+  private _recentlySeenUnknownSockets = new Set<string>();
+  private _lastUnknownSocketCleanup = 0;
+  
   /**
    * Private constructor to enforce singleton pattern.
    * Use UdpModel.getInstance() instead of new UdpModel()
@@ -1600,10 +1604,63 @@ export class UdpModel extends Model {
         
         this.emitSocketEvent(socketId, 'message', data, remoteInfo);
       } else {
-        console.warn(`[UdpModel] Received data for unknown socket: ${socketId}`);
+        // Handle unknown socket more gracefully
+        this._handleUnknownSocketData(socketId, event);
       }
     } catch (error) {
       console.error('[UdpModel] Error handling data event:', error);
+    }
+  }
+
+  /**
+   * Handle data for unknown sockets more intelligently
+   * This prevents log spam and adds debugging context
+   */
+  private _handleUnknownSocketData(socketId: string, event: any): void {
+    // Clean up the unknown socket cache periodically (every 30 seconds)
+    const now = Date.now();
+    if (now - this._lastUnknownSocketCleanup > 30000) {
+      this._recentlySeenUnknownSockets.clear();
+      this._lastUnknownSocketCleanup = now;
+    }
+    
+    // Only log if we haven't seen this socket recently
+    if (!this._recentlySeenUnknownSockets.has(socketId)) {
+      // Add contextual information for debugging
+      const remoteInfo = {
+        address: event.address,
+        port: event.port,
+        family: event.family || 'unknown'
+      };
+      
+      // Try to decode the data for diagnostic purposes
+      let dataInfo = 'undecodable';
+      try {
+        const data = this._decodeEventData(event);
+        if (data) {
+          // Try to determine if it's text or binary
+          const isText = data.every(byte => byte === 0 || (byte >= 32 && byte <= 126));
+          if (isText) {
+            dataInfo = `"${data.toString('utf8').substring(0, 20)}"${data.length > 20 ? '...' : ''}`;
+          } else {
+            dataInfo = `binary (${data.length} bytes)`;
+          }
+        }
+      } catch (e) {
+        // Ignore decoding errors
+      }
+      
+      // Log with full context but only at debug level
+      debug(`Received data for unknown socket: ${socketId} from ${remoteInfo.address}:${remoteInfo.port}, data: ${dataInfo}`);
+      
+      // Add to recently seen set to avoid log spam
+      this._recentlySeenUnknownSockets.add(socketId);
+      
+      // Instead of warning on every message, only warn occasionally
+      if (this._recentlySeenUnknownSockets.size === 1) {
+        // This is the first unknown socket in this period
+        console.warn('[UdpModel] Received data for unknown socket. This may be normal in development with hot reloading. See debug logs for details.');
+      }
     }
   }
 

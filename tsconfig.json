@@ -15,19 +15,15 @@
       ],
       "@/*": [
         "src/*"
-      ],
-      "@refinio/one.core/*": [
-        "../one.core/*"
-      ],
-      "@refinio/one.models/*": [
-        "../one.models/*"
       ]
     },
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "module": "esnext",
     "moduleResolution": "node",
-    "types": ["react", "react-native"]
+    "types": ["react", "react-native"],
+    "typeRoots": ["./node_modules/@types"],
+    "skipLibCheck": true
   },
   "include": [
     "**/*.ts",

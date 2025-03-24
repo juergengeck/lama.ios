@@ -255,6 +255,65 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
           console.log(`[AIModelSettings] Found ${llmModels.length} models from LLMManager:`, 
             llmModels.map((m: LLM) => ({ name: m.name, personId: m.personId })));
           
+          // Diagnostic logging for debugging LLM-Person-Someone relationships
+          console.log("======= LLM DIAGNOSTIC LOG =======");
+          for (const llm of llmModels) {
+            console.log(`LLM: ${llm.name}`);
+            console.log(`  - LLM ID: ${llm.$versionHash$ || '<unknown>'}`);
+            console.log(`  - Person ID: ${llm.personId || '<none>'}`);
+            
+            // Check for Someone references
+            if (llm.personId && appModel.getModelManager()) {
+              try {
+                // Get the leuteModel instance safely through the instance property
+                const instance = (appModel as any).instance;
+                const leuteModel = instance?.leuteModel;
+                
+                if (!leuteModel) {
+                  console.log(`  - No leuteModel available for Someone lookup`);
+                  continue;
+                }
+                
+                const someone = await leuteModel.getSomeone(llm.personId);
+                console.log(`  - Someone reference: ${someone ? 'EXISTS' : 'MISSING'}`);
+                if (someone) {
+                  console.log(`    - Someone ID: ${someone.idHash}`);
+                  
+                  // Check contacts list for this Someone
+                  const contacts = await leuteModel.others();
+                  console.log(`    - Checking ${contacts.length} contacts for this Person ID...`);
+                  
+                  // Find all Someones with this Person ID
+                  const matchingSomeones = [];
+                  for (const contact of contacts) {
+                    try {
+                      const contactPersonId = typeof contact.mainIdentity === 'function' 
+                        ? await contact.mainIdentity() 
+                        : contact.personId;
+                      
+                      if (contactPersonId && contactPersonId.toString() === llm.personId.toString()) {
+                        matchingSomeones.push({
+                          id: contact.idHash,
+                          isMainIdentity: contact.idHash === someone.idHash
+                        });
+                      }
+                    } catch (e) {
+                      // Ignore errors in identity lookup
+                    }
+                  }
+                  
+                  console.log(`    - Found ${matchingSomeones.length} Someone objects with this Person ID`);
+                  for (const match of matchingSomeones) {
+                    console.log(`      - ${match.id} ${match.isMainIdentity ? '(Primary)' : '(Duplicate)'}`);
+                  }
+                }
+              } catch (e) {
+                console.log(`  - Error checking Someone: ${e}`);
+              }
+            }
+          }
+          console.log("======= END LLM DIAGNOSTIC LOG =======");
+          
           if (llmModels.length > 0) {
             // Convert LLM models to extended format
             models = llmModels.map((model: LLM) => ({

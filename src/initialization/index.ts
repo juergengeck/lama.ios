@@ -1,21 +1,33 @@
 /**
- * Main Initialization Module
+ * Core module initialization
  * 
- * Handles core initialization:
- * 1. Platform and environment setup
- * 2. Recipe loading and MultiUser creation
- * 3. Model initialization and lifecycle management
- * 4. State management and cleanup
+ * This module handles the initialization of core system components:
+ * 1. objectEvents - the event system for storage events
+ * 2. LeuteModel - primary identity model
+ * 3. ChannelManager - manages channels and messages
+ * 4. More models like TopicModel, QuestionnaireModel, etc.
+ * 5. TopicModel instrumentation to verify ChannelManager integration
+ * 6. Channel event diagnostics to ensure events flow correctly
+ * 7. Automatic channel event fixes when needed
  * 
- * This module is the single source of truth for model and authenticator instances.
+ * Note: The initialization sequence is critical. Do not change the order unless you
+ * fully understand the dependencies between components.
  */
+
+// Import global references first - this must be the first import to establish our 
+// references before anything else loads
+import '../global/references';
+
+// Import preload second to ensure StateMachine and OEvent are loaded
+import './preload';
 
 import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus';
 import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
 import { initializeQuicTransport } from '@src/models/network/setup';
-import { Model } from '@refinio/one.models/lib/models/Model.js';
+// Only import as a type
+import type { Model } from '@refinio/one.models/lib/models/Model.js';
 import { AppModel } from '@src/models/AppModel';
 import { LLMManager } from '@src/models/ai/LLMManager';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
@@ -25,7 +37,8 @@ import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors';
 import { APP_CONFIG, COMMSERVER_URL } from '@src/config/app';
 import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
-import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+// Only import as a type
+import type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { onUnversionedObj } from '@refinio/one.core/lib/storage-unversioned-objects';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects';
 import { hasRecipe, addRecipeToRuntime } from '@refinio/one.core/lib/object-recipes';
@@ -43,25 +56,255 @@ import RoleCertificate from '../recipes/RoleCertificate';
 // Create message bus for crypto helpers
 const cryptoMessageBus = createMessageBus('crypto-helpers');
 
-// Global state with initialization tracking
-let model: AppModel | undefined;
-let authenticator: MultiUser | undefined;
-let platformInitialized = false;
-let objectEventsInitialized = false;
-let initializationInProgress = false;
-let quicTransportInitialized = false;
-
-// Update recipe maps
-const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
-  ['LLM' as OneObjectTypeNames, new Set(['name', 'someoneId'])]
-]);
-
-// Early debug logging
+// Early debug logging (keep this minimal)
 const earlyDebug = (msg: string) => {
   console.log(`[INIT_EARLY] ${msg}`);
 };
 
 earlyDebug('Loading initialization module');
+
+// Global model instance (to be initialized AFTER login)
+let modelInstance: AppModel | undefined = undefined;
+
+// Global authenticator instance (initialized before login)
+let authInstance: MultiUser | undefined = undefined;
+
+// Track if we're logged in
+let isLoggedIn = false;
+
+// Declare variables for object events and platform initialization status
+let objectEventsInitialized = false;
+let platformInitialized = false;
+
+// Add a proper RECIPE_MAPS definition at the top of the file with other declarations
+// Define recipe maps for reverse mapping
+const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
+  ['LLM' as OneObjectTypeNames, new Set(['name', 'someoneId'])]
+]);
+
+/**
+ * Get the global authenticator instance
+ * This is safe to call before login
+ */
+export function getAuthenticator(): MultiUser | undefined {
+  return authInstance;
+}
+
+/**
+ * Get the global AppModel instance
+ * Returns undefined if not logged in
+ */
+export function getModel(): AppModel | undefined {
+  return isLoggedIn ? modelInstance : undefined;
+}
+
+/**
+ * Clear the model instance
+ * Called during logout
+ */
+export function clearModel(): void {
+  if (modelInstance) {
+    console.log('[Initialization] Clearing model instance');
+    modelInstance = undefined;
+  }
+  isLoggedIn = false;
+}
+
+/**
+ * Create a new authenticator instance
+ * This happens BEFORE login
+ */
+export async function createInstance(): Promise<MultiUser> {
+  // Only create auth instance here - minimal setup
+  console.log('[Initialization] Creating authenticator instance');
+  
+  try {
+    // Ensure platform is initialized first
+    if (!platformInitialized) {
+      console.log('[Initialization] Platform not initialized, initializing now...');
+      await initializePlatform();
+    }
+    
+    // Create auth instance (minimal setup before login)
+    authInstance = new MultiUser({
+      directory: APP_CONFIG.name,
+      recipes: [
+        ...RecipesStable,
+        ...RecipesExperimental,
+        ...ALL_RECIPES
+      ],
+      reverseMaps: new Map<OneObjectTypeNames, Set<string>>([
+        ['Someone', new Set(['personId', 'mainProfile', 'identities'])],
+        ['Profile', new Set(['personId', 'owner'])]
+      ]),
+      reverseMapsForIdObjects: new Map([
+        ['AIMetadata', new Set(['filename'])]
+      ])
+    });
+    
+    console.log('[Initialization] Authenticator instance created');
+    
+    // Set up login/logout handlers
+    authInstance.onLogin((instanceName, _secret) => {
+      console.log(`[Initialization] Login successful for instance: ${instanceName}`);
+      isLoggedIn = true;
+      
+      // Initialize everything else AFTER login succeeds
+      initModel(authInstance).then((model) => {
+        console.log('[Initialization] Model initialized successfully after login');
+      }).catch((error) => {
+        console.error('[Initialization] Failed to initialize model after login:', error);
+        isLoggedIn = false;
+      });
+    });
+    
+    authInstance.onLogout(() => {
+      console.log('[Initialization] Logout detected, shutting down model');
+      if (modelInstance) {
+        modelInstance.shutdown().then(() => {
+          console.log('[Initialization] Model shutdown completed');
+          clearModel();
+        }).catch((error) => {
+          console.error('[Initialization] Error during model shutdown:', error);
+          clearModel();
+        });
+      }
+      isLoggedIn = false;
+    });
+    
+    return authInstance;
+  } catch (error) {
+    console.error('[Initialization] Error creating authenticator instance:', error);
+    throw error;
+  }
+}
+
+/**
+ * Initialize the message bus
+ * Only called AFTER successful login
+ */
+const initializeMessageBus = async () => {
+  try {
+    // Import our streamlined message bus utility
+    const messageBusUtils = await import('../utils/message-bus').then(m => m.default);
+    
+    // Set appropriate log level
+    if (process.env.NODE_ENV !== 'production') {
+      messageBusUtils.setLogLevel('debug');
+      console.log('[Initialization] MessageBus debug output enabled');
+      
+      // Enable detailed debug for channel events
+      messageBusUtils.enableChannelEventDebug();
+      console.log('[Initialization] Channel event system debugging enabled');
+      
+      // Force a debug message to test the connection
+      messageBusUtils.messageBusMonitor.send('debug', 'MessageBus debug channel test');
+    } else {
+      messageBusUtils.setLogLevel('info');
+    }
+    
+    // Send a test message to verify it's working
+    messageBusUtils.sendTestMessage();
+    
+    console.log('[Initialization] Message bus monitoring initialized after login');
+    return true;
+  } catch (error) {
+    console.error('[Initialization] Failed to initialize message bus:', error);
+    return false;
+  }
+};
+
+/**
+ * Initialize the model and all related services
+ * Only called AFTER successful login
+ */
+export async function initModel(auth?: MultiUser): Promise<AppModel> {
+  if (modelInstance && isLoggedIn) {
+    console.log('[Initialization] Using existing model instance');
+    return modelInstance;
+  }
+  
+  if (!isLoggedIn) {
+    throw new Error('[Initialization] Cannot initialize model before login');
+  }
+  
+  if (!auth) {
+    auth = authInstance;
+    if (!auth) {
+      throw new Error('[Initialization] No authenticator instance available');
+    }
+  }
+  
+  console.log('[Initialization] Initializing model after successful login');
+  
+  try {
+    // 1. First initialize the message bus (after login)
+    await initializeMessageBus();
+    
+    // 2. Create the model instance
+    console.log('[Initialization] Creating model instance');
+    modelInstance = new AppModel(COMMSERVER_URL);
+    modelInstance.setAuth(auth);
+    
+    // 3. Initialize the model (this will follow one.leute pattern internally)
+    console.log('[Initialization] Initializing model');
+    await modelInstance.init();
+    console.log('[Initialization] Model initialization complete');
+    
+    return modelInstance;
+  } catch (error) {
+    console.error('[Initialization] Error during model initialization:', error);
+    isLoggedIn = false;
+    throw error;
+  }
+}
+
+/**
+ * Initialize objectEvents as early as possible
+ * This should be called during platform initialization, 
+ * before any model loading or login attempts.
+ * Matches one.leute's approach of early objectEvents configuration.
+ */
+async function initializeObjectEvents() {
+  if (objectEventsInitialized) {
+    earlyDebug('objectEvents already initialized');
+    return;
+  }
+
+  try {
+    earlyDebug('Configuring objectEvents');
+    
+    // Import ObjectEventDispatcher module and access objectEvents
+    const { objectEvents } = await import('@refinio/one.models/lib/misc/ObjectEventDispatcher.js');
+    
+    // Configure priority override function - exactly as one.leute does
+    // Note: This just configures priorities but doesn't initialize!
+    objectEvents.determinePriorityOverride = (result) => {
+      if (result.obj && result.obj.$type$ === 'Person') {
+        return 11;
+      }
+      if (result.obj && result.obj.$type$ === 'Profile') {
+        return 10;
+      }
+      // Add priority for channel-related objects to ensure they process first
+      if (result.obj && result.obj.$type$ === 'ChannelInfo') {
+        return 8;
+      }
+      return 0;
+    };
+    
+    // Mark as configured (but not initialized!)
+    objectEventsInitialized = true;
+    earlyDebug('objectEvents priorities configured successfully');
+    
+    // Note: We don't initialize objectEvents here anymore.
+    // It will be initialized after login in AppModel.init()
+    // This matches one.leute's approach
+  } catch (error) {
+    console.error('[Initialization] Error configuring objectEvents:', error);
+      throw error;
+  }
+}
 
 /**
  * Platform initialization
@@ -75,11 +318,41 @@ export async function initializePlatform() {
   }
 
   try {
-    // Initialize QUIC transport as early as possible
-    // This uses our simplified cross-platform implementation
-    initializeQuicTransport();
+    console.log('[Initialization] Starting platform initialization');
     
-    // ... existing initialization ...
+    // Enable debug logging from one.core
+    try {
+      const coreLogger = await import('@refinio/one.core/lib/logger.js');
+      coreLogger.startLogger({
+        includeInstanceName: true,
+        includeTimestamp: true,
+        types: ['error', 'alert', 'log', 'debug'] // Include all log types for maximum visibility
+      });
+      console.log('[Initialization] one.core logger enabled in debug mode');
+    } catch (error) {
+      console.warn('[Initialization] Unable to enable one.core logger:', error);
+    }
+
+    // Initialize QUIC transport as early as possible
+    console.log('[Initialization] Initializing QUIC transport');
+    initializeQuicTransport();
+    console.log('[Initialization] QUIC transport initialized');
+    
+    // CRITICAL: Initialize objectEvents configuration as early as possible
+    // This must happen before any model initialization or login checks
+    console.log('[Initialization] Configuring objectEvents');
+    await initializeObjectEvents();
+    console.log('[Initialization] objectEvents configured successfully');
+    
+    // Register recipes
+    console.log('[Initialization] Registering recipes');
+    registerRecipes();
+    console.log('[Initialization] All recipes registered');
+    
+    platformInitialized = true;
+    console.log('[Initialization] Platform initialization complete');
+    
+    return true;
   } catch (err) {
     console.error('[Initialization] Failed to initialize platform:', err);
     throw createError('Failed to initialize platform', { cause: err });
@@ -87,293 +360,55 @@ export async function initializePlatform() {
 }
 
 /**
- * Initializes or returns existing model instance
+ * Gets the LeuteModel singleton instance
  */
-export async function initModel(auth: MultiUser): Promise<Model> {
-  earlyDebug('initModel called');
-  
-  if (model) {
-    earlyDebug('Returning existing model instance');
-    return model as Model;
+export function getLeuteModel(): any {
+  const model = getModel();
+  if (!model) {
+    console.warn('[Initialization] Cannot get LeuteModel - model not initialized');
+    return undefined;
   }
-
-  // Add a global timeout for the entire initialization process
-  const GLOBAL_TIMEOUT = 30000; // 30 seconds
-  let initializationTimeout: number | null = null;
-  let isTimedOut = false;
-  
-  // Create a promise that will reject after the timeout
-  const timeoutPromise = new Promise<Model>((_, reject) => {
-    initializationTimeout = setTimeout(() => {
-      isTimedOut = true;
-      reject(new Error('App initialization timed out after 30 seconds'));
-    }, GLOBAL_TIMEOUT);
-  });
-
-  try {
-    // Check if we have a valid instance owner
-    if (auth.authState.currentState !== 'logged_in') {
-      throw new Error('Cannot initialize model - user not logged in');
-    }
-
-    // Register all recipes first
-    earlyDebug('Registering application recipes');
-    
-    // Register core recipes first
-    const coreRecipes = [
-      ...(Array.isArray(RecipesStable) ? RecipesStable : []),
-      ...(Array.isArray(RecipesExperimental) ? RecipesExperimental : [])
-    ];
-
-    earlyDebug('Registering core recipes');
-    for (const recipe of coreRecipes) {
-      if (recipe && typeof recipe === 'object' && 'name' in recipe && !hasRecipe(recipe.name)) {
-        addRecipeToRuntime(recipe);
-      }
-    }
-
-    // Then register application recipes
-    earlyDebug('Registering application recipes');
-    if (ALL_RECIPES && Array.isArray(ALL_RECIPES)) {
-      for (const recipe of ALL_RECIPES) {
-        if (recipe && typeof recipe === 'object' && 'name' in recipe && !hasRecipe(recipe.name)) {
-          addRecipeToRuntime(recipe);
-        }
-      }
-    }
-    
-    earlyDebug('Recipes registered');
-
-    // Create a promise for the normal initialization flow
-    const initPromise = (async () => {
-      // Initialize LLMManager first
-      console.log('[Init] Initializing LLMManager');
-      const newModel = new AppModel(COMMSERVER_URL);
-      newModel.setAuth(auth);
-      await newModel.init();
-
-      // Create and register device settings service
-      console.log('[Init] Creating DeviceSettingsService');
-      const deviceSettingsService = await createDeviceSettingsService(newModel as any);
-      registerServices(newModel, deviceSettingsService);
-      console.log('[Init] DeviceSettingsService registered');
-
-      const me = await newModel.leuteModel.me();
-      const profile = await me.mainProfile();
-      const modelManager = await LLMManager.getInstance(
-          newModel.leuteModel
-      );
-      console.log('[Init] LLMManager initialized');
-
-      // Set model manager and continue initialization
-      newModel.setModelManager(modelManager);
-      model = newModel as AppModel;
-
-      // Check if we have any models loaded
-      const models = await modelManager.listModels();
-      if (models.length === 0) {
-        earlyDebug('No models found');
-        // Just log the state - consumers can listen to model changes through LLMManager
-        console.warn('[Init] No models available in LLMManager');
-      }
-      
-      earlyDebug('Model initialized successfully');
-      return model;
-    })();
-    
-    // Race the initialization against the timeout
-    return await Promise.race([initPromise, timeoutPromise]);
-  } catch (err) {
-    console.error('[Init] Failed to initialize model:', err);
-    if (err instanceof Error) {
-      console.error('[Init] Error stack:', err.stack);
-    }
-    
-    if (isTimedOut) {
-      console.error('[Init] INITIALIZATION TIMED OUT - Creating partial app model for recovery');
-      // Create a minimal app model to allow the app to at least start
-      try {
-        const recoveryModel = new AppModel(COMMSERVER_URL);
-        recoveryModel.setAuth(auth);
-        // Set the app state to initialized even though it's not fully initialized
-        // This will allow the UI to become responsive
-        recoveryModel.state.currentState = 'Initialised';
-        model = recoveryModel as AppModel;
-        console.warn('[Init] Created partial recovery model - app will have limited functionality');
-        return model;
-      } catch (recoveryError) {
-        console.error('[Init] Even recovery initialization failed:', recoveryError);
-        throw new Error(`App initialization timed out and recovery failed: ${String(err)}`);
-      }
-    }
-    
-    throw err;
-  } finally {
-    // Clear the timeout
-    if (initializationTimeout) {
-      clearTimeout(initializationTimeout);
-    }
-    
-    // Clear LLMManager instance
-    LLMManager.clearInstance();
-  }
+  return model.leuteModel;
 }
 
 /**
- * Gets the current model instance
+ * Gets the ChannelManager singleton instance
  */
-export function getModel(): AppModel | undefined {
-  console.log('[Init] Getting app model instance:', model ? 'exists' : 'null');
-  return model;
-}
-
-/**
- * Safely shuts down and clears the model
- */
-export async function clearModel(): Promise<void> {
-  console.log('[Init] Clearing app model');
-  if (model) {
-    try {
-      console.log('[Init] Shutting down existing app model');
-      await model.shutdown();
-      // Clear LLMManager instance
-      LLMManager.clearInstance();
-      model = undefined;
-      console.log('[Init] App model cleared successfully');
-    } catch (err) {
-      console.error('[Init] Error clearing app model:', err);
-      if (err instanceof Error) {
-        console.error('[Init] Error stack:', err.stack);
-      }
-      // Still clear the references even if shutdown fails
-      LLMManager.clearInstance();
-      model = undefined;
-      throw err;
-    }
-  } else {
-    console.log('[Init] No app model to clear');
+export function getChannelManager(): any {
+  const model = getModel();
+  if (!model) {
+    console.warn('[Initialization] Cannot get ChannelManager - model not initialized');
+    return undefined;
   }
+  return model.channelManager;
 }
 
 /**
- * Sets up auth state change handler for model lifecycle management
+ * Gets the TopicModel singleton instance
  */
-function setupAuthStateHandler(auth: MultiUser): void {
-  console.log('[Init] Setting up auth state handler');
-  
-  auth.authState.onStateChange(async (fromState: string, toState: string) => {
-    try {
-      console.log(`[Init] Auth state changed: ${fromState} -> ${toState}`);
-      
-      if (toState === 'logging_in') {
-        console.log('[Init] Cleaning up before login');
-        await clearModel();
-      } else if (toState === 'logged_in') {
-        console.log('[Init] Initializing app model after login');
-        try {
-          await initModel(auth);
-          console.log('[Init] Model initialized successfully');
-        } catch (initError) {
-          console.error('[Init] Failed to initialize model:', initError);
-          if (initError instanceof Error) {
-            // Log the error details for debugging
-            console.error('[Init] Error details:', initError.message);
-            console.error('[Init] Error stack:', initError.stack);
-          }
-          
-          // Don't rethrow - we want to keep the auth state handler running
-          // Just log the error and continue
-        }
-      } else if (toState === 'logged_out' || toState === 'logging_out') {
-        console.log('[Init] Cleaning up after logout');
-        await clearModel();
-      }
-    } catch (err) {
-      console.error('[Init] Error in auth state handler:', err);
-      if (err instanceof Error) {
-        console.error('[Init] Error stack:', err.stack);
-      }
-      // Don't rethrow - we want to keep the auth state handler running
-      // Just log the error and continue
-    }
-  });
-  
-  console.log('[Init] Auth state handler setup complete');
+export function getTopicModel(): any {
+  const model = getModel();
+  if (!model) {
+    console.warn('[Initialization] Cannot get TopicModel - model not initialized');
+    return undefined;
+  }
+  return model.topicModel;
 }
 
 /**
- * Creates or returns existing authenticator instance
+ * Gets the QuestionnaireModel singleton instance
  */
-export async function createInstance(): Promise<MultiUser> {
-  console.log('[Init] Starting createInstance');
-  
-  if (authenticator) {
-    console.log('[Init] Returning existing authenticator');
-    return authenticator;
+export function getQuestionnaireModel(): any {
+  const model = getModel();
+  if (!model) {
+    console.warn('[Initialization] Cannot get QuestionnaireModel - model not initialized');
+    return undefined;
   }
-
-  try {
-    console.log('[Init] Loading recipes');
-    const recipes: Recipe[] = [
-      ...RecipesStable,
-      ...RecipesExperimental,
-      ...ALL_RECIPES, // Our application recipes including AIMetadata
-    ];
-    console.log('[Init] Recipes loaded:', recipes.length);
-
-    console.log('[Init] Registering recipes with runtime');
-    for (const recipe of recipes) {
-      if (!hasRecipe(recipe.name)) {
-        addRecipeToRuntime(recipe);
-      }
-    }
-    console.log('[Init] All recipes registered');
-
-    // Create MultiUser instance - Someone type registration is handled by MultiUser
-    console.log('[Init] Creating MultiUser instance');
-    authenticator = new MultiUser({
-      directory: APP_CONFIG.name,
-      recipes,
-      reverseMaps: new Map<OneObjectTypeNames, Set<string>>([
-        ['Someone', new Set(['personId', 'mainProfile', 'identities'])],
-        ['Profile', new Set(['personId', 'owner'])]
-      ]),
-      // AIMetadata reverse maps are now only registered here
-      reverseMapsForIdObjects: new Map([
-        ['AIMetadata', new Set(['filename'])]
-      ])
-    });
-    
-    // Log successful MultiUser creation
-    console.log('[Init] MultiUser instance created successfully');
-    
-    // Set up auth state handler
-    setupAuthStateHandler(authenticator);
-    
-    return authenticator;
-  } catch (err) {
-    console.error('[Init] Failed to create instance:', err);
-    if (err instanceof Error) {
-      console.error('[Init] Error stack:', err.stack);
-    }
-    throw err;
-  }
+  return model.questionnaireModel;
 }
 
 /**
- * Gets the current authenticator instance
- */
-export function getAuthenticator(): MultiUser {
-  console.log('[Init] Getting authenticator instance');
-  if (!authenticator) {
-    console.error('[Init] Authenticator not initialized');
-    throw new Error('Authenticator not initialized');
-  }
-  return authenticator;
-}
-
-/**
- * Initialize recipes and reverse maps
+ * Initialize recipes
  */
 export function registerRecipes() {
   // Register all recipes
@@ -387,6 +422,129 @@ export function registerRecipes() {
   RECIPE_MAPS.forEach((fields, recipeName) => {
     addEnabledRvMapType(recipeName, fields);
   });
+}
+
+/**
+ * Tests the channel events system after initialization
+ * This can help diagnose if events are being properly generated and propagated
+ */
+export async function testChannelEvents(): Promise<boolean> {
+  const model = getModel();
+  if (!model) {
+        console.error('[Test] Cannot run channel event test - model not initialized');
+    return false;
+  }
+  
+    if (!isLoggedIn) {
+        console.error('[Test] Cannot run channel event test - not logged in');
+    return false;
+  }
+  
+  try {
+        console.log('[Test] Starting channel event test after successful login');
+        
+        // Create a test channel with a unique ID
+        const testChannelId = `event-test-${Date.now()}`;
+        
+        // Setup a promise to wait for the channel event
+        let eventReceived = false;
+        const eventPromise = new Promise<boolean>((resolve) => {
+            // Set a timeout to resolve with false after 5 seconds
+            const timeout = setTimeout(() => {
+                console.error('[Test] Channel event test timed out after 5 seconds');
+                resolve(false);
+            }, 5000);
+            
+            // Listen for channel updates with type assertion for the disconnect function
+            const disconnectFn = model.onChannelUpdated.listen((channelInfoIdHash, channelId) => {
+                if (channelId === testChannelId) {
+                    console.log(`[Test] ✅ Channel event received for test channel: ${channelId}`);
+                    eventReceived = true;
+                    clearTimeout(timeout);
+                    // Use type assertion to call the disconnect function
+                    (disconnectFn as unknown as (() => void))();
+                    resolve(true);
+                }
+            }) as unknown as (() => void);
+        });
+        
+        // Create the channel
+        console.log(`[Test] Creating test channel: ${testChannelId}`);
+        await model.channelManager.createChannel(testChannelId);
+        
+        // Post some test data to the channel
+        console.log('[Test] Posting test data to channel');
+        await model.channelManager.postToChannel(testChannelId, {
+            $type$: 'TestMessage',
+            content: 'Test message',
+            timestamp: Date.now()
+        });
+        
+        // Wait for the event or timeout
+        const result = await eventPromise;
+        
+    if (result) {
+            console.log('[Test] Channel event test completed successfully');
+    } else {
+            console.error('[Test] Channel event test failed - no event received');
+        }
+        
+    return result;
+  } catch (error) {
+        console.error('[Test] Error during channel event test:', error);
+    return false;
+  }
+}
+
+/**
+ * Creates a test journal entry to verify journal functionality
+ * Only meant to be used after successful login and initialization
+ */
+export async function createTestJournalEntry(): Promise<boolean> {
+  const model = getModel();
+  if (!model) {
+        console.error('[Test] Cannot create test journal entry - model not initialized');
+    return false;
+  }
+  
+    if (!isLoggedIn) {
+        console.error('[Test] Cannot create test journal entry - not logged in');
+    return false;
+  }
+  
+  try {
+        console.log('[Test] Creating test journal entry');
+        
+        // Only proceed if we have a valid journal model
+        if (!model.journalModel) {
+            console.error('[Test] JournalModel not available');
+            return false;
+        }
+        
+        // Create a test entry using the appropriate method
+        // Since we don't have direct access to the JournalModel implementation,
+        // we'll use type assertion to access methods we know should exist
+        const journalModel = model.journalModel as any;
+        if (typeof journalModel.addEntry === 'function') {
+            const entry = await journalModel.addEntry({
+                title: `Test Journal Entry ${Date.now()}`,
+                content: 'This is a test entry created to verify journal functionality',
+                date: new Date()
+            });
+            
+            if (entry) {
+                console.log('[Test] Successfully created test journal entry');
+                return true;
+            }
+        } else {
+            console.error('[Test] JournalModel does not have expected addEntry method');
+        }
+        
+        return false;
+    } catch (error) {
+        console.error('[Test] Error creating test journal entry:', error);
+        return false;
+    }
 }
 
 export default {

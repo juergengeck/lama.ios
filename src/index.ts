@@ -1,3 +1,9 @@
+// Import global references first - must be loaded before anything else
+import './global/references';
+
+// Import preload module second to ensure StateMachine is loaded
+import './initialization/preload';
+
 // Export device models
 export * from './models/device';
 
