@@ -7,8 +7,25 @@ import useColorScheme from './hooks/useColorScheme';
 import Navigation from './navigation';
 import { LogBox } from 'react-native';
 import { getModel } from './initialization';
+import DebugProvider from './components/DebugOverlay';
+import DebugGesture from './utils/DebugGesture';
+import { debugService } from './utils/DebugService';
 
-LogBox.ignoreLogs(['EventEmitter.removeListener']);
+// Ignore noisy system logs
+LogBox.ignoreLogs([
+  'EventEmitter.removeListener',
+  '[SERIALIZE:CORE]',
+  '[SERIALIZE:EXPO]',
+  'Expo/Promise debug',
+  'util/promise debug',
+  '[lama] Expo/Promise debug',
+  '[lama] util/promise debug',
+  'Released reentrant lock',
+  'Fully released lock',
+  'Acquiring lock',
+  'Using platform implementation for lock',
+  'merge_version_nodes'
+]);
 
 // Do not create a new AppModel instance here - use the one from initialization
 // The instance will be created and managed by the initialization module
@@ -32,6 +49,9 @@ export default function App() {
           setAppModel(model);
           setIsInitialized(true);
           clearInterval(interval);
+          
+          // Let the debug overlay know the app is initialized
+          debugService.info("[App] App fully initialized with model");
         }
       }, 1000);
       
@@ -47,12 +67,16 @@ export default function App() {
   } else {
     return (
       <SafeAreaProvider>
-        {appModel ? (
-          <Navigation colorScheme={colorScheme} appModel={appModel} />
-        ) : (
-          <StatusBar /> // Just show status bar while waiting for appModel
-        )}
-        <StatusBar />
+        <DebugProvider>
+          <DebugGesture>
+            {appModel ? (
+              <Navigation colorScheme={colorScheme} appModel={appModel} />
+            ) : (
+              <StatusBar /> // Just show status bar while waiting for appModel
+            )}
+            <StatusBar />
+          </DebugGesture>
+        </DebugProvider>
       </SafeAreaProvider>
     );
   }

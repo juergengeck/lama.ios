@@ -20,8 +20,7 @@ import { EventEmitter } from 'events';
 import type { DeviceSettingsService } from '@src/services/DeviceSettingsService';
 import type { ESP32DeviceSettings, DeviceSettingsGroup } from '@src/types/device';
 
-// Enable debug logging for discovery
-Debug.enable('one:discovery:*');
+// Initialize debug logger
 const debug = Debug('one:discovery:model');
 
 /**

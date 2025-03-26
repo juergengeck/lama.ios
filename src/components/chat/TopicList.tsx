@@ -38,44 +38,53 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
 
   useEffect(() => {
     const loadTopics = async () => {
-      // Get all topics
-      const allTopics = await Promise.resolve(topicModel.topics);
-      const rooms = await Promise.all(
-        Object.entries(allTopics).map(async ([id, topic]) => {
-          if (!topic || typeof topic === 'function') return null;
-          const room = await topicModel.enterTopicRoom(id);
-          return room;
-        })
-      );
+      try {
+        // Get all topics through the topic model's content-addressed storage
+        const allTopics = await Promise.resolve(topicModel.topics);
+        
+        // Get topic details and messages in parallel
+        const topicItems = await Promise.all(
+          Object.entries(allTopics).map(async ([id, topicObj]) => {
+            if (!topicObj || typeof topicObj === 'function') return null;
+            
+            // Enter the room to get the latest topic state
+            const room = await topicModel.enterTopicRoom(id);
+            if (!room) return null;
 
-      // Get last message and participants for each room
-      const topicItems = await Promise.all(
-        rooms.filter((room): room is TopicRoom => room !== null).map(async (room) => {
-          // Get last message
-          const messages = await channelManager.getObjectsWithType(
-            'ChatMessage',
-            { channelId: room.topic.id, orderBy: Order.Descending }
-          );
-          const lastMessage = messages[0];
+            // Get last message
+            const messages = await channelManager.getObjectsWithType(
+              'ChatMessage',
+              { channelId: id, orderBy: Order.Descending }
+            );
+            const lastMessage = messages[0];
 
-          // Get channel info to get participant count
-          const channelData = await channelManager.getObjectsWithType(
-            'ChannelInfo',
-            { channelId: room.topic.id }
-          );
-          const channelInfo = channelData[0];
+            // Get channel info to get participant count
+            const channelData = await channelManager.getObjectsWithType(
+              'ChannelInfo',
+              { channelId: id }
+            );
+            const channelInfo = channelData[0];
 
-          return {
-            id: room.topic.id,
-            name: room.topic.name || 'Untitled Topic',
-            lastMessage: lastMessage?.data?.text,
-            lastMessageTimestamp: lastMessage?.creationTime?.getTime(),
-            participantCount: channelInfo?.sharedWith?.length || 0
-          };
-        })
-      );
+            const item: TopicListItem = {
+              id: room.topic.id,
+              name: room.topic.name || 'Untitled Topic',
+              lastMessage: lastMessage?.data?.text || '',
+              lastMessageTimestamp: lastMessage?.creationTime?.getTime() || 0,
+              participantCount: channelInfo?.sharedWith?.length || 0
+            };
+            return item;
+          })
+        );
 
-      setTopics(topicItems);
+        // Filter out nulls and sort by timestamp
+        const validTopics = topicItems
+          .filter((item): item is TopicListItem => item !== null)
+          .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0));
+
+        setTopics(validTopics);
+      } catch (error) {
+        console.error('Error loading topics:', error);
+      }
     };
 
     loadTopics();

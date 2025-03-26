@@ -9,6 +9,7 @@ import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
+import { useModelState } from '../useModelState';
 
 export interface TopicListItem {
   id: string;
@@ -60,7 +61,7 @@ export function useTopicId(
 }
 
 /**
- * Hook to get a topic room by channel ID
+ * Hook to get a topic room by channel ID using content-addressed storage pattern
  */
 export function useTopicRoomByChannelId(
   topicModel: TopicModel,
@@ -70,19 +71,38 @@ export function useTopicRoomByChannelId(
 
   useEffect(() => {
     if (!channelId) return;
+    const id = channelId; // Create a stable reference to the non-undefined value
 
     let disconnect: (() => void) | undefined;
+    let isSubscribed = true;
 
     async function enterRoom() {
       try {
-        // Type assertion since we already checked channelId is defined
-        const room = await topicModel.enterTopicRoom(channelId as string);
-        setTopicRoom(room);
+        // Get the topic hash first
+        const topicHash = await topicModel.topics.queryHashById(id);
+        if (!topicHash) {
+          console.error('Topic not found:', id);
+          return;
+        }
 
-        // Subscribe to new messages
-        disconnect = room.onNewMessageReceived(() => {
-          // Handle new message
-        });
+        // Get the topic object
+        const topic = await topicModel.topics.queryById(id);
+        if (!topic) {
+          console.error('Topic data not found:', id);
+          return;
+        }
+
+        // Enter the room with verified topic
+        const room = await topicModel.enterTopicRoom(id);
+        if (isSubscribed) {
+          setTopicRoom(room);
+
+          // Subscribe to new messages using a stable callback
+          const onNewMessage = () => {
+            // Handle new message
+          };
+          disconnect = room.onNewMessageReceived(onNewMessage);
+        }
       } catch (error) {
         console.error('Error entering topic room:', error);
       }
@@ -92,6 +112,7 @@ export function useTopicRoomByChannelId(
 
     // Cleanup when unmounting or channelId changes
     return () => {
+      isSubscribed = false;
       if (disconnect) {
         disconnect();
       }
@@ -103,6 +124,7 @@ export function useTopicRoomByChannelId(
 
 /**
  * Hook to get a list of recent topics with their last messages and participant counts
+ * using content-addressed storage pattern
  */
 export function useTopics(
   topicModel?: TopicModel,
@@ -110,67 +132,100 @@ export function useTopics(
   limit: number = 10
 ): TopicListItem[] {
   const [topics, setTopics] = useState<TopicListItem[]>([]);
+  const { isReady } = useModelState(topicModel, 'TopicModel');
 
   useEffect(() => {
-    if (!topicModel || !channelManager) return;
+    if (!topicModel || !channelManager || !isReady) return;
+
+    let isSubscribed = true;
 
     const loadTopics = async () => {
-      // Get all topics
-      const allTopics = await Promise.resolve(topicModel.topics);
-      const rooms = await Promise.all(
-        Object.entries(allTopics).map(async ([id, topic]) => {
-          if (!topic || typeof topic === 'function') return null;
-          const room = await topicModel.enterTopicRoom(id);
-          return room;
-        })
-      );
+      try {
+        // Get all topics - the model is initialized by AppModel so we can use it directly
+        const allTopics = await Promise.resolve(topicModel.topics);
+        const rooms = await Promise.all(
+          Object.entries(allTopics)
+            .filter(([_, topic]) => topic && typeof topic !== 'function')
+            .map(async ([id]) => {
+              try {
+                // Get topic hash and verify existence
+                const topic = await topicModel.topics.queryById(id);
+                if (!topic) return null;
 
-      // Get last message and participants for each room
-      const topicItems = await Promise.all(
-        rooms.filter((room): room is TopicRoom => room !== null).map(async (room) => {
-          // Get last message
-          const messages = await channelManager.getObjectsWithType(
-            'ChatMessage',
-            { channelId: room.topic.id, orderBy: Order.Descending }
-          );
-          const lastMessage = messages[0];
+                return await topicModel.enterTopicRoom(id);
+              } catch (error) {
+                console.error('Error loading topic:', id, error);
+                return null;
+              }
+            })
+        );
 
-          // Get channel info to get participant count
-          const channelData = await channelManager.getObjectsWithType(
-            'ChannelInfo',
-            { channelId: room.topic.id }
-          );
-          const channelInfo = channelData[0];
+        // Get last message and participants for each room
+        const topicItems = await Promise.all(
+          rooms.filter((room): room is TopicRoom => room !== null).map(async (room) => {
+            try {
+              // Get last message
+              const messages = await channelManager.getObjectsWithType(
+                'ChatMessage',
+                { channelId: room.topic.id, orderBy: Order.Descending }
+              );
+              const lastMessage = messages[0];
 
-          return {
-            id: room.topic.id,
-            name: room.topic.name || 'Untitled Topic',
-            lastMessage: lastMessage?.data?.text,
-            lastMessageTimestamp: lastMessage?.creationTime?.getTime(),
-            participantCount: channelInfo?.sharedWith?.length || 0
-          };
-        })
-      );
+              // Get channel info to get participant count
+              const channelInfo = await channelManager.getObjectsWithType(
+                'ChannelInfo',
+                { channelId: room.topic.id }
+              );
+              const channelData = channelInfo[0];
 
-      // Sort by last message timestamp and limit to specified number
-      const sortedTopics = topicItems
-        .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0))
-        .slice(0, limit);
+              const item: TopicListItem = {
+                id: room.topic.id,
+                name: room.topic.name || 'Untitled Topic',
+                lastMessage: lastMessage?.data?.text,
+                lastMessageTimestamp: lastMessage?.creationTime?.getTime(),
+                participantCount: channelData?.sharedWith?.length || 0
+              };
+              return item;
+            } catch (error) {
+              console.error('Error getting topic details:', room.topic.id, error);
+              return null;
+            }
+          })
+        );
 
-      setTopics(sortedTopics);
+        // Sort by last message timestamp and limit to specified number
+        if (isSubscribed) {
+          const validTopics = topicItems.filter((item): item is TopicListItem => item !== null);
+          const sortedTopics = validTopics
+            .sort((a, b) => ((b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0)))
+            .slice(0, limit);
+          setTopics(sortedTopics);
+        }
+      } catch (error) {
+        console.error('Error loading topics:', error);
+        if (isSubscribed) {
+          setTopics([]);
+        }
+      }
     };
 
-    loadTopics();
-    
+    // Initial load
+    loadTopics().catch(error => {
+      console.error('Error in initial topics load:', error);
+    });
+
     // Subscribe to topic updates
-    const unsubscribe = topicModel.onUpdated(() => {
-      loadTopics();
+    const disconnect = topicModel.onNewTopicEvent(() => {
+      loadTopics().catch(error => {
+        console.error('Error in topics update:', error);
+      });
     });
 
     return () => {
-      unsubscribe();
+      isSubscribed = false;
+      disconnect();
     };
-  }, [topicModel, channelManager, limit]);
+  }, [topicModel, channelManager, limit, isReady]);
 
   return topics;
 } 

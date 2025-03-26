@@ -53,7 +53,32 @@ export function Chat({
   // Enter topic room when ID changes
   useEffect(() => {
     if (topicId) {
-      actions.enterTopicRoom(topicId).catch(console.error);
+      console.log(`[Chat] Initializing chat for topic: ${topicId}`);
+      let mounted = true;
+      
+      const initializeChat = async () => {
+        try {
+          // First enter the topic room
+          await actions.enterTopicRoom(topicId);
+          console.log(`[Chat] Successfully entered topic room`);
+          
+          // If we're still mounted, set up message handling
+          if (mounted) {
+            console.log(`[Chat] Chat initialized successfully`);
+          }
+        } catch (error) {
+          console.error(`[Chat] Error initializing chat:`, error);
+          if (mounted) {
+            router.back();
+          }
+        }
+      };
+      
+      initializeChat();
+      
+      return () => {
+        mounted = false;
+      };
     }
   }, [topicId, actions]);
 

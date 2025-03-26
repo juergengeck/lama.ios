@@ -18,8 +18,7 @@ import { Platform } from 'react-native';
 import { EventEmitter } from 'events';
 import { AppUDPSocketOptions, AppUDPSocket } from '../AppModel';
 
-// Enable debug logging for QUIC transport
-Debug.enable('one:quic:transport,one:quic:model');
+// Initialize debug but don't enable it - controlled by message bus
 const debug = Debug('one:quic:model');
 
 /**

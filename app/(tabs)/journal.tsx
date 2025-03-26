@@ -41,19 +41,71 @@ export default function JournalScreen() {
     const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
     const [modelState, setModelState] = useState<'initializing' | 'ready' | 'error'>('initializing');
 
-    // Handle journal update (called when journal data changes)
-    const handleJournalUpdate = useCallback((timeOfChange: Date) => {
-        console.log(`[JournalScreen] Journal updated at ${timeOfChange.toISOString()}`);
-        // At this point we would typically fetch the latest entries
-        // For now just log the update time
-    }, []);
-
     // Handle errors
     const handleError = useCallback((error: Error) => {
         console.error('[JournalScreen] Error:', error);
         setError(error);
         setModelState('error');
     }, []);
+
+    // Single function to load journal data
+    const loadJournalData = useCallback(async () => {
+        try {
+            if (!instance?.journalModel?.retrieveLatestDayEvents) {
+                console.log('[JournalScreen] Journal model or retrieveLatestDayEvents not available');
+                return;
+            }
+
+            console.log('[JournalScreen] Loading journal data');
+            
+            // Fetch the latest journal entries
+            const latestEvents = await instance.journalModel.retrieveLatestDayEvents();
+            console.log('[JournalScreen] Retrieved latest journal events:', latestEvents?.length || 0);
+            
+            // Handle empty case gracefully
+            if (!latestEvents || !latestEvents.length) {
+                console.log('[JournalScreen] No journal entries found');
+                setEntries([]);
+                return;
+            }
+            
+            // Convert to the expected format and update state
+            const journalEntries = latestEvents.map(event => {
+                // Safely handle the timestamp
+                let timestamp: number;
+                try {
+                    if ((event as any).timestamp) {
+                        const eventTimestamp = (event as any).timestamp;
+                        // Handle string or Date objects
+                        timestamp = typeof eventTimestamp === 'string' 
+                            ? new Date(eventTimestamp).getTime() 
+                            : eventTimestamp instanceof Date 
+                                ? eventTimestamp.getTime() 
+                                : Date.now();
+                    } else {
+                        timestamp = Date.now();
+                    }
+                } catch (err) {
+                    console.warn('[JournalScreen] Error processing timestamp:', err);
+                    timestamp = Date.now();
+                }
+
+                const entry: JournalEntry = {
+                    id: (event as any).id || `entry-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
+                    timestamp,
+                    data: (event as any).objectData || event,
+                    $type$: 'JournalEntry',
+                    type: (event as any).eventType || 'unknown'
+                };
+                return entry;
+            });
+            
+            setEntries(journalEntries);
+        } catch (error) {
+            console.error('[JournalScreen] Error loading journal data:', error);
+            handleError(error instanceof Error ? error : new Error(String(error)));
+        }
+    }, [instance?.journalModel, handleError]);
 
     // Set up event handlers when model is available
     useEffect(() => {
@@ -64,43 +116,89 @@ export default function JournalScreen() {
 
         console.log('[JournalScreen] Setting up journal subscriptions');
         
-        // Set up event listeners
-        const unsubscribeUpdated = instance.journalModel.onUpdated.listen(handleJournalUpdate);
+        // Track event listener for cleanup
+        let unsubscribeFunction: any = null;
         
-        // Check if journal model is already initialized, don't try to initialize it
-        try {
-            // Check the model's state instead of trying to initialize it
-            const modelStateValue = instance.journalModel.state?.currentState;
-            console.log(`[JournalScreen] Journal model state: ${modelStateValue}`);
+        // Check if journal model is already initialized
+        const modelStateValue = instance.journalModel.state?.currentState;
+        
+        if (modelStateValue === 'Initialised') {
+            // Model already initialized - set up listener and load data
+            console.log('[JournalScreen] Journal model already initialized');
+            setModelState('ready');
             
-            if (modelStateValue === 'Initialised') {
-                console.log('[JournalScreen] Journal model already initialized');
-                setModelState('ready');
-            } else {
-                // Wait for the model to be initialized by AppModel
-                console.log('[JournalScreen] Waiting for journal model to be initialized');
-                // Listen for state changes
-                const checkModelReady = () => {
+            try {
+                // Set up event listener for updates
+                unsubscribeFunction = instance.journalModel.onUpdated.listen(function() {
+                    console.log('[JournalScreen] Journal update event received');
+                    loadJournalData();
+                });
+                
+                // Load initial data
+                loadJournalData();
+            } catch (error) {
+                console.error('[JournalScreen] Error setting up initialized model:', error);
+                handleError(error instanceof Error ? error : new Error(String(error)));
+            }
+        } else {
+            // Wait for model to be initialized
+            console.log('[JournalScreen] Waiting for journal model to be initialized');
+            
+            // Check for state changes
+            const checkIntervalId = setInterval(() => {
+                try {
                     const currentState = instance.journalModel.state?.currentState;
                     if (currentState === 'Initialised') {
                         console.log('[JournalScreen] Journal model became ready');
+                        clearInterval(checkIntervalId);
                         setModelState('ready');
-                    } else {
-                        setTimeout(checkModelReady, 500);
+                        
+                        // Set up event listener
+                        try {
+                            unsubscribeFunction = instance.journalModel.onUpdated.listen(function() {
+                                console.log('[JournalScreen] Journal update event received');
+                                loadJournalData();
+                            });
+                        } catch (listenerError) {
+                            console.error('[JournalScreen] Error setting up event listener:', listenerError);
+                        }
+                        
+                        // Load initial data
+                        loadJournalData();
                     }
-                };
-                checkModelReady();
-            }
-        } catch (error) {
-            console.error('[JournalScreen] Error checking journal model state:', error);
-            handleError(error);
+                } catch (checkError) {
+                    console.error('[JournalScreen] Error checking model state:', checkError);
+                    clearInterval(checkIntervalId);
+                    handleError(checkError instanceof Error ? checkError : new Error(String(checkError)));
+                }
+            }, 500);
+            
+            // Clean up interval on unmount
+            return () => {
+                clearInterval(checkIntervalId);
+                // Also clean up event listener if it exists
+                if (unsubscribeFunction && typeof unsubscribeFunction === 'function') {
+                    try {
+                        unsubscribeFunction();
+                    } catch (error) {
+                        console.error('[JournalScreen] Error unsubscribing:', error);
+                    }
+                }
+            };
         }
-
+        
+        // Clean up event listener on unmount
         return () => {
             console.log('[JournalScreen] Cleaning up subscriptions');
-            unsubscribeUpdated();
+            if (unsubscribeFunction && typeof unsubscribeFunction === 'function') {
+                try {
+                    unsubscribeFunction();
+                } catch (error) {
+                    console.error('[JournalScreen] Error unsubscribing:', error);
+                }
+            }
         };
-    }, [instance?.journalModel, handleJournalUpdate, handleError]);
+    }, [instance?.journalModel, loadJournalData, handleError]);
 
     const renderItem = useCallback(({ item }: { item: JournalEntry }) => {
         return (

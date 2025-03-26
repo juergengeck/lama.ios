@@ -97,15 +97,12 @@ interface ExtendedSomeonePreview extends SomeonePreview {
 }
 
 /**
- * Check if a profile is an AI/LLM assistant
- * An AI profile is identified ONLY by checking if its person ID is referenced in an LLM object
+ * Checks if a profile is an AI model (LLM assistant)
  */
 const isAIProfileAsync = async (profile: ProfileModel, aiAssistant?: AIAssistantModel): Promise<boolean> => {
-  const personId = profile.personId;
-  console.log(`[ContactList:isAIProfileAsync] Checking if profile ${profile.idHash} with personId ${personId} is an AI model`);
-  
   try {
-    // Get person ID from profile - this is essential for the check
+    // Get the person ID from the profile
+    const personId = profile.personId;
     if (!personId) {
       console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} has no person ID`);
       return false;
@@ -115,7 +112,8 @@ const isAIProfileAsync = async (profile: ProfileModel, aiAssistant?: AIAssistant
     if (aiAssistant && typeof aiAssistant.isAIContact === 'function') {
       try {
         console.log(`[ContactList:isAIProfileAsync] Checking with aiAssistant.isAIContact for personId: ${personId}`);
-        const isAI = await aiAssistant.isAIContact(personId);
+        // Now synchronous call
+        const isAI = aiAssistant.isAIContact(personId);
         console.log(`[ContactList:isAIProfileAsync] aiAssistant.isAIContact result for ${personId}: ${isAI}`);
         return isAI;
       } catch (e) {

@@ -1,3 +1,19 @@
+// Disable all debug output as early as possible - MUST be before any imports
+process.env.ONE_CORE_DEBUG = 'false';
+process.env.ONE_CORE_PROMISE_DEBUG = 'false';
+process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
+process.env.ONE_MODELS_DEBUG = 'false';
+process.env.ONE_CORE_LOCK_DEBUG = 'false';
+process.env.ONE_CORE_VERSION_DEBUG = 'false';
+process.env.ONE_CORE_STORAGE_DEBUG = 'false';
+process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
+process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
+process.env.ONE_CORE_NETWORK_DEBUG = 'false';
+process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
+process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
+process.env.DEBUG = '-*';  // Disable all debug output
+process.env.NODE_DEBUG = ''; // Disable Node.js internal debug
+
 /**
  * Core module initialization
  * 
@@ -78,9 +94,7 @@ let platformInitialized = false;
 
 // Add a proper RECIPE_MAPS definition at the top of the file with other declarations
 // Define recipe maps for reverse mapping
-const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>([
-  ['LLM' as OneObjectTypeNames, new Set(['name', 'someoneId'])]
-]);
+const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>();
 
 /**
  * Get the global authenticator instance
@@ -188,25 +202,16 @@ const initializeMessageBus = async () => {
     // Import our streamlined message bus utility
     const messageBusUtils = await import('../utils/message-bus').then(m => m.default);
     
-    // Set appropriate log level
-    if (process.env.NODE_ENV !== 'production') {
-      messageBusUtils.setLogLevel('debug');
-      console.log('[Initialization] MessageBus debug output enabled');
-      
-      // Enable detailed debug for channel events
-      messageBusUtils.enableChannelEventDebug();
-      console.log('[Initialization] Channel event system debugging enabled');
-      
-      // Force a debug message to test the connection
-      messageBusUtils.messageBusMonitor.send('debug', 'MessageBus debug channel test');
-    } else {
-      messageBusUtils.setLogLevel('info');
+    // Set log level to 'none' to disable all output
+    messageBusUtils.setLogLevel('none');
+    console.log('[Initialization] MessageBus output disabled');
+    
+    // Only enable detailed debugging if explicitly requested via LAMA_LOG_LEVEL
+    if (process.env.LAMA_LOG_LEVEL) {
+      messageBusUtils.setLogLevel(process.env.LAMA_LOG_LEVEL.toLowerCase());
+      console.log(`[Initialization] MessageBus log level set to ${process.env.LAMA_LOG_LEVEL}`);
     }
     
-    // Send a test message to verify it's working
-    messageBusUtils.sendTestMessage();
-    
-    console.log('[Initialization] Message bus monitoring initialized after login');
     return true;
   } catch (error) {
     console.error('[Initialization] Failed to initialize message bus:', error);
@@ -344,10 +349,7 @@ export async function initializePlatform() {
     await initializeObjectEvents();
     console.log('[Initialization] objectEvents configured successfully');
     
-    // Register recipes
-    console.log('[Initialization] Registering recipes');
-    registerRecipes();
-    console.log('[Initialization] All recipes registered');
+    // Recipes are registered by MultiUser constructor, don't register them here
     
     platformInitialized = true;
     console.log('[Initialization] Platform initialization complete');
@@ -411,17 +413,8 @@ export function getQuestionnaireModel(): any {
  * Initialize recipes
  */
 export function registerRecipes() {
-  // Register all recipes
-  ALL_RECIPES.forEach(recipe => {
-    if (!hasRecipe(recipe.name)) {
-      addRecipeToRuntime(recipe);
-    }
-  });
-
-  // Register reverse maps
-  RECIPE_MAPS.forEach((fields, recipeName) => {
-    addEnabledRvMapType(recipeName, fields);
-  });
+  // Recipes are already registered by MultiUser constructor
+  console.log('[Initialization] Recipes already registered by MultiUser constructor');
 }
 
 /**
@@ -431,67 +424,73 @@ export function registerRecipes() {
 export async function testChannelEvents(): Promise<boolean> {
   const model = getModel();
   if (!model) {
-        console.error('[Test] Cannot run channel event test - model not initialized');
+    console.error('[Test] Cannot test channel events - model not initialized');
     return false;
   }
   
-    if (!isLoggedIn) {
-        console.error('[Test] Cannot run channel event test - not logged in');
+  if (!isLoggedIn) {
+    console.error('[Test] Cannot test channel events - not logged in');
     return false;
   }
   
   try {
-        console.log('[Test] Starting channel event test after successful login');
-        
-        // Create a test channel with a unique ID
-        const testChannelId = `event-test-${Date.now()}`;
-        
-        // Setup a promise to wait for the channel event
-        let eventReceived = false;
-        const eventPromise = new Promise<boolean>((resolve) => {
-            // Set a timeout to resolve with false after 5 seconds
-            const timeout = setTimeout(() => {
-                console.error('[Test] Channel event test timed out after 5 seconds');
-                resolve(false);
-            }, 5000);
-            
-            // Listen for channel updates with type assertion for the disconnect function
-            const disconnectFn = model.onChannelUpdated.listen((channelInfoIdHash, channelId) => {
-                if (channelId === testChannelId) {
-                    console.log(`[Test] ✅ Channel event received for test channel: ${channelId}`);
-                    eventReceived = true;
-                    clearTimeout(timeout);
-                    // Use type assertion to call the disconnect function
-                    (disconnectFn as unknown as (() => void))();
-                    resolve(true);
-                }
-            }) as unknown as (() => void);
-        });
-        
-        // Create the channel
-        console.log(`[Test] Creating test channel: ${testChannelId}`);
-        await model.channelManager.createChannel(testChannelId);
-        
-        // Post some test data to the channel
-        console.log('[Test] Posting test data to channel');
-        await model.channelManager.postToChannel(testChannelId, {
-            $type$: 'TestMessage',
-            content: 'Test message',
-            timestamp: Date.now()
-        });
-        
-        // Wait for the event or timeout
-        const result = await eventPromise;
-        
-    if (result) {
-            console.log('[Test] Channel event test completed successfully');
-    } else {
-            console.error('[Test] Channel event test failed - no event received');
+    console.log('[Test] Testing channel events');
+    
+    // Create a test channel with a unique ID
+    const testChannelId = `event-test-${Date.now()}`;
+    
+    // Setup a promise to wait for the channel event
+    let eventReceived = false;
+    const eventPromise = new Promise<boolean>((resolve) => {
+      // Set a timeout to resolve with false after 5 seconds
+      const timeout = setTimeout(() => {
+        console.error('[Test] Channel event test timed out after 5 seconds');
+        resolve(false);
+      }, 5000);
+      
+      // Listen for channel updates through the channelManager
+      // Since we don't have complete type information, use a type assertion
+      // OEvent.listen() returns a disconnect function that we need to call later
+      const disconnectFn: any = model.channelManager.onUpdated.listen(
+        (channelInfoIdHash: string, channelId: string) => {
+          if (channelId === testChannelId) {
+            console.log(`[Test] ✅ Channel event received for test channel: ${channelId}`);
+            eventReceived = true;
+            clearTimeout(timeout);
+            // Call the disconnect function to remove the listener
+            if (typeof disconnectFn === 'function') {
+              disconnectFn();
+            }
+            resolve(true);
+          }
         }
-        
+      );
+    });
+    
+    // Create the channel
+    console.log(`[Test] Creating test channel: ${testChannelId}`);
+    await model.channelManager.createChannel(testChannelId);
+    
+    // Post some test data to the channel
+    console.log('[Test] Posting test data to channel');
+    await model.channelManager.postToChannel(testChannelId, {
+      $type$: 'TestMessage',
+      content: 'Test message',
+      timestamp: Date.now()
+    });
+    
+    // Wait for the event or timeout
+    const result = await eventPromise;
+    
+    if (result) {
+      console.log('[Test] Channel event test completed successfully');
+    } else {
+      console.error('[Test] Channel event test failed - no event received');
+    }
+    
     return result;
   } catch (error) {
-        console.error('[Test] Error during channel event test:', error);
+    console.error('[Test] Error during channel event test:', error);
     return false;
   }
 }

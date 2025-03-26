@@ -1,4 +1,7 @@
-// Import load-expo.js first to initialize platform
+// Import debug configuration first
+import './src/config/debug';
+
+// Import load-expo.js to initialize platform
 import '@refinio/one.core/lib/system/load-expo';
 
 // Initialize platform-specific code

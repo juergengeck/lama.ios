@@ -1,3 +1,6 @@
+// Import our debug configuration first - MUST be before any other imports
+import '../config/one-core-debug';
+
 /**
  * Global References
  * 

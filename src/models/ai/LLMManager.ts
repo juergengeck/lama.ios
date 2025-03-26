@@ -96,62 +96,14 @@ export class LLMManager {
   
   /**
    * Get the singleton instance of LLMManager or create a new one
-   * @param leuteModel Optional LeuteModel to use
-   * @param args Additional arguments for backward compatibility (ignored)
+   * @param leuteModel LeuteModel to use
    * @returns The LLMManager instance
    */
-  public static async getInstance(
-    leuteModel: LeuteModel
-  ): Promise<LLMManager> {
-    console.log('[LLMManager] getInstance called');
-    
-    // Log input parameters for debugging
-    console.log(`[LLMManager] getInstance params check:`);
-    console.log(`[LLMManager]   - leuteModel exists: ${!!leuteModel}`);
-    if (leuteModel) {
-      console.log(`[LLMManager]   - leuteModel type: ${leuteModel.constructor.name}`);
-      console.log(`[LLMManager]   - leuteModel state: ${leuteModel.state?.currentState || 'unknown'}`);
-      
-      // Check if we can access the owner person ID
-      try {
-        const me = await leuteModel.me();
-        console.log(`[LLMManager]   - leuteModel.me() successful: ${!!me}`);
-        
-        if (me) {
-          const profile = await me.mainProfile();
-          console.log(`[LLMManager]   - me.mainProfile() successful: ${!!profile}`);
-          console.log(`[LLMManager]   - owner personId: ${profile?.personId || 'undefined'}`);
-        }
-      } catch (error) {
-        console.error('[LLMManager] Error retrieving owner information:', error);
-      }
-    }
-    
-    if (LLMManager.instance) {
-      console.log('[LLMManager] Returning existing instance');
-      return LLMManager.instance;
-    }
-    
-    try {
-      // Create new instance
-      console.log('[LLMManager] Creating new LLMManager instance');
+  public static getInstance(leuteModel: LeuteModel): LLMManager {
+    if (!LLMManager.instance) {
       LLMManager.instance = new LLMManager(leuteModel);
-      
-      // Initialize the instance
-      console.log('[LLMManager] Initializing new instance');
-      await LLMManager.instance.ensureInitialized();
-      console.log('[LLMManager] Instance initialized successfully');
-      
-      return LLMManager.instance;
-    } catch (error) {
-      console.error('[LLMManager] Error creating LLMManager instance:', error);
-      if (error instanceof Error) {
-        console.error('[LLMManager] Error stack:', error.stack);
-      }
-      // Clear instance if initialization failed
-      LLMManager.instance = null;
-      throw error;
     }
+      return LLMManager.instance;
   }
   
   /**
@@ -166,84 +118,19 @@ export class LLMManager {
    * Constructor - directly instantiable, but typically used via getInstance()
    * @param leuteModel LeuteModel dependency
    */
-  constructor(leuteModel?: LeuteModel) {
-    console.log("[LLMManager] Initialized");
-    this.leuteModel = leuteModel || null;
-    
-    if (!this.leuteModel) {
-      console.warn('[LLMManager] Created without LeuteModel, some functionality will be limited');
-    } else {
-      console.log('[LLMManager] Created with LeuteModel');
-    }
-    
-    // Initialize storage in the background
-    this.initializeStorage().catch(err => {
-      console.error("[LLMManager] Failed to initialize storage:", err);
-    });
-  }
-  
-  /**
-   * Initialize storage for models
-   */
-  private async initializeStorage(): Promise<void> {
-    try {
-      // Ensure storage directory exists using ONE.core
-      const storageDir = await getStorageDir(STORAGE.PRIVATE);
-      this.storageBasePath = storageDir;
-      
-      // Get the models directory path
-      const modelsDir = `${storageDir}/${this.modelStorage}`;
-      console.log(`[LLMManager] Initializing storage at: ${modelsDir}`);
-      
-      // Use ONE.core storage APIs instead of direct filesystem access
-      // We don't actually need to check if the directory exists or create it
-      // because ONE.core's storeVersionedObject will handle that automatically
-      
-      // Mark as initialized
+  constructor(leuteModel: LeuteModel) {
+    this.leuteModel = leuteModel;
+    // Models directory is fixed and will be created when needed
+    const storageDir = "models";
+    this.modelStorage = storageDir;
       this.initialized = true;
-      console.log(`[LLMManager] Storage initialized`);
-    } catch (error) {
-      console.error(`[LLMManager] Error initializing storage:`, error);
-    }
-  }
-  
-  /**
-   * Ensure the storage system is initialized before proceeding
-   */
-  private async ensureInitialized(): Promise<void> {
-    if (!this.initialized) {
-      console.log('[LLMManager] Storage not yet initialized, waiting...');
-      await this.initializeStorage();
-      
-      // Also attempt to cache the owner person ID if possible
-      try {
-        const ownerPersonId = getInstanceOwnerIdHash();
-        if (ownerPersonId) {
-          console.log(`[LLMManager] Cached owner person ID: ${ownerPersonId}`);
-          this._cachedOwnerPersonId = ownerPersonId;
-        } else {
-          console.warn('[LLMManager] No instance owner ID available, falling back to LeuteModel');
-          // Try to get it from LeuteModel as fallback
-          if (this.leuteModel) {
-            const fallbackId = await this.getOwnerPersonId();
-            if (fallbackId) {
-              this._cachedOwnerPersonId = fallbackId;
-            }
-          }
-        }
-      } catch (error) {
-        console.error('[LLMManager] Error caching owner person ID:', error);
-      }
-    }
   }
   
   /**
    * Get the path to the model storage directory
    */
-  private async getModelStoragePath(): Promise<string> {
-    await this.ensureInitialized();
-    const baseStorage = await getStorageDir(STORAGE.PRIVATE);
-    return `${baseStorage}/${this.modelStorage}`;
+  private getModelStoragePath(): string {
+    return `${this.storageBasePath}/${this.modelStorage}`;
   }
   
   /**
@@ -340,26 +227,10 @@ export class LLMManager {
       // Store the model in the versioned object storage
       const result = await storeVersionedObject<LLM>(model);
       
-      // Check if this is a new model or an update
-      const isNewModel = !this.models.has(result.idHash);
-      const previousModel = this.models.get(result.idHash);
-      
       // Add to our in-memory cache
       this.models.set(result.idHash, model);
       
       console.log(`[LLMManager.storeModel] Model stored with ID: ${result.idHash}`);
-      
-      // Emit model updated event - only if this is a true update
-      if (isNewModel || JSON.stringify(previousModel) !== JSON.stringify(model)) {
-        console.log(`[LLMManager.storeModel] Model has changed, emitting update event`);
-        try {
-          this.onModelsUpdated.emit();
-        } catch (err) {
-          console.warn('[LLMManager] Error emitting onModelsUpdated event:', err);
-        }
-      } else {
-        console.log(`[LLMManager.storeModel] Model unchanged, skipping update event`);
-      }
       
       return result.idHash;
     } catch (error) {
@@ -495,27 +366,12 @@ export class LLMManager {
   }
 
   /**
-   * List all active models
+   * Get all known models
+   * @returns Array of LLM models
    */
-  public async listModels(): Promise<LLM[]> {
-    console.log("[LLMManager.listModels] Listing models");
-    
-    try {
-      await this.ensureInitialized();
-      
-      // Load models from storage to ensure we have the latest
-      await this.loadModelsFromStorage();
-      
-      // Filter out deleted models
-      const activeModels = Array.from(this.models.values())
-        .filter(model => !model.deleted);
-      
-      console.log(`[LLMManager.listModels] Found ${activeModels.length} active models`);
-      return activeModels;
-    } catch (error) {
-      console.error(`[LLMManager.listModels] Error listing models:`, error);
-      return [];
-    }
+  public listModels(): LLM[] {
+    // Convert cached models to array
+    return Array.from(this.models.values());
   }
 
   /**
@@ -571,18 +427,6 @@ export class LLMManager {
       // Check if any models were actually recovered
       const modelsRecovered = this.models.size > initialModelCount;
       console.log(`[LLMManager.recoverModelsFromStorage] Recovery complete, ${this.models.size} models loaded, ${modelsRecovered ? 'new models found' : 'no new models'}`);
-      
-      // Only emit the event if models were actually recovered
-      if (modelsRecovered) {
-        console.log("[LLMManager.recoverModelsFromStorage] New models recovered, emitting update event");
-        try {
-      this.onModelsUpdated.emit();
-        } catch (err) {
-          console.warn('[LLMManager] Error emitting onModelsUpdated event:', err);
-        }
-      } else {
-        console.log("[LLMManager.recoverModelsFromStorage] No new models found, skipping update event");
-      }
       
       return modelsRecovered;
     } catch (error) {
@@ -644,29 +488,30 @@ export class LLMManager {
    * @param personId - The person ID to check
    * @returns True if the person is associated with at least one LLM model
    */
-  public async isPersonAssociatedWithLLM(personId: SHA256IdHash<Person>): Promise<boolean> {
-    console.log(`[LLMManager.isPersonAssociatedWithLLM] Checking if person ${personId} is associated with an LLM`);
+  public isPersonAssociatedWithLLM(personId: SHA256IdHash<Person>): boolean {
+    this.ensureInitialized();
     
-    try {
-      await this.ensureInitialized();
+    // Convert personId to string for comparison
+    const personIdString = personId.toString();
       
-      // Get all models
-      const models = await this.listModels();
+    // Log for debugging
+    console.log(`[LLMManager.isPersonAssociatedWithLLM] Checking if personId ${personIdString} is associated with any LLM`);
       
       // Check if any model references this personId
-      for (const model of models) {
-        if (model.personId === personId) {
-          console.log(`[LLMManager.isPersonAssociatedWithLLM] Found model ${model.name} associated with person ${personId}`);
+    for (const model of this.models.values()) {
+      if (model.personId) {
+        const modelPersonIdString = model.personId.toString();
+        
+        // Compare as strings to avoid object reference issues
+        if (modelPersonIdString === personIdString) {
+          console.log(`[LLMManager.isPersonAssociatedWithLLM] Found matching LLM: ${model.name}`);
           return true;
+        }
         }
       }
       
-      console.log(`[LLMManager.isPersonAssociatedWithLLM] No model found for person ${personId}`);
+    console.log(`[LLMManager.isPersonAssociatedWithLLM] No matching LLM found for personId ${personIdString}`);
       return false;
-    } catch (error) {
-      console.error(`[LLMManager.isPersonAssociatedWithLLM] Error checking if person ${personId} is associated with an LLM:`, error);
-      return false;
-    }
   }
 
   /**
@@ -775,163 +620,58 @@ export class LLMManager {
   }
   
   /**
-   * Setup an LLM with a user identity
+   * Ensure initialization is complete - now just a no-op for compatibility
    */
-  async setupLLMWithIdentity(llmId: SHA256IdHash<LLM>, personData?: { 
-    email?: string; 
-    name?: string;
-    createTopic?: boolean;
-  }): Promise<SHA256IdHash<Person> | undefined> {
-    console.log(`[LLMManager.setupLLMWithIdentity] Setting up identity for LLM: ${llmId}`);
-    
-    try {
-      // Get the LLM object
-      const llm = await this.getModel(llmId);
-      if (!llm) {
-        console.error(`[LLMManager.setupLLMWithIdentity] LLM with ID ${llmId} not found`);
-        return undefined;
-      }
-      
-      // If the LLM already has a personId, use that
-      if (llm.personId) {
-        console.log(`[LLMManager.setupLLMWithIdentity] LLM already has personId: ${llm.personId}`);
-        return llm.personId as SHA256IdHash<Person>;
-      }
-      
-      // Get the canonical personId and update the model immediately
-      const personId = await getPersonIdForLLM(llm);
-      llm.personId = personId;
-      await this.storeModel(llm);
-      console.log(`[LLMManager.setupLLMWithIdentity] Updated LLM with personId: ${personId}`);
-      
-      // Make sure we have a LeuteModel to work with
-      if (!this.leuteModel) {
-        const app = getAppContext();
-        if (!app?.leuteModel) {
-          console.error('[LLMManager.setupLLMWithIdentity] No LeuteModel available');
-          return personId; // Still return the personId since we updated the model
-        }
-      }
-      
-      // Use canonical contact creation
-      console.log(`[LLMManager.setupLLMWithIdentity] Creating contact for LLM: ${llm.name}`);
-      try {
-        const leuteModelToUse = this.leuteModel || getAppContext()?.leuteModel;
-        const app = getAppContext();
-        const topicModel = app?.topicModel;
-        
-        // Create the contact and optionally a topic
-        await createContactForLLM(llm, leuteModelToUse, {
-          createTopic: personData?.createTopic || false,
-          topicModel,
-          topicName: `Chat with ${llm.name}`
-        });
-        console.log(`[LLMManager.setupLLMWithIdentity] Created contact for ${llm.name}`);
-      } catch (error) {
-        console.error(`[LLMManager.setupLLMWithIdentity] Error creating contact: ${error}`);
-        // Continue anyway - we at least updated the model with the personId
-      }
-      
-      return personId;
-    } catch (error) {
-      console.error(`[LLMManager.setupLLMWithIdentity] Error setting up identity for LLM ${llmId}:`, error);
-      return undefined;
-    }
+  private ensureInitialized(): void {
+    // No-op as we're now initialized in constructor
+    // Kept for compatibility with existing code
   }
 
   /**
-   * Ensure an LLM model has a personId associated with it
-   * This is used to link an LLM model to a contact in the system
+   * Setup identity for an LLM model
+   * This creates a person, profile, and someone for the LLM model and associates it with the model
    * 
-   * @param llmId The ID of the LLM model to ensure has a personId
-   * @param options Additional options for the operation
-   * @returns The personId if successful, undefined otherwise
+   * @param model The LLM model to set up identity for
+   * @returns The updated LLM model with personId set
    */
-  public async ensureLLMHasPersonId(
-    llmId: SHA256IdHash<LLM>, 
-    options?: { createTopic?: boolean }
-  ): Promise<SHA256IdHash<Person> | undefined> {
+  public async setupLLMWithIdentity(model: LLM): Promise<LLM> {
+    console.log(`[LLMManager.setupLLMWithIdentity] Setting up identity for ${model.name}`);
+    
     try {
-      // Get the LLM model
-      const llm = await this.getModel(llmId);
-      if (!llm) {
-        console.warn(`[LLMManager.ensureLLMHasPersonId] LLM not found: ${llmId}`);
-        return undefined;
+      // Get the AI assistant model
+      const aiAssistant = this.getAIAssistantModel();
+      if (!aiAssistant) {
+        throw new Error(`[LLMManager.setupLLMWithIdentity] AIAssistantModel is not available`);
       }
       
-      // If the LLM already has a personId, return it
-      if (llm.personId) {
-        console.log(`[LLMManager.ensureLLMHasPersonId] LLM already has personId: ${llm.personId}`);
-        return llm.personId as SHA256IdHash<Person>;
-      }
-      
-      // Get the personId using the canonical function and immediately update the model
-      const personId = await getPersonIdForLLM(llm);
-      llm.personId = personId;
-      await this.storeModel(llm);
-      console.log(`[LLMManager.ensureLLMHasPersonId] Updated model with personId: ${personId}`);
-      
-      // Check if we already have a Someone for this Person
-      if (this.leuteModel) {
-        try {
-          const existingSomeone = await this.leuteModel.getSomeone(personId);
-          if (existingSomeone) {
-            console.log(`[LLMManager.ensureLLMHasPersonId] Found existing Someone: ${existingSomeone.idHash}`);
-            
-            // If we want to create a topic for an existing contact
-            if (options?.createTopic) {
-              const app = getAppContext();
-              const topicModel = app?.topicModel;
-              
-              if (topicModel) {
-                try {
-                  await createContactForLLM(llm, this.leuteModel, {
-                    createTopic: true, 
-                    topicModel,
-                    topicName: `Chat with ${llm.name}`
-                  });
-                  console.log(`[LLMManager.ensureLLMHasPersonId] Created topic for existing contact: ${llm.name}`);
-                } catch (topicError) {
-                  console.error(`[LLMManager.ensureLLMHasPersonId] Error creating topic:`, topicError);
-                }
-              }
-            }
-            
-            return personId;
-          }
-        } catch (error) {
-          // No existing Someone found, will create one
+      // Create the contact and topic
+      const { personId, someoneId, topicId } = await aiAssistant.createAIContact(
+        model,
+        model.name,
+        {
+          createTopic: true,
+          topicName: `Chat with ${model.name}`
         }
+      );
+      
+      // Update the model with the person ID
+      model.personId = personId;
+      
+      // Store the updated model
+      const storedSuccess = await this.storeModel(model);
+      if (!storedSuccess) {
+        throw new Error(`[LLMManager.setupLLMWithIdentity] Failed to store model ${model.name}`);
       }
       
-      // Create a contact for this LLM
-      console.log(`[LLMManager.ensureLLMHasPersonId] Creating contact for LLM: ${llm.name}`);
-      try {
-        const leuteModelToUse = this.leuteModel || (getAppContext()?.leuteModel);
-        if (!leuteModelToUse) {
-          console.error('[LLMManager.ensureLLMHasPersonId] No LeuteModel available to create contact');
-          return personId; // Return the personId anyway since we set it on the model
-        }
-        
-        // Get the topic model if creating a topic
-        const topicModel = options?.createTopic ? getAppContext()?.topicModel : undefined;
-        
-        // Create the contact and optionally a topic
-        await createContactForLLM(llm, leuteModelToUse, {
-          createTopic: options?.createTopic || false,
-          topicModel,
-          topicName: `Chat with ${llm.name}`
-        });
-        console.log(`[LLMManager.ensureLLMHasPersonId] Created contact for ${llm.name}`);
-      } catch (error) {
-        console.error(`[LLMManager.ensureLLMHasPersonId] Error creating contact: ${error}`);
-        // Continue anyway - we at least updated the model with the personId
-      }
+      console.log(`[LLMManager.setupLLMWithIdentity] Successfully set up identity for ${model.name}`);
+      console.log(`  - Person ID: ${personId}`);
+      console.log(`  - Someone ID: ${someoneId}`);
+      console.log(`  - Topic ID: ${topicId || 'none'}`);
       
-      return personId;
+      return model;
     } catch (error) {
-      console.error(`[LLMManager.ensureLLMHasPersonId] Error ensuring LLM has person ID: ${error}`);
-      return undefined;
+      console.error(`[LLMManager.setupLLMWithIdentity] Error setting up identity:`, error);
+      throw error;
     }
   }
 

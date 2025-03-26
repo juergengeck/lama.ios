@@ -11,12 +11,32 @@ export default function ContactsTab() {
   const { appModel } = useAppModel();
   const theme = useTheme();
   
-  // Try to get AIAssistantModel safely
+  // Try to get AIAssistantModel safely with more robust error handling
   const aiAssistantModel = React.useMemo<AIAssistantModel | undefined>(() => {
     if (!appModel) return undefined;
     
     try {
-      return appModel.getAIAssistantModel();
+      // Check if appModel has necessary methods
+      if (typeof appModel.getAIAssistantModel !== 'function') {
+        console.warn('[ContactsTab] appModel.getAIAssistantModel is not a function');
+        return undefined;
+      }
+      
+      // Try to get the AI assistant model
+      const model = appModel.getAIAssistantModel();
+      
+      // Verify it has the necessary methods for contacts tab
+      if (!model) {
+        console.warn('[ContactsTab] getAIAssistantModel returned null/undefined');
+        return undefined;
+      }
+      
+      if (typeof model.isAIContact !== 'function') {
+        console.warn('[ContactsTab] AIAssistantModel missing isAIContact method');
+        // Still return the model, as ContactList has fallbacks
+      }
+      
+      return model;
     } catch (e) {
       console.warn('[ContactsTab] Error getting AIAssistantModel:', e);
       return undefined;

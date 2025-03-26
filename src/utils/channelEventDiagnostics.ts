@@ -16,354 +16,56 @@ import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher
  * but does not change any behavior or try to fix events
  */
 export function monitorChannelEvents(channelManager: any): void {
-  console.log('[MONITOR] Setting up channel event monitoring (observation only)');
+  console.log('[MONITOR] Setting up simplified channel event monitoring');
   
+  if (!channelManager) {
+    console.error('[MONITOR] Cannot monitor null channelManager');
+    return;
+  }
+  
+  // Check if onUpdated event exists
+  if (!channelManager.onUpdated) {
+    console.error('[MONITOR] ChannelManager has no onUpdated event');
+    return;
+  }
+  
+  // Add a listener to log channel events
   try {
-    // Monitor basic OEvent functionality
-    const testEvent = new OEvent();
-    let testEventFired = false;
-    
-    // Fix self-reference issue by using a separate variable
-    let disconnectFunction: any;
-    
-    disconnectFunction = testEvent.listen(() => {
-      testEventFired = true;
-      console.log('[MONITOR] ✅ Basic OEvent test functional');
-      
-      if (typeof disconnectFunction === 'function') {
-        disconnectFunction();
-      }
-    });
-    
-    testEvent.emit();
-    
-    setTimeout(() => {
-      if (!testEventFired) {
-        console.error('[MONITOR] ❌ Basic OEvent test failed - OEvent might have fundamental issues');
-      }
-    }, 100);
-    
-    // Register a detailed monitor for ALL storage events
-    // This captures events from one.core because objectEvents bridges the systems
-    console.log('[MONITOR] Setting up comprehensive storage event monitor');
-    
-    const storageMonitorDisconnect = objectEvents.onNewVersion(
-      (result: any) => {
-        const type = result.obj?.$type$ || 'unknown';
-        const id = result.obj?.id || 'unknown';
-        const idHash = result.idHash || 'unknown';
-        const changedElements = Array.isArray(result.changedElements) ? result.changedElements.length : 0;
-        const source = result.source || 'unknown';
-        
-        console.log(`[STORAGE] Event from ${source}: type=${type}, id=${id}, idHash=${idHash}, changedElements=${changedElements}`);
-        
-        // For ChannelInfo objects, show more details
-        if (type === 'ChannelInfo') {
-          // Log the entire object for inspection
-          console.log(`[STORAGE] Complete ChannelInfo object:`, JSON.stringify(result.obj, null, 2));
-          
-          // Extract specific properties of interest
-          console.log(`[STORAGE] ChannelInfo detailed properties:`, {
-            id: id,
-            idHash: idHash,
-            owner: result.obj?.owner || 'none',
-            creationTime: result.obj?.creationTime ? new Date(result.obj.creationTime) : 'unknown',
-            revision: result.obj?.revision || 'unknown',
-            entriesByType: getEntriesByTypeCount(result.obj),
-            channelSettings: result.obj?.channelSettings || 'none'
-          });
-          
-          // Show the changed elements for deeper analysis
-          if (changedElements > 0 && Array.isArray(result.changedElements)) {
-            result.changedElements.forEach((element: any, index: number) => {
-              console.log(`[STORAGE] Changed element #${index} details:`, {
-                type: element.$type$,
-                id: element.id,
-                creationTime: element.creationTime ? new Date(element.creationTime) : 'unknown',
-                properties: Object.keys(element),
-                content: element.content || element.message || element.text || '[no content field]'
-              });
-            });
-          }
-          
-          // Watch for processNewVersion results - especially important for our debug
-          setTimeout(() => {
-            // Check if our listener was triggered after storage event
-            console.log(`[STORAGE] ⚠️ Post-processing check for ChannelInfo ${id}:`, {
-              timeDelay: '100ms after storage event',
-              listenerStatus: 'Checking if channel events were emitted'
-            });
-          }, 100);
-        }
-      },
-      'CoreStorageMonitor',
-      '*' // '*' monitors all object types
-    );
-    
-    console.log('[MONITOR] Storage event monitor established');
-    
-    // Special monitoring for ChannelManager methods
-    if (channelManager) {
-      try {
-        // Monitor the createChannel method
-        const originalCreateChannel = channelManager.createChannel;
-        channelManager.createChannel = async function(channelId: string, owner: any) {
-          console.log(`[MONITOR] ChannelManager.createChannel called for: ${channelId}`);
-          
-          try {
-            const result = await originalCreateChannel.apply(this, [channelId, owner]);
-            console.log(`[MONITOR] ChannelManager.createChannel COMPLETED for: ${channelId}`, {
-              result
-            });
-            
-            // Verify channel was actually created
-            verifyChannelCreation(channelManager, channelId);
-            
-            return result;
-          } catch (error) {
-            console.error(`[MONITOR] ERROR in createChannel for ${channelId}:`, error);
-            throw error;
-          }
-        };
-        
-        // Monitor the postToChannel method
-        const originalPostToChannel = channelManager.postToChannel;
-        channelManager.postToChannel = async function(channelId: string, obj: any, ...args: any[]) {
-          console.log(`[MONITOR] ChannelManager.postToChannel called for: ${channelId}`, {
-            objectType: obj?.$type$ || 'unknown',
-            objectId: obj?.id || 'unknown'
-          });
-          const result = await originalPostToChannel.apply(this, [channelId, obj, ...args]);
-          console.log(`[MONITOR] ChannelManager.postToChannel completed for: ${channelId}, result:`, result);
-          return result;
-        };
-        
-        console.log('[MONITOR] ChannelManager method monitoring enabled');
-      } catch (error) {
-        console.error('[MONITOR] Error setting up ChannelManager method monitoring:', error);
-      }
-    }
-    
-    // Register a monitor listener for channel events
-    const monitorDisconnect = channelManager.onUpdated.listen(
+    const disconnect = channelManager.onUpdated.listen(
       (channelInfoIdHash: string, channelId: string, channelOwner: any, time: Date) => {
-        console.log(`[MONITOR] ✅ ChannelManager.onUpdated event received for ${channelId} at ${time}`);
+        console.log(`[MONITOR] ✅ Channel event received for ${channelId} at ${time.toISOString()}`);
       }
     );
     
-    // Inspect the event object structure
-    console.log('[MONITOR] ChannelManager.onUpdated available:', !!channelManager.onUpdated);
-    console.log('[MONITOR] onUpdated.listen is function:', typeof channelManager.onUpdated?.listen === 'function');
-    console.log('[MONITOR] onUpdated.emit is function:', typeof channelManager.onUpdated?.emit === 'function');
-    
-    // Try to access internal listeners collection
-    let listeners: any;
-    
-    if ((channelManager.onUpdated as any)._listeners) {
-      listeners = (channelManager.onUpdated as any)._listeners;
-    } else if ((channelManager.onUpdated as any).listeners) {
-      listeners = (channelManager.onUpdated as any).listeners;
-    }
-    
-    if (listeners) {
-      const count = listeners instanceof Set ? listeners.size :
-                    listeners instanceof Map ? listeners.size :
-                    Array.isArray(listeners) ? listeners.length : 'unknown';
+    console.log('[MONITOR] Successfully added channel event listener');
+  } catch (error) {
+    console.error('[MONITOR] Error setting up channel event listener:', error);
+  }
+  
+  // Monitor the createChannel method
+  if (typeof channelManager.createChannel === 'function') {
+    try {
+      const originalCreateChannel = channelManager.createChannel;
       
-      console.log('[MONITOR] Found listeners collection:', {
-        type: listeners.constructor?.name || typeof listeners,
-        count
-      });
-    } else {
-      console.log('[MONITOR] No accessible listeners collection found');
-    }
-    
-    // Monitor processNewVersion calls but don't modify behavior
-    if (typeof channelManager.processNewVersion === 'function') {
-      const originalProcess = channelManager.processNewVersion;
-      
-      // Monitor processNewVersion to see what's happening inside
-      channelManager.processNewVersion = async function(result: any) {
-        console.log(`[MONITOR] processNewVersion CALLED with:`, {
-          type: result?.obj?.$type$ || 'unknown',
-          id: result?.obj?.id || 'unknown',
-          idHash: result?.idHash || 'unknown',
-          changedElementsCount: Array.isArray(result?.changedElements) ? result.changedElements.length : 0
-        });
-        
-        // Log the complete ChannelInfo object for inspection
-        if (result?.obj?.$type$ === 'ChannelInfo') {
-          console.log(`[MONITOR] CHANNEL INFO OBJECT:`, JSON.stringify(result.obj, null, 2));
-          
-          // Additional helpful details
-          console.log(`[MONITOR] ChannelInfo key properties:`, {
-            id: result.obj.id,
-            owner: result.obj.owner || 'null',
-            entries: Array.isArray(result.obj.entries) ? result.obj.entries.length : 'not an array',
-            creationTime: result.obj.creationTime || 'not set',
-            updatedTime: result.obj.updatedTime || 'not set',
-            version: result.obj.version || 'not set',
-          });
-        }
-        
-        // Track what happens with changedElements inside processNewVersion
-        const originalSerializeWithType = (globalThis as any).serializeWithType;
-        (globalThis as any).serializeWithType = async function(this: any, lockName: string, cb: Function) {
-          console.log(`[MONITOR] serializeWithType called with lock: ${lockName}`);
-          
-          if (lockName.includes('processNewVersion')) {
-            // This is the critical section where changedElements are populated
-            console.log(`[MONITOR] CRITICAL SECTION START: ChannelManager.processNewVersion with ${lockName}`);
-            
-            try {
-              const result = await originalSerializeWithType.apply(this, arguments);
-              
-              // Check if we got a function back (the emit callback)
-              if (typeof result === 'function') {
-                console.log(`[MONITOR] ✅ serializeWithType returned a function (emit callback)`);
-                
-                // Wrap the callback to log when it's called
-                const originalCallback = result;
-                const wrappedCallback = function(this: any) {
-                  console.log(`[MONITOR] emitEvents EXECUTING`);
-                  
-                  try {
-                    const callbackResult = originalCallback.apply(this, arguments);
-                    console.log(`[MONITOR] emitEvents COMPLETED successfully`);
-                    return callbackResult;
-                  } catch (callbackError) {
-                    console.error(`[MONITOR] ❌ ERROR in emitEvents:`, callbackError);
-                    throw callbackError;
-                  }
-                };
-                
-                return wrappedCallback;
-              } else {
-                console.log(`[MONITOR] ❌ serializeWithType did NOT return a function:`, result);
-                return result;
-              }
-            } catch (error) {
-              console.error(`[MONITOR] ❌ Error in serializeWithType critical section:`, error);
-              throw error;
-            } finally {
-              console.log(`[MONITOR] CRITICAL SECTION END: ChannelManager.processNewVersion`);
-            }
-          }
-          
-          return originalSerializeWithType.apply(this, arguments);
-        };
-        
-        // Track if onUpdated.emit was called
-        let emitCalled = false;
-        const originalEmit = this.onUpdated.emit;
-        
-        // Log the complete execution flow of processNewVersion
-        console.log(`[MONITOR] DETAILED processNewVersion analysis for ${result?.obj?.id || 'unknown'}`);
-        
-        // Track changed elements - the critical condition for emit
-        let changedElements: any[] = [];
-        if (result?.changedElements && Array.isArray(result.changedElements)) {
-          changedElements = result.changedElements;
-          console.log(`[MONITOR] Input changedElements count: ${changedElements.length}`);
-          
-          if (changedElements.length > 0) {
-            console.log(`[MONITOR] First changed element:`, {
-              type: changedElements[0]?.$type$,
-              id: changedElements[0]?.id,
-              creationTime: changedElements[0]?.creationTime
-            });
-          } else {
-            console.log(`[MONITOR] ⚠️ NO INPUT CHANGED ELEMENTS - checking if they get populated inside processNewVersion`);
-          }
-        } else {
-          console.log(`[MONITOR] ⚠️ changedElements is NOT AN ARRAY in input - checking what happens inside`);
-        }
-        
-        // Temporarily replace emit to track if it's called
-        this.onUpdated.emit = function(...args: any[]) {
-          emitCalled = true;
-          console.log(`[MONITOR] ✅ onUpdated.emit CALLED with params:`, {
-            channelInfoIdHash: args[0] || 'missing',
-            channelId: args[1] || 'missing',
-            channelOwner: args[2] || 'missing',
-            timeOfEarliestChange: args[3] instanceof Date ? args[3].toISOString() : 'not a date',
-            changedElementsCount: Array.isArray(args[4]) ? args[4].length : 'not an array'
-          });
-          
-          // Log the actual changed elements if present
-          if (Array.isArray(args[4]) && args[4].length > 0) {
-            console.log(`[MONITOR] ✅ Changed elements in emit:`, args[4].map((el: any) => ({
-              type: el.$type$,
-              id: el.id,
-              creationTime: el.creationTime
-            })));
-          }
-          
-          return originalEmit.apply(this, args);
-        };
+      // Replace with monitored version
+      channelManager.createChannel = async function(channelId: string, owner?: any) {
+        console.log(`[MONITOR] createChannel called for ${channelId}`);
         
         try {
-          // Call original implementation and capture result
-          console.log(`[MONITOR] Calling original processNewVersion implementation`);
-          const processResult = await originalProcess.apply(this, [result]);
-          
-          // Log whether emit was called or not
-          console.log(`[MONITOR] processNewVersion COMPLETED for ${result?.obj?.id || 'unknown'}`, {
-            emitCalled: emitCalled,
-            result: processResult || 'undefined',
-            resultType: typeof processResult
-          });
-          
-          // Check if the result is a function (callback that needs to be called)
-          if (typeof processResult === 'function') {
-            console.log(`[MONITOR] processNewVersion returned a FUNCTION - checking if it was called by processNewVersion`);
-            
-            if (emitCalled) {
-              console.log(`[MONITOR] ✅ The emit callback appears to have been called correctly by processNewVersion`);
-            } else {
-              console.error(`[MONITOR] ❌ The emit callback was NOT called - this is the root issue`);
-              
-              try {
-                // Log before calling to show the sequence
-                console.log(`[MONITOR] 🔄 Manually executing the callback function as a test`);
-                
-                // Execute the callback to trigger the event emit
-                processResult();
-                
-                console.log(`[MONITOR] ✅ Manual callback execution successful`);
-              } catch (error) {
-                console.error(`[MONITOR] ❌ Error executing the callback function manually:`, error);
-              }
-            }
-          } else {
-            console.log(`[MONITOR] processNewVersion returned:`, processResult);
-          }
-          
-          // Restore original functions
-          this.onUpdated.emit = originalEmit;
-          (globalThis as any).serializeWithType = originalSerializeWithType;
-          
-          return processResult;
+          console.log(`[MONITOR] Calling original createChannel method`);
+          const result = await originalCreateChannel.call(this, channelId, owner);
+          console.log(`[MONITOR] createChannel returned successfully:`, result);
+          return result;
         } catch (error) {
-          console.error(`[MONITOR] ERROR in processNewVersion:`, error);
-          
-          // Restore original functions even in case of error
-          this.onUpdated.emit = originalEmit;
-          (globalThis as any).serializeWithType = originalSerializeWithType;
-          
-          // Re-throw to preserve original behavior
+          console.error(`[MONITOR] createChannel error:`, error);
           throw error;
         }
       };
       
-      console.log('[MONITOR] processNewVersion monitoring enabled');
-    } else {
-      console.error('[MONITOR] processNewVersion method not found on channelManager');
+      console.log('[MONITOR] Successfully wrapped createChannel method');
+    } catch (error) {
+      console.error('[MONITOR] Error wrapping createChannel method:', error);
     }
-    
-    console.log('[MONITOR] Channel event monitoring setup complete');
-  } catch (error) {
-    console.error('[MONITOR] Error setting up channel event monitoring:', error);
   }
 }
 
@@ -661,7 +363,7 @@ function fixChannelRegistryIssue(channelManagerInstance: any) {
   }
 }
 
-// Remove the first duplicate monitorEmitEvents function
+// Update monitorEmitEvents function to remove serialize.js dependency
 function monitorEmitEvents(channelManager: any) {
     try {
         // Find the processNewVersion method
@@ -676,7 +378,7 @@ function monitorEmitEvents(channelManager: any) {
         const originalProcessNewVersion = proto.processNewVersion;
         
         // Replace with our instrumented version
-        proto.processNewVersion = function(this: any, ...args: any[]) {
+        proto.processNewVersion = async function(this: any, ...args: any[]) {
             console.log('[MONITOR] Executing processNewVersion with args:', 
                 args[0]?.obj?.$type$, 
                 args[0]?.obj?.id);
@@ -684,66 +386,24 @@ function monitorEmitEvents(channelManager: any) {
             // Track if emitEvents was called
             let emitEventsCalled = false;
             
-            // Override serializeWithType to detect the emitEvents call
-            const { serializeWithType } = require('@refinio/one.core/lib/util/serialize.js');
-            const originalSerializeWithType = serializeWithType;
-            
-            (globalThis as any).serializeWithType = async function(this: any, lockName: string, fn: Function) {
-                console.log(`[MONITOR] serializeWithType called with lock: ${lockName}`);
-                
-                if (typeof fn === 'function') {
-                    const originalFn = fn;
-                    fn = async function(this: any) {
-                        const result = await originalFn.apply(this, arguments);
-                        
-                        // If this is the emitEvents function (it returns a function)
-                        if (typeof result === 'function' && !emitEventsCalled) {
-                            console.log('[MONITOR] emitEvents function created in serializeWithType');
-                            
-                            // Wrap the emitEvents function
-                            const originalEmitEvents = result;
-                            const wrappedEmitEvents = function(this: any) {
-                                console.log('[MONITOR] emitEvents() function called');
-                                emitEventsCalled = true;
-                                
-                                try {
-                                    return originalEmitEvents.apply(this, arguments);
-                                } catch (error) {
-                                    console.error('[MONITOR] Error in emitEvents():', error);
-                                    throw error;
-                                }
-                            };
-                            
-                            return wrappedEmitEvents;
-                        }
-                        
-                        return result;
-                    };
-                }
-                
-                return originalSerializeWithType(lockName, fn);
-            };
+            // Simple logging without dependency on serialize
+            console.log('[MONITOR] processNewVersion execution (serialize dependency removed)');
             
             try {
-                const result = originalProcessNewVersion.apply(this, args);
-                
-                // Restore original function
-                (globalThis as any).serializeWithType = originalSerializeWithType;
-                
+                // Call original implementation and track result
+                console.log('[MONITOR] Calling original processNewVersion implementation');
+                const result = await originalProcessNewVersion.apply(this, args);
+                console.log('[MONITOR] processNewVersion completed successfully');
                 return result;
             } catch (error) {
                 console.error('[MONITOR] Error in processNewVersion:', error);
-                
-                // Restore original function
-                (globalThis as any).serializeWithType = originalSerializeWithType;
-                
                 throw error;
             }
         };
         
-        console.log('[MONITOR] processNewVersion successfully wrapped with emitEvents monitoring');
+        console.log('[MONITOR] processNewVersion monitoring enabled (simplified)');
     } catch (error) {
-        console.error('[MONITOR] Failed to set up emitEvents monitoring:', error);
+        console.error('[MONITOR] Failed to set up processNewVersion monitoring:', error);
     }
 }
 
@@ -790,30 +450,6 @@ export function setupDiagnostics(channelManager: any) {
     monitorEmitEvents(channelManager);
     
     console.log('[MONITOR] Channel event diagnostics setup complete');
-}
-
-/**
- * Check for duplicates of key components that could cause event handling issues
- */
-function checkDuplicateInstances() {
-    // Check global variables
-    const globalVars = Object.keys(globalThis).filter(key => 
-        key.includes('channelManager') || 
-        key.includes('ObjectEvent') || 
-        key.includes('OEvent')
-    );
-    
-    console.log('[DUPLICATE CHECK] Global variables:', globalVars);
-    
-    // Check for model instances
-    try {
-        console.log('[DUPLICATE CHECK] Checking for model instances:');
-        
-        // Log any duplicate information we can find
-        console.log('[DUPLICATE CHECK] Duplicate check complete');
-    } catch (error) {
-        console.error('[DUPLICATE CHECK] Error checking for duplicates:', error);
-    }
 }
 
 /**
@@ -890,9 +526,7 @@ function diagnoseChannelRegistry(channelManager: any) {
     }
 }
 
-/**
- * Monitor the addChannelIfNotExist function to find where it might be hanging
- */
+// Update monitorAddChannelIfNotExist function to remove problematic dependencies
 function monitorAddChannelIfNotExist(channelManager: any) {
     try {
         // Get the prototype to access the method
@@ -915,103 +549,158 @@ function monitorAddChannelIfNotExist(channelManager: any) {
             const startTime = Date.now();
             
             try {
-                // Step 1: Get channel info - potential hang point
-                console.log(`[CHANNEL HANG] Step 1: Getting channel info from storage - ${new Date().toISOString()}`);
-                let channelId, channelOwner;
-                try {
-                    const { getIdObject } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
-                    const channelInfo = await getIdObject(channelInfoIdHash as any);
-                    channelId = channelInfo.id;
-                    channelOwner = channelInfo.owner;
-                    console.log(`[CHANNEL HANG] ✅ Got channel info: id=${channelId}, owner=${channelOwner || 'none'} - ${Date.now() - startTime}ms`);
-                } catch (error) {
-                    console.error(`[CHANNEL HANG] ❌ Failed to get channel info: ${error}`);
-                    throw error;
-                }
+                // Simplified monitoring without problematic imports
+                console.log(`[CHANNEL HANG] Calling original implementation - ${new Date().toISOString()}`);
                 
-                // Step 2: Try to add to registry with timeout safety
-                console.log(`[CHANNEL HANG] Step 2: Starting registry operations - ${new Date().toISOString()}`);
+                // Call the original method with a timeout
+                const timeoutPromise = new Promise((_, reject) => {
+                    setTimeout(() => {
+                        reject(new Error('Operation timed out after 8 seconds'));
+                    }, 8000);
+                });
                 
-                // Create a promise that will resolve after the original function completes
-                const operationPromise = originalAddChannelIfNotExist.call(this, channelInfoIdHash);
+                const result = await Promise.race([
+                    originalAddChannelIfNotExist.call(this, channelInfoIdHash),
+                    timeoutPromise
+                ]);
                 
-                // Add additional diagnostics during registry operations
-                const registryOperationTimeout = setTimeout(() => {
-                    console.error(`[CHANNEL HANG] ⚠️ Registry operation taking too long (>5s) for channel ${channelId} - ${new Date().toISOString()}`);
-                    // Log potential deadlock information
-                    console.log(`[CHANNEL HANG] Checking cache state: cache size = ${(this.channelInfoCache?.size) || 'unknown'}`);
-                    console.log(`[CHANNEL HANG] Channel in cache: ${this.channelInfoCache?.has(channelInfoIdHash)}`);
-                    
-                    // Log potential serialization issues
-                    const { serializeWithType } = require('@refinio/one.core/lib/util/serialize.js');
-                    console.log(`[CHANNEL HANG] Serialize locks:`, (serializeWithType as any).locks || 'Not accessible');
-                }, 5000);
-                
-                // Wait for the original function to complete
-                await operationPromise;
-                
-                // Clear the timeout since we're done
-                clearTimeout(registryOperationTimeout);
-                
-                console.log(`[CHANNEL HANG] ✅ addChannelIfNotExist completed successfully - ${Date.now() - startTime}ms`);
-                return operationPromise;
+                console.log(`[CHANNEL HANG] ✅ addChannelIfNotExist completed in ${Date.now() - startTime}ms`);
+                return result;
             } catch (error) {
-                console.error(`[CHANNEL HANG] ❌ addChannelIfNotExist failed: ${error}`);
+                console.error(`[CHANNEL HANG] ❌ addChannelIfNotExist failed after ${Date.now() - startTime}ms: ${error}`);
+                
+                // Log diagnostic info without problematic imports
+                console.log(`[CHANNEL HANG] Error details: ${error instanceof Error ? error.message : String(error)}`);
+                
                 throw error;
             }
         };
         
-        console.log('[CHANNEL HANG] Successfully instrumented addChannelIfNotExist for hang detection');
+        console.log('[CHANNEL HANG] Successfully instrumented addChannelIfNotExist for hang detection (simplified)');
     } catch (error) {
         console.error('[CHANNEL HANG] Failed to set up addChannelIfNotExist monitoring:', error);
     }
 }
 
-// Check if a channel exists and has been properly created
-export function verifyChannelCreation(channelManager: any, channelId: string): void {
-  console.log(`[VERIFY] Checking if channel '${channelId}' exists in ChannelManager`);
+/**
+ * Check if a channel exists
+ * 
+ * @param channelManager The ChannelManager to check
+ * @param channelId The channel ID to verify
+ * @returns Whether the channel verification was successful
+ */
+export function verifyChannelCreation(channelManager: any, channelId: string): boolean {
+  console.log(`[VERIFY] Checking channel: ${channelId}`);
   
-  // Check the cache first
+  if (!channelManager) {
+    console.error('[VERIFY] No ChannelManager provided');
+    return false;
+  }
+  
   try {
-    if (channelManager.channelInfoCache && channelManager.channelInfoCache.size > 0) {
-      console.log(`[VERIFY] ChannelManager cache has ${channelManager.channelInfoCache.size} entries`);
+    // Check if the channel exists in the cache
+    if (channelManager.channelInfoCache) {
+      const cacheSize = channelManager.channelInfoCache.size;
+      console.log(`[VERIFY] Channel cache size: ${cacheSize}`);
       
-      // Look for our channel in the cache
+      // Check cache for the channel
       let found = false;
       channelManager.channelInfoCache.forEach((value: any, key: string) => {
         if (value && value.id === channelId) {
-          console.log(`[VERIFY] ✅ Channel '${channelId}' FOUND in cache with key ${key}:`, {
-            id: value.id,
-            owner: value.owner || 'none',
-            hasEntries: Array.isArray(value.entries) && value.entries.length > 0,
-            entriesCount: Array.isArray(value.entries) ? value.entries.length : 0
-          });
+          console.log(`[VERIFY] Found channel in cache with key: ${key}`);
           found = true;
         }
       });
       
-      if (!found) {
-        console.log(`[VERIFY] ❌ Channel '${channelId}' NOT found in ChannelManager cache`);
-      }
-    } else {
-      console.log(`[VERIFY] ❌ ChannelManager cache is empty or unavailable`);
+      return found;
     }
+    
+    console.warn('[VERIFY] No channelInfoCache found on channelManager');
+    return false;
   } catch (error) {
-    console.error(`[VERIFY] Error checking channel cache:`, error);
+    console.error('[VERIFY] Error verifying channel:', error);
+    return false;
   }
+}
+
+/**
+ * Instrument the channel creation process with timeouts to prevent hangs
+ * This directly wraps the createChannel method to make it more robust
+ * @param channelManager The ChannelManager instance to fix
+ */
+export function fixChannelCreation(channelManager: any): void {
+  if (!channelManager || typeof channelManager.createChannel !== 'function') {
+    console.error('[FIX] Cannot fix createChannel - method not found');
+    return;
+  }
+
+  console.log('[FIX] Setting up createChannel fix with timeout');
   
-  // Also try the channels API to confirm it's properly registered
-  setTimeout(async () => {
+  // Save the original method
+  const originalCreateChannel = channelManager.createChannel;
+  
+  // Replace with our fixed version that includes a timeout
+  channelManager.createChannel = async function(channelId: string, owner?: any): Promise<any> {
+    console.log(`[FIX] createChannel called for: ${channelId}`);
+    
+    // Create a timeout promise that rejects after 10 seconds
+    const timeoutPromise = new Promise((_, reject) => {
+      setTimeout(() => {
+        console.error(`[FIX] createChannel TIMEOUT for: ${channelId} after 10s`);
+        reject(new Error(`Timeout waiting for channel creation: ${channelId}`));
+      }, 10000);
+    });
+    
     try {
-      const channels = await channelManager.channels({ channelId });
+      // Race the original method against the timeout
+      // Wait for either the original method to complete or the timeout to occur
+      const result = await Promise.race([
+        originalCreateChannel.call(this, channelId, owner).then((r: any) => {
+          console.log(`[FIX] createChannel COMPLETED for: ${channelId}`, r);
+          return r;
+        }),
+        timeoutPromise
+      ]);
       
-      if (channels && Array.isArray(channels) && channels.length > 0) {
-        console.log(`[VERIFY] ✅ Channel '${channelId}' FOUND via API:`, channels[0]);
-      } else {
-        console.log(`[VERIFY] ❌ Channel '${channelId}' NOT found via API`);
-      }
+      return result;
     } catch (error) {
-      console.error(`[VERIFY] Error checking channel via API:`, error);
+      console.error(`[FIX] createChannel ERROR for ${channelId}:`, error);
+      
+      // Try to diagnose where it failed
+      try {
+        console.log('[FIX] Channel creation failed, checking status:');
+        
+        // Check if the channel actually got created despite the error
+        if (channelManager._channels && typeof channelManager._channels.has === 'function') {
+          const exists = channelManager._channels.has(channelId);
+          console.log(`[FIX] Channel exists in _channels: ${exists}`);
+        }
+        
+        // Check cache status
+        if (channelManager.channelInfoCache && typeof channelManager.channelInfoCache.has === 'function') {
+          console.log(`[FIX] channelInfoCache size: ${channelManager.channelInfoCache.size}`);
+          
+          // Try to find any channel with this ID in the cache
+          let foundInCache = false;
+          channelManager.channelInfoCache.forEach((value: any, key: string) => {
+            if (value && value.id === channelId) {
+              console.log(`[FIX] Found channel in cache with key ${key}`);
+              foundInCache = true;
+            }
+          });
+          
+          if (!foundInCache) {
+            console.log(`[FIX] Channel not found in cache`);
+          }
+        }
+      } catch (diagError) {
+        console.error(`[FIX] Error in diagnostic checks:`, diagError);
+      }
+      
+      // Re-throw the original error
+      throw error;
     }
-  }, 500); // Give it some time to complete all operations
+  };
+  
+  console.log('[FIX] createChannel method has been fixed with timeout protection');
 } 

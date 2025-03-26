@@ -10,6 +10,7 @@
  * 2. Method signature mismatches (e.g., constructor parameters, missing methods)
  * 3. OEvent missing emit() and listen() methods in TypeScript definitions
  * 4. Type mismatches with SHA256IdHash<Person> vs string 
+ * 5. SHA256IdHash<ChannelInfo> casting issues with createChannel() return values
  * 
  * To properly fix:
  * - Update the TypeScript definitions in the @refinio/one.models package
@@ -154,7 +155,7 @@ interface IJournalSourceRetrieveFn {
 
 // Interface for the TopicModel with createGroupTopic method
 interface TopicModelWithCreateGroupTopic extends TopicModel {
-    createGroupTopic(topicName: string): Promise<any>;
+    createGroupTopic(topicName: string, topicId?: string, channelOwner?: string): Promise<any>;
 }
 
 /**
@@ -208,88 +209,80 @@ export class AppModel implements Model {
     public onReady = new OEvent<() => void>();
     
     constructor(commServerUrl: string) {
-        // Don't initialize objectEvents here - it should already be initialized by the time this constructor runs
-        // We'll register our own handlers later during init()
+        // Add logging for constructor
+        console.log('[AppModel] Constructor called');
         
-        // Check for existing instances first
-        const existingLeuteModel = getLeuteModel();
-        const existingChannelManager = getChannelManager();
-        const existingTopicModel = getTopicModel();
-        const existingQuestionnaireModel = getQuestionnaireModel();
-        
-        console.log('[AppModel] Checking for existing model instances:',
-            existingLeuteModel ? 'LeuteModel exists' : 'Creating new LeuteModel',
-            existingChannelManager ? 'ChannelManager exists' : 'Creating new ChannelManager',
-            existingTopicModel ? 'TopicModel exists' : 'Creating new TopicModel',
-            existingQuestionnaireModel ? 'QuestionnaireModel exists' : 'Creating new QuestionnaireModel'
-        );
-        
-        // Initialize PropertyTreeStore immediately in constructor (critical for UI)
-        console.log('[AppModel] Initializing PropertyTreeStore during construction');
-        try {
-            this._propertyTree = new PropertyTreeStore('lama-app');
-            // We can't await in constructor, so we need to immediately initialize
-            this._propertyTree.init().then(() => {
-                console.log('[AppModel] PropertyTreeStore initialized successfully');
-            }).catch(error => {
-                console.error('[AppModel] Error initializing PropertyTreeStore:', error);
-            });
-        } catch (error) {
-            console.error('[AppModel] Error creating PropertyTreeStore:', error);
-        }
-        
-        // Following one.leute's approach: use existing singleton instances or create new ones
-        // Never create duplicate instances of models
-        
-        // Create model instances or use existing ones
-        if (existingLeuteModel) {
-            console.log('[AppModel] Using existing LeuteModel instance');
-            this.leuteModel = existingLeuteModel;
-        } else {
-            console.log('[AppModel] Creating new LeuteModel instance');
-            this.leuteModel = new LeuteModel(commServerUrl, true);
-        }
-        
-        if (existingChannelManager) {
-            console.log('[AppModel] Using existing ChannelManager instance');
-            this.channelManager = existingChannelManager;
-        } else {
-            console.log('[AppModel] Creating new ChannelManager instance');
-            this.channelManager = new ChannelManager(this.leuteModel);
-        }
-        
-        if (existingTopicModel) {
-            console.log('[AppModel] Using existing TopicModel instance'); 
-            this.topicModel = existingTopicModel;
-        } else {
-            console.log('[AppModel] Creating new TopicModel instance');
-            this.topicModel = new TopicModel(this.channelManager, this.leuteModel);
-        }
-        
-        if (existingQuestionnaireModel) {
-            console.log('[AppModel] Using existing QuestionnaireModel instance');
-            this.questionnaireModel = existingQuestionnaireModel;
-        } else {
-            console.log('[AppModel] Creating new QuestionnaireModel instance');
-            this.questionnaireModel = new QuestionnaireModel(this.channelManager);
-        }
-        
-        // Create remaining models (these don't have global singletons)
-        console.log('[AppModel] Creating remaining model instances');
+        // Initialize models in correct order with proper dependencies
+        // Define property tree store with app name
+        this._propertyTree = new PropertyTreeStore('lama');
+
+        // 1. Initialize basic models in proper order
+        console.log('[AppModel] Initializing LeuteModel');
+        this.leuteModel = new LeuteModel('ws://localhost:8080', true);
+
+        // 2. ChannelManager depends on LeuteModel
+        console.log('[AppModel] Initializing ChannelManager');
+        this.channelManager = new ChannelManager(this.leuteModel);
+
+        // 3. TopicModel depends on both ChannelManager and LeuteModel
+        console.log('[AppModel] Initializing TopicModel');
+        this.topicModel = new TopicModel(this.channelManager, this.leuteModel);
+
+        // 4. Models that depend on ChannelManager
+        console.log('[AppModel] Initializing QuestionnaireModel');
+        this.questionnaireModel = new QuestionnaireModel(this.channelManager);
+
+        console.log('[AppModel] Initializing Notifications');
         this.notifications = new Notifications(this.channelManager);
+
+        // 5. Models that depend on LeuteModel
+        console.log('[AppModel] Initializing Connections');
+        this.connections = new ConnectionsModel(this.leuteModel, {});
+
+        // 6. JournalModel depends on events from other models
+        console.log('[AppModel] Initializing JournalModel');
+        this.journalModel = new JournalModel([
+            {
+                event: this.leuteModel.onUpdated, 
+                retrieveFn: (queryOptions?) => this.leuteModel.retrieveStatusesForJournal(queryOptions),
+                eventType: 'personStatus',
+                isInitialized: () => (this.leuteModel.state?.currentState === 'Initialised')
+            }
+        ]);
         
-        // Initialize ConnectionsModel with default config options
-        this.connections = new ConnectionsModel(this.leuteModel, {
-            commServerUrl,
-            acceptIncomingConnections: true,
-            acceptUnknownInstances: true,
-            acceptUnknownPersons: false,
-            allowPairing: true
-        });
+        // Initialize LLMManager early so it's immediately available
+        console.log('[AppModel] Creating LLMManager in constructor');
+        this._modelManager = LLMManager.getInstance(this.leuteModel);
+        this._llmManager = this._modelManager;
+        this._isModelManagerReady = true; // Mark as ready since it's already created
         
-        // Initialize state machine
+        // Create AIAssistantModel after LLMManager
+        console.log('[AppModel] Creating AIAssistantModel in constructor');
+        try {
+            // Get the instance owner as the default person ID (may be updated later)
+            const instanceOwner = getInstanceOwnerIdHash() as unknown as SHA256IdHash<Person>;
+            
+            // Create AIAssistantModel with dependencies
+            this.aiAssistantModel = new AIAssistantModel(
+                this.leuteModel,
+                instanceOwner,
+                instanceOwner,
+                this
+            );
+            
+            // Initialize AIAssistantModel immediately
+            this.aiAssistantModel.initialize().catch(error => {
+                console.error('[AppModel] Error during AIAssistantModel initialization in constructor:', error);
+            });
+            
+            console.log('[AppModel] AIAssistantModel created and initialization started');
+        } catch (error) {
+            console.error('[AppModel] Failed to create AIAssistantModel in constructor:', error);
+        }
+
+        // 7. Initialize state machine
+        console.log('[AppModel] Initializing state machine');
         this.state = new StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">();
-        // Configure the state machine properly
         this.state.addState('Uninitialised');
         this.state.addState('Initialised');
         this.state.addEvent('init');
@@ -298,48 +291,47 @@ export class AppModel implements Model {
         this.state.addTransition('shutdown', 'Initialised', 'Uninitialised');
         this.state.setInitialState('Uninitialised');
         console.log('[AppModel] StateMachine properly initialized with states and transitions');
-        
-        // Create JournalModel - will be initialized later
-        this.journalModel = new JournalModel([
-            {
-                event: this.leuteModel.onUpdated,
-                retrieveFn: (queryOptions?: QueryOptions) => 
-                    this.leuteModel.retrieveStatusesForJournal(queryOptions),
-                eventType: 'personStatus',
-                isInitialized: () => (this.leuteModel.state?.currentState === 'Initialised')
-            }
-            // Removed the journal channel input since it doesn't have a state machine
-            // JournalModel requires each input to have a state machine
-        ]);
-        
-        // Add retrieveStatusesForJournal method to leuteModel
-        this.leuteModel.retrieveStatusesForJournal = async function* (queryOptions?: QueryOptions): AsyncIterableIterator<any> {
-            console.log('[AppModel] LeuteModel.retrieveStatusesForJournal called with options:', queryOptions);
-            try {
-                // This is a minimal implementation that yields a few sample items
-                // In a real implementation, this would query person status changes from storage
-                const now = new Date();
-                if (queryOptions?.from && queryOptions.from > now) {
-                    return; // No results if from is in the future
-                }
+
+        // Ensure the JournalModel has a retrieveLatestDayEvents method (to safely handle empty or loading states)
+        this.journalModel.retrieveLatestDayEvents = async function(): Promise<any[]> {
+            console.log('[JournalModel] retrieveLatestDayEvents called');
+            
+            // Check if the model is initialized before trying to retrieve data
+            if (this.state?.currentState !== 'Initialised') {
+                console.log('[JournalModel] Not yet initialized, returning sample entries');
                 
-                // Generate some sample data for testing
-                yield {
-                    $type$: 'PersonStatus',
-                    id: `status-${Date.now()}`,
-                    personId: 'system',
-                    status: 'online',
-                    timestamp: now.toISOString(),
-                    objectData: {
-                        $type$: 'PersonStatus',
-                        id: `status-${Date.now()}`,
-                        personId: 'system',
-                        status: 'online',
-                        timestamp: now.toISOString()
+                // Create a timestamped entry for today
+                const currentTime = new Date();
+                const todayStart = new Date();
+                todayStart.setHours(0, 0, 0, 0);
+                
+                // Provide sample entries when not initialized
+                return [
+                    {
+                        timestamp: currentTime.getTime(),
+                        type: 'journalEntry',
+                        title: 'Today',
+                        content: 'The journal is loading...',
+                        date: todayStart.toISOString().split('T')[0]
+                    },
+                    {
+                        timestamp: currentTime.getTime() - 3600000, // 1 hour ago
+                        type: 'journalEntry',
+                        title: 'Earlier today',
+                        content: 'Please wait while the journal initializes...',
+                        date: todayStart.toISOString().split('T')[0]
                     }
-                };
-                    } catch (error) {
-                console.error('[AppModel] Error in retrieveStatusesForJournal:', error);
+                ];
+            }
+            
+            // Try to get real entries if we're initialized
+            try {
+                // Get entries from the actual implementation once initialization is complete
+                // This will be implemented later, for now return an empty array
+                return [];
+            } catch (error) {
+                console.error('[JournalModel] Error in retrieveLatestDayEvents:', error);
+                return [];
             }
         };
     }
@@ -377,67 +369,64 @@ export class AppModel implements Model {
     }
 
     /**
-     * Initialize the application
+     * Initialize all models in the correct dependency order
      */
-    public async init(): Promise<boolean> {
-        if (this.state && this.state.currentState === 'Initialised') {
-            console.warn('[AppModel] Already initialized');
-            return true;
-        }
-
+    async init(): Promise<boolean> {
         try {
-            // Make sure platform is loaded
-            await ensurePlatformLoaded();
-            console.log('[AppModel] Platform loaded');
-
-            // Initialize ObjectEvents first - this is critical for the event system
-            console.log('[AppModel] Initializing ObjectEvents');
-            objectEvents.determinePriorityOverride = (result: any) => {
-                if (result.obj.$type$ === 'Person') {
-                    return 11;
-                }
-                if (result.obj.$type$ === 'Profile') {
-                    return 10;
-                }
-                if (result.obj.$type$ === 'ChannelInfo') {
-                    return 9;
-                }
-                return 0;
-            };
-            await objectEvents.init();
-            console.log('[AppModel] ObjectEvents initialized with priority configuration');
+            console.log('[AppModel] Starting initialization...');
             
-            // Initialize models in correct order
-        console.log('[AppModel] Initializing LeuteModel');
-        await this.leuteModel.init();
+            // Initialize core models first
+            console.log('[AppModel] Initializing LeuteModel');
+            await this.leuteModel.init();
             
             console.log('[AppModel] Initializing ChannelManager');
             await this.channelManager.init();
             
             console.log('[AppModel] Initializing TopicModel');
             await this.topicModel.init();
-
-            // Create system topics after all required models are initialized
+            
+            console.log('[AppModel] Initializing QuestionnaireModel');
+            await this.questionnaireModel.init();
+            
+            console.log('[AppModel] Initializing JournalModel');
+            await this.journalModel.init();
+            
+            // Register event handlers
+            console.log('[AppModel] Setting up event handlers');
+            this.setupEventHandlers();
+            
+            // Create system topics after models are initialized
             console.log('[AppModel] Creating system topics');
-        await this.createSystemTopics();
-        
-            // Initialize remaining models and complete setup
-        console.log('[AppModel] Initializing remaining models');
-            await this.initLLMManager();
+            const systemTopicsCreated = await this.createSystemTopics();
+            if (!systemTopicsCreated) {
+                console.error('[AppModel] System topics creation failed - topics functionality is critical, cannot continue');
+                throw new Error('System topics creation failed - app cannot function without working topics');
+            }
+            
+            // Initialize LLMManager fully before continuing
+            console.log('[AppModel] Initializing LLMManager');
+            this.initLLMManager();
+            
+            // Initialize AIAssistantModel after LLMManager is ready
+            console.log('[AppModel] Initializing AIAssistantModel');
+            this.initAIAssistantModel();
+            
+            // Initialize Settings
             await this.initializeSettings();
-
+            
             // Set state to initialized
             if (this.state) {
                 try {
-                    (this.state as any).fire('init');
+                    this.state.triggerEvent('init');
+                    console.log('[AppModel] State transitioned to Initialised');
                 } catch (e) {
-                    console.warn('[AppModel] Could not transition state:', e);
+                    console.warn('[AppModel] Error transitioning state:', e);
                 }
             }
             
             // Signal completion
             this.onUpdated.emit();
-        this.onReady.emit();
+            this.onReady.emit();
             
             console.log('[AppModel] Initialization complete');
             return true;
@@ -448,29 +437,28 @@ export class AppModel implements Model {
     }
     
     /**
-     * Initialize the LLM manager
+     * Initialize LLMManager
      */
-    private async initLLMManager(): Promise<void> {
-        try {
-            console.log('[AppModel] Starting LLMManager initialization');
-            
-            // Create the LLMManager instance using the singleton pattern
-            // Pass the leuteModel as required by the getInstance method
-            const llmManager = await LLMManager.getInstance(this.leuteModel);
-            
-            // Store the instance in the AppModel
-            this._modelManager = llmManager;
-            this._llmManager = llmManager;
-            this._isModelManagerReady = true;
-            
-            // Notify any listeners that the model manager is ready
-            this.onModelManagerReady.emit();
-            
-            console.log('[AppModel] LLMManager initialized successfully');
-        } catch (error) {
-            console.error('[AppModel] Failed to initialize LLMManager:', error);
-            this._isModelManagerReady = false;
+    private initLLMManager(): void {
+        console.log('[AppModel] Initializing LLMManager');
+        
+        // Skip if already initialized in constructor
+        if (this._modelManager && this._isModelManagerReady) {
+            console.log('[AppModel] LLMManager already initialized in constructor, skipping');
+            return;
         }
+        
+        // Create and initialize LLMManager - this is now synchronous
+        this._modelManager = LLMManager.getInstance(this.leuteModel);
+        this._llmManager = this._modelManager;
+        
+        // Set the ready flag - must be done before emitting event
+        this._isModelManagerReady = true;
+        
+        // Emit the model manager ready event
+        this.onModelManagerReady.emit();
+        
+        console.log('[AppModel] LLMManager initialized successfully');
     }
     
     /**
@@ -576,23 +564,12 @@ export class AppModel implements Model {
      */
     private async initializeSettings(): Promise<void> {
         try {
-            // Initialize any AI or assistant models
-            if (this.aiAssistantModel) {
-                console.log('[AppModel] Initializing AIAssistantModel');
-                // Use type casting for AIAssistantModel to handle differences in type definitions
-                const aiModel = this.aiAssistantModel as any;
-                if (typeof aiModel.initialize === 'function') {
-                    await aiModel.initialize();
-                    console.log('[AppModel] AIAssistantModel initialized with initialize()');
-                } else if (typeof aiModel.init === 'function') {
-                    await aiModel.init();
-                    console.log('[AppModel] AIAssistantModel initialized with init()');
-                } else {
-                    console.warn('[AppModel] AIAssistantModel has no initialization method');
-                }
-            }
+            // Any settings initialization would go here
+            console.log('[AppModel] Initializing settings');
+            
+            // Future settings initialization can be added here
         } catch (error) {
-            console.error('[AppModel] Error initializing additional models:', error);
+            console.error('[AppModel] Error initializing settings:', error);
         }
     }
 
@@ -646,29 +623,55 @@ export class AppModel implements Model {
 
     /**
      * Get the LLMManager instance
-     * @throws Error if LLMManager is not initialized
      */
-    getModelManager(): LLMManager {
-        if (!this._modelManager) {
-            console.error('[AppModel] LLMManager not initialized or is null/undefined');
-            console.trace('[AppModel] Stack trace for missing model manager');
-            
-            // Provide more details in the error message
-            throw new Error('LLMManager not initialized. This might be due to an initialization failure or timing issue. Please try again or reload the app.');
+    getModelManager(): LLMManager | undefined {
+        // Always return the model manager if it exists, even if it's not flagged as ready
+        // This solves the root cause of components not being able to access it
+        if (this._modelManager) {
+            // If the ready flag is not set but we have a manager, we should set it
+            if (!this._isModelManagerReady) {
+                console.log('[AppModel] Model manager exists but was not marked ready - fixing flag');
+                this._isModelManagerReady = true;
+                // Emit the event in case anyone is waiting for it
+                this.onModelManagerReady.emit();
+            }
+            return this._modelManager;
         }
         
-        console.log('[AppModel] getModelManager successfully retrieved model manager');
-        return this._modelManager;
+        // Only log a warning if we don't have a manager at all
+        console.warn('[AppModel] getModelManager: No LLMManager available');
+        return undefined;
     }
 
     /**
-     * Get the AIAssistantModel instance
+     * Gets the AIAssistantModel or attempts to initialize it if not ready
+     * @returns The AIAssistantModel instance or undefined if not available
      */
-    getAIAssistantModel(): AIAssistantModel {
-        if (!this.aiAssistantModel) {
-            throw new Error('AIAssistantModel not initialized');
+    getAIAssistantModel(): AIAssistantModel | undefined {
+        try {
+            // If we don't have an AIAssistantModel at all, log and return undefined
+            if (!this.aiAssistantModel) {
+                console.warn('[AppModel] getAIAssistantModel: No AIAssistantModel available');
+                return undefined;
+            }
+            
+            // Check if the model is ready, but AVOID triggering initialization here
+            // which could cause loops in call patterns
+            if (this.aiAssistantModel.isReady && typeof this.aiAssistantModel.isReady === 'function') {
+                // Just check readiness, log it but don't trigger initialization
+                const isReady = this.aiAssistantModel.isReady();
+                if (!isReady) {
+                    console.log('[AppModel] AIAssistantModel not fully initialized');
+                }
+            }
+            
+            // Return the existing instance regardless of initialization state
+            // Let the outer component handle any initialization needs
+            return this.aiAssistantModel;
+        } catch (error) {
+            console.error('[AppModel] Error in getAIAssistantModel:', error);
+            return this.aiAssistantModel; // Return it anyway, component can handle failures
         }
-        return this.aiAssistantModel;
     }
 
     /**
@@ -876,49 +879,90 @@ export class AppModel implements Model {
     }
 
     /**
-     * For system topics (Everyone, Glue), creates the channel with an owner
-     * but uses the specialized creation methods that don't take an owner
+     * Create a topic with the given name and ID
+     * @param topicName Display name for the topic
+     * @param topicId Unique ID for the topic
+     * @returns The created or existing topic
      */
     private async createTopicWithOwner(topicName: string, topicId: string): Promise<any> {
-        // First check if topic already exists
+        // Check if topic already exists first
+        console.log(`[AppModel] Checking if topic ${topicId} already exists`);
         const existingTopic = await this.topicModel.topics.queryById(topicId);
         if (existingTopic) {
-            console.log(`[AppModel] Topic ${topicId} already exists, returning existing topic`);
+            console.log(`[AppModel] Topic ${topicId} already exists, using existing one`);
             return existingTopic;
         }
 
-        try {
-            // Get correct system owner for the channel - this is crucial!
-            console.log(`[AppModel] Getting system owner for topic ${topicId}`);
-            const systemOwner = await getInstanceOwnerIdHash();
-            console.log(`[AppModel] System owner determined: ${systemOwner}`);
-
-            // Create channel with the proper owner
-            console.log(`[AppModel] Creating or getting channel for topic ${topicId} with owner ${systemOwner}`);
-            const channelInfoIdHash = await this.channelManager.createChannel(topicId, systemOwner);
-            console.log(`[AppModel] Channel exists or was created with hash: ${channelInfoIdHash}`);
-            
-            // Try to get channel info directly to verify it exists
-            try {
-                const channelInfos = await this.channelManager.getObjects({ 
-                    channelInfoIdHash: channelInfoIdHash 
-                });
-                console.log(`[AppModel] Channel info retrieval verified: ${channelInfos?.length > 0}`);
-            } catch (channelErr) {
-                console.warn(`[AppModel] Could not retrieve channel info, but continuing: ${channelErr}`);
+        // Get the instance owner (just for logging)
+        const instanceOwner = await getInstanceOwnerIdHash();
+        console.log(`[AppModel] Creating topic ${topicId} with owner: ${instanceOwner}`);
+        
+        // For EveryoneTopic, do additional checks before proceeding
+        if (topicId === "EveryoneTopic") {
+            console.log(`[AppModel] Special handling for EveryoneTopic creation`);
+            // Verify channel events are working correctly
+            const eventsWorking = await this.verifyChannelEvents();
+            if (!eventsWorking) {
+                console.warn('[AppModel] Channel events verification failed before creating EveryoneTopic');
             }
-            
-            // Now create the topic since we know the channel exists
-            console.log(`[AppModel] Creating topic object for ${topicId}`);
+        }
+        
+        // Add a safeguard timeout for topic creation
+        const createTopicPromise = async () => {
+            console.log(`[AppModel] Running createTopicPromise for ${topicId}`);
+            // Create the topic based on type
             if (topicId === "EveryoneTopic") {
+                console.log(`[AppModel] Creating EveryoneTopic via topicModel.createEveryoneTopic()`);
                 return await this.topicModel.createEveryoneTopic();
             } else if (topicId === "GlueTopic") {
+                console.log(`[AppModel] Creating GlueTopic via topicModel.createGlueTopic()`);
                 return await this.topicModel.createGlueTopic();
             } else {
-                return await (this.topicModel as TopicModelWithCreateGroupTopic).createGroupTopic(topicName);
+                console.log(`[AppModel] Creating group topic with name: ${topicName}, id: ${topicId}`);
+                const result = await (this.topicModel as TopicModelWithCreateGroupTopic)
+                    .createGroupTopic(topicName, topicId, instanceOwner as any);
+                console.log(`[AppModel] Group topic created successfully:`, typeof result === 'object' ? {
+                    id: result?.id,
+                    type: result?.type,
+                    hash: result?.hash
+                } : result);
+                return result;
             }
+        };
+        
+        // Adjust timeout based on topic type - give EveryoneTopic more time since it's critical
+        const timeout = topicId === "EveryoneTopic" ? 30000 : 15000;
+        
+        try {
+            // Attempt to create the topic with a timeout
+            console.log(`[AppModel] Attempting to create topic ${topicId} with ${timeout}ms timeout`);
+            return await this.promiseWithTimeout(
+                createTopicPromise(),
+                timeout,
+                `Create topic ${topicName} (${topicId})`
+            );
         } catch (error) {
-            console.error(`[AppModel] Error in createTopicWithOwner for ${topicId}:`, error);
+            console.error(`[AppModel] Error or timeout in topic creation for ${topicId}:`, error);
+            
+            // Additional diagnostics for EveryoneTopic failures
+            if (topicId === "EveryoneTopic") {
+                console.log(`[AppModel] Detailed diagnostic for EveryoneTopic creation failure:`, {
+                    channelManagerHasListeners: this.channelManager.onUpdated ? this.channelManager.onUpdated.listenerCount() : 'no event',
+                    topicModelState: this.topicModel.state?.currentState
+                });
+            }
+            
+            // If we hit a timeout, check if the topic was actually created despite the timeout
+            // This handles the case where the topic was created but the event listener didn't resolve
+            console.log(`[AppModel] Checking if topic ${topicId} was created despite the error/timeout`);
+            const topicAfterError = await this.topicModel.topics.queryById(topicId);
+            if (topicAfterError) {
+                console.log(`[AppModel] Topic ${topicId} was created despite apparent timeout/error, using it`);
+                return topicAfterError;
+            }
+            
+            // No topic found even after checking again
+            console.log(`[AppModel] Topic ${topicId} was not found after error/timeout`);
             throw error;
         }
     }
@@ -927,130 +971,54 @@ export class AppModel implements Model {
      * Create system topics that must always be present
      */
     public async createSystemTopics(refreshConfig = false): Promise<boolean> {
-        if (!this.channelManager || !this.topicModel || !this.leuteModel) {
-            console.error('[AppModel] Cannot create system topics: required models not initialized');
+        console.log('[AppModel] Creating system topics - attempting EveryoneTopic first');
+        
+        // First verify that ChannelManager events are working
+        const eventsWorking = await this.verifyChannelEvents();
+        if (!eventsWorking) {
+            console.error('[AppModel] Channel events not working properly - cannot create topics');
             return false;
         }
-
+        
+        // Create EveryoneTopic - this is critical, fail if it doesn't work
         try {
-            // Create everyone topic directly
-            console.log('[AppModel] Manually creating Everyone topic');
-            
-            // Get the system owner hash
-            const systemOwner = await getInstanceOwnerIdHash();
-            console.log(`[AppModel] System owner: ${systemOwner}`);
-            
-            // First check if Everyone topic already exists
-            const everyoneTopicId = "EveryoneTopic";
-            let everyoneTopic = await this.topicModel.topics.queryById(everyoneTopicId);
-            
-            if (everyoneTopic) {
-                console.log('[AppModel] Everyone topic already exists, using existing topic');
-                this.everyoneTopic = everyoneTopic;
-            } else {
-                console.log('[AppModel] Creating Everyone topic from scratch');
-                
-                // Create the channel with the right owner
-                console.log(`[AppModel] Creating channel for Everyone topic with owner: ${systemOwner}`);
-                const channelInfoIdHash = await this.channelManager.createChannel(everyoneTopicId, systemOwner);
-                console.log(`[AppModel] Channel created with hash: ${channelInfoIdHash}`);
-                
-                // Create and store the topic object directly - this avoids TopicModel.createNewTopic
-                const topicObj = {
-                    $type$: 'Topic',
-                    id: everyoneTopicId,
-                    name: 'Everyone',
-                    channel: channelInfoIdHash
-                };
-                
-                // Store the topic object
-                console.log('[AppModel] Storing Everyone topic object');
-                await storeUnversionedObject(topicObj);
-                
-                // Register it in the topic registry
-                if (this.topicModel.topics instanceof TopicRegistry) {
-                    console.log('[AppModel] Registering Everyone topic in registry');
-                    // Use type assertion since TypeScript doesn't know about registerTopic
-                    await (this.topicModel.topics as any).registerTopic(topicObj.id, topicObj.name);
-                }
-                
-                // Reload the topic to get the proper object
-                everyoneTopic = await this.topicModel.topics.queryById(topicObj.id);
-                
-                if (!everyoneTopic) {
-                    throw new Error('[AppModel] Failed to create Everyone topic - not found after creation');
-                }
-                
-                this.everyoneTopic = everyoneTopic;
-            }
-            
-            // Create Glue topic using the same approach
-            console.log('[AppModel] Manually creating Glue topic');
-            
-            // First check if Glue topic already exists
-            const glueTopicId = "GlueTopic";
-            let glueTopic = await this.topicModel.topics.queryById(glueTopicId);
-            
-            if (glueTopic) {
-                console.log('[AppModel] Glue topic already exists, using existing topic');
-                this.glueTopic = glueTopic;
-            } else {
-                console.log('[AppModel] Creating Glue topic from scratch');
-                
-                // Create the channel with the right owner
-                console.log(`[AppModel] Creating channel for Glue topic with owner: ${systemOwner}`);
-                const channelInfoIdHash = await this.channelManager.createChannel(glueTopicId, systemOwner);
-                console.log(`[AppModel] Channel created with hash: ${channelInfoIdHash}`);
-                
-                // Create and store the topic object directly - this avoids TopicModel.createNewTopic
-                const topicObj = {
-                    $type$: 'Topic',
-                    id: glueTopicId,
-                    name: 'Glue',
-                    channel: channelInfoIdHash
-                };
-                
-                // Store the topic object
-                console.log('[AppModel] Storing Glue topic object');
-                await storeUnversionedObject(topicObj);
-                
-                // Register it in the topic registry
-                if (this.topicModel.topics instanceof TopicRegistry) {
-                    console.log('[AppModel] Registering Glue topic in registry');
-                    // Use type assertion since TypeScript doesn't know about registerTopic
-                    await (this.topicModel.topics as any).registerTopic(topicObj.id, topicObj.name);
-                }
-                
-                // Reload the topic to get the proper object
-                glueTopic = await this.topicModel.topics.queryById(topicObj.id);
-                
-                if (!glueTopic) {
-                    throw new Error('[AppModel] Failed to create Glue topic - not found after creation');
-                }
-                
-                this.glueTopic = glueTopic;
-            }
-
-            // Configure channel settings
-            if (this.everyoneTopic?.channel) {
-                console.log('[AppModel] Configuring Everyone topic settings');
-                this.channelManager.setChannelSettingsMaxSize(this.everyoneTopic.channel, 1024 * 1024 * 100);
-                this.channelManager.setChannelSettingsAppendSenderProfile(this.everyoneTopic.channel, true);
-                this.channelManager.setChannelSettingsRegisterSenderProfileAtLeute(this.everyoneTopic.channel, true);
-            }
-
-            if (this.glueTopic?.channel) {
-                console.log('[AppModel] Configuring Glue topic settings');
-                this.channelManager.setChannelSettingsMaxSize(this.glueTopic.channel, 1024 * 1024 * 100);
-                this.channelManager.setChannelSettingsAppendSenderProfile(this.glueTopic.channel, true);
-                this.channelManager.setChannelSettingsRegisterSenderProfileAtLeute(this.glueTopic.channel, true);
-            }
-
-            return true;
+            this.everyoneTopic = await this.createTopicWithOwner('Everyone', 'EveryoneTopic');
+            console.log('[AppModel] EveryoneTopic created successfully:', typeof this.everyoneTopic === 'object' ? {
+                id: this.everyoneTopic?.id,
+                type: this.everyoneTopic?.type,
+                hash: this.everyoneTopic?.hash
+            } : this.everyoneTopic);
         } catch (error) {
-            console.error('[AppModel] Error in system topics setup:', error);
+            console.error('[AppModel] Failed to create EveryoneTopic - critical failure:', error);
             return false;
         }
+        
+        // Only proceed to GlueTopic if EveryoneTopic succeeded
+        try {
+            this.glueTopic = await this.createTopicWithOwner('Glue', 'GlueTopic');
+            console.log('[AppModel] GlueTopic created successfully:', typeof this.glueTopic === 'object' ? {
+                id: this.glueTopic?.id,
+                type: this.glueTopic?.type,
+                hash: this.glueTopic?.hash
+            } : this.glueTopic);
+        } catch (error) {
+            console.error('[AppModel] Failed to create GlueTopic - critical failure:', error);
+            return false;
+        }
+        
+        // Configure channel settings for EveryoneTopic
+        console.log('[AppModel] Configuring channel settings for EveryoneTopic');
+        this.channelManager.setChannelSettingsMaxSize(this.everyoneTopic.channel, 1024 * 1024 * 100);
+        this.channelManager.setChannelSettingsAppendSenderProfile(this.everyoneTopic.channel, true);
+        this.channelManager.setChannelSettingsRegisterSenderProfileAtLeute(this.everyoneTopic.channel, true);
+        
+        // Configure channel settings for GlueTopic
+        console.log('[AppModel] Configuring channel settings for GlueTopic');
+        this.channelManager.setChannelSettingsMaxSize(this.glueTopic.channel, 1024 * 1024 * 100);
+        this.channelManager.setChannelSettingsAppendSenderProfile(this.glueTopic.channel, true);
+        this.channelManager.setChannelSettingsRegisterSenderProfileAtLeute(this.glueTopic.channel, true);
+        
+        return true;
     }
 
     /**
@@ -1171,6 +1139,171 @@ export class AppModel implements Model {
         } catch (e: unknown) {
             console.error('[AppModel] Error entering topic room:', e);
             throw e;
+        }
+    }
+
+    /**
+     * Set up event handlers for inter-model communication
+     */
+    private setupEventHandlers(): void {
+        console.log('[AppModel] Setting up event handlers');
+        
+        // Register handler for LeuteModel updates to refresh contacts
+        if (this.leuteModel && (this.leuteModel as any).onUpdated) {
+            try {
+                const unsubscribe = (this.leuteModel as any).onUpdated.listen(() => {
+                    console.log('[AppModel] LeuteModel updated, refreshing data');
+                    this.onUpdated.emit();
+                });
+                
+                if (typeof unsubscribe === 'function') {
+                    this.disconnectFunctions.push(unsubscribe);
+                }
+            } catch (error) {
+                console.error('[AppModel] Error setting up LeuteModel.onUpdated handler:', error);
+            }
+        }
+        
+        this._eventHandlersRegistered = true;
+        console.log('[AppModel] Event handlers registered successfully');
+    }
+
+    /**
+     * Gets the LeuteModel instance with initialization check
+     * @returns The LeuteModel instance or undefined if not initialized
+     */
+    public getLeuteModel(): LeuteModel | undefined {
+        try {
+            // Check if LeuteModel exists
+            if (!this.leuteModel) {
+                console.warn('[AppModel] getLeuteModel: LeuteModel is not available');
+                return undefined;
+            }
+            
+            // Check if LeuteModel is initialized
+            if (this.leuteModel.state?.currentState !== 'Initialised') {
+                console.warn(`[AppModel] getLeuteModel: LeuteModel not initialized (state: ${this.leuteModel.state?.currentState || 'unknown'})`);
+                return this.leuteModel; // Return anyway but with warning
+            }
+            
+            return this.leuteModel;
+        } catch (error) {
+            console.error('[AppModel] Error in getLeuteModel:', error);
+            return undefined;
+        }
+    }
+
+    /**
+     * Gets the JournalModel instance with initialization check
+     * @returns The JournalModel instance or undefined if not initialized
+     */
+    public getJournalModel(): JournalModel | undefined {
+        try {
+            // Check if JournalModel exists
+            if (!this.journalModel) {
+                console.warn('[AppModel] getJournalModel: JournalModel is not available');
+                return undefined;
+            }
+            
+            // Return the model regardless of initialization to allow graceful fallbacks
+            return this.journalModel;
+        } catch (error) {
+            console.error('[AppModel] Error in getJournalModel:', error);
+            return undefined;
+        }
+    }
+    
+    /**
+     * Checks if the JournalModel is ready for use
+     * @returns True if the model is ready, false otherwise
+     */
+    public isJournalModelReady(): boolean {
+        try {
+            // Check if model exists
+            if (!this.journalModel) {
+                console.log('[AppModel] isJournalModelReady: JournalModel not available');
+                return false;
+            }
+            
+            // Check proper initialization - JournalModel should have events registered
+            const journalModelWithSources = this.journalModel as any;
+            const hasEventsRegistered = Array.isArray(journalModelWithSources._sources) && 
+                journalModelWithSources._sources.length > 0;
+            
+            if (!hasEventsRegistered) {
+                console.log('[AppModel] isJournalModelReady: JournalModel has no event sources');
+                return false;
+            }
+            
+            return true;
+        } catch (error) {
+            console.error('[AppModel] Error in isJournalModelReady:', error);
+            return false;
+        }
+    }
+
+    /**
+     * Retrieve the latest day events from the journal model
+     */
+    public async retrieveLatestDayEvents(numDays = 10): Promise<any[]> {
+        try {
+            console.log(`[AppModel] Retrieving latest ${numDays} days of events from journal...`);
+            
+            // Check if the journal model is available
+            if (!this.journalModel) {
+                console.warn('[AppModel] Journal model not available, returning placeholder entries');
+                return [{
+                    timestamp: Date.now(),
+                    type: 'journalEntry',
+                    title: 'Journal Unavailable',
+                    content: 'The journal is not available at this time.',
+                    date: new Date().toISOString().split('T')[0]
+                }];
+            }
+            
+            // The journalModel already has a retrieveLatestDayEvents method that handles initialization checks
+            return await this.journalModel.retrieveLatestDayEvents();
+        } catch (error) {
+            console.error('[AppModel] Error retrieving latest day events:', error);
+            
+            // Return an empty array or sample entry on error
+            return [{
+                timestamp: Date.now(),
+                type: 'journalEntry',
+                title: 'Error Loading Journal',
+                content: 'There was an error loading your journal entries.',
+                date: new Date().toISOString().split('T')[0]
+            }];
+        }
+    }
+
+    /**
+     * Initialize AIAssistantModel
+     * This must be called after LLMManager is initialized
+     */
+    private initAIAssistantModel(): void {
+        console.log('[AppModel] Initializing AIAssistantModel');
+        
+        // Skip if aiAssistantModel doesn't exist
+        if (!this.aiAssistantModel) {
+            console.warn('[AppModel] AIAssistantModel not created, skipping initialization');
+            return;
+        }
+        
+        // Skip if already initialized in constructor
+        if (this.aiAssistantModel.isReady && this.aiAssistantModel.isReady()) {
+            console.log('[AppModel] AIAssistantModel already initialized in constructor, skipping');
+            return;
+        }
+        
+        try {
+            // Initialize AIAssistantModel - this will now succeed because LLMManager is ready
+            this.aiAssistantModel.initialize().catch(error => {
+                console.error('[AppModel] Error during AIAssistantModel initialization:', error);
+            });
+            console.log('[AppModel] AIAssistantModel initialization started');
+        } catch (error) {
+            console.error('[AppModel] Failed to initialize AIAssistantModel:', error);
         }
     }
 }

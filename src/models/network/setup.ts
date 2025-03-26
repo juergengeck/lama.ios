@@ -11,9 +11,8 @@ import Debug from 'debug';
 import { Platform } from 'react-native';
 import { EventEmitter } from 'events';
 
-// Enable detailed debug logging
-Debug.enable('one:quic:*');
-const debug = Debug('one:quic:setup');
+// Initialize debug but don't enable it - controlled by message bus
+const debug = Debug('one:quic:transport');
 
 /**
  * Create a minimal QUIC transport implementation

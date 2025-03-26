@@ -36,29 +36,31 @@ export default function TopicScreen() {
 
   // Enter topic room when ID changes
   React.useEffect(() => {
-    if (id) {
-      actions.enterTopicRoom(id as string)
-        .then(() => {
-          // Load the topic details after entering the room
-          if (instance?.topicModel) {
-            instance.topicModel.enterTopicRoom(id as string)
-              .then((topicRoom) => {
-                const topic = topicRoom.topic;
-                const topicAny = topic as any;
-                if (topicAny && topicAny.name) {
-                  console.log(`[TopicScreen] Loaded topic: ${topicAny.name}`);
-                  setTopicName(topicAny.name);
-                }
-              })
-              .catch((error: Error) => {
-                console.error(`[TopicScreen] Error loading topic details:`, error);
-              });
-          }
-        })
-        .catch((error: Error) => {
-          console.error(`[TopicScreen] Error entering topic room:`, error);
-        });
-    }
+    if (!id || !instance?.topicModel) return;
+
+    let isSubscribed = true;
+
+    const enterRoom = async () => {
+      try {
+        // Enter the room through the chat model which handles content-addressed storage
+        await actions.enterTopicRoom(id as string);
+        
+        // Get topic details from the current room
+        const room = await instance.topicModel.enterTopicRoom(id as string);
+        if (room && isSubscribed) {
+          console.log(`[TopicScreen] Loaded topic: ${room.topic.name}`);
+          setTopicName(room.topic.name || 'Untitled Topic');
+        }
+      } catch (error) {
+        console.error(`[TopicScreen] Error accessing topic:`, error);
+      }
+    };
+
+    enterRoom();
+
+    return () => {
+      isSubscribed = false;
+    };
   }, [id, actions, instance?.topicModel]);
 
   const handleSendMessage = React.useCallback(async (content: string) => {

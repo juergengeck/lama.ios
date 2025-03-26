@@ -6,83 +6,88 @@
  */
 
 import { createMessageBus as createOneCoreBus } from '@refinio/one.core/lib/message-bus.js';
+import Debug from 'debug';
 
 // Define the MessageHandlerCb type to match the expected callback structure
 type MessageHandlerCb = (source: string, ...messages: unknown[]) => void;
 
+// Check for environment variable override first
+const getLogLevelFromEnv = (): string => {
+  // First check for LAMA_LOG_LEVEL environment variable
+  if (process.env.LAMA_LOG_LEVEL) {
+    return process.env.LAMA_LOG_LEVEL.toLowerCase();
+  }
+  // If not set, use 'none' to disable all logging
+  return 'none';
+};
+
+// Define the log level filtering - use environment variable if available
+let currentLogLevel = getLogLevelFromEnv();
+const LOG_LEVELS: Record<string, number> = {
+  none: 6,    // Special level to disable ALL logging
+  error: 5,
+  alert: 4,
+  warning: 3,
+  log: 2,
+  info: 1,
+  debug: 0
+};
+
 // Create a SINGLE message bus instance for monitoring
 const messageBusMonitor = createOneCoreBus('lama-monitor');
 
-// Common message types to monitor
-const MESSAGE_TYPES = [
-  'log',
-  'info',
-  'debug',
-  'alert',
-  'error',
-  'warning',
-  'storage:new-object',
-  'storage:object-updated',
-  'storage:new-version',
-  'storage:object-change',
-  'channel:update',
-  'channel:new-message',
-  'object:new-version',
-  'object:change',
-  'sync:started',
-  'sync:completed',
-  'sync:error',
-  // Add one.models specific events
-  'topic:create',
-  'topic:enter',
-  'topic:message',
-  'topic:registry-update',
-  'person:update',
-  'profile:update',
-  'channelManager:state',
-  'channelManager:update',
-  'channelManager:addChannel',
-  'leute:update',
-  'channel:create',
-  'channel:registry',
-  // Add event system debugging messages
-  'ChannelManager.onUpdated',
-  'TopicModel.onNewTopic',
-  'OEvent'
-];
+// Disable all message buses early
+Debug.disable();
 
-// Define the log level filtering
-let currentLogLevel = process.env.NODE_ENV === 'production' ? 'info' : 'debug';
-const LOG_LEVELS: Record<string, number> = {
-  debug: 0,
-  info: 1,
-  log: 2,
-  warning: 3,
-  alert: 4,
-  error: 5
-};
+// Configure debug logging based on log level
+if (currentLogLevel === 'none') {
+  // Ensure all debug logging is disabled
+  Debug.disable();
+  process.env.DEBUG = '-*';
+  process.env.ONE_CORE_DEBUG = 'false';
+  process.env.ONE_CORE_PROMISE_DEBUG = 'false';
+  process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
+  process.env.ONE_MODELS_DEBUG = 'false';
+  process.env.ONE_CORE_LOCK_DEBUG = 'false';
+  process.env.ONE_CORE_VERSION_DEBUG = 'false';
+  process.env.ONE_CORE_STORAGE_DEBUG = 'false';
+  process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
+  process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
+  process.env.ONE_CORE_NETWORK_DEBUG = 'false';
+  process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
+  process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
+  process.env.NODE_DEBUG = '';
+} else if (currentLogLevel === 'debug') {
+  // Enable only specific app namespaces with comprehensive exclusions
+  Debug.enable([
+    'one:app:*',
+    '-one:core:*',
+    '-one:models:*',
+    '-one:*:serialize*',
+    '-one:*:lock*',
+    '-one:*:promise*',
+    '-one:*:version*',
+    '-*serialize*',
+    '-*lock*',
+    '-*promise*',
+    '-*version*',
+    '-expo:*',
+    '-util:*'
+  ].join(' '));
+} else {
+  // Enable only app-specific error logging
+  Debug.enable('one:app:error');
+}
 
-// Should the message be logged based on current log level
-const shouldLog = (type: string): boolean => {
-  const baseType = type.includes(':') ? type.split(':')[0] : type;
-  const messageLevel = LOG_LEVELS[baseType] || 0;
-  return messageLevel >= (LOG_LEVELS[currentLogLevel] || 0);
-};
+// Initialize monitoring with minimal logging
+setupMonitoring();
 
 // Format the message with color and structure
 const formatMessage = (type: string, source: string, ...args: unknown[]): string[] => {
   const timestamp = new Date().toISOString().substring(11, 23); // Just HH:MM:SS.mmm
   
-  // Check if the message is a special debug message with a prefix
-  const isChannelEventDebug = args.some(arg => typeof arg === 'string' && (arg as string).includes('[CHANNEL_EVENT]'));
-  const isEventDebug = args.some(arg => typeof arg === 'string' && (arg as string).includes('[EVENT_DEBUG]'));
-  const isTopicEventDebug = args.some(arg => typeof arg === 'string' && (arg as string).includes('[TOPIC_EVENT]'));
-  
-  // Use the specific prefix if it's a debug message, otherwise use our standard format
-  const prefix = isChannelEventDebug ? '[CHANNEL_EVENT]' : 
-                 isEventDebug ? '[EVENT_DEBUG]' : 
-                 isTopicEventDebug ? '[TOPIC_EVENT]' : 
-                 `[${timestamp}][${type}][${source}]`;
+  // Use our standard format
+  const prefix = `[${timestamp}][${type}][${source}]`;
   
   return [
     prefix,
@@ -91,18 +96,10 @@ const formatMessage = (type: string, source: string, ...args: unknown[]): string
       if (arg === undefined) return 'undefined';
       if (typeof arg === 'object') {
         try {
-          return JSON.stringify(arg, null, 2);
+          // Limit JSON stringification depth to reduce output size
+          return JSON.stringify(arg, null, 0);
         } catch (e) {
-          return `[Circular or non-serializable object: ${Object.keys(arg as object).join(', ')}]`;
-        }
-      }
-      // Remove any prefix that might already be in the message
-      if (typeof arg === 'string') {
-        const str = arg as string;
-        if (str.includes('[CHANNEL_EVENT]') || 
-            str.includes('[EVENT_DEBUG]') || 
-            str.includes('[TOPIC_EVENT]')) {
-          return str.replace(/^\[(CHANNEL_EVENT|EVENT_DEBUG|TOPIC_EVENT)\]\s*/, '');
+          return `[Non-serializable object]`;
         }
       }
       return String(arg);
@@ -110,13 +107,135 @@ const formatMessage = (type: string, source: string, ...args: unknown[]): string
   ];
 };
 
+// Should the message be logged based on current log level
+const shouldLog = (type: string, source?: string, ...args: unknown[]): boolean => {
+  // For 'none' level, reject everything
+  if (currentLogLevel === 'none') {
+    return false;
+  }
+  
+  // Convert all inputs to lowercase for consistent matching
+  const lowerType = type.toLowerCase();
+  const lowerSource = (source || '').toLowerCase();
+  const lowerArgs = args.map(arg => 
+    typeof arg === 'string' ? arg.toLowerCase() : ''
+  );
+  
+  // Early reject for Expo/Promise messages
+  if (source === 'Expo/Promise' || source?.startsWith('Expo/') || source?.includes('Promise')) {
+    return false;
+  }
+  
+  // Comprehensive list of patterns to filter
+  const filterPatterns = [
+    'serialize',
+    'lock',
+    'promise',
+    'versionmap',
+    'versionmerge',
+    'util/promise',
+    'one.core',
+    'one.models',
+    '[serialize:',
+    'expo/promise',
+    'reentrant',
+    'acquiring',
+    'released',
+    'merge_version',
+    'platform implementation',
+    'versiontree',
+    'debug',
+    'util/',
+    'using platform',
+    'firstnodehash',
+    'secondnodehash',
+    'constructversiontree',
+    'fully released',
+    'acquiring lock',
+    '[serialize:core]',
+    '[serialize:expo]',
+    'expo/promise debug',
+    'util/promise debug',
+    'using platform implementation',
+    'acquiring lock versionmap',
+    'fully released lock versionmap',
+    'acquiring lock id',
+    'fully released lock id'
+  ];
+
+  // Check type, source, and all arguments for filter patterns
+  if (filterPatterns.some(pattern => 
+      lowerType.includes(pattern) || 
+      lowerSource.includes(pattern) ||
+      lowerArgs.some(arg => arg.includes(pattern)))) {
+    return false;
+  }
+  
+  // Always reject these noisy message types regardless of log level
+  if (lowerType.includes('serialize') || 
+      lowerType.includes('lock') || 
+      lowerType.includes('promise') ||
+      lowerType.includes('versionmap') ||
+      lowerType.includes('versionmerge') ||
+      lowerType.includes('util/promise') ||
+      lowerType.includes('one.core') ||
+      lowerType.includes('one.models') ||
+      lowerType.includes('[serialize:') ||
+      lowerType.includes('expo/promise') ||
+      lowerType.includes('versiontree') ||
+      lowerType.includes('debug') ||
+      lowerType.includes('util/') ||
+      lowerType.includes('using platform') ||
+      lowerType.includes('firstnodehash') ||
+      lowerType.includes('secondnodehash') ||
+      lowerType.includes('constructversiontree') ||
+      lowerType.includes('fully released') ||
+      lowerType.includes('acquiring lock')) {
+    return false;
+  }
+  
+  // Only allow critical errors and specific app model messages
+  if (currentLogLevel === 'error' && !type.includes('error') && !type.includes('Alert')) {
+    return false;
+  }
+  
+  // For warning level, only allow warnings, errors, and specific app model messages
+  if (currentLogLevel === 'warning' && 
+      !type.includes('error') && 
+      !type.includes('warning') && 
+      !type.includes('Alert') &&
+      !type.includes('AppModel') && 
+      !type.includes('fail')) {
+    return false;
+  }
+  
+  // Special case: Only show ChannelManager logs if explicitly requested
+  // or if they contain error/failure messages
+  if (type.includes('ChannelManager') && 
+      currentLogLevel !== 'debug' &&
+      !type.includes('error') &&
+      !type.includes('fail') &&
+      !type.includes('critical')) {
+    return false;
+  }
+  
+  const baseType = type.includes(':') ? type.split(':')[0] : type;
+  const messageLevel = LOG_LEVELS[baseType] || 0;
+  return messageLevel >= (LOG_LEVELS[currentLogLevel] || 0);
+};
+
 /**
  * Register handlers for all message types we want to monitor
  * Using a single monitoring instance to avoid duplication
  */
 function setupMonitoring() {
-  // Set up handlers for all message types
-  MESSAGE_TYPES.forEach(type => {
+  // If log level is set to 'none', don't set up any handlers
+  if (currentLogLevel === 'none') {
+    return;
+  }
+  
+  // Set up handlers only for critical message types
+  ['error', 'alert', 'warning'].forEach(type => {
     messageBusMonitor.on(type, ((source: string, ...args: unknown[]) => {
       if (shouldLog(type)) {
         console.log(...formatMessage(type, source, ...args));
@@ -124,232 +243,23 @@ function setupMonitoring() {
     }) as MessageHandlerCb);
   });
 
-  // Special handler for debug messages - these contain important diagnostic information
-  messageBusMonitor.on('debug', ((source: string, ...args: unknown[]) => {
-    // Always log debug messages regardless of log level when in development
-    if (process.env.NODE_ENV !== 'production') {
-      console.log(...formatMessage('debug', source, ...args));
-    } else if (shouldLog('debug')) {
-      console.log(...formatMessage('debug', source, ...args));
+  // Only enable critical app events
+  messageBusMonitor.on('AppModel', ((source: string, ...args: unknown[]) => {
+    if (args.some(arg => 
+      typeof arg === 'string' && 
+      ((arg as string).includes('failed') || 
+       (arg as string).includes('error') ||
+       (arg as string).includes('critical')))) {
+      console.log(...formatMessage('AppModel', source, ...args));
     }
   }) as MessageHandlerCb);
-
-  // Special handlers for channel system debugging
-  // These events are critical for diagnosing event propagation issues
-  messageBusMonitor.on('CHANNEL_EVENT', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('CHANNEL_EVENT', source, ...args));
-  }) as MessageHandlerCb);
   
-  messageBusMonitor.on('EVENT_DEBUG', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('EVENT_DEBUG', source, ...args));
-  }) as MessageHandlerCb);
-  
-  messageBusMonitor.on('TOPIC_EVENT', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('TOPIC_EVENT', source, ...args));
-  }) as MessageHandlerCb);
-
-  // Special handler for storage events which are particularly important
-  messageBusMonitor.on('storage:object-change', ((source: string, objectInfo: unknown) => {
-    const info = objectInfo as { type?: string, id?: string } || {};
-    console.log(...formatMessage('storage:change', source, 
-      `Object changed: ${info.type || 'unknown'} - ${info.id || 'unknown'}`));
-  }) as MessageHandlerCb);
-  
-  messageBusMonitor.on('channel:update', ((source: string, channelInfo: unknown) => {
-    const info = channelInfo as { id?: string } || {};
-    console.log(...formatMessage('channel:update', source,
-      `Channel updated: ${info.id || 'unknown'}`));
-  }) as MessageHandlerCb);
-  
-  // Listen for events about channel/person availability status
-  messageBusMonitor.on('channel-status', ((source: string, ...args: unknown[]) => {
-    const channelId = String(args[0] || 'unknown');
-    const isAvailable = Boolean(args[1]);
-    console.log(...formatMessage('channel-status', source,
-      `Channel ${channelId} is now ${isAvailable ? 'available' : 'unavailable'}`));
-  }) as MessageHandlerCb);
-  
-  messageBusMonitor.on('person-status', ((source: string, ...args: unknown[]) => {
-    const personId = String(args[0] || 'unknown');
-    const isAvailable = Boolean(args[1]);
-    console.log(...formatMessage('person-status', source,
-      `Person ${personId} is now ${isAvailable ? 'available' : 'unavailable'}`));
-  }) as MessageHandlerCb);
-}
-
-/**
- * Set the current log level for filtering messages
- */
-function setLogLevel(level: string) {
-  if (level in LOG_LEVELS) {
-    currentLogLevel = level;
-    console.log(`Log level set to: ${level}`);
-  } else {
-    console.error(`Invalid log level: ${level}. Valid levels are: ${Object.keys(LOG_LEVELS).join(', ')}`);
-  }
-}
-
-/**
- * Send a test message to verify the bus is working
- */
-function sendTestMessage() {
-  messageBusMonitor.send('test', 'Message bus monitoring test');
-  console.log('Test message sent. If you see no other output, the message bus may not be properly connected.');
-}
-
-/**
- * Enable detailed channel message logging (high volume!)
- */
-function enableDetailedChannelLogging() {
-  messageBusMonitor.on('channel:message', ((source: string, ...args: unknown[]) => {
-    const channelId = String(args[0] || 'unknown');
-    const message = args[1];
-    console.log(...formatMessage('channel:message', source,
-      `Channel ${channelId} received message:`, message));
-  }) as MessageHandlerCb);
-  console.log('Detailed channel message logging enabled');
-}
-
-// Add detailed topic logging
-function enableDetailedTopicLogging() {
-  // Topic registry updates
-  messageBusMonitor.on('TopicRegistry:update', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('TopicRegistry:update', source, 'Topic registry updated:', ...args));
-  }) as MessageHandlerCb);
-  
-  // Topic creation and operations
-  messageBusMonitor.on('Topic:create', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('Topic:create', source, 'Topic created:', ...args));
-  }) as MessageHandlerCb);
-  
-  console.log('Detailed topic logging enabled');
-}
-
-// Add model state change logging
-function enableModelStateLogging() {
-  messageBusMonitor.on('state:change', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('state:change', source, 'Model state changed:', ...args));
-  }) as MessageHandlerCb);
-  
-  console.log('Model state change logging enabled');
-}
-
-// Add a specific function to monitor topic creation
-function monitorTopicCreation() {
-  // Listen for general debug messages related to topics
-  messageBusMonitor.on('TopicModel:debug', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('TopicModel:debug', source, ...args));
-  }) as MessageHandlerCb);
-  
-  // Listen specifically for topic creation events
-  messageBusMonitor.on('topic:create', ((source: string, topicId: unknown, channelId: unknown) => {
-    console.log(...formatMessage('topic:create', source, 
-      `Topic creation: ${String(topicId)} with channel ${String(channelId)}`));
-  }) as MessageHandlerCb);
-  
-  // Listen specifically for EveryoneTopic creation attempts
-  messageBusMonitor.on('topic:create:everyone', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('TOPIC_EVENT', source, 
-      `EveryoneTopic creation attempt`, ...args));
-  }) as MessageHandlerCb);
-  
-  // Listen for topic creation steps
-  messageBusMonitor.on('topic:creation:step', ((source: string, topicId: unknown, step: unknown, details: unknown) => {
-    console.log(...formatMessage('TOPIC_EVENT', source, 
-      `Topic creation step for ${String(topicId)}: ${String(step)}`, details));
-  }) as MessageHandlerCb);
-  
-  // Listen for topic creation failures
+  // Only log topic errors by default
   messageBusMonitor.on('topic:error', ((source: string, topicId: unknown, error: unknown) => {
     console.error(...formatMessage('topic:error', source, 
       `Topic creation failed for ${String(topicId)}:`, error));
   }) as MessageHandlerCb);
-  
-  console.log('Topic creation monitoring enabled');
 }
-
-// Add channel event system debug monitoring
-function enableChannelEventDebug() {
-  // Monitor ChannelManager events
-  messageBusMonitor.on('ChannelManager.processNewVersion', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('CHANNEL_EVENT', source, 
-      `ChannelManager.processNewVersion`, ...args));
-  }) as MessageHandlerCb);
-  
-  // Monitor channel creation specifically
-  messageBusMonitor.on('channel:create', ((source: string, channelId: unknown) => {
-    console.log(...formatMessage('CHANNEL_EVENT', source, 
-      `Channel creation: ${String(channelId)}`));
-  }) as MessageHandlerCb);
-  
-  // Monitor channel updates
-  messageBusMonitor.on('channel:update', ((source: string, channelInfoIdHash: unknown, channelId: unknown) => {
-    console.log(...formatMessage('CHANNEL_EVENT', source, 
-      `Channel updated: ${String(channelId)}, hash: ${String(channelInfoIdHash)}`));
-  }) as MessageHandlerCb);
-  
-  // Monitor OEvent operations related to channel events
-  messageBusMonitor.on('OEvent.listen', ((source: string, eventName: unknown, listenerCount: unknown) => {
-    console.log(...formatMessage('EVENT_DEBUG', source, 
-      `Listener added to ${eventName}, new count: ${listenerCount}`));
-  }) as MessageHandlerCb);
-  
-  messageBusMonitor.on('OEvent.emit', ((source: string, eventName: unknown, listenerCount: unknown) => {
-    console.log(...formatMessage('EVENT_DEBUG', source, 
-      `Emitting event ${eventName} to ${listenerCount} listeners`));
-  }) as MessageHandlerCb);
-  
-  // Add event listener for disconnect/removal events to debug listener loss
-  messageBusMonitor.on('OEvent.disconnect', ((source: string, eventName: unknown, remainingCount: unknown) => {
-    console.log(...formatMessage('EVENT_DEBUG', source, 
-      `Listener removed from ${eventName}, remaining: ${remainingCount}`));
-  }) as MessageHandlerCb);
-  
-  // Monitor for OEvent creation
-  messageBusMonitor.on('OEvent.create', ((source: string, eventName: unknown) => {
-    console.log(...formatMessage('EVENT_DEBUG', source, 
-      `OEvent created: ${eventName}`));
-  }) as MessageHandlerCb);
-  
-  // Monitor for channel event emission specifically
-  messageBusMonitor.on('ChannelManager.onUpdated:emit', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('CHANNEL_EVENT', source, 
-      `ChannelManager.onUpdated event emitted`, ...args));
-  }) as MessageHandlerCb);
-  
-  // Monitor TopicModel events
-  messageBusMonitor.on('TopicModel.init', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('TOPIC_EVENT', source, 
-      `TopicModel initialization`, ...args));
-  }) as MessageHandlerCb);
-  
-  messageBusMonitor.on('TopicModel.addTopicToRegistry', ((source: string, topicId: unknown, channelId: unknown) => {
-    console.log(...formatMessage('TOPIC_EVENT', source, 
-      `addTopicToRegistry - Starting for topic id: ${topicId}, channel: ${channelId}`));
-  }) as MessageHandlerCb);
-  
-  // Monitor TopicModel.createTopic specifically
-  messageBusMonitor.on('TopicModel.createTopic', ((source: string, topicId: unknown, params: unknown) => {
-    console.log(...formatMessage('TOPIC_EVENT', source, 
-      `TopicModel.createTopic called for ${String(topicId)}`, params));
-  }) as MessageHandlerCb);
-  
-  // Monitor TopicModel handling of channel events
-  messageBusMonitor.on('TopicModel.handleChannelEvent', ((source: string, ...args: unknown[]) => {
-    console.log(...formatMessage('TOPIC_EVENT', source, 
-      `TopicModel handling channel event`, ...args));
-  }) as MessageHandlerCb);
-  
-  console.log('Channel event system debugging enabled');
-}
-
-// Initialize the monitoring
-setupMonitoring();
-enableDetailedTopicLogging();
-enableModelStateLogging();
-monitorTopicCreation();
-enableChannelEventDebug();
-console.log('Message bus monitoring initialized');
 
 /**
  * Helper function to inject debug messages into the message bus
@@ -361,14 +271,60 @@ console.log('Message bus monitoring initialized');
  * @param args Additional arguments to include in the log
  */
 export function debugLog(type: string, source: string, message: string, ...args: unknown[]): void {
+  // Skip logging based on level to avoid unnecessary message bus traffic
+  if (!shouldLog(type)) {
+    return;
+  }
+  
   messageBusMonitor.send(type, source, message, ...args);
   
   // Also output directly to console with the right formatting to ensure visibility
   console.log(...formatMessage(type, source, message, ...args));
 }
 
-// Export utilities
+// Create placeholder functions that are no-ops when level is 'none'
+function setLogLevel(level: string) {
+  if (level in LOG_LEVELS) {
+    currentLogLevel = level;
+    console.log(`Log level set to: ${level}`);
+  } else {
+    console.error(`Invalid log level: ${level}. Valid levels are: ${Object.keys(LOG_LEVELS).join(', ')}`);
+  }
+}
+
+function sendTestMessage() {
+  if (currentLogLevel === 'none') return;
+  messageBusMonitor.send('test', 'Message bus monitoring test');
+}
+
+function enableDetailedChannelLogging() {
+  if (currentLogLevel === 'none') return;
+  console.log('Detailed channel logging not implemented in minimal mode');
+}
+
+function enableDetailedTopicLogging() {
+  if (currentLogLevel === 'none') return;
+  console.log('Detailed topic logging not implemented in minimal mode');
+}
+
+function enableModelStateLogging() {
+  if (currentLogLevel === 'none') return;
+  console.log('Model state logging not implemented in minimal mode');
+}
+
+function monitorTopicCreation() {
+  if (currentLogLevel === 'none') return;
+  console.log('Topic creation monitoring not implemented in minimal mode');
+}
+
+function enableChannelEventDebug() {
+  if (currentLogLevel === 'none') return;
+  console.log('Channel event debugging not implemented in minimal mode');
+}
+
+// Export utility functions
 export default {
+  debugLog,
   setLogLevel,
   sendTestMessage,
   enableDetailedChannelLogging,
@@ -376,7 +332,6 @@ export default {
   enableModelStateLogging,
   monitorTopicCreation,
   enableChannelEventDebug,
-  debugLog,
   
   // For advanced usage or testing
   messageBusMonitor

@@ -27,21 +27,40 @@ export class ChatModel {
   }
 
   /**
-   * Enter a topic room to start chatting
-   * @throws Error if topic room cannot be entered or does not exist
+   * Enter a topic room using content-addressed storage pattern
    */
-  async enterTopicRoom(topicId: string) {
+  async enterTopicRoom(topicId: string): Promise<TopicRoom> {
     if (!topicId) {
       throw new Error('Topic ID is required');
     }
 
     try {
-      // Check if topic exists by attempting to enter the room
-      this.currentTopicRoom = await this.topicModel.enterTopicRoom(topicId);
-      await this.refreshMessages();
+      // First get the topic hash using the ID
+      const topicHash = await this.topicModel.topics.queryHashById(topicId);
+      if (!topicHash) {
+        throw new Error(`Topic ${topicId} not found`);
+      }
+
+      // Get the topic object using the hash
+      const topic = await this.topicModel.topics.queryById(topicId);
+      if (!topic) {
+        throw new Error(`Topic ${topicId} data not found`);
+      }
+
+      // Verify channel exists and is accessible
+      const channelInfo = await this.channelManager.getObjects({
+        channelInfoIdHash: topic.channel
+      });
+
+      if (!channelInfo || channelInfo.length === 0) {
+        throw new Error(`Channel for topic ${topicId} not found or not accessible`);
+      }
+
+      // Enter the room using the verified topic
+      return await this.topicModel.enterTopicRoom(topicId);
     } catch (error) {
-      console.error('Failed to enter topic room:', error);
-      throw new Error('Failed to enter topic room: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      console.error(`Error entering topic room ${topicId}:`, error);
+      throw error;
     }
   }
 

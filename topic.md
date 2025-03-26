@@ -73,9 +73,27 @@ Each topic has a unique ID that identifies it in the system. The format of the t
    const topicChannelId = [myPersonId, otherPersonId].sort().join('<->');
    ```
 
-2. **Group Topics**: For group conversations, the topic ID is typically the group name.
+2. **AI Chat Topics**: For conversations with AI models, the topic ID follows this format:
+   ```
+   chat-with-[model-name]
+   ```
+   Where `[model-name]` is a slugified version of the model name (lowercase, with spaces replaced by hyphens).
 
-3. **System Topics**: Special topics like "everyone" or "glue" topics have specific IDs assigned during system initialization.
+   Example:
+   ```typescript
+   // Creating an AI chat topic ID
+   const modelName = "DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M";
+   const slugifiedName = modelName
+     .toLowerCase()
+     .replace(/\s+/g, '-')
+     .replace(/[^a-z0-9-]/g, '');
+   const topicId = `chat-with-${slugifiedName}`;
+   // Result: "chat-with-deepseek-r1-distill-qwen-15b-q4km"
+   ```
+
+3. **Group Topics**: For group conversations, the topic ID is typically the group name.
+
+4. **System Topics**: Special topics like "everyone" or "glue" topics have specific IDs assigned during system initialization.
 
 ### Accessing Topic IDs
 
@@ -235,6 +253,35 @@ const topic: Topic = {
 5. **Initialize Topic** (if needed):
    - Send an initial message to trigger storage system events
    - This step is required for proper topic initialization
+
+### Creating AI Chat Topics
+
+When creating a chat with an AI model, use the content-based approach for deterministic topic IDs:
+
+```typescript
+// Get the Person ID for the LLM
+const personId = await getPersonIdForLLM(llmName);
+
+// For AI chats, use "chat-with-[model-name]" format
+const modelName = llmName;
+const slugifiedName = modelName
+  .toLowerCase()
+  .replace(/\s+/g, '-')
+  .replace(/[^a-z0-9-]/g, '');
+const topicId = `chat-with-${slugifiedName}`;
+
+// Create a channel with this ID
+await channelManager.createChannel(topicId);
+
+// Create a topic using this channel
+await topicModel.createGroupTopic(
+  `Chat with ${llmName}`,  // topic name
+  topicId,                 // topic ID
+  null                     // channel owner (default)
+);
+```
+
+This approach ensures deterministic, content-based IDs for all topic types, aligning with our content-addressed database architecture and matching one.leute's implementation for regular chats.
 
 ## Entity Relationship Overview
 

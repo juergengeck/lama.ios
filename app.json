@@ -8,8 +8,7 @@
     "userInterfaceStyle": "light",
     "jsEngine": "hermes",
     "assetBundlePatterns": [
-      "src/assets/images/*",
-      "assets/models/*"
+      "src/assets/images/*"
     ],
     "ios": {
       "supportsTablet": true,
@@ -52,7 +51,7 @@
       ]
     },
     "web": {
-      "favicon": "./src/assets/images/small_logo.png"
+      "favicon": "./src/assets/images/lama.one.png"
     },
     "plugins": [
       "expo-router",
@@ -92,7 +91,9 @@
     },
     "runtimeVersion": "1.0.0",
     "developmentClient": {
-      "silentLaunch": false
+      "silentLaunch": false,
+      "enableEarlyDiagnostics": true,
+      "verboseLogging": true
     },
     "updates": {
       "enabled": false

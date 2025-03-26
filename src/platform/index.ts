@@ -1,3 +1,19 @@
+// Disable all debug output as early as possible - MUST be before any imports
+process.env.ONE_CORE_DEBUG = 'false';
+process.env.ONE_CORE_PROMISE_DEBUG = 'false';
+process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
+process.env.ONE_MODELS_DEBUG = 'false';
+process.env.ONE_CORE_LOCK_DEBUG = 'false';
+process.env.ONE_CORE_VERSION_DEBUG = 'false';
+process.env.ONE_CORE_STORAGE_DEBUG = 'false';
+process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
+process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
+process.env.ONE_CORE_NETWORK_DEBUG = 'false';
+process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
+process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
+process.env.DEBUG = '-*';  // Disable all debug output
+process.env.NODE_DEBUG = ''; // Disable Node.js internal debug
+
 /**
  * Platform-specific code initialization
  * 
@@ -27,10 +43,8 @@ import './udp';
 // Import UDP direct buffer module implementation
 import './udp-direct';
 
-// Log UDP module initialization
+// Log UDP module initialization without debug
 console.log(`[Platform] UDP Module initialized`);
-
-// Log UDP direct buffer module initialization
 console.log(`[Platform] UDP Direct Buffer Module initialized`);
 
 // Export our UDP implementation

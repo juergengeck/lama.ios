@@ -23,8 +23,7 @@ export interface UdpRemoteInfo {
   size: number;
 }
 
-// Enable debug logging for UDP
-Debug.enable('one:udp:*');
+// Initialize debug logger
 const debug = Debug('one:udp:model');
 
 // Debug check for Buffer implementation
