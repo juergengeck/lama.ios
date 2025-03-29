@@ -15,7 +15,7 @@ import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js'
 import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
-import type { LLMManager } from '../types/llm';
+import type { LLMManager } from '../types/ai';
 
 export interface Model extends BaseModel {
     questionnaireModel: QuestionnaireModel;

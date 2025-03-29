@@ -1,5 +1,6 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, GenerationProgressEvent, ModelStateEvent, ModelLoadEvent } from './types';
+import { LLMRecipe } from '../../recipes/llm';
 
 /**
  * Provider capabilities
@@ -39,10 +40,12 @@ export interface LLMProvider {
 
 /**
  * Main LLM model that coordinates between different providers
+ * and can be stored in channels
  */
 export class LLM {
   private providers: Map<string, LLMProvider> = new Map();
   private activeProvider?: LLMProvider;
+  private _localModel?: { path: string; loaded: boolean };
 
   /**
    * Event emitted when generation progress updates
@@ -63,6 +66,42 @@ export class LLM {
    * Event emitted when provider availability changes
    */
   public readonly onProviderChange = new OEvent<() => void>();
+
+  /**
+   * Get the path to the model file
+   */
+  get modelPath(): string | undefined {
+    return this._localModel?.path;
+  }
+
+  /**
+   * Set the path to the model file
+   */
+  set modelPath(path: string | undefined) {
+    if (!this._localModel) {
+      this._localModel = { path: path || '', loaded: false };
+    } else {
+      this._localModel.path = path || '';
+    }
+  }
+
+  /**
+   * Get whether the model is loaded
+   */
+  get loaded(): boolean {
+    return this._localModel?.loaded || false;
+  }
+
+  /**
+   * Set whether the model is loaded
+   */
+  set loaded(value: boolean) {
+    if (!this._localModel) {
+      this._localModel = { path: '', loaded: value };
+    } else {
+      this._localModel.loaded = value;
+    }
+  }
 
   /**
    * Register a provider with the model

@@ -4,11 +4,11 @@ import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 /**
- * Model type extending ONE's Recipe system
+ * Model configuration type for AIAssistant 
  */
-export interface Model extends Recipe {
+export interface Model {
   id: string;
-  name: OneObjectTypeNames;
+  name: string;
   description: string;
   isLocal: boolean;
 }
@@ -33,36 +33,6 @@ export interface ChatSession {
   createdAt: number;
   updatedAt: number;
 }
-
-/**
- * Default LLM models available in the system
- */
-export const DEFAULT_MODELS: Model[] = [
-  {
-    id: 'gpt-3.5-turbo',
-    name: 'LLM' as OneObjectTypeNames,
-    description: 'Fast and efficient',
-    isLocal: false,
-    $type$: 'Recipe',
-    rule: [],
-  },
-  {
-    id: 'gpt-4',
-    name: 'LLM' as OneObjectTypeNames,
-    description: 'Most capable',
-    isLocal: false,
-    $type$: 'Recipe',
-    rule: [],
-  },
-  {
-    id: 'local',
-    name: 'LLM' as OneObjectTypeNames,
-    description: 'Runs on device',
-    isLocal: true,
-    $type$: 'Recipe',
-    rule: [],
-  },
-];
 
 /**
  * Chat state for UI components

@@ -16,19 +16,22 @@ declare global {
   };
 }
 
-// Set this to false to disable all one.core debug logging
+// Disable core debug logging
 globalThis.__ONE_CORE_DEBUG__ = false;
 
-// Configure specific debug namespaces if needed
+// Disable all debug namespaces
 globalThis.__ONE_CORE_DEBUG_CONFIG__ = {
   // Core operations
-  'util/promise': false,      // Disable noisy promise serialization logs
-  'util/serialize': false,    // Disable serialization logs
-  'system/expo': false,       // Disable Expo platform logs
+  'util/promise': false,
+  'util/serialize': false,
+  'system/expo': false,
+  'storage/write': false,
+  'storage/read': false,
+  'network/udp': false,
+  'network/quic': false,
   
-  // Only enable specific high-level operations
-  'storage/write': true,      // Log storage write operations
-  'storage/read': true,       // Log storage read operations
-  'network/udp': true,        // Log UDP operations
-  'network/quic': true,       // Log QUIC operations
+  // Channel operations
+  'models/channel': false,
+  'channel/manager': false,
+  'channel/events': false
 }; 

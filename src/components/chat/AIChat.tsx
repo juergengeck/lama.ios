@@ -7,18 +7,55 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { View } from 'react-native';
-import type { ChatModel } from '@src/models/chat/ChatModel';
-import type { AIAssistantModel } from '@src/models/AIAssistantModel';
-import type { LLMUIModel } from '@src/types/llm';
-import type { LLM, LLMDefinition } from '@src/types/llm';
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
-import type { OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
+import { useTranslation } from 'react-i18next';
+import { StyleSheet } from 'react-native';
 import { Chat } from './Chat';
 import { ChatHeader } from './ChatHeader';
 import { LLMSelector } from './AIModelSelector';
-import { useTranslation } from 'react-i18next';
+import type { LLMUIModel, LLM, LLMDefinition } from '@src/types/llm';
+import type { OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
 import type { GenerationProgressEvent } from '../../models/ai/types';
-import { LLMManager } from '../../models/ai/LLMManager';
+import { LLMManager } from '@src/models/ai/LLMManager';
+import type { ChatModel } from '@src/models/chat/ChatModel';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
+import type SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel';
+
+/**
+ * Interface for the AIAssistantModel as used in this component
+ */
+interface AIAssistantModelInterface {
+  // Properties
+  ownerPersonId: SHA256IdHash<Person>;
+  channelManager: ChannelManager;
+  leuteModel: LeuteModel;
+  
+  // Methods
+  initializeAITopics(): Promise<void>;
+  enterTopicRoom(topicId: string): Promise<void>;
+  getModelStatus(): Promise<{
+    isInitialized: boolean;
+    metalEnabled: boolean;
+    metalReason?: string;
+  }>;
+  setupAIAssistant(model: LLM): Promise<void>;
+  getAIContacts(): Promise<any[]>; // Returns SomeoneModels
+  createNewTopic(name: string): Promise<string>;
+  setModel(model: LLM): Promise<void>;
+  generate(params: {
+    input: string;
+    maxTokens?: number;
+    temperature?: number;
+    topP?: number;
+    stopTokens?: string[];
+  }): Promise<{
+    text: string;
+    tokens?: number;
+    timeToGenerate?: number;
+  }>;
+}
 
 interface AIChatProps {
   /**
@@ -29,7 +66,7 @@ interface AIChatProps {
   /**
    * AI model instance
    */
-  aiModel: AIAssistantModel;
+  aiModel: AIAssistantModelInterface;
 
   /**
    * Loading state
@@ -72,11 +109,11 @@ export function AIChat({
     const initialize = async () => {
       try {
         // Get LLM manager instance
-        const llmManager = await LLMManager.getInstance(
-          aiModel.ownerPersonId,
-          aiModel.ownerSomeoneId,
-          aiModel.channelManager
-        );
+        const llmManager = await LLMManager.getInstance({
+          channelManager: aiModel.channelManager,
+          leuteModel: aiModel.leuteModel,
+          ownerPersonId: aiModel.ownerPersonId
+        });
         
         // Get known models and convert to UI format
         const knownModels = llmManager.getKnownModels();
@@ -131,19 +168,29 @@ export function AIChat({
 
       // Convert LLMUIModel to LLM
       const now = new Date().toISOString();
+      const currentTime = Date.now();
       const llmModel: LLM = {
         $type$: 'LLM',
-        filename: model.id,
+        filename: model.name,
         modelType: model.isLocal ? 'local' : 'cloud',
+        active: true,
         deleted: false,
+        creator: 'system',
+        created: currentTime,
+        modified: currentTime,
         createdAt: now,
         lastUsed: now,
         name: model.name,
         capabilities: model.capabilities,
         size: 0,
-        lastInitialized: Date.now(),
+        lastInitialized: currentTime,
         usageCount: 0,
-        personId: aiModel.ownerPersonId
+        personId: aiModel.ownerPersonId,
+        parameters: {
+          temperature: 0.7,
+          maxTokens: 2048,
+          threads: 4
+        }
       };
 
       // Set up AI assistant for this model

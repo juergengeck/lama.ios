@@ -10,7 +10,7 @@
 
 import type { Recipe, OneObjectTypeNames, BLOB } from '@refinio/one.core/lib/recipes.js';
 import type { LocalAISettings, CloudAISettings } from '../types/ai.js';
-import type { LLM } from '../types/llm';
+import type { LLM } from '../@OneObjectInterfaces';
 
 /**
  * Recipe for AI message processing status

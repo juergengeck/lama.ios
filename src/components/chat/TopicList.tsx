@@ -39,40 +39,74 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
   useEffect(() => {
     const loadTopics = async () => {
       try {
+        console.log('[TopicList] Loading topics...');
+        
         // Get all topics through the topic model's content-addressed storage
         const allTopics = await Promise.resolve(topicModel.topics);
+        console.log(`[TopicList] Found ${Object.keys(allTopics).length} topics in topicModel.topics`);
+        
+        // Debug log all topic IDs and names
+        console.log('[TopicList] Topic IDs:');
+        Object.entries(allTopics).forEach(([id, topicObj]) => {
+          if (topicObj && typeof topicObj !== 'function') {
+            console.log(`  - ${id}: ${(topicObj as any).name || 'Unnamed'}`);
+          }
+        });
+        
+        // Check for system topics
+        console.log('[TopicList] Checking for system topics...');
+        try {
+          const allTopicIds = Object.keys(allTopics);
+          const hasEveryone = allTopicIds.includes('EveryoneTopic');
+          const hasGlue = allTopicIds.includes('GlueTopic') || allTopicIds.includes('GlueOneTopic');
+          
+          console.log(`[TopicList] EveryoneTopic: ${hasEveryone ? 'Found' : 'Not found'}`);
+          console.log(`[TopicList] GlueTopic/GlueOneTopic: ${hasGlue ? 'Found' : 'Not found'}`);
+        } catch (error) {
+          console.warn('[TopicList] Error checking for system topics:', error);
+        }
         
         // Get topic details and messages in parallel
         const topicItems = await Promise.all(
           Object.entries(allTopics).map(async ([id, topicObj]) => {
             if (!topicObj || typeof topicObj === 'function') return null;
             
-            // Enter the room to get the latest topic state
-            const room = await topicModel.enterTopicRoom(id);
-            if (!room) return null;
+            try {
+              // Enter the room to get the latest topic state
+              console.log(`[TopicList] Entering topic room for ${id}`);
+              const room = await topicModel.enterTopicRoom(id);
+              if (!room) {
+                console.log(`[TopicList] Could not enter room for ${id}`);
+                return null;
+              }
 
-            // Get last message
-            const messages = await channelManager.getObjectsWithType(
-              'ChatMessage',
-              { channelId: id, orderBy: Order.Descending }
-            );
-            const lastMessage = messages[0];
+              // Get last message
+              const messages = await channelManager.getObjectsWithType(
+                'ChatMessage',
+                { channelId: id, orderBy: Order.Descending }
+              );
+              
+              // Get channel info to get participant count
+              const channelData = await channelManager.getObjectsWithType(
+                'ChannelInfo',
+                { channelId: id }
+              );
+              const channelInfo = channelData[0];
 
-            // Get channel info to get participant count
-            const channelData = await channelManager.getObjectsWithType(
-              'ChannelInfo',
-              { channelId: id }
-            );
-            const channelInfo = channelData[0];
-
-            const item: TopicListItem = {
-              id: room.topic.id,
-              name: room.topic.name || 'Untitled Topic',
-              lastMessage: lastMessage?.data?.text || '',
-              lastMessageTimestamp: lastMessage?.creationTime?.getTime() || 0,
-              participantCount: channelInfo?.sharedWith?.length || 0
-            };
-            return item;
+              const item: TopicListItem = {
+                id: room.topic.id,
+                name: room.topic.name || 'Untitled Topic',
+                lastMessage: messages[0]?.data?.text || '',
+                lastMessageTimestamp: messages[0]?.creationTime?.getTime() || 0,
+                participantCount: channelInfo?.sharedWith?.length || 0
+              };
+              
+              console.log(`[TopicList] Processed topic: ${item.name} (${item.id})`);
+              return item;
+            } catch (error) {
+              console.error(`[TopicList] Error processing topic ${id}:`, error);
+              return null;
+            }
           })
         );
 
@@ -81,9 +115,16 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
           .filter((item): item is TopicListItem => item !== null)
           .sort((a, b) => (b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0));
 
+        console.log(`[TopicList] Loaded ${validTopics.length} valid topics out of ${topicItems.length} total`);
+        
+        // Log topic details for debugging
+        validTopics.forEach(topic => {
+          console.log(`[TopicList] Topic: ${topic.name} (${topic.id}), Participants: ${topic.participantCount}`);
+        });
+        
         setTopics(validTopics);
       } catch (error) {
-        console.error('Error loading topics:', error);
+        console.error('[TopicList] Error loading topics:', error);
       }
     };
 

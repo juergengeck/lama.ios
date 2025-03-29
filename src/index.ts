@@ -1,3 +1,7 @@
+// Debug configuration must be first
+import './config/debug-env';
+import './config/one-core-debug';
+
 // Import global references first - must be loaded before anything else
 import './global/references';
 

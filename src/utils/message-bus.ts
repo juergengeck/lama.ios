@@ -5,13 +5,37 @@
  * This enables debugging of internal state changes and events across the app.
  */
 
+// DISABLE ALL LOGGING EXCEPT CHANNEL-RELATED LOGGING
+// Set environment variables as early as possible
+process.env.ONE_CORE_DEBUG = 'false';
+process.env.ONE_CORE_PROMISE_DEBUG = 'false';
+process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
+process.env.ONE_MODELS_DEBUG = 'true';  // Enable one.models debugging
+process.env.ONE_CORE_LOCK_DEBUG = 'false';
+process.env.ONE_CORE_VERSION_DEBUG = 'false';
+process.env.ONE_CORE_STORAGE_DEBUG = 'false';
+process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
+process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
+process.env.ONE_CORE_NETWORK_DEBUG = 'false';
+process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
+process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
+process.env.DEBUG = 'one:models:channel*,one:*:channel*,*channel*';  // Enable channel debug namespaces only
+process.env.NODE_DEBUG = '';
+process.env.DEBUG_COLORS = 'true';  // Enable colors for better readability
+process.env.ONE_MODELS_CHANNEL_DEBUG = 'true';  // Enable channel debugging
+process.env.ONE_MODELS_CHANNEL_VERBOSE = 'true';  // Enable verbose channel logging
+process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';  // Set debug level to show all channel logs
+process.env.MESSAGE_BUS_DEBUG = 'false';
+process.env.CHANNEL_MANAGER_DEBUG = 'true';  // Enable channel manager debugging
+process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
+
 import { createMessageBus as createOneCoreBus } from '@refinio/one.core/lib/message-bus.js';
 import Debug from 'debug';
 
 // Define the MessageHandlerCb type to match the expected callback structure
 type MessageHandlerCb = (source: string, ...messages: unknown[]) => void;
 
-// Check for environment variable override first
+// Define the log level filtering - use environment variable if available
 const getLogLevelFromEnv = (): string => {
   // First check for LAMA_LOG_LEVEL environment variable
   if (process.env.LAMA_LOG_LEVEL) {
@@ -109,7 +133,14 @@ const formatMessage = (type: string, source: string, ...args: unknown[]): string
 
 // Should the message be logged based on current log level
 const shouldLog = (type: string, source?: string, ...args: unknown[]): boolean => {
-  // For 'none' level, reject everything
+  // Always allow channel-related logs regardless of log level
+  if (type.toLowerCase().includes('channel') || 
+      (source && source.toLowerCase().includes('channel')) ||
+      args.some(arg => typeof arg === 'string' && arg.toLowerCase().includes('channel'))) {
+    return true;
+  }
+  
+  // For 'none' level, reject everything except channel-related logs
   if (currentLogLevel === 'none') {
     return false;
   }
@@ -209,14 +240,9 @@ const shouldLog = (type: string, source?: string, ...args: unknown[]): boolean =
     return false;
   }
   
-  // Special case: Only show ChannelManager logs if explicitly requested
-  // or if they contain error/failure messages
-  if (type.includes('ChannelManager') && 
-      currentLogLevel !== 'debug' &&
-      !type.includes('error') &&
-      !type.includes('fail') &&
-      !type.includes('critical')) {
-    return false;
+  // Special case: Always show ChannelManager logs
+  if (type.includes('ChannelManager')) {
+    return true;
   }
   
   const baseType = type.includes(':') ? type.split(':')[0] : type;
@@ -271,7 +297,20 @@ function setupMonitoring() {
  * @param args Additional arguments to include in the log
  */
 export function debugLog(type: string, source: string, message: string, ...args: unknown[]): void {
-  // Skip logging based on level to avoid unnecessary message bus traffic
+  // Always allow channel-related logs to pass through
+  const isChannelRelated = 
+    type.toLowerCase().includes('channel') || 
+    source.toLowerCase().includes('channel') ||
+    message.toLowerCase().includes('channel') ||
+    args.some(arg => typeof arg === 'string' && arg.toLowerCase().includes('channel'));
+  
+  if (isChannelRelated) {
+    messageBusMonitor.send(type, source, message, ...args);
+    console.log(...formatMessage(type, source, message, ...args));
+    return;
+  }
+  
+  // For non-channel-related logs, suppress them
   if (!shouldLog(type)) {
     return;
   }

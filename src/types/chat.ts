@@ -6,69 +6,22 @@ import { ReactElement } from 'react';
 import type { Recipe, RecipeRule, StringValue, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
+import { DEFAULT_AI_MODELS } from '../models/AIAssistantModel';
 
 /**
  * Interface for a chat model
  */
-export interface Model extends Omit<Recipe, 'name'> {
+export interface Model {
   id: string;
   name: string;
   description?: string;
   isLocal: boolean;
-  $type$: 'Recipe';
-  rule: RecipeRule[];
 }
 
 /**
  * Default available models
  */
-export const DEFAULT_MODELS: Model[] = [
-  {
-    id: 'gpt-4',
-    name: 'GPT-4',
-    description: 'Most capable model, best at creative and analytical tasks',
-    isLocal: false,
-    $type$: 'Recipe',
-    rule: [
-      {
-        itemprop: 'default',
-        itemtype: {
-          type: 'string'
-        } as StringValue
-      }
-    ]
-  },
-  {
-    id: 'gpt-3.5-turbo',
-    name: 'GPT-3.5',
-    description: 'Fast and efficient for most tasks',
-    isLocal: false,
-    $type$: 'Recipe',
-    rule: [
-      {
-        itemprop: 'default',
-        itemtype: {
-          type: 'string'
-        } as StringValue
-      }
-    ]
-  },
-  {
-    id: 'local',
-    name: 'Local LLM',
-    description: 'Runs entirely on your device',
-    isLocal: true,
-    $type$: 'Recipe',
-    rule: [
-      {
-        itemprop: 'default',
-        itemtype: {
-          type: 'string'
-        } as StringValue
-      }
-    ]
-  }
-];
+export { DEFAULT_AI_MODELS as DEFAULT_MODELS };
 
 /**
  * Interface for attachment view factory entries.

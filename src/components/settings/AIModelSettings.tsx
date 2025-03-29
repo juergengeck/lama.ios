@@ -24,7 +24,6 @@ import { getStorageDir } from '@refinio/one.core/lib/system/storage-base';
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import { LLMManager } from '@src/models/ai/LLMManager';
-import type { LLMDefinition } from '@src/types/llm';
 import type { LLM } from '@refinio/one.models/lib/models/LLM.js';
 import { useInstance } from '@src/providers/app/useInstance';
 import type { AIMetadata } from '../../@OneObjectInterfaces';
@@ -36,6 +35,7 @@ import type { Model as CoreModel } from '@refinio/one.models/lib/models/Model.js
 import { MdAdd, MdDelete, MdError } from 'react-icons/md';
 import type { ComponentType } from 'react';
 import { normalizeEmailOrModelName, createContact } from '@src/utils/contactUtils';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 // @ts-ignore
 const Card = require('../Card').default as ComponentType<any>;
 // @ts-ignore
@@ -436,24 +436,75 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     }
   }, [appModel]);
 
-  // Add automatic timeout for spinner to prevent UI getting stuck
+  // Listen for model updates and imports
   useEffect(() => {
-    let timeoutId: ReturnType<typeof setTimeout> | null = null;
+    console.log('[AIModelSettings] Setting up model update listeners');
     
-    // If importing is active, set a timeout to detect stuck imports
+    try {
+      const manager = appModel?.getModelManager();
+      if (manager) {
+        console.log('[AIModelSettings] Got model manager, setting up listeners');
+        
+        // Set up a single listener for the main model updates
+        manager.onModelsUpdated.listen(() => {
+          console.log('[AIModelSettings] Received model update event, reloading models');
+          loadModels();
+        });
+        console.log('[AIModelSettings] Set up model update listener');
+
+        // Keep separate listener for imports to handle UI state specific to imports
+        manager.onModelImported.listen((model: LLM) => {
+          console.log('[AIModelSettings] Received model import event for model:', model.name);
+          
+          // Check if this is the model we're waiting for
+          if (importing.active && importedModelRef.current === model.name) {
+            console.log('[AIModelSettings] Imported model matches pending import, clearing importing state');
+            
+            // Clear the importing state
+            setImporting(current => ({
+              ...current,
+              active: false,
+              file: null,
+              progress: 0,
+              status: null
+            }));
+            
+            // Clear the pending completion flag
+            setPendingImportCompletion(false);
+            
+            // Clear the imported model reference
+            importedModelRef.current = null;
+            
+            console.log('[AIModelSettings] Import spinner cleared based on direct model import notification');
+            
+            // Reload models to show the new one - this will be the only loadModels call for imports
+            loadModels();
+          }
+        });
+        console.log('[AIModelSettings] Set up model import listener');
+      } else {
+        console.warn('[AIModelSettings] Model manager not available');
+      }
+    } catch (err) {
+      console.error('[AIModelSettings] Error setting up model update listeners:', err);
+    }
+  }, [appModel, importing.active, loadModels]);
+
+  // Handle import timeout
+  useEffect(() => {
+    let timeoutId: ReturnType<typeof setTimeout> | undefined;
+    
     if (importing.active) {
-      console.log('[AIModelSettings] Setting 30 second timeout for import spinner');
-      timeoutId = setTimeout(async () => {
+      console.log('[AIModelSettings] Setting 15 second timeout for import spinner');
+      timeoutId = setTimeout(() => {
         console.log('[AIModelSettings] Import spinner timeout reached');
-        // Check if spinner is still showing after 30 seconds
+        
+        // Only clear the spinner if we're still showing it for the same import
         if (importing.active) {
-          console.error('[AIModelSettings] IMPORT TIMEOUT ERROR: Import spinner stuck for 30 seconds');
+          console.error('[AIModelSettings] IMPORT TIMEOUT ERROR: Import spinner stuck for 15 seconds');
+          console.error(`[AIModelSettings] Model being imported: ${importedModelRef.current || 'unknown'}`);
           
-          // Get current imported model name for diagnostic purposes
-          const modelBeingImported = importedModelRef.current;
-          console.error(`[AIModelSettings] Model being imported: ${modelBeingImported || 'unknown'}`);
-          
-          // Immediately hide the spinner to unblock the UI
+          // Clear the importing state
           setImporting(current => ({
             ...current,
             active: false,
@@ -462,116 +513,25 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
             status: null
           }));
           
-          // Reset the pending flag
+          // Clear the pending completion flag
           setPendingImportCompletion(false);
           
-          // THROW AN ERROR instead of silently handling it
-          const errorMessage = `Import process stuck for model: ${modelBeingImported || 'unknown'}. The import might be completed in the background, but the UI feedback mechanism failed.`;
-          
-          // Show error dialog with diagnostic info
-          Alert.alert(
-            t('ai.importError', { defaultValue: 'Import Process Error' }),
-            errorMessage
-          );
-          
-          // Throw the actual error - this will appear in logs/crash reports
-          throw new Error(errorMessage);
+          // Force a model reload to ensure we pick up any partial imports
+          console.log('[AIModelSettings] Import timed out, forcing model reload');
+          loadModels().catch(err => {
+            console.error('[AIModelSettings] Error reloading models after timeout:', err);
+          });
         }
-      }, 30000); // 30 seconds timeout
+      }, 15000); // Reduced from 30s to 15s
     }
     
     return () => {
-      // Clean up timeout if component unmounts or importing state changes
       if (timeoutId) {
         clearTimeout(timeoutId);
       }
     };
-  }, [importing.active, t]);
-  
-  // Modify the useEffect for loading models to be more explicit about loading states
-  useEffect(() => {
-    if (appModel) {
-      console.log('[AIModelSettings] Effect triggered, loading models');
-      // Set loading to true only when actively loading
-      setLoading(true);
-      loadingStateRef.current.isLoading = true;
-      
-      // Execute loadModels and handle its completion
-      loadModels().finally(() => {
-        // Always ensure loading is set to false when done
-        setLoading(false);
-        loadingStateRef.current.isLoading = false;
-        // Set the last load time to prevent immediate reloading
-        loadingStateRef.current.lastLoadTime = Date.now();
-      });
-    }
-  }, [isInitializing, appModel, loadModels]);
+  }, [importing.active, loadModels]);
 
-  // Set up a listener for model updates
-  useEffect(() => {
-    if (!appModel) return;
-    
-    try {
-      const manager = appModel.getModelManager();
-      if (!manager) {
-        console.warn('[AIModelSettings] Cannot set up model update listener: manager not available');
-        return;
-      }
-      
-      console.log('[AIModelSettings] Setting up model update listeners');
-      
-      // Listen for model updates - use listen() method instead of subscribe()
-      const unsubscribeModelsUpdated = manager.onModelsUpdated.listen(() => {
-        console.log('[AIModelSettings] Received model update event, reloading models');
-        // Update loading state ref consistently
-        loadingStateRef.current.isLoading = true;
-        loadModels().finally(() => {
-          loadingStateRef.current.isLoading = false;
-        });
-      });
-      
-      // Also listen for model imports - use listen() method instead of subscribe()
-      const unsubscribeModelImported = manager.onModelImported.listen((metadata: LLM) => {
-        console.log('[AIModelSettings] Received model import event for model:', metadata.name);
-        
-        // If we have an active import and the imported model matches what we're waiting for,
-        // directly clear the importing state rather than relying on the models list update
-        if (importing.active && importedModelRef.current === metadata.name) {
-          console.log('[AIModelSettings] Imported model matches pending import, clearing importing state');
-          setPendingImportCompletion(false);
-          importedModelRef.current = null;
-          
-          // Clear the importing state directly
-          setImporting(current => ({
-            ...current,
-            active: false,
-            file: null,
-            progress: 0,
-            status: null
-          }));
-          
-          console.log('[AIModelSettings] Import spinner cleared based on direct model import notification');
-        }
-        
-        // Still reload the models list to keep it up to date
-        loadingStateRef.current.isLoading = true;
-        loadModels().finally(() => {
-          loadingStateRef.current.isLoading = false;
-        });
-      });
-      
-      // Clean up listeners on unmount
-      return () => {
-        unsubscribeModelsUpdated();
-        unsubscribeModelImported();
-        console.log('[AIModelSettings] Cleaned up model update listeners');
-      };
-    } catch (err) {
-      console.error('[AIModelSettings] Error setting up model update listeners:', err);
-      return () => {}; // Return empty cleanup function
-    }
-  }, [appModel, loadModels]);
-  
   // Add an effect to reload models when the component becomes visible
   // but do it with debouncing to avoid continuous reloading
   useEffect(() => {
@@ -643,270 +603,83 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   };
 
   const handleFileImport = async () => {
-    let importTimeout: ReturnType<typeof setTimeout> | null = null;
-    
     try {
       console.log('[AIModelSettings] Starting file import process');
+      
+      // Set importing state to true to show spinner
       setImporting(current => ({
         ...current,
         active: true,
-        status: 'Selecting file...',
-        progress: 0.1
+        progress: 0,
+        status: 'Selecting file...'
       }));
       console.log('[AIModelSettings] Set importing active=true for file selection');
-      
+
+      // Pick file
       const result = await DocumentPicker.getDocumentAsync({
         type: '*/*',
         copyToCacheDirectory: true
       });
-      
-      if (result.canceled) {
-        console.log('[AIModelSettings] File selection canceled by user');
+
+      if (!result.canceled) {
+        const file = result.assets[0];
+        console.log(`[AIModelSettings] Selected file: ${file.name}, URI: ${file.uri}`);
+        
+        // Update importing state
         setImporting(current => ({
           ...current,
-          active: false
+          file: file.name,
+          progress: 0.3,
+          status: 'Importing model...'
         }));
-        console.log('[AIModelSettings] Set importing active=false after cancellation');
-        return;
-      }
-      
-      const file = result.assets[0];
-      
-      // Extract the original filename from the URI if possible
-      const originalFilename = file.name;
-      console.log(`[AIModelSettings] Selected file: ${originalFilename}, URI: ${file.uri}`);
-      
-      // Check if the file URI contains a UUID pattern (common with DocumentPicker)
-      const uriParts = file.uri.split('/');
-      const uriFilename = uriParts[uriParts.length - 1];
-      const isUUID = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\.\w+$/i.test(uriFilename);
-      
-      if (isUUID && (!originalFilename || originalFilename === uriFilename)) {
-        console.error('[AIModelSettings] Cannot import with UUID filename, no original filename available');
-        setImporting(current => ({
-          ...current,
+        console.log('[AIModelSettings] Updated importing state: Importing model... (0.3)');
+
+        // Get model manager
+        const manager = appModel?.getModelManager();
+        if (!manager) {
+          throw new Error('Model manager not available');
+        }
+        console.log('[AIModelSettings] Got model manager, starting import');
+
+        // Set the model name we're waiting for
+        importedModelRef.current = file.name;
+        
+        // Set up import options
+        const importOptions = {
+          uri: file.uri,
+          name: file.name.replace(/\.[^/.]+$/, ''), // Remove file extension
+          filename: file.name,
+          size: file.size || 0,
           active: false,
-          error: 'Could not determine original filename. Please try again or rename the file.'
-        }));
-        return;
-      }
-      
-      // First check if the app model is available
-      if (!appModel) {
-        console.error('[AIModelSettings] App model not available for import');
-        throw new Error('App initialization not complete. Please try again later.');
-      }
-      
-      // Check if the model manager is ready before proceeding
-      let manager;
-      try {
-        manager = appModel.getModelManager();
-      } catch (e) {
-        console.error('[AIModelSettings] Model manager not initialized:', e);
-        
-        // Instead of failing immediately, wait for the model manager to be ready if possible
-        if (appModel.onModelManagerReady) {
-          console.log('[AIModelSettings] Waiting for model manager to be ready...');
-          try {
-            await new Promise<void>((resolve, reject) => {
-              // Set a timeout to avoid hanging indefinitely
-              const timeout = setTimeout(() => {
-                reject(new Error('Timeout waiting for model manager'));
-              }, 5000);
-              
-              // Use a separate variable to track if we should still resolve
-              let shouldResolve = true;
-              
-              // Listen for the model manager ready event
-              try {
-                const listener = appModel.onModelManagerReady?.listen(() => {
-                  if (shouldResolve) {
-                    clearTimeout(timeout);
-                    shouldResolve = false;
-                    resolve();
-                  }
-                });
-                
-                if (!listener) {
-                  clearTimeout(timeout);
-                  reject(new Error('Could not attach model manager ready listener'));
-                }
-              } catch (e) {
-                console.error('[AIModelSettings] Error setting up model manager listener:', e);
-                clearTimeout(timeout);
-                reject(new Error('Failed to listen for model manager ready event'));
-              }
-            });
-            
-            // Try again after waiting
-            manager = appModel.getModelManager();
-            console.log('[AIModelSettings] Model manager is now ready');
-          } catch (waitError) {
-            console.error('[AIModelSettings] Failed while waiting for model manager:', waitError);
-            throw new Error('Model manager initialization failed. Please restart the app and try again.');
-          }
-        } else {
-          throw new Error('Model manager not available. Please restart the app and try again.');
-        }
-      }
-      
-      setImporting(current => ({
-        ...current,
-        file: originalFilename,
-        status: 'Importing model...',
-        progress: 0.3
-      }));
-      console.log('[AIModelSettings] Updated importing state: Importing model... (0.3)');
-      
-      console.log('[AIModelSettings] Got model manager, starting import');
-      
-      // Make sure to include all required fields when importing
-      // Most importantly, pass the original filename to ensure it's preserved
-      const importOptions = {
-        uri: file.uri,  // Pass the uri explicitly
-        name: originalFilename.replace(/\.(bin|gguf)$/, ''),
-        filename: originalFilename, // This is critical - pass the original filename
-        active: false,
-        deleted: false,
-        creator: 'user'
-      };
-      console.log('[AIModelSettings] Import options:', importOptions);
-      
-      // Set a timeout to detect if the importFromFile call hangs
-      importTimeout = setTimeout(() => {
-        console.error('[AIModelSettings] CRITICAL: importFromFile call has been running for over 60 seconds');
-        throw new Error('importFromFile operation timed out after 60 seconds');
-      }, 60000);
-      
-      console.log('[AIModelSettings] Calling manager.importFromFile...');
-      const importedModel = await manager.importFromFile(importOptions);
-      
-      // Clear the timeout since import completed
-      if (importTimeout) {
-        clearTimeout(importTimeout);
-        importTimeout = null;
-      }
-      
-      console.log('[AIModelSettings] Model imported successfully:', {
-        name: importedModel.name,
-        active: importedModel.active,
-        $type$: importedModel.$type$,
-        filename: importedModel.filename
-      });
-      
-      // Store the imported model name right after successful import
-      importedModelRef.current = importedModel.name;
-      console.log(`[AIModelSettings] Set importedModelRef.current to: ${importedModel.name}`);
-      
-      setImporting(current => ({
-        ...current,
-        status: 'Setting up AI assistant...',
-        progress: 0.7
-      }));
-      console.log('[AIModelSettings] Updated importing state: Setting up AI assistant... (0.7)');
-      
-      try {
-        // Get the AI assistant model from the app model
-        const aiAssistantModel = appModel.aiAssistantModel;
-        console.log('[AIModelSettings] Got AI assistant model');
-        
-        // Log the imported model details
-        console.log(`[AIModelSettings] Imported model details:`, {
-          name: importedModel.name,
-          filename: importedModel.filename,
-          provider: importedModel.provider || 'lama',
-          modelType: importedModel.modelType || 'local'
+          deleted: false,
+          creator: 'user'
+        };
+        console.log('[AIModelSettings] Import options:', importOptions);
+
+        // Start import
+        console.log('[AIModelSettings] Calling manager.importFromFile...');
+        await manager.importFromFile(file.uri, {
+          name: importOptions.name,
+          filename: importOptions.filename,
+          size: importOptions.size,
+          active: importOptions.active,
+          deleted: importOptions.deleted,
+          creator: importOptions.creator
         });
-        
-        // Ensure aiAssistantModel exists before using it
-        if (!aiAssistantModel) {
-          throw new Error('AIAssistantModel not available');
-        }
-        
-        // Contact creation is now handled automatically by AIAssistantModel's event listener
-        // No need to manually create the contact here
-        console.log(`[AIModelSettings] Contact will be created automatically via AIAssistantModel event listener`);
-        const aiSetupStart = Date.now();
-        
-        // Let's wait a moment to ensure the event has been processed
-        await new Promise(resolve => setTimeout(resolve, 500));
-        
-        console.log(`[AIModelSettings] AI setup completed in ${Date.now() - aiSetupStart}ms`);
 
-        // Run deduplication to clean up any duplicates that might have been created
-        try {
-          console.log('[AIModelSettings] Running contact duplication check');
-          // Set fixDuplicates to false to make it throw an error when duplicates are found
-          // This helps us identify the source of duplicate contacts
-          const duplicatesFound = await aiAssistantModel.deduplicateContacts({
-            logResults: true,
-            fixDuplicates: false
-          });
-          console.log(`[AIModelSettings] Duplicate check completed`);
-        } catch (dedupError) {
-          console.error('[AIModelSettings] CRITICAL: Duplicate contacts detected after import:', dedupError);
-          // Continue despite duplication error, but make it visible in logs for debugging
-          
-          // Show an alert about the duplicate contacts
-          Alert.alert(
-            'Duplicate Contacts Detected',
-            'Duplicate contacts were found after importing the model. This indicates an issue with the contact creation process. Please check the logs for details.',
-            [{ text: 'OK' }]
-          );
-        }
-
-        // Update importing status to show loading models
-        console.log('[AIModelSettings] About to update importing state for loading models');
-        setImporting(current => ({
-          ...current,
-          status: 'Updating models list...',
-          progress: 0.9
-        }));
-        console.log('[AIModelSettings] Updated importing state: Updating models list... (0.9)');
-        
-        // Mark that we're waiting for the models list to update
-        importedModelRef.current = importedModel.name;
+        // Note: We don't clear the importing state here
+        // It will be cleared when we receive the model imported event
         setPendingImportCompletion(true);
+        console.log('[AIModelSettings] Import initiated, waiting for completion event with pendingImportCompletion=true');
         
-        // Load models - this will now work correctly using the proper manager getter
-        console.log('[AIModelSettings] About to call loadModels() with spinner still showing');
-        const loadStart = Date.now();
-        
-        try {
-          await loadModels();
-          const loadTime = Date.now() - loadStart;
-          console.log(`[AIModelSettings] loadModels() completed in ${loadTime}ms, waiting for UI update`);
-          
-          // If loading takes too long, log a warning as it might indicate a problem
-          if (loadTime > 5000) {
-            console.warn(`[AIModelSettings] WARNING: loadModels() took ${loadTime}ms, which is unusually long`);
-          }
-          
-        } catch (loadError) {
-          console.error(`[AIModelSettings] loadModels() failed after ${Date.now() - loadStart}ms with error:`, loadError);
-          throw loadError; // Re-throw to be caught by outer catch block
-        }
+        // Reload models to ensure we see the imported model right away
+        loadModels().catch(error => {
+          console.error('[AIModelSettings] Error reloading models after import initiation:', error);
+        });
 
-        // The spinner will be hidden by the useEffect when models are loaded
-      } catch (aiError) {
-        console.error('[AIModelSettings] Failed to setup AI assistant:', aiError);
-        console.error('[AIModelSettings] Error details:', JSON.stringify(aiError, null, 2));
-        
-        // Show specific error to user
-        Alert.alert(
-          t('ai.importError'),
-          t('ai.setupError', { defaultValue: 'Model was imported but failed to set up AI assistant: ' }) + 
-            getErrorMessage(aiError)
-        );
-        
-        // Reset pending state
-        setPendingImportCompletion(false);
-        
-        // Don't clear importedModelRef since model was successfully imported
-        // This allows the onModelImported listener to still clear the spinner if triggered
-        
-        // Hide spinner on error
-        console.log('[AIModelSettings] Hiding spinner due to AI setup error');
+      } else {
+        // User cancelled
+        console.log('[AIModelSettings] File selection cancelled');
         setImporting(current => ({
           ...current,
           active: false,
@@ -914,31 +687,12 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
           progress: 0,
           status: null
         }));
-        
-        // Still attempt to load models to show what was imported
-        console.log('[AIModelSettings] Attempting to load models after AI setup error');
-        try {
-          await loadModels();
-          console.log('[AIModelSettings] Models loaded after AI setup error');
-        } catch (loadError) {
-          console.error('[AIModelSettings] Failed to load models after AI setup error:', loadError);
-        }
       }
-    } catch (err) {
-      // Clear the import timeout if it exists
-      if (importTimeout) {
-        clearTimeout(importTimeout);
-      }
+    } catch (error) {
+      console.error('[AIModelSettings] Error importing file:', error);
+      setError(getErrorMessage(error));
       
-      console.error('[AIModelSettings] Import failed:', err);
-      console.error('[AIModelSettings] Error details:', JSON.stringify(err, null, 2));
-      
-      // Reset error and importing state
-      setError(getErrorMessage(err));
-      setPendingImportCompletion(false);
-      
-      // Always ensure the spinner is cleared
-      console.log('[AIModelSettings] Hiding spinner due to import error');
+      // Clear importing state
       setImporting(current => ({
         ...current,
         active: false,
@@ -946,33 +700,6 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         progress: 0,
         status: null
       }));
-      
-      // Keep error popup for error conditions
-      Alert.alert(
-        t('ai.importError', { defaultValue: 'Import Error' }),
-        t('ai.importErrorMessage', { defaultValue: 'Failed to import model: ' }) + 
-          getErrorMessage(err)
-      );
-    } finally {
-      // Double-check that spinner is hidden in all cases
-      setTimeout(() => {
-        if (importing.active) {
-          console.error('[AIModelSettings] CRITICAL: URL import spinner still active in finally block, this indicates a deeper issue');
-          console.log('[AIModelSettings] URL import: Forcing spinner hide');
-          setImporting(current => ({
-            ...current,
-            active: false,
-            file: null,
-            progress: 0,
-            status: null
-          }));
-          
-          // Throw error for stuck spinner in development, log in production
-          if (__DEV__) {
-            throw new Error('Import spinner did not clear properly after URL import');
-          }
-        }
-      }, 100);
     }
   };
 
@@ -1125,8 +852,22 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
           );
         }
 
-        // Update importing status to show loading models
-        console.log('[AIModelSettings] About to update importing state for loading models');
+        // Activate the model to ensure contacts and topics are created
+        try {
+          console.log(`[AIModelSettings] Activating imported model: ${importedModel.name}`);
+          const modelManager = appModel.getModelManager();
+          if (modelManager && typeof modelManager.activateModel === 'function') {
+            await modelManager.activateModel(importedModel.name);
+            console.log(`[AIModelSettings] Model activated successfully: ${importedModel.name}`);
+          } else {
+            console.warn(`[AIModelSettings] Cannot activate model - activateModel method not available`);
+          }
+        } catch (error) {
+          console.error(`[AIModelSettings] Error activating model:`, error);
+        }
+
+        // About to update importing state for loading models
+        console.log(`[AIModelSettings] About to update importing state for loading models`);
         setImporting(current => ({
           ...current,
           status: 'Updating models list...',
@@ -1442,6 +1183,61 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       color: paperTheme.colors.onSurface,
     }
   });
+
+  // In the AIModelSettings component, add a helper function to create a topic for a model
+
+  /**
+   * Create or find a topic for an AI model
+   * @param modelName The name of the model to create a topic for
+   */
+  const createTopicForModel = async (modelName: string): Promise<string | undefined> => {
+    console.log(`[AIModelSettings] Creating topic for model: ${modelName}`);
+    try {
+      if (!appModel || !appModel.aiAssistantModel || !(appModel as any).topicModel) {
+        console.warn('[AIModelSettings] Cannot create topic - required models not available');
+        return undefined;
+      }
+      
+      // Generate a deterministic topic ID based on the model name
+      const slugifiedName = modelName
+        .toLowerCase()
+        .replace(/\s+/g, '-')
+        .replace(/[^a-z0-9-]/g, '');
+      const topicId = `chat-with-${slugifiedName}`;
+      
+      // Check if topic already exists
+      console.log(`[AIModelSettings] Checking if topic ${topicId} exists`);
+      const existingTopic = await (appModel as any).topicModel.topics.queryById(topicId);
+      
+      if (existingTopic) {
+        console.log(`[AIModelSettings] Topic ${topicId} already exists`);
+        return topicId;
+      }
+      
+      // Create the topic
+      console.log(`[AIModelSettings] Creating new topic: ${topicId}`);
+      
+      // Get LLM personId
+      const llmManager = appModel.getModelManager();
+      const models = await llmManager.listModels();
+      const model = models.find((m: any) => m.name === modelName);
+      
+      if (!model || !model.personId) {
+        console.warn(`[AIModelSettings] Cannot create topic - model ${modelName} not found or no personId`);
+        return undefined;
+      }
+      
+      // Create the topic by calling appModel.aiAssistantModel.createNewTopic
+      const topicName = `Chat with ${modelName}`;
+      const newTopicId = await appModel.aiAssistantModel.createNewTopic(modelName);
+      
+      console.log(`[AIModelSettings] Created topic with ID: ${newTopicId}`);
+      return newTopicId;
+    } catch (error) {
+      console.error(`[AIModelSettings] Error creating topic:`, error);
+      return undefined;
+    }
+  };
 
   return (
     <ScrollView style={{ flex: 1 }}>

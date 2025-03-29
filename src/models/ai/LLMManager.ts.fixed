@@ -1274,16 +1274,18 @@ export class LLMManager {
       return model.personId;
     }
     
-    // Create a new Person object
+    // Generate standardized email for the AI model
+    const email = this.generateAIEmail(model);
+    console.log(`[LLMManager.createLLMPerson] Generated email for model: ${email}`);
+    
+    // Create a new Person object with REQUIRED email field
     const personObj = {
       $type$: 'Person',
-      active: true,
-      deleted: false,
-      id: `llm-${model.name}-${Date.now()}`
+      email: email
     };
     
     try {
-      // Store the person object
+      // Store the person object using versioned storage
       const result = await storeVersionedObject(personObj);
       console.log(`[LLMManager.createLLMPerson] Created person with ID: ${result.idHash}`);
       return result.idHash as SHA256IdHash<Person>;
@@ -1927,6 +1929,72 @@ export class LLMManager {
       
     } catch (error) {
       console.error(`[LLMManager.setupLLMWithIdentity] Error setting up identity:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Activate a model by its ID, filename, or name
+   * 
+   * This makes the model active, which will trigger topic creation
+   * and contact creation if they don't already exist
+   * 
+   * @param modelIdOrFilenameOrName The model ID, filename, or name to activate
+   * @returns Promise that resolves when the model is activated
+   */
+  async activateModel(modelIdOrFilenameOrName: string): Promise<LLM> {
+    console.log(`[LLMManager.activateModel] Activating model: ${modelIdOrFilenameOrName}`);
+    
+    try {
+      // Find the model
+      const models = await this.listModels();
+      
+      // Find the model by ID, filename, or name
+      const model = models.find(m => 
+        (m as any).idHash === modelIdOrFilenameOrName || 
+        m.filename === modelIdOrFilenameOrName || 
+        m.filename === `${modelIdOrFilenameOrName}.gguf` || 
+        m.name === modelIdOrFilenameOrName
+      );
+      
+      if (!model) {
+        throw new Error(`[LLMManager.activateModel] Model not found: ${modelIdOrFilenameOrName}`);
+      }
+      
+      console.log(`[LLMManager.activateModel] Found model: ${model.name}`);
+      
+      // Set model to active if it's not already
+      if (!model.active) {
+        const updatedModel = {
+          ...model,
+          active: true,
+          modified: Date.now(),
+          lastUsed: new Date().toISOString()
+        };
+        
+        // Store the updated model
+        await this.storeModel(updatedModel);
+        console.log(`[LLMManager.activateModel] Model activated: ${model.name}`);
+        
+        // Emit model state changed event
+        this.onModelStateChanged.emit(updatedModel);
+        
+        // Ensure proper identity and topic creation
+        if (!model.personId) {
+          console.log(`[LLMManager.activateModel] Model ${model.name} doesn't have personId, setting up identity`);
+          await this.setupLLMWithIdentity(updatedModel);
+        }
+        
+        // Queue topic creation
+        this.queueTopicCreation(updatedModel);
+        
+        return updatedModel;
+      }
+      
+      console.log(`[LLMManager.activateModel] Model ${model.name} is already active`);
+      return model;
+    } catch (error) {
+      console.error(`[LLMManager.activateModel] Error activating model:`, error);
       throw error;
     }
   }

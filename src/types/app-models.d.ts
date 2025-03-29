@@ -21,46 +21,14 @@ declare module '@refinio/one.models/lib/models/App.js' {
   }
 }
 
+// Import the canonical LLM type
+import type { LLM } from './llm';
+
 // Declare module for @refinio/one.models/lib/models/LLM.js
 declare module '@refinio/one.models/lib/models/LLM.js' {
+  // Extend the canonical LLM interface with additional properties
+  // for compatibility with the library
   interface LLM {
-    $type$: 'LLM';
-    name: string;
-    modelType: 'local' | 'cloud' | string;
-    filename: string;
-    personId?: string;
-    deleted: boolean;
-    active: boolean;
-    creator: string;
-    created: number;
-    modified: number;
-    createdAt: string;
-    lastUsed: string;
-    usageCount: number;
-    size: number;
-    parameters: {
-      temperature?: number;
-      batchSize?: number;
-      threads?: number;
-      maxTokens?: number;
-      contextSize?: number;
-      mirostat?: number;
-      topK?: number;
-      topP?: number;
-    };
-    capabilities: string[];
-    architecture?: string;
-    checksum?: string;
-    provider?: string;
-    threads?: number;
-    contextLength?: number;
-    quantization?: string;
-    localModel?: {
-      path: string;
-      loaded: boolean;
-    };
-    lastInitialized: number;
-    $versionHash$?: string;
     // Extended properties
     contactId?: string;
     hasContact?: boolean;

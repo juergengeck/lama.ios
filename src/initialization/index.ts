@@ -1,8 +1,8 @@
-// Disable all debug output as early as possible - MUST be before any imports
+// Enable channel-related debug output, but disable other debug output
 process.env.ONE_CORE_DEBUG = 'false';
 process.env.ONE_CORE_PROMISE_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
-process.env.ONE_MODELS_DEBUG = 'false';
+process.env.ONE_MODELS_DEBUG = 'true';  // Enable one.models debugging
 process.env.ONE_CORE_LOCK_DEBUG = 'false';
 process.env.ONE_CORE_VERSION_DEBUG = 'false';
 process.env.ONE_CORE_STORAGE_DEBUG = 'false';
@@ -11,8 +11,12 @@ process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
 process.env.ONE_CORE_NETWORK_DEBUG = 'false';
 process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
-process.env.DEBUG = '-*';  // Disable all debug output
-process.env.NODE_DEBUG = ''; // Disable Node.js internal debug
+process.env.DEBUG = 'one:models:channel*,one:*:channel*,*channel*'; // Enable channel debug namespaces only
+process.env.NODE_DEBUG = '';
+process.env.ONE_MODELS_CHANNEL_DEBUG = 'true';  // Enable channel debugging
+process.env.ONE_MODELS_CHANNEL_VERBOSE = 'true';  // Enable verbose channel logging
+process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';  // Set debug level to show all channel logs
+process.env.CHANNEL_MANAGER_DEBUG = 'true';  // Enable channel manager debugging
 
 /**
  * Core module initialization
@@ -30,11 +34,16 @@ process.env.NODE_DEBUG = ''; // Disable Node.js internal debug
  * fully understand the dependencies between components.
  */
 
-// Import global references first - this must be the first import to establish our 
-// references before anything else loads
+// Import debug configuration first
+import { configureDebugEnvironment } from '../config/debug';
+
+// Configure debug environment before any other imports
+configureDebugEnvironment();
+
+// Import global references second
 import '../global/references';
 
-// Import preload second to ensure StateMachine and OEvent are loaded
+// Import preload third to ensure StateMachine and OEvent are loaded
 import './preload';
 
 import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
@@ -96,6 +105,13 @@ let platformInitialized = false;
 // Define recipe maps for reverse mapping
 const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>();
 
+// Import channelManagerSingleton functions directly without creating dependencies
+import {
+  getChannelManager as getSingletonManager,
+  getChannelManagerInstanceId,
+  hasChannelManager
+} from './channelManagerSingleton';
+
 /**
  * Get the global authenticator instance
  * This is safe to call before login
@@ -139,6 +155,40 @@ export async function createInstance(): Promise<MultiUser> {
       await initializePlatform();
     }
     
+    // Debug logging for recipes before registration
+    console.log('[Initialization] About to register recipes:', {
+      stableCount: RecipesStable.length,
+      experimentalCount: RecipesExperimental.length,
+      appRecipesCount: ALL_RECIPES.length
+    });
+    
+    // Log specific info about the LLM recipe
+    const llmRecipe = ALL_RECIPES.find(r => r.name === 'LLM');
+    if (llmRecipe) {
+      console.log('[Initialization] Found LLM recipe in ALL_RECIPES:', {
+        name: llmRecipe.name,
+        $type$: llmRecipe.$type$,
+        ruleCount: llmRecipe.rule.length
+      });
+      
+      // Check if modelPath is properly defined in the recipe
+      const modelPathRule = llmRecipe.rule.find(r => r.itemprop === 'modelPath');
+      if (modelPathRule) {
+        console.log('[Initialization] modelPath rule configuration:', {
+          optional: modelPathRule.optional || false,
+          type: modelPathRule.itemtype?.type || 'undefined'
+        });
+      } else {
+        console.error('[Initialization] modelPath rule not found in LLM recipe!');
+      }
+    } else {
+      console.error('[Initialization] LLM recipe not found in ALL_RECIPES array!');
+      
+      // Log each recipe name to debug
+      console.log('[Initialization] Available recipes in ALL_RECIPES:', 
+        ALL_RECIPES.map(r => r.name).join(', '));
+    }
+    
     // Create auth instance (minimal setup before login)
     authInstance = new MultiUser({
       directory: APP_CONFIG.name,
@@ -157,6 +207,48 @@ export async function createInstance(): Promise<MultiUser> {
     });
     
     console.log('[Initialization] Authenticator instance created');
+    
+    // Verify if recipes are properly registered
+    if (typeof (authInstance as any).getRecipes === 'function') {
+      const registeredRecipes = (authInstance as any).getRecipes() || [];
+      console.log('[Initialization] Registered recipes count:', registeredRecipes.length);
+      
+      // Look for LLM recipe in registered recipes
+      const registeredLLMRecipe = registeredRecipes.find((r: any) => r.name === 'LLM');
+      if (registeredLLMRecipe) {
+        console.log('[Initialization] LLM recipe successfully registered', {
+          name: registeredLLMRecipe.name,
+          ruleCount: registeredLLMRecipe.rule?.length || 0
+        });
+        
+        // Check if modelPath is properly registered
+        const registeredModelPathRule = registeredLLMRecipe.rule?.find((r: any) => r.itemprop === 'modelPath');
+        if (registeredModelPathRule) {
+          console.log('[Initialization] Registered modelPath rule:', {
+            optional: registeredModelPathRule.optional || false,
+            type: registeredModelPathRule.itemtype?.type
+          });
+        } else {
+          console.error('[Initialization] modelPath rule NOT found in registered LLM recipe!');
+        }
+      } else {
+        console.error('[Initialization] LLM recipe NOT found in registered recipes!');
+        
+        // Check for any duplicate recipe names
+        const recipeNameCounts = registeredRecipes.reduce((acc: any, recipe: any) => {
+          acc[recipe.name] = (acc[recipe.name] || 0) + 1;
+          return acc;
+        }, {});
+        
+        const duplicates = Object.entries(recipeNameCounts)
+          .filter(([_, count]) => (count as number) > 1)
+          .map(([name]) => name);
+          
+        if (duplicates.length > 0) {
+          console.error('[Initialization] Found duplicate recipe names:', duplicates);
+        }
+      }
+    }
     
     // Set up login/logout handlers
     authInstance.onLogin((instanceName, _secret) => {
@@ -202,15 +294,9 @@ const initializeMessageBus = async () => {
     // Import our streamlined message bus utility
     const messageBusUtils = await import('../utils/message-bus').then(m => m.default);
     
-    // Set log level to 'none' to disable all output
-    messageBusUtils.setLogLevel('none');
-    console.log('[Initialization] MessageBus output disabled');
-    
-    // Only enable detailed debugging if explicitly requested via LAMA_LOG_LEVEL
-    if (process.env.LAMA_LOG_LEVEL) {
-      messageBusUtils.setLogLevel(process.env.LAMA_LOG_LEVEL.toLowerCase());
-      console.log(`[Initialization] MessageBus log level set to ${process.env.LAMA_LOG_LEVEL}`);
-    }
+    // Set log level to 'debug' to enable channel-related output
+    messageBusUtils.setLogLevel('debug');
+    console.log('[Initialization] MessageBus output set to debug level to show channel logs');
     
     return true;
   } catch (error) {
@@ -325,17 +411,13 @@ export async function initializePlatform() {
   try {
     console.log('[Initialization] Starting platform initialization');
     
-    // Enable debug logging from one.core
+    // Disable debug logging from one.core
     try {
       const coreLogger = await import('@refinio/one.core/lib/logger.js');
-      coreLogger.startLogger({
-        includeInstanceName: true,
-        includeTimestamp: true,
-        types: ['error', 'alert', 'log', 'debug'] // Include all log types for maximum visibility
-      });
-      console.log('[Initialization] one.core logger enabled in debug mode');
+      coreLogger.stopLogger();
+      console.log('[Initialization] one.core logger disabled');
     } catch (error) {
-      console.warn('[Initialization] Unable to enable one.core logger:', error);
+      console.warn('[Initialization] Unable to disable one.core logger:', error);
     }
 
     // Initialize QUIC transport as early as possible
@@ -362,7 +444,7 @@ export async function initializePlatform() {
 }
 
 /**
- * Gets the LeuteModel singleton instance
+ * Get the LeuteModel instance
  */
 export function getLeuteModel(): any {
   const model = getModel();
@@ -374,15 +456,24 @@ export function getLeuteModel(): any {
 }
 
 /**
- * Gets the ChannelManager singleton instance
+ * Get the ChannelManager instance
+ * 
+ * IMPORTANT: This will only return an existing ChannelManager instance if one has been created.
+ * It will NOT try to create one if it doesn't exist. This prevents "myMainIdentity" errors.
+ * 
+ * ChannelManager MUST be created after LeuteModel is fully initialized.
  */
 export function getChannelManager(): any {
-  const model = getModel();
-  if (!model) {
-    console.warn('[Initialization] Cannot get ChannelManager - model not initialized');
+  console.log('[Initialization] Getting ChannelManager (if exists)');
+  const instance = getSingletonManager();
+  
+  if (!instance) {
+    console.warn('[Initialization] No ChannelManager instance exists yet. It must be created after LeuteModel is fully initialized.');
     return undefined;
   }
-  return model.channelManager;
+  
+  console.log(`[Initialization] Retrieved ChannelManager instance with ID: ${getChannelManagerInstanceId()}`);
+  return instance;
 }
 
 /**

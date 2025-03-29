@@ -1,9 +1,23 @@
 import type { Recipe, RecipeRule } from '@refinio/one.core/lib/recipes.js'
-import type { LLM } from '../types/llm'
+import type { LLM } from '../@OneObjectInterfaces'
 
 /**
  * Recipe for Large Language Models (LLMs)
  * Handles model metadata and filesystem references
+ * 
+ * NOTE: This recipe uses the LLM interface from src/@OneObjectInterfaces.d.ts,
+ * which is the canonical definition for LLM objects in the application.
+ * 
+ * IMPORTANT: The modelPath property must be included in this recipe as a non-optional
+ * property to ensure proper model storage. When a LLM object is stored in a channel,
+ * all properties must be defined in this recipe, otherwise ONE will reject the object
+ * with an "Unknown properties" error.
+ * 
+ * This follows the pattern described in one.core README.md where each property
+ * in the interface must have a corresponding entry in the recipe's rule array.
+ * 
+ * The recipe rules define the validation and serialization behavior for LLM objects,
+ * ensuring they can be properly stored in and retrieved from the ONE data system.
  */
 export const LLMRecipe: Recipe = {
     $type$: 'Recipe',
@@ -56,7 +70,12 @@ export const LLMRecipe: Recipe = {
         },
         {
             itemprop: 'capabilities',
-            itemtype: { type: 'array', item: { type: 'string' } }
+            itemtype: {
+                type: 'array',
+                item: {
+                    type: 'string'
+                }
+            }
         },
         {
             itemprop: 'lastInitialized',
@@ -70,89 +89,24 @@ export const LLMRecipe: Recipe = {
             itemprop: 'usageCount',
             itemtype: { type: 'number' }
         },
+        // Model parameters
         {
-            itemprop: 'personId',
-            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Person']) },
+            itemprop: 'temperature',
+            itemtype: { type: 'number' },
             optional: true
         },
         {
-            itemprop: 'someoneId',
-            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Someone']) },
+            itemprop: 'maxTokens',
+            itemtype: { type: 'number' },
             optional: true
         },
         {
-            itemprop: 'localModel',
-            itemtype: { 
-                type: 'object',
-                rules: [
-                    {
-                        itemprop: 'path',
-                        itemtype: { type: 'string' }
-                    },
-                    {
-                        itemprop: 'loaded',
-                        itemtype: { type: 'boolean' }
-                    }
-                ]
-            },
+            itemprop: 'contextSize',
+            itemtype: { type: 'number' },
             optional: true
         },
         {
-            itemprop: 'architecture',
-            itemtype: { type: 'string' },
-            optional: true
-        },
-        {
-            itemprop: 'parameters',
-            itemtype: { 
-                type: 'object',
-                rules: [
-                    {
-                        itemprop: 'temperature',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'batchSize',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'threads',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'maxTokens',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'contextSize',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'mirostat',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'topK',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    },
-                    {
-                        itemprop: 'topP',
-                        itemtype: { type: 'number' },
-                        optional: true
-                    }
-                ]
-            },
-            optional: true
-        },
-        {
-            itemprop: 'contextLength',
+            itemprop: 'batchSize',
             itemtype: { type: 'number' },
             optional: true
         },
@@ -162,12 +116,33 @@ export const LLMRecipe: Recipe = {
             optional: true
         },
         {
-            itemprop: 'quantization',
+            itemprop: 'mirostat',
+            itemtype: { type: 'number' },
+            optional: true
+        },
+        {
+            itemprop: 'topK',
+            itemtype: { type: 'number' },
+            optional: true
+        },
+        {
+            itemprop: 'topP',
+            itemtype: { type: 'number' },
+            optional: true
+        },
+        // Model metadata
+        {
+            itemprop: 'architecture',
             itemtype: { type: 'string' },
             optional: true
         },
         {
-            itemprop: 'downloadUrl',
+            itemprop: 'contextLength',
+            itemtype: { type: 'number' },
+            optional: true
+        },
+        {
+            itemprop: 'quantization',
             itemtype: { type: 'string' },
             optional: true
         },
@@ -180,6 +155,15 @@ export const LLMRecipe: Recipe = {
             itemprop: 'provider',
             itemtype: { type: 'string' },
             optional: true
+        },
+        {
+            itemprop: 'modelLoaded',
+            itemtype: { type: 'boolean' },
+            optional: true
+        },
+        {
+            itemprop: 'modelPath',
+            itemtype: { type: 'string' }
         },
         {
             itemprop: '$versionHash$',

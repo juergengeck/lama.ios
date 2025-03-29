@@ -13,7 +13,7 @@ import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
-import type { LLM } from '../types/llm';
+import type { LLM } from '../@OneObjectInterfaces';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import type { PersonDescriptionTypes, PersonStatus } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions.js';

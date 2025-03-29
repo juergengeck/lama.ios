@@ -1,782 +1,1244 @@
-import { getStorageDir } from '@refinio/one.core/lib/system/storage-base';
+// Core imports - using proper package resolution
+import { STORAGE } from '@refinio/one.core/lib/storage-base-common';
+import { getStorageDir, exists, fileSize, deleteFile } from '@refinio/one.core/lib/system/expo/storage-base';
+import { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
+import type { QueryOptions } from '@refinio/one.models/lib/models/ChannelManager.js';
+import type { ChannelInfo } from '@refinio/one.models/lib/recipes/ChannelRecipes.js';
+import type { Person, OneObjectTypes, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks';
-import { getObjectByIdHash, storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
-import { createError } from '@refinio/one.core/lib/errors';
-import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance';
-import type { LLMDefinition, LLM } from '../../types/llm';
-import { LLMRecipe } from '../../recipes/llm';
-import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object';
-import { STORAGE } from '@refinio/one.core/lib/storage-base-common.js';
-import type { BLOB, Person } from '@refinio/one.core/lib/recipes.js';
-import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
-import type { VersionedObjectResult } from '@refinio/one.core/lib/storage-versioned-objects';
-import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import type AIAssistantModel from '../../models/AIAssistantModel';
-import { 
-  getPersonIdByEmailOrModelName,
-  normalizeEmailOrModelName,
-  createContact,
-  getPersonIdForLLM,
-  createContactForLLM
-} from '../../utils/contactUtils';
+import { createMessageBus, type MessageBusObj } from '@refinio/one.core/lib/message-bus';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
 
-// Try to get objectEvents if it's available
-let objectEvents: any;
-try {
-  objectEvents = require('@refinio/one.models/lib/misc/ObjectEventDispatcher.js');
-} catch (error) {
-  console.warn("Could not load objectEvents:", error);
-  objectEvents = { init: () => console.warn("objectEvents.init is a no-op") };
+// Model imports
+import type { LLM } from '../../@OneObjectInterfaces';
+import type { LLMSettings } from '../../types/ai';
+
+// File system utilities
+import * as FileSystem from 'expo-file-system';
+
+// Debug imports
+import { startLogger } from '@refinio/one.core/lib/logger.js';
+import Debug from 'debug';
+
+// Initialize debug but don't enable it - controlled by message bus
+const debug = Debug('one:llm:manager');
+
+// Define minimal Channel interface for what we need
+interface Channel {
+  id: string;
+  owner?: string;
 }
 
-// Try to get app context from various global objects
-function getAppContext(): any {
-  try {
-    // Check for window object first (browser/React Native WebView)
-    if (typeof window !== 'undefined' && (window as any).app) {
-      return (window as any).app;
-    }
-    
-    // Check for globalThis (modern JS environments)
-    if (typeof globalThis !== 'undefined' && (globalThis as any).app) {
-      return (globalThis as any).app;
-    }
-    
-    // Check for self (Web Workers)
-    if (typeof self !== 'undefined' && (self as any).app) {
-      return (self as any).app;
-    }
-    
-    // For React Native, try the global object via this workaround
-    const globalObj = Function('return this')();
-    if (globalObj && globalObj.app) {
-      return globalObj.app;
-    }
-    
-    return null;
-  } catch (e) {
-    console.warn('Error accessing app context:', e);
-    return null;
-  }
+// Define interface for channel objects
+interface ChannelObject<T = any> {
+  data: T & {
+    $type$: string;
+  };
+}
+
+// Define test object type
+interface TestObject {
+  $type$: 'TestObject';
+  id: string;
+  name: string;
+  timestamp: number;
+}
+
+// Type for ChannelManager methods we use
+interface IChannelManager {
+  createChannel(channelId: string, owner?: any): Promise<SHA256IdHash<ChannelInfo>>;
+  getChannelInfo(channelId: string): Promise<ChannelInfo>;
+  setChannelSettingsMaxSize(channelInfoIdHash: SHA256IdHash<ChannelInfo>, maxSize: number): void;
+  setChannelSettingsAppendSenderProfile(channelInfoIdHash: SHA256IdHash<ChannelInfo>, enable: boolean): void;
+  setChannelSettingsRegisterSenderProfileAtLeute(channelInfoIdHash: SHA256IdHash<ChannelInfo>, enable: boolean): void;
+  postToChannel(channelId: string, data: any, channelOwner?: any, timestamp?: number, author?: any): Promise<void>;
+  getObjects(options: any): Promise<any[]>;
 }
 
 /**
- * Manager for LLM models and interactions
+ * Helper function to get filename from URI
+ */
+function getFilename(uri: string): string {
+  const parts = uri.split('/');
+  return parts[parts.length - 1];
+}
+
+/**
+ * Helper function to get name without extension
+ */
+function getNameWithoutExtension(filename: string): string {
+  const dotIndex = filename.lastIndexOf('.');
+  return dotIndex === -1 ? filename : filename.substring(0, dotIndex);
+}
+
+interface LLMImportOptions {
+  name?: string;
+  deleted?: boolean;
+  active?: boolean;
+  creator?: string;
+}
+
+/**
+ * Known models that can be downloaded and validated
+ */
+const KNOWN_MODELS: LLMSettings[] = [
+    {
+        id: 'tinyllama-1.1b',
+        name: 'TinyLlama 1.1B',
+        size: 1_017_611_264, // ~1GB
+        parametersCount: 1_100_000_000,
+        temperature: 0.7,
+        maxTokens: 2048,
+        threads: 4,
+        architecture: 'llama',
+        version: '1.0.0',
+        isLoaded: false,
+        capabilities: ['chat', 'inference'],
+        filename: 'tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf',
+        contextLength: 2048,
+        quantization: 'Q4_K_M',
+        downloadUrl: 'https://huggingface.co/TheBloke/TinyLlama-1.1B-Chat-v1.0-GGUF/resolve/main/tinyllama-1.1b-chat-v1.0.Q4_K_M.gguf'
+    },
+    {
+        id: 'deepseek-1.5b',
+        name: 'DeepSeek Distilled 1.5B',
+        size: 892_783_616, // ~850MB
+        parametersCount: 1_500_000_000,
+        temperature: 0.7,
+        maxTokens: 4096,
+        threads: 4,
+        architecture: 'qwen2',
+        version: '1.0.0',
+        isLoaded: false,
+        capabilities: ['chat', 'inference'],
+        filename: 'DeepSeek-R1-Distill-Qwen-1.5B-Q4_K_M.gguf',
+        contextLength: 4096,
+        quantization: 'Q4_K_M',
+        downloadUrl: 'https://huggingface.co/TheBloke/deepseek-coder-1.3b-base-GGUF/resolve/main/deepseek-coder-1.3b-base.Q4_K_M.gguf'
+    }
+];
+
+/**
+ * LLMManager class
  */
 export class LLMManager {
-  private static instance: LLMManager | null = null;
-  private models: Map<string, LLM> = new Map();
-  private modelStorage: string = 'models';
-  private initialized: boolean = false;
-  private storageBasePath: string = '';
-  private leuteModel: LeuteModel | null = null;
-  private static aiAssistantModel: AIAssistantModel | null = null;
-  private _cachedOwnerPersonId: SHA256IdHash<Person> | null = null;
-  
-  /** Event for model changes */
+  private channelManager: ChannelManager;
+  private fs: StorageStreams;
+  private models = new Map<string, LLM>();
+  private modelPaths = new Map<string, string>();
+  private modelLoadState = new Map<string, boolean>();
+
+  // Static instance
+  private static _instance: LLMManager;
+
+  // Events
+  private static readonly _modelChangedEvent = new OEvent<() => void>();
+  private static readonly _modelImportedEvent = new OEvent<(model: LLM) => void>();
+  private readonly _llmModelChangedEvent = new OEvent<(model: LLM) => void>();
+
+  /**
+   * Event emitted when a new model is imported
+   */
+  public readonly onModelImported = new OEvent<(metadata: LLM) => void>();
+
+  /**
+   * Event emitted when models are updated
+   */
   public readonly onModelsUpdated = new OEvent<() => void>();
-  public readonly onModelImported = new OEvent<(model: LLM) => void>();
-  public readonly onModelDeleted = new OEvent<(modelId: SHA256IdHash<LLM>) => void>();
-  public readonly onAIAssistantModelRegistered = new OEvent<(model: AIAssistantModel) => void>();
-  
-  /** Event emitter for model changes (legacy) */
-  public events = {
-    /** Model changed event */
-    modelChanged: new OEvent<(model: LLM) => void>(),
+
+  /**
+   * Event emitted when a model's state changes (activated/deactivated/loaded/unloaded)
+   */
+  public readonly onModelStateChanged = new OEvent<(model: LLM) => void>();
+
+  /**
+   * Event emitted when a model is removed
+   */
+  public readonly onModelRemoved = new OEvent<(modelId: string) => void>();
+
+  /**
+   * Event emitted when an AIAssistantModel is registered
+   */
+  public readonly onAIAssistantModelRegistered = new OEvent<(aiModel: any) => void>();
+
+  // Event getters
+  public static get modelChanged(): OEvent<() => void> {
+    return LLMManager._modelChangedEvent;
+  }
+
+  public static get modelImported(): OEvent<(model: LLM) => void> {
+    return LLMManager._modelImportedEvent;
+  }
+
+  public get onLLMModelChanged(): OEvent<(model: LLM) => void> {
+    return this._llmModelChangedEvent;
+  }
+
+  private _cachedChannelInfoHash: SHA256IdHash<ChannelInfo> | null = null;
+
+  // Add this property to track the actual channel ID
+  private _llmChannelId: string = 'llm';
+
+  // Add this property to track if channel listener is already set up
+  private _channelListenerSetup = false;
+
+  constructor(
+    channelManager: ChannelManager,
+    fs: StorageStreams
+  ) {
+    this.channelManager = channelManager;
+    this.fs = fs;
     
-    /**
-     * Listen for model events
-     */
-    listen: function(callback: (model: LLM) => void) {
-      return this.modelChanged.listen(callback);
+    // Enable debug for OEvent instances
+    LLMManager._modelChangedEvent.setEventName('LLMManager.modelChanged');
+    LLMManager._modelChangedEvent.enableDebug(true);
+    
+    LLMManager._modelImportedEvent.setEventName('LLMManager.modelImported');
+    LLMManager._modelImportedEvent.enableDebug(true);
+    
+    this._llmModelChangedEvent.setEventName('LLMManager.llmModelChanged');
+    this._llmModelChangedEvent.enableDebug(true);
+    
+    this.onModelImported.setEventName('LLMManager.onModelImported');
+    this.onModelImported.enableDebug(true);
+    
+    this.onModelsUpdated.setEventName('LLMManager.onModelsUpdated');
+    this.onModelsUpdated.enableDebug(true);
+    
+    this.onModelStateChanged.setEventName('LLMManager.onModelStateChanged');
+    this.onModelStateChanged.enableDebug(true);
+    
+    this.onModelRemoved.setEventName('LLMManager.onModelRemoved');
+    this.onModelRemoved.enableDebug(true);
+    
+    this.onAIAssistantModelRegistered.setEventName('LLMManager.onAIAssistantModelRegistered');
+    this.onAIAssistantModelRegistered.enableDebug(true);
+
+    // Enable message bus debugging for LLMManager
+    const messageBus = createMessageBus('LLMManager');
+    (messageBus as any).debug = true;
+    console.log('[LLMManager] Created message bus with debug enabled');
+
+    // Subscribe to ALL channel events from ONE model message bus
+    messageBus.on('CHANNEL', (source: string, message: any) => {
+      console.log('[LLMManager] Received CHANNEL message:', {
+        source,
+        type: message.type,
+        channelId: message.channelId,
+        matchesCurrentChannel: message.channelId === this._llmChannelId,
+        time: message.time,
+        dataLength: message.data?.length || 0,
+        data: message.data ? `${JSON.stringify(message.data).substring(0, 100)}...` : 'null'
+      });
+      
+      if (message.type === 'update' && message.channelId === this._llmChannelId) {
+        console.log(`[LLMManager] Channel update for our LLM channel ${this._llmChannelId}, reloading models`);
+        this.recoverModelsFromStorage().catch(console.error);
+      } else if (message.type === 'update' && message.channelId === 'llm' && this._llmChannelId !== 'llm') {
+        console.log(`[LLMManager] Channel update for default LLM channel 'llm', but we're using ${this._llmChannelId}. Checking if we should update.`);
+        // Let's check if we have any objects in our channel before deciding to switch back
+        this.channelManager.getObjects({ channelId: this._llmChannelId })
+          .then(objects => {
+            const objectCount = objects?.length || 0;
+            console.log(`[LLMManager] Current channel ${this._llmChannelId} has ${objectCount} objects`);
+            
+            if (objectCount === 0) {
+              console.log(`[LLMManager] Current channel is empty, checking if default channel 'llm' has objects`);
+              // Check if default channel has objects
+              return this.channelManager.getObjects({ channelId: 'llm' });
+            }
+            return null;
+          })
+          .then(defaultObjects => {
+            if (defaultObjects) {
+              const defaultObjectCount = defaultObjects.length || 0;
+              console.log(`[LLMManager] Default channel 'llm' has ${defaultObjectCount} objects`);
+              
+              if (defaultObjectCount > 0) {
+                console.log(`[LLMManager] Switching back to default channel 'llm' which has objects`);
+                this._llmChannelId = 'llm';
+                this.recoverModelsFromStorage().catch(console.error);
+              }
+            }
+          })
+          .catch(error => {
+            console.error(`[LLMManager] Error checking object counts:`, error);
+          });
+      }
+    });
+    
+    // Subscribe to STORAGE events to track where objects are saved
+    messageBus.on('STORAGE', (source: string, message: any) => {
+      console.log('[LLMManager] Received STORAGE message:', {
+        source,
+        operation: message.operation,
+        key: message.key,
+        channelRelated: message.key?.includes('channel'),
+        llmRelated: message.key?.includes('llm') || (message.data && JSON.stringify(message.data).includes('LLM')),
+        dataType: message.data ? typeof message.data : 'null',
+        dataPreview: message.data ? `${JSON.stringify(message.data).substring(0, 100)}...` : 'null'
+      });
+      
+      // Try to parse the data to detect channel or LLM-related objects
+      if (message.data && typeof message.data === 'object') {
+        try {
+          const dataStr = JSON.stringify(message.data);
+          if (dataStr.includes('channelId') || dataStr.includes('Channel')) {
+            console.log('[LLMManager] ⚠️ Channel-related STORAGE operation detected:', {
+              operation: message.operation,
+              key: message.key,
+              channelIds: this.extractChannelIds(dataStr)
+            });
+          }
+          
+          if (dataStr.includes('LLM') || dataStr.includes('$type$')) {
+            console.log('[LLMManager] 🔍 LLM-related STORAGE operation detected:', {
+              operation: message.operation,
+              key: message.key
+            });
+          }
+        } catch (error) {
+          // Just ignore parsing errors
+        }
+      }
+    });
+    
+    // Subscribe to SERIALIZE events to track object serialization issues
+    messageBus.on('SERIALIZE', (source: string, message: any) => {
+      if (message.error) {
+        console.error('[LLMManager] ❌ Serialization error:', {
+          source,
+          operation: message.operation,
+          error: message.error
+        });
+      } else if (message.operation === 'serialize' || message.operation === 'deserialize') {
+        // Only log serialization of LLM-related objects
+        const dataStr = message.data ? JSON.stringify(message.data).substring(0, 200) : '';
+        if (dataStr.includes('LLM') || (message.objectType && message.objectType === 'LLM')) {
+          console.log(`[LLMManager] ${message.operation === 'serialize' ? '📦' : '📭'} ${message.operation}:`, {
+            source, 
+            objectType: message.objectType,
+            dataPreview: dataStr + '...'
+          });
+        }
+      }
+    });
+    
+    // Subscribe to RECIPE events to track recipe validation
+    messageBus.on('RECIPE', (source: string, message: any) => {
+      // Always log recipe errors
+      if (message.error) {
+        console.error('[LLMManager] ❌ Recipe validation error:', {
+          source,
+          operation: message.operation,
+          recipe: message.recipe,
+          objectType: message.objectType,
+          error: message.error
+        });
+      } 
+      // Only log successful operations if they're related to LLM
+      else if (message.objectType === 'LLM' || (message.recipe && message.recipe.includes('LLM'))) {
+        console.log('[LLMManager] ✅ Recipe operation:', {
+          source,
+          operation: message.operation,
+          recipe: message.recipe,
+          objectType: message.objectType,
+          result: message.result
+        });
+      }
+    });
+    
+    console.log('[LLMManager] Subscribed to multiple message bus events for debugging');
+
+    // Enable channel manager debug output
+    if ('enableDebug' in this.channelManager) {
+      (this.channelManager as any).enableDebug(true);
     }
-  };
-  
-  /**
-   * Get the singleton instance of LLMManager or create a new one
-   * @param leuteModel LeuteModel to use
-   * @returns The LLMManager instance
-   */
-  public static getInstance(leuteModel: LeuteModel): LLMManager {
-    if (!LLMManager.instance) {
-      LLMManager.instance = new LLMManager(leuteModel);
+    if ('setDebugPrefix' in this.channelManager) {
+      (this.channelManager as any).setDebugPrefix('[LLMManager ChannelManager]');
     }
-      return LLMManager.instance;
+  }
+
+  /**
+   * Get instance of LLMManager
+   */
+  public static async getInstance({
+    channelManager,
+    fs,
+  }: {
+    channelManager: ChannelManager;
+    fs: StorageStreams;
+  }): Promise<LLMManager> {
+    console.log("[LLMManager.getInstance] Creating LLMManager");
+
+    // Create a new instance if none exists
+    if (!LLMManager._instance) {
+      // Enable debug settings via environment variables
+      process.env.ONE_CORE_DEBUG = 'true';
+      process.env.ONE_CORE_PROMISE_DEBUG = 'true';
+      process.env.ONE_CORE_SERIALIZE_DEBUG = 'true';
+      process.env.ONE_MODELS_DEBUG = 'true';
+      process.env.ONE_CORE_LOCK_DEBUG = 'true';
+      process.env.ONE_CORE_VERSION_DEBUG = 'true';
+      process.env.ONE_CORE_STORAGE_DEBUG = 'true';
+      process.env.ONE_CORE_PLATFORM_DEBUG = 'true';
+      process.env.ONE_CORE_TRANSPORT_DEBUG = 'true';
+      process.env.ONE_CORE_NETWORK_DEBUG = 'true';
+      process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'true';
+      process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'true';
+      process.env.DEBUG = '*';  // Enable all debug output
+      console.log("[LLMManager.getInstance] Enabled debug settings via environment variables");
+
+      // Wait for ChannelManager to be initialized by checking if we can list channels
+      try {
+        console.log("[LLMManager.getInstance] Checking if ChannelManager is initialized");
+        await channelManager.channels();
+      } catch (error) {
+        console.log("[LLMManager.getInstance] ChannelManager not initialized, waiting...");
+        await new Promise<void>((resolve) => {
+          const checkInit = async () => {
+            try {
+              await channelManager.channels();
+              resolve();
+            } catch {
+              setTimeout(checkInit, 100);
+            }
+          };
+          checkInit();
+        });
+      }
+
+      LLMManager._instance = new LLMManager(channelManager, fs);
+
+      // Ensure the LLM channel exists
+      try {
+        await LLMManager._instance.ensureLLMChannelExists();
+        console.log(`[LLMManager.getInstance] Ensured LLM channel exists`);
+      } catch (error) {
+        console.error(`[LLMManager.getInstance] Failed to ensure LLM channel exists: ${error}`);
+        throw error;
+      }
+
+      // Load existing models
+      try {
+        await LLMManager._instance.recoverModelsFromStorage();
+      } catch (error) {
+        console.error(`[LLMManager.getInstance] Failed to recover models from storage: ${error}`);
+      }
+    }
+
+    // Return the singleton instance
+    return LLMManager._instance;
+  }
+
+  /**
+   * Notify listeners that models have changed
+   * @private
+   */
+  private async _notifyModelChanged(): Promise<void> {
+    console.log('[LLMManager.notifyModelChanged] Notifying listeners of model changes');
+    try {
+      LLMManager._modelChangedEvent.emit();
+    } catch (error) {
+      console.error('[LLMManager.notifyModelChanged] Error notifying model change:', error);
+    }
+  }
+
+  /**
+   * Notify listeners that LLM models have changed
+   * @private
+   */
+  private async _notifyLLMModelChanged(llm: LLM): Promise<void> {
+    console.log('[LLMManager.notifyLLMModelChanged] Notifying listeners of LLM model changes:', llm.name);
+    try {
+      this._llmModelChangedEvent.emit(llm);
+    } catch (error) {
+      console.error('[LLMManager.notifyLLMModelChanged] Error notifying LLM model change:', error);
+    }
+  }
+
+  /**
+   * Ensures that a channel for LLM models exists
+   * Creates one if it doesn't exist and configures it properly
+   * @returns Promise resolving to the channel ID hash
+   */
+  private async ensureLLMChannelExists(): Promise<SHA256IdHash<ChannelInfo>> {
+    // List all channels to check for existing LLM channel
+    const channels = await this.channelManager.channels();
+    debug('[LLMManager.ensureLLMChannelExists] All channels:', channels.map(c => ({ 
+      id: c.id, 
+      owner: c.owner,
+      channelInfo: c
+    })));
+    
+    const llmChannel = channels.find((channel: Channel) => channel.id === this._llmChannelId);
+    
+    if (llmChannel) {
+      debug(`[LLMManager.ensureLLMChannelExists] Found existing LLM channel with ID ${this._llmChannelId}:`, {
+        id: llmChannel.id,
+        owner: llmChannel.owner,
+        channelInfo: llmChannel
+      });
+      
+      // Get the channel info hash by using createChannel which returns the hash for existing channels
+      const channelInfoIdHash = await this.channelManager.createChannel(this._llmChannelId);
+      debug(`[LLMManager.ensureLLMChannelExists] Using existing channel hash for ID ${this._llmChannelId}:`, channelInfoIdHash);
+      return channelInfoIdHash;
+    }
+
+    debug(`[LLMManager.ensureLLMChannelExists] Creating new LLM channel with ID ${this._llmChannelId}`);
+    const channelInfoIdHash = await this.channelManager.createChannel(this._llmChannelId);
+    debug(`[LLMManager.ensureLLMChannelExists] Created new channel with ID ${this._llmChannelId}, hash:`, channelInfoIdHash);
+
+    // Configure channel settings using the hash
+    debug('[LLMManager.ensureLLMChannelExists] Configuring channel settings');
+    await this.channelManager.setChannelSettingsMaxSize(ensureIdHash(channelInfoIdHash), 1024 * 1024 * 100); // 100MB
+    await this.channelManager.setChannelSettingsAppendSenderProfile(ensureIdHash(channelInfoIdHash), true);
+    await this.channelManager.setChannelSettingsRegisterSenderProfileAtLeute(ensureIdHash(channelInfoIdHash), true);
+
+    return channelInfoIdHash;
   }
   
   /**
-   * Clear the singleton instance (for cleanup or tests)
+   * Helper to extract channel IDs from a JSON string
    */
-  public static clearInstance(): void {
-    console.log("[LLMManager] Clearing instance");
-    LLMManager.instance = null;
+  private extractChannelIds(jsonStr: string): string[] {
+    const channelIds: string[] = [];
+    const channelIdRegex = /"channelId"\s*:\s*"([^"]+)"/g;
+    let match;
+    
+    while ((match = channelIdRegex.exec(jsonStr)) !== null) {
+      channelIds.push(match[1]);
+    }
+    
+    return channelIds;
   }
   
   /**
-   * Constructor - directly instantiable, but typically used via getInstance()
-   * @param leuteModel LeuteModel dependency
+   * Recover LLM models from channel storage
    */
-  constructor(leuteModel: LeuteModel) {
-    this.leuteModel = leuteModel;
-    // Models directory is fixed and will be created when needed
-    const storageDir = "models";
-    this.modelStorage = storageDir;
-      this.initialized = true;
-  }
-  
-  /**
-   * Get the path to the model storage directory
-   */
-  private getModelStoragePath(): string {
-    return `${this.storageBasePath}/${this.modelStorage}`;
-  }
-  
-  /**
-   * Gets all LLM objects using ONE.core approved patterns
-   * This method follows the ONE architecture by using approved API patterns
-   */
-  private async getLLMObjectsFromRepository(): Promise<string[]> {
-    console.log("[LLMManager] Getting LLM objects using approved patterns");
+  private async recoverModelsFromStorage(): Promise<LLM[]> {
+    const channelInfoIdHash = await this.ensureLLMChannelExists();
+    console.log(`[LLMManager.recoverModelsFromStorage] Channel ${this._llmChannelId} hash:`, channelInfoIdHash);
+    
+    // Debug: Show the query we're about to execute
+    const queryParams: QueryOptions = { 
+      channelId: this._llmChannelId,
+      orderBy: Order.Descending,
+      type: 'LLM' as OneObjectTypeNames  // Cast to correct type
+    };
+    console.log('[LLMManager.recoverModelsFromStorage] Executing query:', queryParams);
     
     try {
-      // First try using the cache directly
-      const cachedModelIds = Array.from(this.models.keys());
+      // Get all objects from the channel
+      const objects = await this.channelManager.getObjects(queryParams);
       
-      // We'll use the recipe system to verify model IDs
-      const llmTemplate = { $type$: 'LLM' };
+      // Debug: Inspect structure of returned objects
+      console.log('[LLMManager.recoverModelsFromStorage] Got response:', {
+        isArray: Array.isArray(objects),
+        length: objects?.length || 0,
+        objectType: objects ? typeof objects : 'null'
+      });
       
-      // If we already have models cached, just return those IDs
-      if (cachedModelIds.length > 0) {
-        console.log(`[LLMManager] Using ${cachedModelIds.length} models from cache`);
-        return cachedModelIds;
+      if (!objects || objects.length === 0) {
+        console.log('[LLMManager.recoverModelsFromStorage] No LLM objects found in channel');
+        
+        // Debug: check all channels to see what's available
+        const channels = await this.channelManager.channels();
+        console.log('[LLMManager.recoverModelsFromStorage] Available channels:', 
+          channels.map(c => ({ id: c.id, owner: c.owner })));
+          
+        // Try both 'llm' and our channel ID if they're different - but only try once
+        const channelsToCheck = [this._llmChannelId];
+        if (this._llmChannelId !== 'llm') {
+          channelsToCheck.push('llm');
+        }
+        
+        let foundInAlternateChannel = false;
+        
+        for (const channelId of channelsToCheck) {
+          try {
+            const allChannelObjects = await this.channelManager.getObjects({ 
+              channelId: channelId,
+              orderBy: Order.Descending 
+            });
+            console.log(`[LLMManager.recoverModelsFromStorage] All objects in channel ${channelId}:`, {
+              count: allChannelObjects?.length || 0,
+              types: allChannelObjects?.map(obj => obj.data?.$type$)
+            });
+            
+            // If we find objects in a different channel, switch to it
+            if (allChannelObjects && allChannelObjects.length > 0 && channelId !== this._llmChannelId) {
+              console.log(`[LLMManager.recoverModelsFromStorage] Found objects in channel ${channelId}, switching to it`);
+              this._llmChannelId = channelId;
+              foundInAlternateChannel = true;
+              break;
+            }
+          } catch (err) {
+            console.error(`[LLMManager.recoverModelsFromStorage] Error getting objects from channel ${channelId}:`, err);
+          }
+        }
+        
+        // If we found objects in an alternate channel, retry once with that channel
+        if (foundInAlternateChannel) {
+          return this.recoverModelsFromStorage(); // Retry with new channel ID
+        }
+
+        // If we didn't find any objects in any channel, just return an empty array
+        return [];
+      }
+
+      const recoveredModels: LLM[] = [];
+
+      // Process each object - ensure we correctly handle the data property
+      for (const obj of objects) {
+        // The data is where the actual object is stored
+        const modelData = obj.data;
+        
+        console.log('[LLMManager.recoverModelsFromStorage] Processing object:', {
+          objectType: typeof obj,
+          hasData: 'data' in obj,
+          modelDataType: typeof modelData,
+          has$type$: modelData && '$type$' in modelData,
+          $type$Value: modelData?.$type$
+        });
+        
+        if (modelData && modelData.$type$ === 'LLM' && !modelData.deleted) {
+          const model = modelData as LLM;
+          recoveredModels.push(model);
+          
+          // Also add to in-memory map
+          this.models.set(model.name, model);
+          
+          console.log('[LLMManager.recoverModelsFromStorage] Recovered model:', {
+            name: model.name,
+            id: model.name,
+            type: model.$type$
+          });
+          await this._notifyLLMModelChanged(model);
+        }
+      }
+
+      console.log('[LLMManager.recoverModelsFromStorage] Total recovered models:', recoveredModels.length);
+      
+      // Set up channel update listener for our specific channel ID - only do this once
+      const setupListener = !this._channelListenerSetup;
+      if (setupListener) {
+        this._channelListenerSetup = true;
+        this.channelManager.onUpdated.listen((updatedChannelInfoIdHash, channelId) => {
+          // Check both our current channel ID and the default 'llm' channel
+          if (channelId === this._llmChannelId || (channelId === 'llm' && this._llmChannelId !== 'llm')) {
+            console.log(`[LLMManager] Channel update detected for ${channelId}, refreshing models...`);
+            this.recoverModelsFromStorage().catch(console.error);
+          }
+        });
       }
       
-      // If no cached models, we need to try to recover them
-      // Instead of directly accessing the filesystem, we'll leverage the model ID
-      // generation approach used elsewhere in the system
-      
-      // Get the AIAssistantModel to help
-      const aiAssistant = this.getAIAssistantModel();
-      if (aiAssistant) {
-        console.log(`[LLMManager] Using AIAssistantModel to get known models`);
-        
-        try {
-          // Cast to any to avoid TypeScript errors since we're checking properties dynamically
-          const assistant = aiAssistant as any;
-          
-          // Method 1: Try to get models through a method if it exists
-          if (typeof assistant.getKnownModels === 'function') {
-            const models = await assistant.getKnownModels();
-            if (models && models.length > 0) {
-              const modelIds = models.map((model: any) => model.id);
-              console.log(`[LLMManager] Found ${modelIds.length} models via getKnownModels`);
-              return modelIds;
+      return recoveredModels;
+    } catch (error) {
+      console.error('[LLMManager.recoverModelsFromStorage] Error retrieving objects:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * List all available LLM models
+   */
+  public async listModels(): Promise<LLM[]> {
+    console.log('[LLMManager.listModels] Fetching available LLM models');
+    
+    try {
+      // Get models from storage, using in-memory cache if storage is failing
+      const models = await this.recoverModelsFromStorage();
+      console.log(`[LLMManager.listModels] Found ${models.length} models`);
+
+      // Add any in-memory models that didn't come from storage
+      const inMemoryModels = Array.from(this.models.values());
+      for (const model of inMemoryModels) {
+        if (!models.some(m => m.name === model.name)) {
+          console.log(`[LLMManager.listModels] Adding in-memory model not found in storage: ${model.name}`);
+          models.push(model);
+        }
+      }
+
+      // For each model, verify the model file still exists
+      for (const model of models) {
+        if (model.modelPath) {
+          try {
+            const modelFileExists = await FileSystem.getInfoAsync(model.modelPath);
+            if (!modelFileExists.exists) {
+              console.warn(`[LLMManager.listModels] Model file not found for ${model.name}: ${model.modelPath}`);
+              // Mark model as not loaded since file is missing
+              model.modelLoaded = false;
+              // Update in-memory model
+              this.models.set(model.name, model);
+              
+              // Always update storage
+              await this.storeModel(model);
             }
+          } catch (err) {
+            console.warn(`[LLMManager.listModels] Error checking model file for ${model.name}:`, err);
           }
-          
-          // Method 2: Check for imported models property
-          if (assistant.importedModels && typeof assistant.importedModels === 'object') {
-            const modelIds = Object.keys(assistant.importedModels);
-            console.log(`[LLMManager] Found ${modelIds.length} models via importedModels`);
-            return modelIds;
-          }
-          
-          console.log(`[LLMManager] No models found via AIAssistantModel`);
-        } catch (error) {
-          console.error(`[LLMManager] Error accessing AIAssistantModel:`, error);
         }
       }
       
-      // If all else fails, we return an empty list
-      // The system will recover as models are re-imported
-      console.log(`[LLMManager] No models found in repository`);
-      return [];
+      return models;
     } catch (error) {
-      console.error(`[LLMManager] Error getting LLM objects from repository:`, error);
-      return [];
+      console.error('[LLMManager.listModels] Error listing models:', error);
+      return Array.from(this.models.values());
     }
   }
-  
+
   /**
-   * Store a model in the versioned object storage
+   * Store a model in the channel.
+   * This method is private because models should be created through importFromFile or other public methods.
+   * 
+   * @param model The model to store
+   * @returns A promise that resolves when the model is stored
    */
-  private async storeModel(model: LLM): Promise<SHA256IdHash<LLM>> {
-    console.log(`[LLMManager.storeModel] Storing model: ${model.name}`, {
-      modelPersonId: model.personId,
-      modelPersonIdType: typeof model.personId,
-      modelType: model.$type$
-    });
+  private async storeModel(model: LLM): Promise<void> {
+    if (!model) {
+      throw new Error('Model is null or undefined');
+    }
     
-    try {
-      await this.ensureInitialized();
-      
-      // Log the complete model structure for debugging
-      console.log(`[LLMManager.storeModel] Complete model object:`, JSON.stringify(model, null, 2));
-      
-      // Validate the model before storing
-      const validation = this.validateLLMObject(model);
-      if (!validation.isValid) {
-        console.error(`[LLMManager.storeModel] Validation failed:`, validation.issues);
-        throw new Error(`Invalid LLM object: ${validation.issues.join(', ')}`);
+    if (!model.$type$ || model.$type$ !== 'LLM') {
+      throw new Error('Model is not of type LLM');
+    }
+    
+    // Ensure required fields are present
+    this.validateLLMObject(model);
+    
+    console.log(`[LLMManager] Starting channel storage for model: ${model.name}`);
+    
+    // Check if this model already exists in the channel
+    const existingModels = await this.listModels();
+    const existingModel = existingModels.find(m => m.name === model.name && m.filename === model.filename);
+    
+    if (existingModel) {
+      console.log(`[LLMManager] Model already exists in channel, updating: ${model.name}`);
+      // Update in-memory maps
+      this.models.set(model.name, model);
+      if (model.modelPath) {
+        this.modelPaths.set(model.name, model.modelPath);
       }
       
-      console.log(`[LLMManager.storeModel] Model validation passed, storing object`);
+      // Emit model change event but don't actually store again
+      await this._notifyLLMModelChanged(model);
+      console.log(`[LLMManager] Existing model updated: ${model.name}`);
       
-      // Store the model in the versioned object storage
-      const result = await storeVersionedObject<LLM>(model);
+      // Create a diagnostic log entry
+      await this.createDiagnosticLog(model);
+      return;
+    }
+    
+    // Trace the exact hashes and channel state before the operation
+    console.log(`[LLMManager] HASH DIAGNOSTIC - Before store:`, {
+      modelName: model.name,
+      modelType: model.modelType,
+      channelId: this._llmChannelId
+    });
+    
+    this.traceChannelState('PRE_STORE');
+    
+    try {
+      // Import calculateIdHashOfObj for proper hash generation
+      const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
       
-      // Add to our in-memory cache
-      this.models.set(result.idHash, model);
+      // Calculate proper ID hash for the model to ensure correct identity
+      try {
+        const idHash = await calculateIdHashOfObj(model);
+        console.log(`[LLMManager] Calculated ID hash for model ${model.name}: ${idHash}`);
+        // Add the hash to diagnostic logs but don't modify model
+        // ONE Core will use this hash implicitly when storing in channel
+      } catch (hashError) {
+        console.warn(`[LLMManager] Could not calculate ID hash for model:`, hashError);
+        // Continue without explicit hash - ONE Core will handle it
+      }
       
-      console.log(`[LLMManager.storeModel] Model stored with ID: ${result.idHash}`);
+      // Get the channel info hash by using createChannel which returns the hash for existing channels
+      const channelInfoIdHash = await this.channelManager.createChannel(this._llmChannelId);
       
-      return result.idHash;
+      console.log(`[LLMManager] Channel info hash:`, channelInfoIdHash);
+      
+      // Trace channel state after createChannel
+      this.traceChannelState('POST_CREATE');
+      
+      // Post the model to the channel
+      await this.channelManager.postToChannel(this._llmChannelId, model);
+      
+      // Trace channel state after post
+      this.traceChannelState('POST_STORE');
+      
+      // Log success
+      console.log(`[LLMManager] Successfully stored model in channel: ${model.name}`);
+      
+      // Add the model to our in-memory cache
+      this.models.set(model.name, model);
+      
+      // Create a diagnostic log entry
+      await this.createDiagnosticLog(model);
+      
     } catch (error) {
-      const err = error as Error;
-      console.error(`[LLMManager.storeModel] Error storing model:`, {
-        error: err.toString(),
-        stack: err.stack,
-        modelName: model.name,
-        modelType: model.$type$
-      });
+      console.error(`[LLMManager] Error storing model in channel:`, error);
       throw error;
     }
   }
   
   /**
-   * Validate an LLM object for proper format
+   * Validate that an LLM object has all required properties
    */
-  public validateLLMObject(model: LLM): { isValid: boolean, issues: string[] } {
-    const issues: string[] = [];
+  private validateLLMObject(model: LLM): boolean {
+    if (!model) return false;
+    if (!model.$type$ || model.$type$ !== 'LLM') return false;
+    if (!model.name) return false;
+    if (!model.modelType) return false;
     
-    // Check required fields
-    if (!model.$type$ || model.$type$ !== 'LLM') {
-      issues.push(`Missing or incorrect $type$ field (expected: LLM, got: ${model.$type$ || 'undefined'})`);
+    return true;
+  }
+  
+  /**
+   * Helper method to trace channel state for diagnostic purposes
+   */
+  private async traceChannelState(stage: string): Promise<void> {
+    try {
+      if (!this.channelManager) {
+        console.log(`[LLMManager] Cannot trace channel state: No channel manager`);
+        return;
+      }
+      
+      // Get channel info hash using createChannel (doesn't actually create if it exists)
+      let channelInfoIdHash: string | null = null;
+      try {
+        channelInfoIdHash = await this.channelManager.createChannel(this._llmChannelId);
+      } catch (err) {
+        console.log(`[LLMManager] Error getting channel info hash: ${err}`);
+      }
+      
+      // Try to get the head pointer
+      let headPointer: string | null = null;
+      let storedHeadPointer: string | null = null;
+      
+      // Use type assertion to access internal properties for diagnostic purposes
+      // This is for debugging only and won't impact runtime behavior
+      const channelManagerAny = this.channelManager as any;
+      
+      // Get cached head if possible
+      if (channelManagerAny.channelInfoCache) {
+        for (const [hash, info] of channelManagerAny.channelInfoCache.entries()) {
+          if (info && info.id === this._llmChannelId) {
+            headPointer = info.head;
+            break;
+          }
+        }
+      }
+      
+      // Get stored head if possible
+      try {
+        if (typeof channelManagerAny._getHeadPointerForChannel === 'function') {
+          storedHeadPointer = await channelManagerAny._getHeadPointerForChannel(this._llmChannelId);
+        } else if (typeof channelManagerAny.getHeadPointerForChannel === 'function') {
+          storedHeadPointer = await channelManagerAny.getHeadPointerForChannel(this._llmChannelId);
+        }
+      } catch (err) {
+        console.log(`[LLMManager] Error getting stored head pointer: ${err}`);
+      }
+      
+      // Log complete state
+      console.log(`[LLMManager] CHANNEL STATE - ${stage}:`, {
+        channelId: this._llmChannelId,
+        channelInfoIdHash,
+        cachedHeadPointer: headPointer,
+        storedHeadPointer,
+        headPointerMismatch: headPointer !== storedHeadPointer
+      });
+    } catch (error) {
+      console.log(`[LLMManager] Error tracing channel state: ${error}`);
+    }
+  }
+  
+  /**
+   * Create a diagnostic log entry for model operations
+   */
+  private async createDiagnosticLog(model: LLM): Promise<void> {
+    console.log(`\n======= LLM DIAGNOSTIC LOG =======`);
+    console.log(`LLM: ${model.name}`);
+    console.log(`  - LLM ID: ${model.id || '<unknown>'}`);
+    console.log(`  - Person ID: ${model.personId || '<none>'}`);
+    
+    // Log channel state
+    try {
+      await this.traceChannelState('FINAL');
+    } catch (err) {
+      console.log(`  - Error tracing channel state: ${err}`);
     }
     
-    // Check field types
-    if (model.active !== undefined && typeof model.active !== 'boolean') {
-      issues.push(`'active' field must be a boolean if present`);
-    }
-    
-    if (model.deleted !== undefined && typeof model.deleted !== 'boolean') {
-      issues.push(`'deleted' field must be a boolean if present`);
-    }
-    
-    if (model.capabilities !== undefined && !Array.isArray(model.capabilities)) {
-      issues.push(`'capabilities' field must be an array if present`);
-    }
-    
-    // Log the validation results
-    if (issues.length > 0) {
-      console.warn(`[LLMManager] LLM object validation issues found for ${model.name || 'unknown model'}:`, issues);
-      return { isValid: false, issues };
-        } else {
-      console.log(`[LLMManager] LLM object validation passed for ${model.name}`);
-      return { isValid: true, issues: [] };
-    }
+    console.log(`======= END LLM DIAGNOSTIC LOG =======\n`);
   }
 
   /**
-   * Get a model by ID
-   * @param modelId The ID of the model to retrieve
-   * @returns The model object or undefined if not found
+   * Check if an LLM object has all required properties
    */
-  public async getModel(modelId: SHA256IdHash<LLM>): Promise<LLM | undefined> {
-    console.log(`[LLMManager.getModel] Getting model with ID: ${modelId}`);
-    
-    try {
-      await this.ensureInitialized();
-      
-      // Check cache first
-      const cachedModel = this.models.get(modelId as string);
-      if (cachedModel) {
-        console.log(`[LLMManager.getModel] Found model in cache: ${cachedModel.name}`);
-        return cachedModel;
-      }
-      
-      // Try to get from storage
-      try {
-        const result = await getObjectByIdHash(modelId);
-        
-        if (result) {
-          // Attempt to extract the object 
-          const llmObject = result as any;
-          
-          if (llmObject && 
-              typeof llmObject === 'object' && 
-              llmObject.$type$ === 'LLM') {
-            // Add to cache
-            this.models.set(modelId as string, llmObject);
-            console.log(`[LLMManager.getModel] Found model in storage: ${llmObject.name}`);
-            return llmObject;
-          }
-        }
-      } catch (err) {
-        console.warn(`[LLMManager.getModel] Error fetching model from storage: ${err}`);
-      }
-      
-      console.log(`[LLMManager.getModel] Model not found: ${modelId}`);
-      return undefined;
-    } catch (error) {
-      console.error(`[LLMManager.getModel] Error getting model:`, error);
-      return undefined;
+  private isCompleteLLM(obj: Partial<LLM>): obj is LLM {
+    const required = [
+      '$type$',
+      'name',
+      'filename',
+      'modelType',
+      'capabilities'
+    ];
+
+    const hasAllRequired = required.every(prop => prop in obj);
+    if (!hasAllRequired) {
+      debug('[LLMManager.isCompleteLLM] Missing required properties:', 
+        required.filter(prop => !(prop in obj)));
+      return false;
     }
+
+    if (obj.$type$ !== 'LLM') {
+      debug('[LLMManager.isCompleteLLM] Invalid $type$:', obj.$type$);
+      return false;
+    }
+
+    if (!Array.isArray(obj.capabilities)) {
+      debug('[LLMManager.isCompleteLLM] capabilities is not an array');
+      return false;
+    }
+
+    return true;
   }
 
   /**
    * Delete a model by ID
+   * @param modelId - ID (name) of the model to delete
+   * @returns true if model was deleted, false if not found
    */
-  public async deleteModel(modelId: string | SHA256IdHash<LLM>): Promise<void> {
-    console.log(`[LLMManager.deleteModel] Deleting model with ID: ${modelId}`);
+  public async deleteModel(modelId: string): Promise<boolean> {
+    debug('[LLMManager.deleteModel] Deleting model:', modelId);
     
     try {
-      await this.ensureInitialized();
+      // Create a query for the exact model
+      const queryParams: QueryOptions = {
+        channelId: this._llmChannelId,
+        type: 'LLM' as OneObjectTypeNames
+      };
+
+      // Find the model in storage
+      const objects = await this.channelManager.getObjects(queryParams);
+      debug(`[LLMManager.deleteModel] Found ${objects.length} matching objects`);
       
-      // Get the model first
-      const model = await this.getModel(modelId as SHA256IdHash<LLM>);
-      if (!model) {
-        console.log(`[LLMManager.deleteModel] Model not found, nothing to delete: ${modelId}`);
-        return;
+      // Find the object with matching ID (name)
+      const modelObject = objects.find(obj => 
+        obj.data && 
+        obj.data.$type$ === 'LLM' && 
+        obj.data.name === modelId
+      );
+      
+      if (!modelObject) {
+        debug('[LLMManager.deleteModel] No matching model found');
+        return false;
       }
       
-      // Mark the model as deleted
-      model.deleted = true;
+      // Get the model data
+      const model = modelObject.data as LLM;
+      debug('[LLMManager.deleteModel] Found model:', model.name);
       
-      // Store the updated model
-      await this.storeModel(model);
-      
-      // Remove from cache
-      this.models.delete(modelId as string);
-      
-      // Emit model deleted event
-      try {
-        this.onModelDeleted.emit(modelId as SHA256IdHash<LLM>);
-      } catch (err) {
-        console.warn('[LLMManager] Error emitting onModelDeleted event:', err);
-      }
-      
-      console.log(`[LLMManager.deleteModel] Model deleted: ${modelId}`);
-    } catch (error) {
-      console.error(`[LLMManager.deleteModel] Error deleting model:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * Get all known models
-   * @returns Array of LLM models
-   */
-  public listModels(): LLM[] {
-    // Convert cached models to array
-    return Array.from(this.models.values());
-  }
-
-  /**
-   * Load all models from storage into memory
-   */
-  private async loadModelsFromStorage(): Promise<void> {
-    console.log(`[LLMManager.loadModelsFromStorage] Loading models from storage`);
-    
-    try {
-      await this.ensureInitialized();
-      
-      // List all available model IDs
-      const modelIds = await this.getAvailableModelIds();
-      
-      // Load each model into memory
-      for (const modelId of modelIds) {
+      // Delete the model file if it exists
+      if (model.modelPath) {
         try {
-          const model = await this.getModel(modelId as SHA256IdHash<LLM>);
-          if (model && !this.models.has(modelId)) {
-            this.models.set(modelId, model);
+          const modelFileInfo = await FileSystem.getInfoAsync(model.modelPath);
+          if (modelFileInfo.exists) {
+            debug('[LLMManager.deleteModel] Deleting model file:', model.modelPath);
+            await FileSystem.deleteAsync(model.modelPath);
           }
-        } catch (error) {
-          console.error(`[LLMManager.loadModelsFromStorage] Error loading model ${modelId}:`, error);
+        } catch (err) {
+          debug('[LLMManager.deleteModel] Error deleting model file:', err);
+          // Continue regardless of file deletion errors
         }
       }
       
-      console.log(`[LLMManager.loadModelsFromStorage] Loaded ${this.models.size} models into memory`);
+      // Mark the model as deleted and update the channel
+      model.deleted = true;
+      model.active = false;
+      model.modelLoaded = false;
+      
+      // Post the updated model to the channel
+      await this.channelManager.postToChannel(this._llmChannelId, model);
+      debug('[LLMManager.deleteModel] Posted deleted model status to channel');
+      
+      // Remove from in-memory map
+      this.models.delete(modelId);
+      this.modelPaths.delete(modelId);
+      this.modelLoadState.delete(modelId);
+      debug('[LLMManager.deleteModel] Removed from in-memory maps');
+      
+      // Notify listeners
+      this.onModelRemoved.emit(modelId);
+      debug('[LLMManager.deleteModel] Notified listeners of removal');
+      
+      return true;
     } catch (error) {
-      console.error(`[LLMManager.loadModelsFromStorage] Error loading models:`, error);
-    }
-  }
-  
-  /**
-   * Recover models from storage
-   * This searches the storage for all model objects and loads them
-   */
-  public async recoverModelsFromStorage(): Promise<boolean> {
-    console.log("[LLMManager.recoverModelsFromStorage] Recovering models from storage");
-    
-    try {
-      await this.ensureInitialized();
-      
-      // Get initial model count to determine if any were added
-      const initialModelCount = this.models.size;
-      
-      // Get all model IDs - directly search storage for any LLM objects
-      const modelIds = await this.getAvailableModelIds();
-      console.log(`[LLMManager.recoverModelsFromStorage] Found ${modelIds.length} model IDs in storage`);
-      
-      // Load all models into memory
-      await this.loadModelsFromStorage();
-      
-      // Check if any models were actually recovered
-      const modelsRecovered = this.models.size > initialModelCount;
-      console.log(`[LLMManager.recoverModelsFromStorage] Recovery complete, ${this.models.size} models loaded, ${modelsRecovered ? 'new models found' : 'no new models'}`);
-      
-      return modelsRecovered;
-    } catch (error) {
-      console.error(`[LLMManager.recoverModelsFromStorage] Error recovering models:`, error);
+      console.error('[LLMManager.deleteModel] Error deleting model:', error);
       return false;
-    }
-  }
-
-  /**
-   * Get a list of all available model IDs in storage
-   * Actively searches the storage system for LLM objects instead of just returning what's in cache
-   */
-  private async getAvailableModelIds(): Promise<string[]> {
-    console.log(`[LLMManager.getAvailableModelIds] Getting available model IDs from storage`);
-    
-    try {
-      await this.ensureInitialized();
-      
-      // First, include all models we already know about from cache
-      const cachedIds = Array.from(this.models.keys());
-      const allIds = new Set(cachedIds);
-      
-      // Then, try to find LLM objects in storage
-      try {
-        // Try to use our custom scanner as a fallback
-        const storageIds = await this.getLLMObjectsFromRepository();
-        
-        if (storageIds.length > 0) {
-          console.log(`[LLMManager.getAvailableModelIds] Found ${storageIds.length} LLM objects in storage`);
-          
-          // Add all found IDs to our set
-          for (const id of storageIds) {
-            allIds.add(id);
-          }
-        }
-      } catch (err) {
-        console.error(`[LLMManager.getAvailableModelIds] Error searching for LLM objects in storage:`, err);
-      }
-      
-      // Convert set back to array
-      const result = Array.from(allIds);
-      console.log(`[LLMManager.getAvailableModelIds] Found ${result.length} total model IDs (${cachedIds.length} from cache)`);
-      return result;
-    } catch (error) {
-      console.error(`[LLMManager.getAvailableModelIds] Error getting available model IDs:`, error);
-      // Fall back to cache if something goes wrong
-      const fallbackIds = Array.from(this.models.keys());
-      console.log(`[LLMManager.getAvailableModelIds] Falling back to ${fallbackIds.length} cached IDs`);
-      return fallbackIds;
-    }
-  }
-
-  /**
-   * Check if a person ID is associated with any LLM model
-   * 
-   * This method searches through all known LLM models to find ones that
-   * reference the given person ID. It's used to identify AI contacts.
-   * 
-   * @param personId - The person ID to check
-   * @returns True if the person is associated with at least one LLM model
-   */
-  public isPersonAssociatedWithLLM(personId: SHA256IdHash<Person>): boolean {
-    this.ensureInitialized();
-    
-    // Convert personId to string for comparison
-    const personIdString = personId.toString();
-      
-    // Log for debugging
-    console.log(`[LLMManager.isPersonAssociatedWithLLM] Checking if personId ${personIdString} is associated with any LLM`);
-      
-      // Check if any model references this personId
-    for (const model of this.models.values()) {
-      if (model.personId) {
-        const modelPersonIdString = model.personId.toString();
-        
-        // Compare as strings to avoid object reference issues
-        if (modelPersonIdString === personIdString) {
-          console.log(`[LLMManager.isPersonAssociatedWithLLM] Found matching LLM: ${model.name}`);
-          return true;
-        }
-        }
-      }
-      
-    console.log(`[LLMManager.isPersonAssociatedWithLLM] No matching LLM found for personId ${personIdString}`);
-      return false;
-  }
-
-  /**
-   * Get the LLM model associated with a person ID
-   * 
-   * This method searches through all known LLM models to find one that
-   * references the given person ID. It returns the first matching model found.
-   * 
-   * @param personId - The person ID to look up
-   * @returns The associated LLM model, or undefined if not found
-   */
-  public async getLLMForPerson(personId: SHA256IdHash<Person>): Promise<LLM | undefined> {
-    console.log(`[LLMManager.getLLMForPerson] Looking up LLM for person ${personId}`);
-    
-    try {
-      await this.ensureInitialized();
-      
-      // Get all models
-      const models = await this.listModels();
-      
-      // Find the first model that references this personId
-      for (const model of models) {
-        if (model.personId === personId) {
-          console.log(`[LLMManager.getLLMForPerson] Found model ${model.name} for person ${personId}`);
-          return model;
-        }
-      }
-      
-      console.log(`[LLMManager.getLLMForPerson] No model found for person ${personId}`);
-      return undefined;
-    } catch (error) {
-      console.error(`[LLMManager.getLLMForPerson] Error getting LLM for person ${personId}:`, error);
-      return undefined;
     }
   }
 
   /**
    * Import a model from a file
-   * 
-   * @param options Import options including uri and name
-   * @returns The imported model
+   * @param fileUri URI of the file to import
+   * @param metadata Metadata for the model
    */
-  public async importFromFile(options: {
-    uri: string;
-    name: string;
-    filename?: string;
-    creator?: string;
-    active?: boolean;
-    deleted?: boolean;
-  } | string): Promise<LLM> {
-    // Handle both object and string arguments to maintain compatibility
-    try {
-      const normalizedOptions = typeof options === 'string' ? {
-        uri: options,
-        name: options.split('/').pop() || 'Unknown Model',
-        filename: options.split('/').pop() || 'unknown.gguf'
-      } : options;
-      
-      console.log(`[LLMManager.importFromFile] Importing model from ${normalizedOptions.uri}`);
-      console.log(`[LLMManager.importFromFile] Model parameters: name=${normalizedOptions.name}, filename=${normalizedOptions.filename || normalizedOptions.name}`);
-      
-      // Create a model object
-      const model: LLM = {
-        $type$: 'LLM',
-        name: normalizedOptions.name,
-        filename: normalizedOptions.filename || normalizedOptions.name,
-        modelType: 'local',
-        deleted: normalizedOptions.deleted !== undefined ? normalizedOptions.deleted : false,
-        active: normalizedOptions.active !== undefined ? normalizedOptions.active : false,
-        creator: normalizedOptions.creator || 'user',
-        created: Date.now(),
-        modified: Date.now(),
-        createdAt: new Date().toISOString(),
-        size: 0, // Will be updated when the file is actually read
-        
-        // Default settings
-        capabilities: ['chat', 'completion'],
-        lastInitialized: 0,
-        lastUsed: new Date().toISOString(),
-        usageCount: 0,
-        
-        // Model-specific parameters
-        parameters: {
-          temperature: 0.7,
-          maxTokens: 2048,
-          threads: 4
-        }
-      };
-      
-      // Store the model to generate a hash ID
-      await this.storeModel(model);
-      console.log(`[LLMManager.importFromFile] Model stored with ID: ${model.$versionHash$}`);
-      
-      // Do NOT try to create an identity here - leave this to the event handler in AIAssistantModel
-      // which will only trigger one creation process
-      
-      // Emit model imported event - the AIAssistantModel will handle identity creation
-      this.onModelImported.emit(model);
-      
-      console.log(`[LLMManager.importFromFile] Model ${model.name} imported successfully`);
-      return model;
-    } catch (error) {
-      console.error(`[LLMManager.importFromFile] Import failed:`, error);
-      throw error;
-    }
-  }
-  
-  /**
-   * Ensure initialization is complete - now just a no-op for compatibility
-   */
-  private ensureInitialized(): void {
-    // No-op as we're now initialized in constructor
-    // Kept for compatibility with existing code
-  }
+  public async importFromFile(fileUri: string, metadata: Partial<LLM>): Promise<LLM> {
+    console.log(`[LLMManager.importFromFile] Starting import of file: ${fileUri}`);
+    console.log(`[LLMManager.importFromFile] Metadata provided:`, JSON.stringify(metadata, null, 2));
 
-  /**
-   * Setup identity for an LLM model
-   * This creates a person, profile, and someone for the LLM model and associates it with the model
-   * 
-   * @param model The LLM model to set up identity for
-   * @returns The updated LLM model with personId set
-   */
-  public async setupLLMWithIdentity(model: LLM): Promise<LLM> {
-    console.log(`[LLMManager.setupLLMWithIdentity] Setting up identity for ${model.name}`);
+    // Get target path
+    const targetPath = await this.getModelStoragePath(metadata.filename || fileUri.split('/').pop() || 'unknown.bin');
+    console.log(`[LLMManager.importFromFile] Copying file to: ${targetPath}`);
     
     try {
-      // Get the AI assistant model
-      const aiAssistant = this.getAIAssistantModel();
-      if (!aiAssistant) {
-        throw new Error(`[LLMManager.setupLLMWithIdentity] AIAssistantModel is not available`);
-      }
-      
-      // Create the contact and topic
-      const { personId, someoneId, topicId } = await aiAssistant.createAIContact(
-        model,
-        model.name,
-        {
-          createTopic: true,
-          topicName: `Chat with ${model.name}`
-        }
-      );
-      
-      // Update the model with the person ID
-      model.personId = personId;
-      
-      // Store the updated model
-      const storedSuccess = await this.storeModel(model);
-      if (!storedSuccess) {
-        throw new Error(`[LLMManager.setupLLMWithIdentity] Failed to store model ${model.name}`);
-      }
-      
-      console.log(`[LLMManager.setupLLMWithIdentity] Successfully set up identity for ${model.name}`);
-      console.log(`  - Person ID: ${personId}`);
-      console.log(`  - Someone ID: ${someoneId}`);
-      console.log(`  - Topic ID: ${topicId || 'none'}`);
-      
-      return model;
-    } catch (error) {
-      console.error(`[LLMManager.setupLLMWithIdentity] Error setting up identity:`, error);
-      throw error;
-    }
-  }
+      // Copy file to models directory
+      await FileSystem.copyAsync({
+        from: fileUri,
+        to: targetPath
+      });
+      console.log(`[LLMManager.importFromFile] File copied successfully`);
 
-  /**
-   * Register an AIAssistantModel instance with the LLMManager
-   * This is set via registerAIAssistantModel during AIAssistantModel initialization
-   */
-  public static registerAIAssistantModel(model: AIAssistantModel): void {
-    console.log('[LLMManager] AIAssistantModel registered successfully');
-    LLMManager.aiAssistantModel = model;
-    
-    // If we have an instance, emit the event
-    if (LLMManager.instance) {
-      LLMManager.instance.onAIAssistantModelRegistered.emit(model);
-    }
-  }
-  
-  /**
-   * Get the registered AIAssistantModel instance
-   * @returns The AIAssistantModel instance or null if not registered
-   */
-  private getAIAssistantModel(): AIAssistantModel | null {
-    return LLMManager.aiAssistantModel;
-  }
-
-  /**
-   * Get the owner's personId from one.core instance
-   * This uses the global instance owner ID directly
-   */
-  private async getOwnerPersonId(): Promise<SHA256IdHash<Person> | null> {
-    try {
-      console.log('[LLMManager] Getting owner personId from instance');
+      // Create LLM object
+      console.log(`[LLMManager.importFromFile] Creating LLM object from metadata`);
+      const llm = this.createLLM(metadata);
       
-      // Get the owner ID directly from one.core
-      const ownerId = getInstanceOwnerIdHash();
+      // Set model path in LLM object
+      llm.modelPath = targetPath;
+      console.log(`[LLMManager.importFromFile] Set modelPath to: ${targetPath}`);
       
-      if (!ownerId) {
-        console.error('[LLMManager] No owner ID available from instance');
-        return null;
-      }
+      // Store model path mapping
+      this.modelPaths.set(llm.name, targetPath);
+      this.modelLoadState.set(llm.name, false);
+      console.log(`[LLMManager.importFromFile] Added model to internal maps`);
       
-      console.log(`[LLMManager] Retrieved owner ID from instance: ${ownerId}`);
-      return ownerId;
-    } catch (error) {
-      console.error('[LLMManager] Error getting owner ID from instance:', error);
+      // Add to in-memory models map
+      this.models.set(llm.name, llm);
       
-      // Fallback to leuteModel if available
-      if (this.leuteModel) {
-        try {
-          console.log('[LLMManager] Falling back to leuteModel for owner ID');
-          const me = await this.leuteModel.me();
-          if (!me) {
-            console.error('[LLMManager] No owner object available from leuteModel.me()');
-            return null;
-          }
-          
-          const profile = await me.mainProfile();
-          if (!profile || !profile.personId) {
-            console.error('[LLMManager] Profile or personId not available from owner profile');
-            return null;
-          }
-          
-          console.log(`[LLMManager] Retrieved owner personId from leuteModel: ${profile.personId}`);
-          return ensureIdHash<Person>(profile.personId);
-        } catch (fallbackError) {
-          console.error('[LLMManager] Error in leuteModel fallback:', fallbackError);
+      // Debug: Validate object structure manually before storing
+      console.log(`[LLMManager.importFromFile] Validating LLM object before storage:`);
+      console.log(`[LLMManager.importFromFile] - Type: ${llm.$type$}`);
+      console.log(`[LLMManager.importFromFile] - Name: ${llm.name}`);
+      console.log(`[LLMManager.importFromFile] - ModelType: ${llm.modelType}`);
+      console.log(`[LLMManager.importFromFile] - Filename: ${llm.filename}`);
+      console.log(`[LLMManager.importFromFile] - ModelPath: ${llm.modelPath}`);
+      console.log(`[LLMManager.importFromFile] - Capabilities:`, JSON.stringify(llm.capabilities));
+      
+      // Check if capabilities is an array
+      if (!Array.isArray(llm.capabilities)) {
+        console.error(`[LLMManager.importFromFile] ERROR: capabilities is not an array:`, typeof llm.capabilities);
+        
+        // Fix if needed - convert to array
+        if (typeof llm.capabilities === 'string') {
+          console.log(`[LLMManager.importFromFile] Converting capabilities from string to array`);
+          llm.capabilities = [llm.capabilities];
+        } else if (!llm.capabilities) {
+          console.log(`[LLMManager.importFromFile] Setting default capabilities`);
+          llm.capabilities = ['chat', 'inference'];
         }
       }
       
-      return null;
-    }
-  }
-
-  /**
-   * Helper method to get the owner person ID with error handling
-   * This replaces direct access to the previously stored ownerPersonId property
-   * @private
-   */
-  private async getOwnerPersonIdWithErrorHandling(): Promise<SHA256IdHash<Person>> {
-    const personId = await this.getOwnerPersonId();
-    if (!personId) {
-      throw new Error('Owner person ID is not available. Please ensure LeuteModel is properly initialized.');
-    }
-    return personId;
-  }
-
-  /** 
-   * Getter for owner person ID that matches the old interface
-   * This ensures compatibility with existing code that expects this property
-   */
-  public get ownerPersonId(): SHA256IdHash<Person> {
-    if (!this._cachedOwnerPersonId) {
-      console.warn('[LLMManager] Accessing ownerPersonId property before it has been cached');
-      // Return a temporary value, but initiate the cache update if possible
-      if (this.leuteModel) {
-        this.getOwnerPersonId().then(id => {
-          if (id) this._cachedOwnerPersonId = id;
-        }).catch(err => {
-          console.error('[LLMManager] Error updating cached owner ID:', err);
+      // Verify array contains only strings
+      if (Array.isArray(llm.capabilities)) {
+        console.log(`[LLMManager.importFromFile] Capabilities is array with ${llm.capabilities.length} items`);
+        for (let i = 0; i < llm.capabilities.length; i++) {
+          const item = llm.capabilities[i];
+          console.log(`[LLMManager.importFromFile] - Capability[${i}] type: ${typeof item}, value: ${item}`);
+          if (typeof item !== 'string') {
+            console.warn(`[LLMManager.importFromFile] Converting non-string capability to string`);
+            llm.capabilities[i] = String(item);
+          }
+        }
+      }
+      
+      // Log the full object
+      console.log(`[LLMManager.importFromFile] Final LLM object to be stored:`, JSON.stringify(llm, null, 2));
+      
+      // Store model in channel - fail fast if this fails
+      console.log(`[LLMManager.importFromFile] Starting channel storage for model: ${llm.name}`);
+      await this.storeModel(llm);
+      console.log(`[LLMManager.importFromFile] Successfully stored model in channel: ${llm.name}`);
+      
+      // Only notify listeners and emit events after successful channel storage
+      console.log(`[LLMManager.importFromFile] File imported, emitting model change event for: ${llm.name}`);
+      await this._notifyLLMModelChanged(llm);
+      
+      // Emit imported event to signal completion
+      console.log(`[LLMManager.importFromFile] Import process complete, emitting import event for: ${llm.name}`);
+      this.onModelImported.emit(llm);
+      
+      return llm;
+    } catch (error) {
+      console.error(`[LLMManager.importFromFile] ERROR importing file:`, error);
+      
+      // Document exact error details
+      if (error instanceof Error) {
+        console.error(`[LLMManager.importFromFile] Error details:`, {
+          name: error.name,
+          message: error.message,
+          stack: error.stack
         });
       }
-      // Return empty string that will be converted to a hash - this is a fallback
-      // and should be replaced by the actual ID once available
-      return '' as SHA256IdHash<Person>;
+      
+      // Clean up any data that was created before the error
+      try {
+        // Remove from in-memory maps
+        if (metadata.name) {
+          this.models.delete(metadata.name);
+          this.modelPaths.delete(metadata.name);
+          this.modelLoadState.delete(metadata.name);
+        }
+        
+        // Clean up the file copy
+        console.log(`[LLMManager.importFromFile] Cleaning up file after error: ${targetPath}`);
+        await FileSystem.deleteAsync(targetPath, { idempotent: true });
+      } catch (cleanupError) {
+        console.error(`[LLMManager.importFromFile] Failed to clean up after import error:`, cleanupError);
+      }
+      
+      // Always rethrow the original error
+      throw error;
     }
-    return this._cachedOwnerPersonId;
+  }
+
+  /**
+   * Get a safe timestamp that's not in the future
+   * @returns number Milliseconds since epoch
+   */
+  private getSafeTimestamp(): number {
+    const now = Date.now();
+    const maxAllowedTime = new Date('2024-12-31').getTime(); // Safety boundary
+    return now > maxAllowedTime ? maxAllowedTime : now;
+  }
+
+  /**
+   * Sanitize capabilities to ensure they're properly formatted as a string array
+   * This helps avoid ONE validation errors with complex objects
+   */
+  private sanitizeCapabilities(capabilities: any): Array<string> {
+    // If undefined or null, use default capabilities
+    if (capabilities === undefined || capabilities === null) {
+      console.log('[LLMManager.sanitizeCapabilities] Using default capabilities');
+      return ['chat', 'inference'];
+    }
+    
+    // If already an array, ensure all elements are strings
+    if (Array.isArray(capabilities)) {
+      console.log('[LLMManager.sanitizeCapabilities] Converting array items to strings');
+      return capabilities.map(item => String(item));
+    }
+    
+    // If a string, convert to single-item array
+    if (typeof capabilities === 'string') {
+      console.log('[LLMManager.sanitizeCapabilities] Converting string to array');
+      return [capabilities];
+    }
+    
+    // For any other type, use default
+    console.log('[LLMManager.sanitizeCapabilities] Unknown capabilities format, using default');
+    return ['chat', 'inference'];
+  }
+
+  /**
+   * Creates a new LLM object with the given parameters
+   */
+  public createLLM(metadata: Partial<LLM>): LLM {
+    const now = new Date();
+    const timestamp = now.getTime();
+    
+    // Sanitize capabilities to ensure proper format
+    const sanitizedCapabilities = this.sanitizeCapabilities(metadata.capabilities);
+    console.log('[LLMManager.createLLM] Sanitized capabilities:', sanitizedCapabilities);
+    
+    return {
+      $type$: 'LLM',
+      name: metadata.name || 'Unknown Model',
+      filename: metadata.filename || 'unknown.bin',
+      modelType: metadata.modelType || 'local',
+      active: metadata.active !== undefined ? metadata.active : false,
+      deleted: metadata.deleted !== undefined ? metadata.deleted : false,
+      creator: metadata.creator || 'user',
+      created: metadata.created || timestamp,
+      modified: metadata.modified || timestamp,
+      createdAt: metadata.createdAt || now.toISOString(),
+      lastUsed: metadata.lastUsed || now.toISOString(),
+      usageCount: metadata.usageCount || 0,
+      size: metadata.size || 0,
+      capabilities: sanitizedCapabilities,
+      lastInitialized: metadata.lastInitialized || timestamp,
+      modelPath: metadata.modelPath || ''
+    };
+  }
+
+  /**
+   * Sets up identity for an LLM model by creating necessary Person and Profile objects
+   */
+  private async setupLLMWithIdentity(llm: LLM): Promise<LLM> {
+    // For now, we'll just return the LLM as is
+    // In the future, we can add proper identity setup here
+    return llm;
+  }
+
+  /**
+   * Get the model file path for a given version hash
+   * @param versionHash Version hash of the model
+   * @returns Promise resolving to the model file path
+   */
+  public async getModelPath(modelName: string): Promise<string> {
+    const path = this.modelPaths.get(modelName);
+    if (!path) {
+      throw new Error(`Model path not found for model: ${modelName}`);
+    }
+    return path;
+  }
+
+  public isModelLoaded(modelName: string): boolean {
+    return this.modelLoadState.get(modelName) || false;
+  }
+
+  public setModelLoaded(modelName: string, loaded: boolean): void {
+    this.modelLoadState.set(modelName, loaded);
+  }
+
+  /**
+   * Get the storage path for a model file
+   */
+  private async getModelStoragePath(filename: string): Promise<string> {
+    const modelDir = `${await getStorageDir(STORAGE.PRIVATE)}/models`;
+    await FileSystem.makeDirectoryAsync(modelDir, { intermediates: true });
+    return `${modelDir}/${filename}`;
+  }
+
+  /**
+   * Helper method to get all LLM objects from a channel
+   */
+  private async getChannelObjects(channelId: string): Promise<ObjectData<LLM>[]> {
+    console.log(`[LLMManager.getChannelObjects] Getting LLM objects from channel: ${channelId}`);
+    
+    try {
+      // Create query params with type parameter for consistency
+      const queryParams: QueryOptions = {
+        channelId: channelId,
+        orderBy: Order.Descending,
+        type: 'LLM' as OneObjectTypeNames
+      };
+      
+      // Use getObjects with type parameter
+      const objects = await this.channelManager.getObjects(queryParams);
+      
+      // Filter objects to ensure they are LLMs (though the type parameter should handle this)
+      return objects.filter(obj => obj.data && obj.data.$type$ === 'LLM') as ObjectData<LLM>[];
+    } catch (error) {
+      console.error(`[LLMManager.getChannelObjects] Error getting objects from channel:`, error);
+      return [];
+    }
   }
 }

@@ -9,7 +9,7 @@ one.core/src/recipes.ts,
 one.core/src/instance.ts, 
 one.core/src/util/object.ts
 
-especially the comments. 
+especially the comments, and the README.md in one.core
 
 make no changes until you know what you are doing.
 

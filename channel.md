@@ -1,251 +1,153 @@
-# Channel System Documentation
+# Channels in ONE
 
-## Overview
+Channels are a fundamental part of the ONE system, providing a way to store and share objects between users. This document explains how channels work, their structure, and how to use them.
 
-The channel system provides a mechanism for managing data streams and communication between different parts of the application. It is primarily implemented through the `ChannelManager` class which handles channel creation, data posting, and retrieval.
-
-## Core Components
-
-### ChannelManager
-
-The `ChannelManager` class is the central component that manages all channel-related operations. It provides functionality for:
-
-- Creating and managing channels
-- Posting data to channels with synchronous cache updates
-- Retrieving data from channels
-- Managing channel settings
-- Handling channel access control
-
-### Channel Types
-
-```typescript
-type Channel = {
-    id: string;
-    owner?: SHA256IdHash<Person>;
-};
-
-type ChannelInfo = {
-    id: string;
-    owner?: SHA256IdHash<Person>;
-    head?: SHA256Hash<LinkedListEntry>;  // Points to the latest entry in the channel
-};
-```
-
-## Channel Identification Details
-
-A channel's identity in the system is determined by multiple components working together:
-
-1. **Basic Channel ID**: A simple string that serves as the human-readable identifier
-2. **Channel Owner**: A `SHA256IdHash<Person>` that represents the owner of the channel
-3. **Channel Info ID Hash**: A unique hash calculated from both the channel ID and owner:
-   ```typescript
-   const channelInfoIdHash = calculateIdHashOfObj({
-       $type$: 'ChannelInfo',
-       id: channelId,
-       owner: owner
-   });
-   ```
-
-This three-part identification system ensures:
-- Human-readable channel identification through the string ID
-- Proper ownership attribution through the owner hash
-- Unique internal reference through the channel info ID hash
-- Prevention of channel ID collisions between different owners
-
-### Key Features
-
-### Data Structures
-
-```typescript
-type ObjectData<T = unknown> = {
-    channelId: string;
-    channelOwner?: SHA256IdHash<Person>;
-    channelEntryHash: SHA256Hash<LinkedListEntry>;
-    id: string;
-    creationTime: Date;
-    creationTimeHash: SHA256Hash<CreationTime>;
-    author?: SHA256IdHash<Person>;
-    sharedWith: SHA256IdHash<Person>[];
-    data: T;
-    dataHash: SHA256Hash<T extends OneObjectTypes ? T : OneObjectTypes>;
-};
-
-type RawChannelEntry = {
-    channelInfo: ChannelInfo;
-    channelInfoIdHash: SHA256IdHash<ChannelInfo>;
-    channelEntryHash: SHA256Hash<LinkedListEntry>;
-    creationTimeHash: SHA256Hash<CreationTime>;
-    creationTime: number;
-    dataHash: SHA256Hash;
-    metaDataHashes?: Array<SHA256Hash>;
-    author?: SHA256IdHash<Person>;
-};
-```
-
-## Key Features
+## Channel Structure
 
 ### Channel Creation
+Channels are created using the `ChannelManager` class:
 
 ```typescript
-async createChannel(
-    channelId: string,
-    owner?: SHA256IdHash<Person> | null
-): Promise<SHA256IdHash<ChannelInfo>>
+// Create a new channel
+await channelManager.createChannel(channelId, owner);
 ```
 
-Creates a new channel with the specified ID and optional owner. If no owner is specified, the default owner (main identity) is used.
+The channel owner can be:
+- A Person ID (for owned channels)
+- null (for public channels)
 
-### Data Posting
+### Channel Entry Structure
+Each entry in a channel contains:
+- `dataHash`: The hash of the actual object data
+- `channelInfoIdHash`: The hash of the channel info
+- `channelEntryHash`: The hash of the channel entry itself
+- `creationTimeHash`: The hash of the creation time
+- `isNew`: A flag indicating if this is a new entry
+
+## Access Control
+
+Access to channels is managed through the `LeuteAccessRightsManager`. Access rights are specified using:
 
 ```typescript
-async postToChannel<T extends OneObjectTypes>(
-    channelId: string,
-    data: T,
-    channelOwner?: SHA256IdHash<Person> | null,
-    timestamp?: number,
-    author?: SHA256IdHash<Person>
-): Promise<void>
+type ChannelAccessRights = {
+    owner: SHA256IdHash<Person> | null;  // The owner of the channels
+    persons: SHA256IdHash<Person>[];     // The persons who should gain access
+    groups: SHA256IdHash<Group>[];       // The groups that should gain access
+    channels: string[];                  // The channels that should gain access
+}
 ```
 
-Posts data to a specified channel with synchronous cache updates to prevent race conditions. The process:
-
-1. Acquires a post lock to ensure sequential posting
-2. Posts the data and gets the new version
-3. Synchronously updates the cache with proper locking
-4. Gets the latest entry directly from the channel head
-5. Triggers the update event synchronously with the correct data structure
-
-### Cache Management
-
-The `ChannelManager` uses a sophisticated cache management system:
-
+### Applying Access Rights
 ```typescript
-private channelInfoCache: Map<SHA256IdHash<ChannelInfo>, ChannelInfo>;
+// Example of applying access rights
+await applyAccessRights([
+    {
+        owner: mainId,
+        persons: [],
+        groups: ['iom', 'leuteReplicant', 'glueReplicant'],
+        channels: [channelId]
+    }
+]);
 ```
 
-Key features:
-- Synchronous updates with the post operation
-- Double locking mechanism (post lock and cache lock)
-- Immediate cache consistency
-- Event emission synchronized with cache updates
+## Data Storage and Retrieval
+
+### Storage Process
+- Objects are stored directly in channels without manual pre-storage
+- The `ChannelManager` handles storage automatically
+- Each object is stored as a `RawChannelEntry`
 
 ### Data Retrieval
-
-Several methods are available for retrieving data:
+Objects in channels are retrieved using iterators and caching:
 
 ```typescript
-async getObjects(queryOptions?: QueryOptions): Promise<ObjectData<OneObjectTypes>[]>
-async *objectIterator(queryOptions?: QueryOptions): AsyncIterableIterator<ObjectData<OneObjectTypes>>
+// Using RawChannelEntriesCache for efficient retrieval
+const cache = new RawChannelEntriesCache(
+    channelManager,
+    channelId,
+    owner,
+    batchSize
+);
+
+// Load next batch of entries
+cache.loadNextBatch();
 ```
 
-### Channel Settings
+### Caching System
+The `RawChannelEntriesCache` provides:
+- Batch loading of channel entries
+- Efficient caching of retrieved data
+- Automatic updates when channel content changes
+- Memory-efficient iteration through channel entries
 
-The system supports various channel settings:
+## Channel Events
 
-- `setChannelSettingsAppendSenderProfile`: Controls whether sender profiles are appended
-- `setChannelSettingsRegisterSenderProfileAtLeute`: Manages profile registration
-- `setChannelSettingsMaxSize`: Controls channel size limits
-
-## Query Options
-
-```typescript
-type QueryOptions = ChannelSelectionOptions & DataSelectionOptions;
-
-type ChannelSelectionOptions = {
-    channelId?: string;
-    channelIds?: string[];
-    owner?: SHA256IdHash<Person> | null | 'mainId';
-    owners?: (SHA256IdHash<Person> | null | 'mainId')[];
-    channel?: Channel;
-    channels?: Channel[];
-};
-
-type DataSelectionOptions = {
-    orderBy?: Order;
-    from?: Date;
-    to?: Date;
-    count?: number;
-    type?: OneObjectTypeNames;
-    types?: OneObjectTypeNames[];
-    omitData?: boolean;
-    omitSharedWith?: boolean;
-};
-```
-
-## Race Condition Prevention
-
-The system includes robust mechanisms to prevent race conditions:
-
-1. **Synchronous Cache Updates**:
-   ```typescript
-   await serializeWithType(ChannelManager.postLockName, async () => {
-       const newVersion = await this.internalChannelPost(/*...*/);
-       await serializeWithType(
-           `${ChannelManager.cacheLockName}${channelInfoIdHash}`,
-           async () => {
-               // Synchronous cache update
-               this.channelInfoCache.set(channelInfoIdHash, newChannelInfo.obj);
-           }
-       );
-   });
-   ```
-
-2. **Double Locking Mechanism**:
-   - Post Lock: Ensures sequential posting operations
-   - Cache Lock: Ensures atomic cache updates
-
-3. **Event Synchronization**:
-   - Events are emitted synchronously after cache updates
-   - Events include complete and accurate channel entry data
-
-4. **Cache Consistency**:
-   - Cache is updated before any iterators can access it
-   - Latest entry is retrieved directly from the channel head
-
-### Example Usage
+The system provides event handling for channel updates:
 
 ```typescript
-// Create a channel
-const channelId = await channelManager.createChannel("myChannel");
-
-// Post data (with synchronous cache update)
-await channelManager.postToChannel(channelId, {
-    type: "message",
-    content: "Hello World"
-});
-
-// Retrieve data (guaranteed to see latest updates)
-const iterator = channelManager.objectIterator({
-    channelId: "myChannel",
-    orderBy: Order.Descending
-});
-
-for await (const item of iterator) {
-    console.log(item.data);
-}
+channelManager.onUpdated(
+    async (
+        channelInfoIdHash: SHA256IdHash<ChannelInfo>,
+        channelId: string,
+        channelOwner: SHA256IdHash<Person> | null,
+        timeOfEarliestChange: Date,
+        data: Array<RawChannelEntry & {isNew: boolean}>
+    ) => {
+        // Handle channel updates
+    }
+);
 ```
 
 ## Best Practices
 
-1. Always use proper error handling when working with channels
-2. Consider using the iterator pattern for large datasets
-3. Set appropriate channel settings based on your use case
-4. Be mindful of cache consistency when performing rapid operations
-5. Use proper typing with `OneObjectTypes` for type safety
-6. Await all asynchronous operations to ensure proper synchronization
+1. **Channel Creation**
+   - Always specify an owner when creating private channels
+   - Use null owner for public channels
+   - Set appropriate access rights after creation
 
-## Security Considerations
+2. **Access Control**
+   - Define clear access rights for each channel
+   - Use groups for managing access to multiple users
+   - Regularly review and update access rights
 
-1. Channel access is controlled through owner and shared access lists
-2. Author verification is supported through the system
-3. Data integrity is maintained through hash verification
-4. Proper encryption is used for sensitive data
-5. Locks prevent concurrent modifications that could lead to data corruption
+3. **Data Management**
+   - Use the caching system for efficient data retrieval
+   - Implement proper error handling for channel operations
+   - Monitor channel size and performance
 
-## Performance Considerations
+4. **Event Handling**
+   - Implement proper event listeners for channel updates
+   - Clean up event listeners when components unmount
+   - Handle errors in event callbacks
 
-1. Use appropriate query options to limit data retrieval
-2. Consider using the `maxSize` setting for large channels
-3. Be mindful of memory usage with large datasets
-4. Use proper indexing for efficient queries
-5. Consider the overhead of synchronous cache updates in high-throughput scenarios 
+## Example Usage
+
+```typescript
+// Creating and using a channel
+async function setupChannel() {
+    // Create channel
+    await channelManager.createChannel('myChannel', ownerId);
+    
+    // Set up access rights
+    await applyAccessRights([{
+        owner: ownerId,
+        persons: [userId1, userId2],
+        groups: ['myGroup'],
+        channels: ['myChannel']
+    }]);
+    
+    // Set up event listener
+    channelManager.onUpdated((channelInfoIdHash, channelId, owner, time, data) => {
+        // Handle updates
+    });
+    
+    // Set up cache for efficient retrieval
+    const cache = new RawChannelEntriesCache(
+        channelManager,
+        'myChannel',
+        ownerId,
+        25
+    );
+    cache.init();
+}
+``` 

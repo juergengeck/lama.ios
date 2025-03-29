@@ -7,9 +7,37 @@ import { createContact, normalizeEmailOrModelName, getPersonIdByEmailOrModelName
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
-import { LLM } from '../types/llm';
+import type { LLM } from '../@OneObjectInterfaces';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+
+// Add missing imports
+import type { Model } from '../models/chat/types';
+
+/**
+ * Default AI model options available in the system
+ * These are NOT recipes, just configuration objects
+ */
+export const DEFAULT_AI_MODELS: Model[] = [
+  {
+    id: 'gpt-3.5-turbo',
+    name: 'GPT-3.5 Turbo',
+    description: 'Fast and efficient',
+    isLocal: false,
+  },
+  {
+    id: 'gpt-4',
+    name: 'GPT-4',
+    description: 'Most capable',
+    isLocal: false,
+  },
+  {
+    id: 'local',
+    name: 'Local Model',
+    description: 'Runs on device',
+    isLocal: true,
+  },
+];
 
 // Define the TopicModelAPI interface here since we can't import it
 interface TopicModelAPI {
@@ -42,10 +70,8 @@ export default class AIAssistantModel {
     this._profileId = profileId;
     this.appModel = appModel;
     
-    // Initialize event listeners
-    this.initialize().catch(error => {
-      console.error('[AIAssistantModel] Error during initialization:', error);
-    });
+    // Don't auto-initialize in the constructor anymore
+    // Let the AppModel explicitly initialize this in the correct order
   }
 
   /**
@@ -172,99 +198,42 @@ export default class AIAssistantModel {
     };
   }
 
-  // Track initialization state more precisely
+  // Track initialization state
   private initialized = false;
   private initializing = false;
-  private initializationAttempts = 0;
-  private maxInitializationAttempts = 3;
 
   /**
    * Initialize the model - connect to LLMManager events
    */
   async initialize(): Promise<void> {
-    // Prevent concurrent initializations
+    // Fail fast if already working on initialization
     if (this.initializing) {
-      console.log('[AIAssistantModel] Already initializing, skipping duplicate call');
-      return;
+      throw new Error('AIAssistantModel initialization already in progress');
     }
 
-    // Skip if already initialized
+    // Skip redundant initialization
     if (this.initialized) {
-      console.log('[AIAssistantModel] Already initialized, skipping initialization');
       return;
     }
     
-    // Track that we're initializing
+    // Mark as initializing
     this.initializing = true;
-    this.initializationAttempts++;
-    
-    console.log(`[AIAssistantModel] Initializing (attempt ${this.initializationAttempts}/${this.maxInitializationAttempts})`);
     
     try {
-      // Get the model manager
-      const modelManager = this.appModel?.getModelManager();
+      console.log('[AIAssistantModel] Initializing');
       
-      if (!modelManager) {
-        console.warn('[AIAssistantModel] ModelManager not available during initialization');
-        
-        // If we have an AppModel, listen for the modelManagerReady event
-        if (this.appModel && typeof this.appModel.onModelManagerReady?.listen === 'function') {
-          console.log('[AIAssistantModel] Registering for modelManagerReady event');
-          
-          this.appModel.onModelManagerReady.listen(() => {
-            console.log('[AIAssistantModel] ModelManager is now ready, re-attempting initialization');
-            
-            // Reset initialization state
-            this.initializing = false;
-            
-            // Retry initialization with a delay to allow for event propagation
-            setTimeout(() => {
-              this.initialize().catch(e => {
-                console.error('[AIAssistantModel] Error during delayed initialization:', e);
-              });
-            }, 500);
-          });
-          
-          // Early return - we'll initialize when the modelManager is ready
-          this.initializing = false;
-          return;
-        }
-        
-        // If we've exhausted our retries, or don't have an AppModel to listen to events,
-        // fail gracefully with a warning instead of an error
-        if (this.initializationAttempts >= this.maxInitializationAttempts) {
-          console.warn('[AIAssistantModel] Max initialization attempts reached, operating with limited functionality');
-          this.initializing = false;
-          return;
-        }
-        
-        // Otherwise, we'll retry initialization after a delay
-        console.log('[AIAssistantModel] Will retry initialization after delay');
-        setTimeout(() => {
-          this.initializing = false;
-          this.initialize().catch(e => {
-            console.error('[AIAssistantModel] Error during delayed initialization:', e);
-          });
-        }, 1000);
-        
-        return;
-      }
-      
-      // Initialize topics for all existing models
-      try {
-        await this.initializeAITopics();
-      } catch (error) {
-        console.error('[AIAssistantModel] Error initializing AI topics:', error);
-      }
-      
+      // Basic initialization - don't depend on LLMManager
+      // Just set up channels and base structure
+
       // Mark as initialized
       this.initialized = true;
       this.initializing = false;
       console.log('[AIAssistantModel] Initialization complete');
     } catch (error) {
-      // Handle any unexpected errors
-      console.error('[AIAssistantModel] Error during initialization:', error);
+      // Clean up initialization state
       this.initializing = false;
+      // Rethrow the error
+      throw error;
     }
   }
   
@@ -420,7 +389,7 @@ export default class AIAssistantModel {
    * Check if the model is ready for use
    */
   isReady(): boolean {
-    return this.initialized && this.appModel?.getModelManager() !== undefined;
+    return this.initialized;
   }
 
   /**
@@ -460,74 +429,74 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Initialize topics for all AI models
-   * This ensures that each AI model has a properly initialized topic with welcome message
+   * Initialize AI topics
+   * This method creates topics for all available AI models
    */
   async initializeAITopics(): Promise<void> {
-    console.log('[AIAssistantModel] Initializing AI topics');
+    console.log(`[AIAssistantModel.initializeAITopics] Initializing AI topics`);
 
-    if (!this.appModel?.topicModel || !this.appModel?.getModelManager()) {
-      console.error('[AIAssistantModel] Required models not available for topic initialization');
-      throw new Error('Required models not available');
+    // Get the LLM manager - fail fast if not available
+    const llmManager = this.appModel?.getModelManager();
+    if (!llmManager) {
+      throw new Error('LLM manager not available');
     }
 
-    try {
-      // Get all models from the model manager
-      const modelManager = this.appModel.getModelManager();
-      const models = await modelManager.listModels();
+    // Get all models
+    const models = await llmManager.listModels();
+    console.log(`[AIAssistantModel.initializeAITopics] Found ${models.length} models`);
 
-      // Process each model
-      for (const model of models) {
-        if (!model.personId) {
-          console.log(`[AIAssistantModel] Model ${model.name} has no personId, creating contact and topic`);
+    // Filter for active models
+    const activeModels: LLM[] = models.filter((model: unknown): model is LLM => 
+      typeof model === 'object' && model !== null && 'active' in model && (model as Record<string, unknown>).active === true
+    );
+    console.log(`[AIAssistantModel.initializeAITopics] Found ${activeModels.length} active models`);
+
+    // Create contacts and topics for each active model
+    for (const model of activeModels) {
+      try {
+        console.log(`[AIAssistantModel.initializeAITopics] Processing model: ${model.name}`);
+
+        // Create AI contact if not exists
+        const contactInfo = await this.createAIContact(model, model.name, {
+          createTopic: true,
+          topicName: `Chat with ${model.name}`
+        });
+
+        console.log(`[AIAssistantModel.initializeAITopics] Created/found contact for ${model.name}:`, {
+          personId: contactInfo.personId,
+          someoneId: contactInfo.someoneId,
+          topicId: contactInfo.topicId
+        });
+
+        // If the model has a personId but it's different from the one we generated,
+        // update the model with the correct personId
+        if (model.personId && model.personId !== contactInfo.personId) {
+          console.log(`[AIAssistantModel.initializeAITopics] Updating model personId from ${model.personId} to ${contactInfo.personId}`);
           
-          // Get the personId first
-          const personIdForLLM = await getPersonIdForLLM(model.name);
+          const updatedModel = {
+            ...model,
+            personId: contactInfo.personId,
+            modified: Date.now()
+          };
           
-          // Create contact and topic
-          const topicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-')}`;
-          await createContactForLLM(
-            this.leuteModel,
-            this.appModel.topicModel,
-            topicId,
-            model.name,
-            true, // create topic
-            `Chat with ${model.name}`
-          );
+          await llmManager.storeModel(updatedModel);
+        } else if (!model.personId) {
+          console.log(`[AIAssistantModel.initializeAITopics] Setting personId ${contactInfo.personId} for model ${model.name}`);
           
-          // Update and store the model
-          model.personId = personIdForLLM;
-          try {
-            await modelManager.storeModel(model);
-            console.log(`[AIAssistantModel] Updated model ${model.name} with personId ${personIdForLLM}`);
-          } catch (storeError) {
-            console.warn(`[AIAssistantModel] Couldn't store updated model:`, storeError);
-          }
-        } else {
-          // Model already has a personId, just ensure topic exists
-          console.log(`[AIAssistantModel] Model ${model.name} already has personId ${model.personId}, ensuring topic exists`);
+          const updatedModel = {
+            ...model,
+            personId: contactInfo.personId,
+            modified: Date.now()
+          };
           
-          // Generate deterministic topic ID
-          const topicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-')}`;
-          
-          // Check if topic exists
-          const existingTopic = await this.appModel.topicModel.topics.queryById(topicId);
-          if (!existingTopic) {
-            console.log(`[AIAssistantModel] Creating topic for existing model ${model.name}`);
-            
-            // Create topic and initialize it with welcome message
-            await this.createNewTopic(`Chat with ${model.name}`);
-            console.log(`[AIAssistantModel] Created topic for model ${model.name}`);
-          } else {
-            console.log(`[AIAssistantModel] Topic already exists for model ${model.name}`);
-          }
+          await llmManager.storeModel(updatedModel);
         }
+      } catch (error) {
+        console.error(`[AIAssistantModel.initializeAITopics] Error processing model ${model.name}:`, error);
+        // Continue with next model - we don't fail completely if one model fails
       }
-
-      console.log('[AIAssistantModel] AI topics initialization complete');
-    } catch (error) {
-      console.error('[AIAssistantModel] Error initializing AI topics:', error);
-      throw new Error(`Failed to initialize AI topics: ${error instanceof Error ? error.message : String(error)}`);
     }
+
+    console.log(`[AIAssistantModel.initializeAITopics] AI topics initialization complete`);
   }
 }
