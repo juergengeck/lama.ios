@@ -103,7 +103,25 @@ class CommunicationServerConnection_Server {
      * Send the authentication success message.
      */
     public async sendAuthenticationSuccessMessage(pingInterval: number): Promise<void> {
-        await this.sendMessage({command: 'authentication_success', pingInterval});
+        const ws = this.connection.websocketPlugin().webSocket;
+        let clientIp: string | undefined;
+        let clientPort: number | undefined;
+        
+        try {
+            if (ws && (ws as any)._socket) {
+                clientIp = (ws as any)._socket.remoteAddress?.toString();
+                clientPort = (ws as any)._socket.remotePort;
+            }
+        } catch (e) {
+            // Ignore errors when accessing socket properties
+        }
+        
+        await this.sendMessage({
+            command: 'authentication_success', 
+            pingInterval,
+            clientIp,
+            clientPort
+        });
     }
 
     /**

@@ -423,3 +423,19 @@ async function main(): Promise<void> {
 main().catch(e => {
     console.log(`Error happened: ${String(e)}, ${e.stack}`);
 });
+
+/* Example of how to get the external connection info:
+
+// After successful authentication with the commserver
+const connection = await CommunicationServerListener.establishConnection(
+    commServerUrl, 
+    cryptoApi,
+    onConnect
+);
+
+// The external connection info is now available
+const externalInfo = connection.getExternalConnectionInfo();
+if (externalInfo) {
+    console.log(`External IP: ${externalInfo.ip}, Port: ${externalInfo.port}`);
+}
+*/

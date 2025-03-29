@@ -17,6 +17,9 @@ import LeuteModel from '../Leute/LeuteModel.js';
 import {Model} from '../Model.js';
 import TopicRegistry from './TopicRegistry.js';
 import TopicRoom from './TopicRoom.js';
+import {createMessageBus} from '@refinio/one.core/lib/message-bus.js';
+
+const MessageBus = createMessageBus('TopicModel');
 
 /**
  * Model that manages the creation of chat topics.
@@ -60,6 +63,7 @@ export default class TopicModel extends Model {
         );
 
         this.state.triggerEvent('init');
+        MessageBus.send('debug', `[TOPIC] Model initialized`);
     }
 
     /**
@@ -346,20 +350,15 @@ export default class TopicModel extends Model {
             throw new Error('Error while retrieving topic registry, model not initialised.');
         }
 
-        // if no name was passed, generate a random one
-        const topicName =
-            desiredTopicName === undefined ? await createRandomString() : desiredTopicName;
-        // generate a random channel id
+        const topicName = desiredTopicName === undefined ? await createRandomString() : desiredTopicName;
         const topicID = desiredTopicID === undefined ? await createRandomString() : desiredTopicID;
 
-        // Check if topic already exists and then return
         const foundTopic = await this.topicRegistry.queryById(topicID);
 
         if (foundTopic) {
             return foundTopic;
         }
 
-        // Create the topic
         await this.channelManager.createChannel(topicID, channelOwner ? channelOwner : null);
 
         const savedTopic = await storeUnversionedObject({
@@ -374,6 +373,7 @@ export default class TopicModel extends Model {
         });
 
         await this.addTopicToRegistry(savedTopic);
+        MessageBus.send('debug', `[TOPIC] Created topic - id: ${topicID}, name: ${topicName}`);
         return savedTopic.obj;
     }
 

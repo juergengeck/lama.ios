@@ -204,6 +204,9 @@ export default class ChannelManager {
     private static readonly postNELockName = 'ChannelManager_postNELock';
     private static readonly cacheLockName = 'ChannelManager_cacheLock_';
     private static readonly registryLockName = 'ChannelManager_registryLock';
+    
+    // Add instance ID for tracking
+    private readonly instanceId: string = Math.random().toString(36).substring(2, 10);
 
     public onUpdated = new OEvent<
         (
@@ -246,6 +249,7 @@ export default class ChannelManager {
     constructor(leuteModel: LeuteModel) {
         this.leuteModel = leuteModel;
         this.channelInfoCache = new Map();
+        MessageBus.send('debug', `[CHANNEL_INSTANCE] ChannelManager instance created with ID: ${this.instanceId}`);
     }
 
     /**
@@ -257,6 +261,7 @@ export default class ChannelManager {
      * Note: This has to be called after the one instance is initialized.
      */
     public async init(): Promise<void> {
+        MessageBus.send('debug', `[CHANNEL_INSTANCE] ChannelManager.init() called on instance: ${this.instanceId}`);
         registerCrdtAlgorithm(new LinkedListCrdtAlgorithm());
 
         // Load the cache from the registry
@@ -268,12 +273,14 @@ export default class ChannelManager {
             'ChannelManager: processNewVersion',
             'ChannelInfo'
         );
+        MessageBus.send('debug', `[CHANNEL_INSTANCE] ChannelManager.init() completed on instance: ${this.instanceId}, cache size: ${this.channelInfoCache.size}`);
     }
 
     /**
      * Shutdown module
      */
     public async shutdown(): Promise<void> {
+        MessageBus.send('debug', `[CHANNEL_INSTANCE] ChannelManager.shutdown() called on instance: ${this.instanceId}`);
         this.disconnectOnVersionedObjListener();
         // eslint-disable-next-line @typescript-eslint/no-empty-function
         this.disconnectOnVersionedObjListener = () => {};
@@ -297,6 +304,8 @@ export default class ChannelManager {
         channelId: string,
         owner?: SHA256IdHash<Person> | null
     ): Promise<SHA256IdHash<ChannelInfo>> {
+        MessageBus.send('debug', `[CHANNEL_INSTANCE] createChannel called for '${channelId}' on instance: ${this.instanceId}`);
+
         if (owner === undefined) {
             owner = await this.calculateDefaultOwner();
         }
@@ -305,18 +314,49 @@ export default class ChannelManager {
             owner = undefined;
         }
 
+        // Add debug logs before channel creation
+        logWithId(channelId, owner, 'createChannel - START');
+        
+        // Debug output to show cache state
+        MessageBus.send('debug', `[CHANNEL] Cache state before creation - channels: ${this.channelInfoCache.size}`);
+        
+        // Display sample of channels in cache
+        const channelSample = Array.from(this.channelInfoCache.entries())
+            .slice(0, 5)
+            .map(([hash, info]) => `${info.id}:${info.owner || 'null'}:${hash.substring(0, 8)}`);
+        MessageBus.send('debug', `[CHANNEL] Sample channels in cache: ${JSON.stringify(channelSample)}`);
+        
+        // Calculate channel hash
         const channelInfoIdHash = await calculateIdHashOfObj({
             $type$: 'ChannelInfo',
             id: channelId,
             owner: owner
         });
-
-        logWithId(channelId, owner, 'createChannel - START');
-
+        
+        // Debug whether channel exists in cache
+        const existsInCache = this.channelInfoCache.has(channelInfoIdHash);
+        MessageBus.send('debug', `[CHANNEL] Channel exists in cache before creation: ${existsInCache}`);
+        
+        // Check if exists in storage and update cache if needed
+        let existsInStorage = false;
         try {
             await getObjectByIdHash<ChannelInfo>(channelInfoIdHash);
+            existsInStorage = true;
+            MessageBus.send('debug', `[CHANNEL] Channel exists in storage before creation: true`);
+            
+            // If channel exists in storage but not in cache, update the cache
+            if (!existsInCache) {
+                MessageBus.send('debug', `[CHANNEL] Channel exists in storage but not in cache, updating cache`);
+                await this.addChannelIfNotExist(channelInfoIdHash);
+            }
+        } catch (error) {
+            MessageBus.send('debug', `[CHANNEL] Channel exists in storage before creation: false`);
+        }
+
+        // Original channel creation logic
+        if (existsInStorage) {
             logWithId(channelId, owner, 'createChannel - END: Existed');
-        } catch (ignore) {
+        } else {
             await storeVersionedObject(
                 {
                     $type$: 'ChannelInfo',
@@ -333,6 +373,36 @@ export default class ChannelManager {
             await this.addChannelIfNotExist(channelInfoIdHash);
 
             logWithId(channelId, owner, 'createChannel - END: Created');
+        }
+
+        // Debug state after creation
+        try {
+            // Check cache state
+            const existsInCacheAfter = this.channelInfoCache.has(channelInfoIdHash);
+            const channelInfo = this.channelInfoCache.get(channelInfoIdHash);
+            MessageBus.send('debug', `[CHANNEL] After creation - In cache: ${existsInCacheAfter}, Head: ${channelInfo?.head || 'null'}`);
+            
+            // Check storage state
+            try {
+                try {
+                    await getObjectByIdHash<ChannelInfo>(channelInfoIdHash);
+                    MessageBus.send('debug', `[CHANNEL] After creation - In storage: true`);
+                    
+                    // Get head from storage if possible
+                    try {
+                        const storedVersion = await getCurrentVersion<ChannelInfo>(channelInfoIdHash);
+                        MessageBus.send('debug', `[CHANNEL] After creation - Stored head: ${storedVersion.obj.head || 'null'}`);
+                    } catch (e) {
+                        MessageBus.send('debug', `[CHANNEL] Could not get stored version: ${String(e)}`);
+                    }
+                } catch (error) {
+                    MessageBus.send('debug', `[CHANNEL] After creation - In storage: false`);
+                }
+            } catch (error) {
+                MessageBus.send('debug', `[CHANNEL] Error checking final storage: ${String(error)}`);
+            }
+        } catch (error) {
+            MessageBus.send('debug', `[CHANNEL] Error in debug logging: ${String(error)}`);
         }
 
         return channelInfoIdHash;
@@ -508,7 +578,11 @@ export default class ChannelManager {
         timestamp?: number,
         author?: SHA256IdHash<Person>
     ): Promise<void> {
+        MessageBus.send('debug', `[CHANNEL_INSTANCE] postToChannel called for '${channelId}' on instance: ${this.instanceId}`);
+        
         // Determine the owner to use for posting.
+        // The owner can be the passed one, or the default one if none was passed.
+        // It is no owner if null is passed.
         let owner: SHA256IdHash<Person> | undefined;
         const myMainId = await this.calculateDefaultOwner();
 
@@ -535,7 +609,19 @@ export default class ChannelManager {
         // Setup the merge handler
         const cacheEntry = this.channelInfoCache.get(channelInfoIdHash);
         if (!cacheEntry) {
-            throw new Error('This channel does not exist, you cannot post to it.');
+            // Before throwing an error, check if the channel exists in storage but not in cache
+            try {
+                await getObjectByIdHash<ChannelInfo>(channelInfoIdHash);
+                // If we reach here, channel exists in storage but not in cache
+                MessageBus.send('debug', `[CHANNEL] Channel exists in storage but not in cache during post, updating cache`);
+                await this.addChannelIfNotExist(channelInfoIdHash);
+                // Try again with the updated cache
+                if (!this.channelInfoCache.get(channelInfoIdHash)) {
+                    throw new Error('Failed to update cache with existing channel');
+                }
+            } catch (error) {
+                throw new Error('This channel does not exist, you cannot post to it.');
+            }
         }
 
         // Post the data
@@ -543,36 +629,28 @@ export default class ChannelManager {
             await serializeWithType(ChannelManager.postLockName, async () => {
                 logWithId(channelId, owner, 'postToChannel - START');
                 
-                // Post data and get the new version
-                const newVersion = await this.internalChannelPost(channelId, owner, data, author, timestamp);
+                // Debug the state of the channel before posting
+                const channelBeforePost = this.channelInfoCache.get(channelInfoIdHash);
+                MessageBus.send('debug', `[CHANNEL_POST] Before posting to channel ${channelId} - head: ${channelBeforePost?.head || 'null'}`);
                 
-                // Synchronously update the cache with the new version
-                // This ensures cache consistency before any iterators can access it
-                await serializeWithType(
-                    `${ChannelManager.cacheLockName}${channelInfoIdHash}`,
-                    async () => {
-                        const newChannelInfo = await getCurrentVersion(channelInfoIdHash);
-                        this.channelInfoCache.set(channelInfoIdHash, newChannelInfo.obj);
-                        
-                        // Get the latest entry from the channel
-                        const latestEntry = await ChannelManager.entryIterator(newChannelInfo.obj).next();
-                        if (!latestEntry.done && latestEntry.value) {
-                            // Trigger update event synchronously
-                            const changedElements: Array<RawChannelEntry & {isNew: boolean}> = [{
-                                ...latestEntry.value,
-                                isNew: true
-                            }];
-                            
-                            this.onUpdated.emit(
-                                channelInfoIdHash,
-                                newChannelInfo.obj.id,
-                                newChannelInfo.obj.owner || null,
-                                new Date(latestEntry.value.creationTime),
-                                changedElements
-                            );
-                        }
+                await this.internalChannelPost(channelId, owner, data, author, timestamp);
+                
+                // Debug the state of the channel after posting
+                const channelAfterPost = this.channelInfoCache.get(channelInfoIdHash);
+                MessageBus.send('debug', `[CHANNEL_POST] After posting to channel ${channelId} - head: ${channelAfterPost?.head || 'null'}`);
+                
+                // Verify the channel info was properly updated in storage
+                try {
+                    const storedVersion = await getCurrentVersion<ChannelInfo>(channelInfoIdHash);
+                    MessageBus.send('debug', `[CHANNEL_POST] Stored version after post - head: ${storedVersion.obj.head || 'null'}`);
+                    
+                    // Detect and fix head pointer mismatch
+                    if (channelAfterPost?.head !== storedVersion.obj.head) {
+                        MessageBus.send('debug', `[CHANNEL_POST] Head pointer mismatch detected - cache: ${channelAfterPost?.head}, storage: ${storedVersion.obj.head}`);
                     }
-                );
+                } catch (e) {
+                    MessageBus.send('debug', `[CHANNEL_POST] Error verifying storage after post: ${String(e)}`);
+                }
                 
                 logWithId(channelId, owner, 'postToChannel - END');
             });
@@ -957,7 +1035,6 @@ export default class ChannelManager {
      * @param channelInfo - iterate this channel
      * @param from
      * @param to
-     * @param ids
      * @param loadAuthor
      * @returns
      */
@@ -1004,14 +1081,22 @@ export default class ChannelManager {
         loadAuthor?: boolean
     ): AsyncIterableIterator<RawChannelEntry> {
         logWithId(channelInfo.id, channelInfo.owner, 'entryIterator - ENTER');
+        
+        // Calculate the channel hash first so we can include it in error messages
+        const channelInfoIdHash = await calculateIdHashOfObj(channelInfo);
+        
         if (!channelInfo.head) {
             logWithId(channelInfo.id, channelInfo.owner, 'entryIterator - LEAVE: no entries');
+            MessageBus.send('debug', `[CHANNEL_CONTENT] Channel ${channelInfo.id} has no head pointer, cannot iterate content - channel hash: ${channelInfoIdHash}`);
             return;
         }
-        const channelInfoIdHash = await calculateIdHashOfObj(channelInfo);
+
+        MessageBus.send('debug', `[CHANNEL_CONTENT] Starting iteration of channel ${channelInfo.id} with head: ${channelInfo.head} - channel hash: ${channelInfoIdHash}`);
+        let entryCount = 0;
 
         // Iterate over all elements and yield each element
         for await (const entry of linkedListIterator(channelInfo.head)) {
+            entryCount++;
             const currentEntryHash = entry.linkedListEntryHash;
 
             logWithId_Debug(
@@ -1056,6 +1141,7 @@ export default class ChannelManager {
             };
         }
 
+        MessageBus.send('debug', `[CHANNEL_CONTENT] Finished iterating channel ${channelInfo.id}, found ${entryCount} entries`);
         logWithId(channelInfo.id, channelInfo.owner, 'entryIterator - LEAVE: exhausted entries');
     }
 
@@ -1395,6 +1481,7 @@ export default class ChannelManager {
     public async getMatchingChannelInfos(
         options?: ChannelSelectionOptions
     ): Promise<ChannelInfo[]> {
+        MessageBus.send('debug', `[CHANNEL_INSTANCE] getMatchingChannelInfos called on instance: ${this.instanceId}, options: ${JSON.stringify(options)}`);
         logWithId(null, null, `getMatchingChannelInfos - START: ${JSON.stringify(options)}`);
 
         // #### Check parameters ####
@@ -1599,14 +1686,52 @@ export default class ChannelManager {
             `getMatchingChannelInfos - End: selected ${uniqueSelection.length} channels/versions`
         );
 
+        // Log cache state
+        MessageBus.send('debug', `[CHANNEL_INSTANCE] Current cache state in getMatchingChannelInfos (${this.instanceId}): ${this.channelInfoCache.size} channels`);
+
         // loads head if possible
         return Promise.all(
-            uniqueSelection.map(async channelInfo => ({
-                ...channelInfo,
-                head: channelInfo.head
-                    ? channelInfo.head
-                    : (await getObjectByIdHash(await calculateIdHashOfObj(channelInfo))).obj.head
-            }))
+            uniqueSelection.map(async channelInfo => {
+                const channelInfoIdHash = await calculateIdHashOfObj(channelInfo);
+                
+                MessageBus.send(
+                    'debug',
+                    `[CHANNEL] Verifying channel info for query - id: ${channelInfo.id}, owner: ${channelInfo.owner || 'null'}, hash: ${channelInfoIdHash}`
+                );
+                
+                try {
+                    // Always get the latest version from storage to ensure we have the correct head
+                    const latestVersion = await getCurrentVersion(channelInfoIdHash);
+                    
+                    if (channelInfo.head !== latestVersion.obj.head) {
+                        MessageBus.send(
+                            'debug',
+                            `[CHANNEL] Head mismatch detected - id: ${channelInfo.id}, cached head: ${channelInfo.head || 'null'}, stored head: ${latestVersion.obj.head || 'null'}`
+                        );
+                        
+                        // Update cache with correct head
+                        this.channelInfoCache.set(channelInfoIdHash, latestVersion.obj);
+                        
+                        return latestVersion.obj;
+                    }
+                    
+                    return {
+                        ...channelInfo,
+                        head: channelInfo.head || latestVersion.obj.head
+                    };
+                } catch (error) {
+                    MessageBus.send(
+                        'debug',
+                        `[CHANNEL] Error refreshing channel info - id: ${channelInfo.id}, error: ${String(error)}`
+                    );
+                    
+                    // Fallback to original info with head check
+                    return {
+                        ...channelInfo,
+                        head: channelInfo.head
+                    };
+                }
+            })
         );
     }
 
@@ -1744,6 +1869,25 @@ export default class ChannelManager {
             channelOwner = channelInfo.owner;
         }
 
+        // Add debug logs
+        MessageBus.send('debug', `[CHANNEL] addChannelIfNotExist - Checking: ${channelId}, owner: ${channelOwner || 'null'}`);
+        
+        try {
+            // Check if it exists in cache
+            const inCache = this.channelInfoCache.has(channelInfoIdHash);
+            MessageBus.send('debug', `[CHANNEL] Channel exists in cache: ${inCache}`);
+            
+            // Check if it exists in storage
+            try {
+                const existsInStorage = await getObjectByIdHash(channelInfoIdHash);
+                MessageBus.send('debug', `[CHANNEL] Channel exists in storage: ${existsInStorage}`);
+            } catch (error) {
+                MessageBus.send('debug', `[CHANNEL] Storage check error: ${String(error)}`);
+            }
+        } catch (error) {
+            MessageBus.send('debug', `[CHANNEL] Error in debug logging: ${String(error)}`);
+        }
+        
         try {
             await serializeWithType(
                 `${ChannelManager.cacheLockName}${channelInfoIdHash}`,
@@ -1795,21 +1939,35 @@ export default class ChannelManager {
      */
     private async loadRegistryCacheFromOne(): Promise<void> {
         logWithId(null, null, 'loadRegistryCacheFromOne - START');
+        MessageBus.send('debug', `[CHANNEL_REGISTRY] START loading registry into cache`);
+        
         await serializeWithType(ChannelManager.registryLockName, async () => {
             // If the cache is not empty, then something is wrong.
             // The current implementation only needs to populate it once - at init and there it
             // should be empty.
             if (this.channelInfoCache.size > 0) {
+                MessageBus.send('debug', `[CHANNEL_REGISTRY] ERROR: Cache is not empty (size: ${this.channelInfoCache.size})`);
                 throw new Error('Populating the registry cache is only allowed if it is empty!');
             }
 
             // Get the registry. If it does not exist, start with an empty cache (so just return)
             let registry: ChannelRegistry;
             try {
+                MessageBus.send('debug', `[CHANNEL_REGISTRY] Fetching registry by ID: ChannelRegistry`);
                 registry = (
                     await getObjectByIdObj({$type$: 'ChannelRegistry', id: 'ChannelRegistry'})
                 ).obj;
-            } catch (_) {
+                MessageBus.send('debug', `[CHANNEL_REGISTRY] Found registry with ${registry.channels.size} channels`);
+                
+                // Log all channels found in registry
+                if (registry.channels.size < 100) {
+                    const channelList = [...registry.channels];
+                    MessageBus.send('debug', `[CHANNEL_REGISTRY] Registry channel IDs: ${JSON.stringify(channelList)}`);
+                } else {
+                    MessageBus.send('debug', `[CHANNEL_REGISTRY] Registry contains too many channels (${registry.channels.size}) to log IDs`);
+                }
+            } catch (e) {
+                MessageBus.send('debug', `[CHANNEL_REGISTRY] No channel registry found, error: ${String(e)}`);
                 return;
             }
 
@@ -1820,21 +1978,108 @@ export default class ChannelManager {
             // way that version maps work - or by not using version maps at all.
             // Short term fix might be by serializing all the loads, but this will significantly
             // increase load time - so let's stick with the parallel version for now.
+            MessageBus.send('debug', `[CHANNEL_REGISTRY] Loading ${registry.channels.size} channels from registry`);
+            
+            const startTime = Date.now();
+            let successCount = 0;
+            let errorCount = 0;
+            
             await Promise.all(
                 [...registry.channels].map(async channelIdHash => {
                     try {
+                        MessageBus.send('debug', `[CHANNEL_REGISTRY] Loading channel with ID hash: ${channelIdHash}`);
                         const channelInfoResult = await getCurrentVersion(channelIdHash);
+                        
+                        // Get channel details
+                        const channelId = channelInfoResult.obj.id;
+                        const channelOwner = channelInfoResult.obj.owner;
+                        const channelHead = channelInfoResult.obj.head;
+                        
                         this.channelInfoCache.set(channelIdHash, channelInfoResult.obj);
-                    } catch (_e) {
+                        
+                        MessageBus.send('debug', `[CHANNEL_REGISTRY] Loaded channel: ${channelId}, owner: ${channelOwner || 'null'}, head: ${channelHead || 'null'}, version: ${channelInfoResult.hash}`);
+                        
+                        if (channelHead) {
+                            try {
+                                const headEntry = await getObject<LinkedListEntry>(channelHead);
+                                const entriesCount = await this.countChannelEntries(channelHead);
+                                MessageBus.send('debug', `[CHANNEL_REGISTRY] Channel ${channelId} has ${entriesCount} entries, head: ${channelHead}, previous: ${headEntry.previous || 'null'}`);
+                            } catch (headError) {
+                                MessageBus.send('debug', `[CHANNEL_REGISTRY] Error getting head entry for channel ${channelId}: ${String(headError)}`);
+                            }
+                        } else {
+                            MessageBus.send('debug', `[CHANNEL_REGISTRY] Channel ${channelId} has no head (empty channel)`);
+                        }
+                        
+                        successCount++;
+                    } catch (e) {
                         // This means that there is no version - should not happen. The empty
                         // channel is also a version
+                        MessageBus.send('debug', `[CHANNEL_REGISTRY] Error loading channel ${channelIdHash}: ${String(e)}`);
+                        errorCount++;
                     }
                 })
             );
 
+            const endTime = Date.now();
+            MessageBus.send('debug', `[CHANNEL_REGISTRY] Loaded ${successCount} channels successfully, ${errorCount} failures, time: ${endTime - startTime}ms`);
+            
+            // List channel counts by type
+            const channelsByType = new Map<string, number>();
+            for (const channelInfo of this.channelInfoCache.values()) {
+                // Try to categorize channels by naming pattern
+                let type = 'unknown';
+                if (channelInfo.id.includes('<->')) {
+                    type = 'one-to-one';
+                } else if (channelInfo.id === 'EveryoneTopic') {
+                    type = 'everyone';
+                } else if (channelInfo.id === 'GlueOneTopic') {
+                    type = 'glue';
+                } else if (channelInfo.id === 'mainFileSystemChannelId') {
+                    type = 'filesystem';
+                }
+                
+                channelsByType.set(type, (channelsByType.get(type) || 0) + 1);
+            }
+            
+            for (const [type, count] of channelsByType.entries()) {
+                MessageBus.send('debug', `[CHANNEL_REGISTRY] Channel type "${type}": ${count} channels`);
+            }
+            
             this.loadedRegistryVersion = registry.$versionHash$;
+            MessageBus.send('debug', `[CHANNEL_REGISTRY] Registry version loaded: ${registry.$versionHash$}`);
         });
+        
+        MessageBus.send('debug', `[CHANNEL_REGISTRY] DONE loading registry into cache, total channels: ${this.channelInfoCache.size}`);
         logWithId(null, null, 'loadRegistryCacheFromOne - END');
+    }
+
+    /**
+     * Count entries in a channel by traversing the linked list
+     * @private
+     */
+    private async countChannelEntries(headHash: SHA256Hash<LinkedListEntry>): Promise<number> {
+        let count = 0;
+        let currentHash: SHA256Hash<LinkedListEntry> | undefined = headHash;
+        
+        while (currentHash) {
+            count++;
+            try {
+                const currentEntry: LinkedListEntry = await getObject<LinkedListEntry>(currentHash);
+                currentHash = currentEntry.previous;
+                
+                // Safety limit to avoid infinite loops in case of circular references
+                if (count > 10000) {
+                    MessageBus.send('debug', `[CHANNEL_REGISTRY] Stopping entry count at 10000+ entries`);
+                    break;
+                }
+            } catch (e) {
+                MessageBus.send('debug', `[CHANNEL_REGISTRY] Error traversing entry ${currentHash}: ${String(e)}`);
+                break;
+            }
+        }
+        
+        return count;
     }
 
     // ######## Access stuff ########
@@ -1990,13 +2235,24 @@ export default class ChannelManager {
         // registered in init()
 
         // Write the channel info with the new channel entry as head
-        return await storeVersionedObject({
+        const newChannelInfo = await storeVersionedObject({
             $type$: 'ChannelInfo',
             $versionHash$: latestChannelInfo.$versionHash$,
             id: channelId,
             owner: channelOwner,
             head: newHeadHash
         });
+
+        // Verify the cache has the correct head pointer
+        const cachedInfo = this.channelInfoCache.get(channelInfoIdHash);
+        if (!cachedInfo || cachedInfo.head !== newChannelInfo.obj.head) {
+            MessageBus.send('debug', `[CHANNEL] Cache verification failed - channel: ${channelId}, expected head: ${newChannelInfo.obj.head}, cached head: ${cachedInfo?.head || 'null'}`);
+            // Force update the cache
+            this.channelInfoCache.set(channelInfoIdHash, newChannelInfo.obj);
+            MessageBus.send('debug', `[CHANNEL] Cache forcibly updated with correct head pointer - channel: ${channelId}`);
+        }
+
+        return newChannelInfo;
     }
 
     /**

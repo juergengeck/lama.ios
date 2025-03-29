@@ -131,6 +131,10 @@ class CommunicationServerConnection_Client {
             .promisePlugin()
             .waitForJSONMessageWithType(command, 'command');
         if (isServerMessage(message, command)) {
+            // Store authentication_success message for later retrieval of client IP/port
+            if (command === 'authentication_success') {
+                (this as any)._lastAuthSuccessMessage = message;
+            }
             return message;
         }
         throw Error("Received data does not match the data expected for command '" + command + "'");
@@ -159,6 +163,26 @@ class CommunicationServerConnection_Client {
         }
         this.connection.pongPlugin().disable();
         this.connection.removePlugin('pong');
+    }
+
+    /**
+     * Get the client's external connection information as seen by the communication server.
+     * This is only available after a successful authentication.
+     * 
+     * @returns An object containing the external IP and port, or undefined if not available
+     */
+    public getExternalConnectionInfo(): { ip?: string; port?: number } | undefined {
+        // This variable is set by the waitForMessage method when receiving authentication_success
+        const lastAuthSuccessMessage = (this as any)._lastAuthSuccessMessage as CommunicationServerProtocol.AuthenticationSuccessMessage | undefined;
+        
+        if (lastAuthSuccessMessage?.clientIp || lastAuthSuccessMessage?.clientPort) {
+            return {
+                ip: lastAuthSuccessMessage.clientIp,
+                port: lastAuthSuccessMessage.clientPort
+            };
+        }
+        
+        return undefined;
     }
 
     // ######## Private ########

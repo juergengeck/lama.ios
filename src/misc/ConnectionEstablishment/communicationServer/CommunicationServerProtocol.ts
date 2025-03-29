@@ -40,6 +40,8 @@ export type AuthenticationResponseMessage = {
 export type AuthenticationSuccessMessage = {
     command: 'authentication_success';
     pingInterval: number;
+    clientIp?: string;
+    clientPort?: number;
 };
 
 /**

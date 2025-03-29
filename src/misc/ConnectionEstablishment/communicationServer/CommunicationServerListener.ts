@@ -283,6 +283,14 @@ class CommunicationServerListener {
             );
             const authSuccess = await connection.waitForMessage('authentication_success');
 
+            // Log external IP/port if available
+            if (authSuccess.clientIp || authSuccess.clientPort) {
+                MessageBus.send(
+                    'log',
+                    `${connection.id}: External connection info - IP: ${authSuccess.clientIp || 'unknown'}, Port: ${authSuccess.clientPort || 'unknown'}`
+                );
+            }
+
             // Step 5: Start answering the ping messages (todo check the pongTimeout again)
             connection.startPingPong(authSuccess.pingInterval, 2000);
         } catch (e) {

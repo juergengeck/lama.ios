@@ -1,4 +1,7 @@
 import {Functor} from './Functor.js';
+import {createMessageBus} from '@refinio/one.core/lib/message-bus.js';
+
+const MessageBus = createMessageBus('OEvent');
 
 /**
  * Represents the behaviour when there are no listeners.
@@ -104,19 +107,48 @@ export class OEvent<T extends (...arg: any) => any> extends Functor<
     private onStopListenListeners = new Set<() => Promise<void> | void>();
     private readonly type: EventTypes;
     private readonly executeSequentially: boolean;
+    private readonly eventName: string;
+    private debugEnabled: boolean = false;
 
     /**
      * Create an OEvent object.
      *
      * @param type - The type of the event.
      * @param executeSequentially - Type of execution. See class descriptions for more detail.
+     * @param eventName - The name of the event for better debugging
      */
-    constructor(type: EventTypes = EventTypes.Default, executeSequentially: boolean = true) {
+    constructor(type: EventTypes = EventTypes.Default, executeSequentially: boolean = true, eventName: string = 'unnamed') {
         super((listener: (...args: Parameters<T>) => Promise<ReturnType<T>> | ReturnType<T>) =>
             this.listen(listener)
         );
         this.type = type;
         this.executeSequentially = executeSequentially;
+        this.eventName = eventName;
+    }
+
+    /**
+     * Enable or disable debug logging for this event
+     * @param enabled Whether debug logging should be enabled
+     */
+    public enableDebug(enabled: boolean = true): void {
+        this.debugEnabled = enabled;
+        if (this.debugEnabled) {
+            MessageBus.send('debug', `[EVENT_DEBUG] Debugging enabled for event: ${this.eventName}, current listeners: ${this.listenerCount()}`);
+        }
+    }
+
+    /**
+     * Set a name for this event for better debugging
+     * @param eventName The name to identify this event in logs
+     */
+    public setEventName(eventName: string): void {
+        if (this.eventName !== eventName) {
+            const oldName = this.eventName;
+            (this as any).eventName = eventName;
+            if (this.debugEnabled) {
+                MessageBus.send('debug', `[EVENT_DEBUG] Event renamed from ${oldName} to ${eventName}`);
+            }
+        }
     }
 
     /**
@@ -141,15 +173,23 @@ export class OEvent<T extends (...arg: any) => any> extends Functor<
 
         OEvent.executeAndIgnoreListeners(this.onListenListeners);
 
+        if (this.debugEnabled) {
+            const listenerStr = listener.toString().substring(0, 100);
+            MessageBus.send('debug', `[EVENT_DEBUG] Listener added to ${this.eventName}, new count: ${this.listeners.size + 1}, listener: ${listenerStr}${listenerStr.length === 100 ? '...' : ''}`);
+        }
+
         this.listeners.add(listener);
+        if (this.listeners.size === 1) {
+            OEvent.executeAndIgnoreListeners(this.onListenListeners);
+        }
 
         return () => {
-            const found = this.listeners.delete(listener);
-
-            OEvent.executeAndIgnoreListeners(this.onStopListenListeners);
-
-            if (!found) {
-                console.error('callback was not registered');
+            const removed = this.listeners.delete(listener);
+            if (removed && this.debugEnabled) {
+                MessageBus.send('debug', `[EVENT_DEBUG] Listener removed from ${this.eventName}, remaining: ${this.listeners.size}`);
+            }
+            if (this.listeners.size === 0) {
+                OEvent.executeAndIgnoreListeners(this.onStopListenListeners);
             }
         };
     }
@@ -232,24 +272,62 @@ export class OEvent<T extends (...arg: any) => any> extends Functor<
      * @param listenerArguments - Arguments are passed to the invoked listeners.
      */
     public emit(...listenerArguments: Parameters<T>): void {
-        this.emitAll(...listenerArguments).catch(e => {
-            if (this.onError) {
-                try {
-                    this.onError(e);
-                } catch (ee) {
-                    console.error('onError listener failed:', ee);
+        if (this.debugEnabled) {
+            const argsStr = JSON.stringify(listenerArguments).substring(0, 100);
+            MessageBus.send('debug', `[EVENT_DEBUG] Emitting event ${this.eventName} to ${this.listeners.size} listeners, args: ${argsStr}${argsStr.length === 100 ? '...' : ''}`);
+        }
+
+        this.checkListenerCount();
+
+        if (this.executeSequentially) {
+            // Execute and handle errors sequentially
+            Promise.resolve().then(async () => {
+                const listenersBeforeEmit = [...this.listeners];
+                for (const listener of listenersBeforeEmit) {
+                    try {
+                        if (this.listeners.has(listener)) {
+                            await listener(...listenerArguments);
+                        }
+                    } catch (err) {
+                        if (this.debugEnabled) {
+                            MessageBus.send('debug', `[EVENT_DEBUG] Error in listener for event ${this.eventName}: ${err instanceof Error ? err.message : String(err)}`);
+                        }
+                        if (this.onError) {
+                            try {
+                                this.onError(err);
+                            } catch (_) {
+                                // ignore
+                            }
+                        }
+                    }
                 }
-            } else if (Array.isArray(e.errors)) {
-                const errorsAndNewline = [];
-                for (const eee of e.errors) {
-                    errorsAndNewline.push('\n');
-                    errorsAndNewline.push(eee);
+                if (this.debugEnabled) {
+                    MessageBus.send('debug', `[EVENT_DEBUG] Finished emitting event ${this.eventName} sequentially`);
                 }
-                console.error('Multiple event listeners failed:', errorsAndNewline);
-            } else {
-                console.error('Event listener failed:\n', e);
-            }
-        });
+            });
+        } else {
+            // Execute and handle errors in parallel
+            const promises = this.executeAndPromisifyEventListeners(listenerArguments);
+            Promise.allSettled(promises).then(results => {
+                if (this.onError) {
+                    for (const result of results) {
+                        if (result.status === 'rejected') {
+                            if (this.debugEnabled) {
+                                MessageBus.send('debug', `[EVENT_DEBUG] Error in listener for event ${this.eventName}: ${result.reason instanceof Error ? result.reason.message : String(result.reason)}`);
+                            }
+                            try {
+                                this.onError(result.reason);
+                            } catch (_) {
+                                // ignore
+                            }
+                        }
+                    }
+                }
+                if (this.debugEnabled) {
+                    MessageBus.send('debug', `[EVENT_DEBUG] Finished emitting event ${this.eventName} in parallel`);
+                }
+            });
+        }
     }
 
     /**

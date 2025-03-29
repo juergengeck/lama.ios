@@ -5,6 +5,9 @@
 import type {ObjectData, QueryOptions} from './ChannelManager.js';
 import {OEvent} from '../misc/OEvent.js';
 import {Model} from './Model.js';
+import {serializeWithType} from '@refinio/one.core/lib/util/promise.js';
+import type {SHA256IdHash} from '@refinio/one.core/lib/util/type-checks.js';
+import type {Person} from '@refinio/one.core/lib/recipes.js';
 
 export type JournalEntry = {
     type: string;
@@ -17,6 +20,9 @@ type JournalInput = {
         queryOptions?: QueryOptions
     ) => AsyncIterableIterator<ObjectData<unknown> | Promise<ObjectData<unknown>>>;
     eventType: string;
+    isInitialized: () => boolean;
+    createChannel?: (channelId: string, owner?: SHA256IdHash<Person> | null) => Promise<void>;
+    channelId?: string;
 };
 
 type JournalData = {
@@ -30,6 +36,7 @@ const ONE_DAY_MS = 1000 * 60 * 60 * 24;
 
 export default class JournalModel extends Model {
     private readonly modelsDictionary: JournalInput[];
+    private static readonly JOURNAL_LOCK = 'JournalModel_lock';
 
     private oEventListeners: Map<
         string,
@@ -50,11 +57,51 @@ export default class JournalModel extends Model {
     }
 
     /**
-     * maps an handler on every provided model
+     * Initialize the journal model by waiting for all input models to be initialized
+     * and setting up event handlers.
      */
     async init() {
         this.state.assertCurrentState('Uninitialised');
 
+        // Wait for all input models to be initialized using their state events
+        await Promise.all(
+            this.modelsDictionary.map(async (journalInput: JournalInput) => {
+                if (journalInput.isInitialized()) {
+                    return;
+                }
+
+                // Create a promise that resolves when the model is initialized
+                await new Promise<void>((resolve, reject) => {
+                    // Get the model's state machine from the input
+                    const model = journalInput as unknown as Model;
+                    if (!model.state) {
+                        reject(new Error(`Model ${journalInput.eventType} does not have a state machine`));
+                        return;
+                    }
+
+                    let cleanupFn: (() => void) | undefined;
+                    
+                    // Listen for the 'init' event that transitions to 'Initialised' state
+                    cleanupFn = model.state.onEnterState((state) => {
+                        if (state === 'Initialised') {
+                            if (cleanupFn) cleanupFn(); // Remove the listener
+                            resolve();
+                        }
+                    });
+                });
+            })
+        );
+
+        // Create channels for models that need them
+        await Promise.all(
+            this.modelsDictionary.map(async (journalInput: JournalInput) => {
+                if (journalInput.createChannel && journalInput.channelId) {
+                    await journalInput.createChannel(journalInput.channelId);
+                }
+            })
+        );
+
+        // Set up event handlers for each model
         this.modelsDictionary.forEach((journalInput: JournalInput) => {
             const event = journalInput.eventType;
             const oEventHandler = (timeOfEarliestChange: Date) => {
@@ -62,8 +109,6 @@ export default class JournalModel extends Model {
             };
 
             const disconnectFn = journalInput.event(oEventHandler.bind(this));
-
-            // Persist the function reference in a map
             this.oEventListeners.set(event, {listener: oEventHandler, disconnect: disconnectFn});
         });
 
@@ -97,32 +142,43 @@ export default class JournalModel extends Model {
             return [];
         }
 
-        // Data structure as a dictionary
-        const dataDictionary: JournalData = {};
+        return await serializeWithType(JournalModel.JOURNAL_LOCK, async () => {
+            // Data structure as a dictionary
+            const dataDictionary: JournalData = {};
 
-        const latestTo = new Date(await this.findLatestTimeFrame());
-        const latestFrom = new Date(latestTo.valueOf() === 0 ? 0 : latestTo.valueOf() - ONE_DAY_MS);
+            const latestTo = new Date(await this.findLatestTimeFrame());
+            const latestFrom = new Date(latestTo.valueOf() === 0 ? 0 : latestTo.valueOf() - ONE_DAY_MS);
 
-        await Promise.all(
-            this.modelsDictionary.map(async (journalInput: JournalInput) => {
-                const event = journalInput.eventType;
-                const data: ObjectData<unknown>[] = [];
+            await Promise.all(
+                this.modelsDictionary.map(async (journalInput: JournalInput) => {
+                    // Skip if model is not initialized
+                    if (!journalInput.isInitialized()) {
+                        return;
+                    }
 
-                for await (const retrievedData of journalInput.retrieveFn({
-                    to: latestTo,
-                    from: latestFrom
-                })) {
-                    data.push(retrievedData);
-                }
+                    const event = journalInput.eventType;
+                    const data: ObjectData<unknown>[] = [];
 
-                dataDictionary[event] = {
-                    values: data,
-                    index: 0
-                };
-            })
-        );
+                    try {
+                        for await (const retrievedData of journalInput.retrieveFn({
+                            to: latestTo,
+                            from: latestFrom
+                        })) {
+                            data.push(retrievedData);
+                        }
 
-        return this.createEventList(dataDictionary);
+                        dataDictionary[event] = {
+                            values: data,
+                            index: 0
+                        };
+                    } catch (error) {
+                        console.warn(`Error retrieving data for ${event}:`, error);
+                    }
+                })
+            );
+
+            return this.createEventList(dataDictionary);
+        });
     }
 
     async *objectDataIterator(

@@ -39,6 +39,14 @@ export default class DocumentModel extends Model {
     }
 
     /**
+     * Check if the model is initialized
+     * @returns true if the model is initialized, false otherwise
+     */
+    public isInitialized(): boolean {
+        return this.state.currentState === 'Initialised';
+    }
+
+    /**
      * Initialize this instance
      *
      * This must be done after the one instance was initialized.

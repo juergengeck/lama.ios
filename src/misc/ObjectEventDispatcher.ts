@@ -29,8 +29,10 @@ import type {
 import BlockingPriorityQueue from './BlockingPriorityQueue.js';
 import {getOrCreate} from '../utils/MapUtils.js';
 import {OEvent} from './OEvent.js';
+import {createMessageBus} from '@refinio/one.core/lib/message-bus.js';
+import type {ChannelInfo} from '../recipes/ChannelRecipes.js';
 
-// const MessageBus = createMessageBus('ObjectEventDispatcher');
+const MessageBus = createMessageBus('ObjectEventDispatcher');
 
 // ######## Id/Versioned/Unversioned Object Result type stuff ########
 
@@ -258,12 +260,14 @@ export default class ObjectEventDispatcher {
         if (this.disconnect !== undefined) {
             throw new Error('ObjectEventDispatcher is already initialized.');
         }
-        // TODO: load buffer from disk
 
-        const d1 = onVersionedObj.addListener(this.appendToBufferIfNew.bind(this));
+        const d1 = onVersionedObj.addListener((result) => {
+            return this.appendToBufferIfNew(result);
+        });
+        
         const d2 = onUnversionedObj.addListener(this.appendToBufferIfNew.bind(this));
+        
         const d3 = onIdObj.addListener(result => {
-            // This complicated stuff should go away after we added the OneIdObjectResult to one.core
             getIdObject(result.idHash)
                 .then(obj => {
                     const idObjResult: IdObjectResult = {
@@ -339,9 +343,12 @@ export default class ObjectEventDispatcher {
             | SHA256IdHash<OneVersionedObjectInterfaces[OneVersionedObjectTypeNamesOrStar<T>]>
             | '*' = '*'
     ): () => void {
+        const filterKey = idHash === '*' ? type : `${type}+${idHash}`;
+        MessageBus.send('debug', `[OBJECT_EVENTS] onNewVersion - Registering handler: ${description}, filter: ${filterKey}`);
+        
         const entry = getOrCreate(
             this.newVersionHandler,
-            idHash === '*' ? type : `${type}+${idHash}`,
+            filterKey,
             []
         );
 
@@ -352,8 +359,11 @@ export default class ObjectEventDispatcher {
             registerTime: Date.now(),
             executionStatistics: []
         });
+        
+        MessageBus.send('debug', `[OBJECT_EVENTS] onNewVersion - Handler registered: ${description}`);
 
         return () => {
+            MessageBus.send('debug', `[OBJECT_EVENTS] onNewVersion - Handler deregistered: ${description}`);
             const i = entry.findIndex(h => h.cb === cb);
             if (i < 0) {
                 return;
@@ -705,12 +715,12 @@ export default class ObjectEventDispatcher {
             return;
         }
 
-        // Only enqueue if there is a handler for it
-        if (this.enableEnqueueFiltering && this.getHandler(result).length === 0) {
+        const handlers = this.getHandler(result);
+        if (this.enableEnqueueFiltering && handlers.length === 0) {
             return;
         }
 
-        deepFreeze(result); // Ask michael if the event result are already frozen
+        deepFreeze(result);
 
         const priority =
             this.determinePriorityOverride === undefined
@@ -719,8 +729,6 @@ export default class ObjectEventDispatcher {
 
         this.buffer.add(result, priority);
         this.onGlobalStatisticChanged.emit();
-
-        // TODO: write to disk
     }
 
     private async markAsDone(
@@ -734,7 +742,6 @@ export default class ObjectEventDispatcher {
     >(result: T, handler: HandlerInfo<T>[]): Promise<void> {
         if (this.enableStatistics) {
             const executedHandlerList: GenericBufferHistoryData<T>['handler'] = [];
-
             const startTime = Date.now();
 
             for (const h of handler) {
@@ -750,11 +757,11 @@ export default class ObjectEventDispatcher {
                     await h.cb(result);
                 } catch (e) {
                     error = e;
+                    MessageBus.send('debug', `[OBJECT_EVENTS] Handler failed: ${h.description} - ${e instanceof Error ? e.message : String(e)}`);
                 }
 
                 const handlerEndTime = Date.now();
 
-                // Get call statistics if enabled
                 let ioCallStatistics;
                 if (this.enableIOCallStatistics) {
                     enableStatistics(false, 'ObjectEventDispatcher');
@@ -762,7 +769,6 @@ export default class ObjectEventDispatcher {
                     resetStatistics('ObjectEventDispatcher');
                 }
 
-                // Execution statistics for buffer history
                 executedHandlerList.push({
                     info: h,
                     startTime: handlerStartTime,
@@ -771,7 +777,6 @@ export default class ObjectEventDispatcher {
                     ioCallStatistics
                 });
 
-                // Execution statistics for handler
                 this.pushHandlerExecutionStatistics(h, {
                     startTime: handlerStartTime,
                     endTime: handlerEndTime,
@@ -787,7 +792,6 @@ export default class ObjectEventDispatcher {
             }
 
             const endTime = Date.now();
-
             this.pushBufferHistoryData({
                 result,
                 handler: executedHandlerList,
@@ -799,6 +803,7 @@ export default class ObjectEventDispatcher {
                 try {
                     await h.cb(result);
                 } catch (e) {
+                    MessageBus.send('debug', `[OBJECT_EVENTS] Handler failed: ${h.description} - ${e instanceof Error ? e.message : String(e)}`);
                     this.onError.emit(e);
                 }
             }
@@ -806,7 +811,6 @@ export default class ObjectEventDispatcher {
     }
 
     private async startDispatchLoop() {
-        // eslint-disable-next-line func-style
         let resolvePromise: (value: void | PromiseLike<void>) => void = () => {
             // noop
         };
@@ -821,7 +825,7 @@ export default class ObjectEventDispatcher {
 
             try {
                 result = await this.buffer.remove();
-
+                
                 if (this.pausePromise) {
                     await this.pausePromise;
                 }
@@ -831,11 +835,14 @@ export default class ObjectEventDispatcher {
                     break;
                 }
             } catch (e) {
+                MessageBus.send('debug', `[OBJECT_EVENTS] Error in event loop: ${e instanceof Error ? e.message : String(e)}`);
                 resolvePromise();
                 break;
             }
 
-            await this.dispatchHandler(result, this.getHandler(result));
+            const handlers = this.getHandler(result);
+            
+            await this.dispatchHandler(result, handlers);
             await this.markAsDone(result);
             ++this.totalExecutionCount;
             this.onGlobalStatisticChanged.emit();
