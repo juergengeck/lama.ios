@@ -421,6 +421,7 @@ interface CreateTopicParams {
   topicId?: string;
   participants?: string[];
   welcomeMessage?: string;
+  owner?: string;
 }
 
 /**
@@ -436,7 +437,7 @@ export async function createTopic(
   topicModel: any,
   params: CreateTopicParams
 ): Promise<string> {
-  const { topicName, topicId, participants = [], welcomeMessage } = params;
+  const { topicName, topicId, participants = [], welcomeMessage, owner } = params;
   
   // Sanitize topic name
   const sanitizedName = topicName.trim();
@@ -444,14 +445,42 @@ export async function createTopic(
     throw new Error('Topic name cannot be empty');
   }
 
-  console.log(`[createTopic] Creating topic "${sanitizedName}" with ID ${topicId || 'auto'} and ${participants.length} participants`);
+  console.log(`[createTopic] Creating topic "${sanitizedName}" with ID ${topicId || 'auto'} and ${participants.length} participants ${owner ? `(owner: ${owner})` : ''}`);
   
-  // Create the topic
-  const topic = await topicModel.createGroupTopic(sanitizedName, topicId);
+  // Validate that required methods are available
+  if (typeof topicModel.createGroupTopic !== 'function') {
+    throw new Error('TopicModel.createGroupTopic method is required but not available');
+  }
+  
+  if (typeof topicModel.enterTopicRoom !== 'function') {
+    throw new Error('TopicModel.enterTopicRoom method is required but not available');
+  }
+  
+  // Create the topic using the available API method (createGroupTopic)
+  let topic;
+  try {
+    // Generate a topic ID if not provided
+    const finalTopicId = topicId || `topic-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
+    
+    // Create the topic with the owner if provided
+    if (owner) {
+      // Try with owner parameter
+      topic = await topicModel.createGroupTopic(sanitizedName, finalTopicId, owner);
+    } else {
+      // Standard call without owner
+      topic = await topicModel.createGroupTopic(sanitizedName, finalTopicId);
+    }
+  } catch (error) {
+    console.error(`[createTopic] Error creating topic: ${error}`);
+    throw new Error(`Failed to create topic: ${error}`);
+  }
+  
   if (!topic) {
-    throw new Error('Failed to create topic');
+    throw new Error('Failed to create topic - returned null');
   }
 
+  console.log(`[createTopic] Topic created successfully with ID ${topic.id}`);
+    
   // Enter the topic room
   const topicRoom = await topicModel.enterTopicRoom(topic.id);
   if (!topicRoom) {
@@ -460,12 +489,26 @@ export async function createTopic(
 
   // Send initialization message to trigger storage events
   const initMessage = welcomeMessage || `Topic "${sanitizedName}" created`;
-  await topicRoom.addMessage(initMessage);
+  
+  // Use sendMessage for initialization
+  if (typeof topicRoom.sendMessage === 'function') {
+    await topicRoom.sendMessage(initMessage);
+    console.log(`[createTopic] Sent welcome message to topic ${topic.id}`);
+  } else {
+    console.warn(`[createTopic] Warning: Could not send welcome message to topic ${topic.id}`);
+  }
 
   // Add participants after topic is registered
   if (participants.length > 0) {
-    console.log(`[createTopic] Adding ${participants.length} participants to topic ${topic.id}`);
-    await topicRoom.addParticipants(participants);
+    if (typeof topicRoom.addParticipants === 'function') {
+      await topicRoom.addParticipants(participants);
+      console.log(`[createTopic] Added ${participants.length} participants to topic ${topic.id} via topicRoom.addParticipants`);
+    } else if (typeof topicModel.addParticipantsToTopic === 'function') {
+      await topicModel.addParticipantsToTopic(topic.id, participants);
+      console.log(`[createTopic] Added ${participants.length} participants to topic ${topic.id} via addParticipantsToTopic`);
+    } else {
+      console.warn(`[createTopic] Warning: Could not add participants to topic ${topic.id}`);
+    }
   }
 
   return topic.id;

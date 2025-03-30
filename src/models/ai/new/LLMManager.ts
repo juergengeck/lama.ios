@@ -1,4 +1,4 @@
-import { LLM } from '../../../types/llm';
+import { LLM } from '../../../@OneObjectInterfaces';
 
 /**
  * Manager for LLM models and interactions

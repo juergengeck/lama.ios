@@ -11,6 +11,8 @@ import RoleCertificate from './RoleCertificate';
 import { LLMRecipe } from './llm';
 import { JournalEntryRecipe } from './JournalRecipes';
 import { GlobalLLMSettingsRecipe } from './GlobalLLMSettingsRecipe';
+// Import AIRecipes which may have a conflicting LLM definition
+import AIRecipes from './AIRecipes';
 
 // Application recipes in registration order
 export const ALL_RECIPES: Recipe[] = [
@@ -25,6 +27,9 @@ export const ALL_RECIPES: Recipe[] = [
   // Communication
   MessageRecipe,
   TypingStatusRecipe,
+
+  // Log AI Recipes to check for conflicts
+  ...AIRecipes,
 ];
 
 // Export individual recipes for direct access

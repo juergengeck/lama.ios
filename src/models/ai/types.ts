@@ -42,6 +42,8 @@ export interface ModelLoadEvent {
 export interface GenerateParams {
   /** Input text/prompt */
   input: string;
+  /** System prompt for context */
+  systemPrompt?: string;
   /** Maximum number of tokens to generate */
   maxTokens?: number;
   /** Temperature for sampling (0.0-1.0) */
@@ -61,16 +63,34 @@ export interface GenerateResult {
   /** Generated text */
   text: string;
   /** Number of tokens generated */
-  tokens: number;
+  tokens?: number;
+  /** Reason why generation stopped */
+  finishReason?: 'stop' | 'length' | 'content_filter' | null;
   /** Timing information */
-  timings: {
+  timing?: {
     /** Start timestamp (seconds) */
-    start: number;
+    startTime: number;
     /** End timestamp (seconds) */
-    end: number;
+    endTime: number;
     /** Total elapsed time (seconds) */
-    elapsed: number;
+    elapsedTime: number;
     /** Generation speed (tokens/second) */
+    tokensPerSecond: number;
+  };
+  /** Usage statistics */
+  usage?: {
+    /** Tokens in prompt */
+    promptTokens: number;
+    /** Tokens in completion */
+    completionTokens: number;
+    /** Total tokens used */
+    totalTokens: number;
+  };
+  /** For backward compatibility */
+  timings?: {
+    start: number;
+    end: number;
+    elapsed: number;
     tokensPerSecond: number;
   };
 }

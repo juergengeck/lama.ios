@@ -158,17 +158,73 @@ export class LlamaModel implements LlamaRNModel {
    */
   async getModelInfo(): Promise<ModelInfo> {
     try {
-      // Use the new loadLlamaModelInfo function from llama.rn 0.5.4
-      const modelInfo = await loadLlamaModelInfo(this.modelPath);
+      // Clean up path - handle both file:// and file: prefixes
+      const cleanPath = this.modelPath.replace(/^file:\/\/|^file:/i, '');
+      
+      // Use the loadLlamaModelInfo function from llama.rn
+      const modelInfo = await loadLlamaModelInfo(cleanPath);
+      
+      // Extract filename from path
+      const filename = this.modelPath.split('/').pop() || '';
+      
+      // Get file size if available
+      let fileSize = 0;
+      try {
+        const fileInfo = await FileSystem.getInfoAsync(this.modelPath);
+        if (fileInfo.exists && fileInfo.size) {
+          fileSize = fileInfo.size;
+        }
+      } catch (e) {
+        console.warn('[LlamaModel] Failed to get file size:', e);
+      }
+      
+      // Parse quantization from filename if not available in modelInfo
+      let quantization = modelInfo.quantization || 'unknown';
+      if (quantization === 'unknown' && filename.includes('.')) {
+        const parts = filename.split('.');
+        for (const part of parts) {
+          if (part.startsWith('Q') && (part.includes('_K_') || part.includes('_0'))) {
+            quantization = part;
+            break;
+          }
+        }
+      }
+      
+      // Determine architecture if not properly detected
+      let architecture = modelInfo.architecture;
+      if (!architecture || architecture === 'unknown') {
+        // Try to detect from filename
+        const lowerName = filename.toLowerCase();
+        if (lowerName.includes('llama')) {
+          architecture = 'llama';
+        } else if (lowerName.includes('mistral')) {
+          architecture = 'mistral';
+        } else if (lowerName.includes('deepseek')) {
+          architecture = 'deepseek';
+        } else if (lowerName.includes('qwen')) {
+          architecture = 'qwen';
+        } else {
+          architecture = 'unknown';
+        }
+      }
+      
+      console.log('[LlamaModel] Model info loaded:', {
+        name: filename,
+        architecture,
+        parameters: modelInfo.parameters,
+        contextLength: modelInfo.contextLength,
+        quantization,
+        size: fileSize
+      });
       
       return {
-        name: this.modelPath.split('/').pop() || '',
+        name: filename,
         path: this.modelPath,
-        size: 0, // Not directly available
-        architecture: modelInfo.architecture,
+        size: fileSize,
+        architecture: architecture,
         contextLength: modelInfo.contextLength,
         parameters: modelInfo.parameters,
-        quantization: modelInfo.quantization
+        quantization: quantization
       };
     } catch (error) {
       console.error('[LlamaModel] Failed to get model info:', error);
@@ -176,64 +232,98 @@ export class LlamaModel implements LlamaRNModel {
       return {
         name: this.modelPath.split('/').pop() || '',
         path: this.modelPath,
-        size: 0
+        size: 0,
+        architecture: 'unknown',
+        contextLength: 2048,
+        parameters: 0,
+        quantization: 'unknown'
       };
     }
   }
 
   /**
-   * Complete text using the model
+   * Generate text using the model
    */
   async complete(params: GenerateParams): Promise<GenerateResult> {
     if (!this.model) {
       throw new Error('Model not initialized');
     }
 
-    const completionParams: CompletionParams = {
-      prompt: params.input,
-      n_predict: params.maxTokens,
-      temperature: params.temperature,
-      top_p: params.topP,
-      stop: params.stopTokens
-    };
-
     try {
+      // Set state to generating
       this.setState('generating');
-      let fullText = '';
-      let tokens: TokenData[] = [];
-      const startTime = Date.now();
-
-      // In 0.5.4, completion returns the generated text directly
-      fullText = await this.model.completion(completionParams, (token: TokenData) => {
-        tokens.push(token);
+      
+      // Configure completion parameters
+      const completionParams: CompletionParams = {
+        prompt: params.input,
+        n_predict: params.maxTokens ?? 1024,
+        temperature: params.temperature ?? 0.7,
+        top_p: params.topP ?? 1.0,
+        stop: params.stopTokens,
+      };
+      
+      // Track generation metrics
+      let generatedText = '';
+      let totalTokens = 0;
+      const startTime = Date.now() / 1000; // in seconds
+      
+      // Generate with token callback for streaming
+      generatedText = await this.model.completion(completionParams, (token: TokenData) => {
+        totalTokens++;
         
+        // Calculate current metrics
+        const partialText = generatedText + token.token;
+        const currentTime = Date.now() / 1000; // in seconds
+        const elapsedTime = currentTime - startTime;
+        const tokensPerSecond = totalTokens / elapsedTime;
+        
+        // Emit progress event
         this.onProgress.emit({
-          generatedTokens: tokens.length,
-          partialText: token.token,
-          elapsedTime: Date.now() - startTime,
-          tokensPerSecond: tokens.length / ((Date.now() - startTime) / 1000)
+          generatedTokens: totalTokens,
+          partialText,
+          elapsedTime,
+          tokensPerSecond
         });
+        
+        // Update generated text
+        generatedText = partialText;
       });
-
-      const endTime = Date.now();
-      const elapsed = endTime - startTime;
-      const tokensPerSecond = tokens.length / (elapsed / 1000);
-
+      
+      // Set state back to ready
       this.setState('ready');
       
+      // Calculate final metrics
+      const endTime = Date.now() / 1000;
+      const elapsedTime = endTime - startTime;
+      const tokensPerSecond = totalTokens / elapsedTime;
+      
+      // Return result with all necessary metadata
       return {
-        text: fullText,
-        tokens: tokens.length,
+        text: generatedText,
+        tokens: totalTokens,
+        finishReason: 'stop',
+        timing: {
+          startTime,
+          endTime,
+          elapsedTime,
+          tokensPerSecond
+        },
+        // For backward compatibility
         timings: {
           start: startTime,
           end: endTime,
-          elapsed,
+          elapsed: elapsedTime,
           tokensPerSecond
+        },
+        usage: {
+          promptTokens: params.input.split(/\s+/).length,
+          completionTokens: totalTokens,
+          totalTokens: params.input.split(/\s+/).length + totalTokens
         }
       };
     } catch (error) {
+      // Set state to error and propagate
       const message = error instanceof Error ? error.message : String(error);
-      console.error('[LlamaModel] Generation failed:', message);
       this.setState('error', message);
       throw error;
     }

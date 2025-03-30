@@ -8,8 +8,8 @@
  * - Shows model usage stats
  */
 
-import React, { useState, useCallback, useEffect, useRef } from 'react';
-import { View, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform, FlatList, AppState } from 'react-native';
+import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react';
+import { View, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform, FlatList, AppState, TextInput as RNTextInput } from 'react-native';
 import { Text, List, IconButton, useTheme as usePaperTheme, Surface, TextInput, Appbar, HelperText, Switch, Divider, Dialog, Portal, Button, ProgressBar } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import { useOne } from '@src/providers/app/OneProvider';
@@ -36,6 +36,7 @@ import { MdAdd, MdDelete, MdError } from 'react-icons/md';
 import type { ComponentType } from 'react';
 import { normalizeEmailOrModelName, createContact } from '@src/utils/contactUtils';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+import { useFocusEffect } from 'expo-router';
 // @ts-ignore
 const Card = require('../Card').default as ComponentType<any>;
 // @ts-ignore
@@ -532,42 +533,36 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     };
   }, [importing.active, loadModels]);
 
-  // Add an effect to reload models when the component becomes visible
-  // but do it with debouncing to avoid continuous reloading
-  useEffect(() => {
-    const handleFocus = () => {
-      const now = Date.now();
-      const timeSinceLastLoad = now - loadingStateRef.current.lastLoadTime;
+  // Add focus effect to reload models when screen gains focus
+  useFocusEffect(
+    useCallback(() => {
+      console.log('[AIModelSettings] Screen focused, refreshing models');
       
-      // Only reload if we haven't loaded in the last 5 seconds and not currently loading
-      if (timeSinceLastLoad > 5000 && !loadingStateRef.current.isLoading && !loading) {
-        console.log('[AIModelSettings] App came to foreground, reloading models');
-        
-        // Update the loading state ref
-        loadingStateRef.current.isLoading = true;
-        loadingStateRef.current.lastLoadTime = now;
-        
-        // Load models and update the loading state when done
-        loadModels().finally(() => {
-          loadingStateRef.current.isLoading = false;
-        });
-      } else {
-        console.log('[AIModelSettings] Skipping model reload - too soon or already loading');
-      }
-    };
-    
-    // Use subscription approach for app state changes
-    const subscription = AppState.addEventListener('change', (nextAppState) => {
-      if (nextAppState === 'active') {
-        handleFocus();
-      }
-    });
-    
-    return () => {
-      // Remove subscription on unmount
-      subscription.remove();
-    };
-  }, [loadModels, loading]);
+      // Always refresh models when the screen comes into focus
+      // This ensures we have the latest data from storage
+      const refreshModels = async () => {
+        try {
+          if (loadingStateRef.current.isLoading) {
+            console.log('[AIModelSettings] Already loading, skipping additional refresh');
+            return;
+          }
+          
+          // Force a complete refresh from storage
+          console.log('[AIModelSettings] Forcing model refresh from storage');
+          await loadModels();
+        } catch (error) {
+          console.error('[AIModelSettings] Error refreshing models on focus:', error);
+        }
+      };
+      
+      refreshModels();
+      
+      return () => {
+        // Clean up any pending operations when screen loses focus
+        console.log('[AIModelSettings] Screen unfocused');
+      };
+    }, [loadModels])
+  );
 
   const handleDelete = async (modelId: string) => {
     try {

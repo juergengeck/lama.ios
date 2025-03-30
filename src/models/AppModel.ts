@@ -240,6 +240,18 @@ export class AppModel implements Model {
         // Store the singleton instance
         appModelInstance = this;
         
+        // 8. Initialize state machine FIRST to ensure we're in the correct state
+        console.log('[AppModel] Initializing state machine');
+        this.state = new StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">();
+        this.state.addState('Uninitialised');
+        this.state.addState('Initialised');
+        this.state.addEvent('init');
+        this.state.addEvent('shutdown');
+        this.state.addTransition('init', 'Uninitialised', 'Initialised');
+        this.state.addTransition('shutdown', 'Initialised', 'Uninitialised');
+        this.state.setInitialState('Uninitialised');
+        console.log(`[AppModel] StateMachine initialized with current state: ${this.state.currentState}`);
+        
         // Initialize models in correct order with proper dependencies - following one.leute pattern
         
         // 1. Define property tree store with app name
@@ -282,37 +294,32 @@ export class AppModel implements Model {
             this
         );
         
-        // 8. Initialize state machine
-        console.log('[AppModel] Initializing state machine');
-        this.state = new StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">();
-        this.state.addState('Uninitialised');
-        this.state.addState('Initialised');
-        this.state.addEvent('init');
-        this.state.addEvent('shutdown');
-        this.state.addTransition('init', 'Uninitialised', 'Initialised');
-        this.state.addTransition('shutdown', 'Initialised', 'Uninitialised');
-        this.state.setInitialState('Uninitialised');
-        console.log('[AppModel] StateMachine properly initialized with states and transitions');
-        
         // 9. Set up event handlers with default parameters
         this.onUpdated = new OEvent();
         this.onModelManagerReady = new OEvent();
         this.onReady = new OEvent();
+        
+        console.log(`[AppModel] Constructor completed, state machine state: ${this.state.currentState}`);
     }
 
     /**
-     * Initialize the app model
+     * Initialize the app model with all required models
+     * This method initiates all models and services with their dependencies
      */
     public async init(): Promise<boolean> {
-        console.log('[AppModel] Init called');
-        
-        if (this.state.currentState === 'Initialised') {
+        if (this.isInitialized) {
             console.log('[AppModel] Already initialized, skipping');
             return true;
         }
         
+        console.log('[AppModel] Starting initialization');
+        
         try {
-            console.log('[AppModel] Starting initialization');
+            // Check state machine before proceeding
+            if (this.state.currentState !== 'Uninitialised') {
+                console.error(`[AppModel] Cannot initialize: state machine in wrong state: ${this.state.currentState}`);
+                throw new Error(`The current state of the state machine is not Uninitialised`);
+            }
             
             // 1. Configure object events priority like one.leute does
             console.log('[AppModel] Configuring objectEvents priorities');
@@ -336,20 +343,17 @@ export class AppModel implements Model {
             // 3. First initialize LeuteModel - this is the first one to initialize in one.leute
             console.log('[AppModel] Initializing LeuteModel');
             await this.leuteModel.init();
+            console.log('[AppModel] LeuteModel initialized successfully');
             
             // 4. NOW initialize ChannelManager - following one.leute's sequence exactly
-            // IMPORTANT ARCHITECTURAL NOTE:
-            // Channels implement a time-sorted Merkle tree and are the historical predecessor to CRDTs.
-            // Some CRDT code may have been integrated into channels over time.
-            // Our implementation MUST remain compatible with one.leute's channel implementation.
-            // Modifying channel behavior can break data consistency and synchronization.
             console.log('[AppModel] Initializing ChannelManager');
             if (!this._channelManager) {
                 throw new Error('ChannelManager is null - this should never happen');
             }
             await this._channelManager.init();
+            console.log('[AppModel] ChannelManager initialized successfully');
             
-            // 5. Initialize all other models in proper sequence - matching one.leute
+            // 5. Initialize all other models in proper sequence
             console.log('[AppModel] Initializing TopicModel');
             await this.topicModel.init();
             
@@ -398,7 +402,7 @@ export class AppModel implements Model {
             // 9. Initialize AI-related models last
             if (this.aiAssistantModel) {
                 console.log('[AppModel] Initializing AIAssistantModel');
-                await this.aiAssistantModel.initialize();
+                await this.initializeAIAssistantModel();
                 console.log('[AppModel] AIAssistantModel initialized successfully');
             }
             
@@ -407,7 +411,12 @@ export class AppModel implements Model {
             
             // 11. Transition to initialized state
             this.state.triggerEvent('init');
-            console.log('[AppModel] Successfully initialized');
+            this.isInitialized = true;
+            console.log('[AppModel] Successfully initialized, state is now Initialised');
+            
+            // Notify any listeners that we're ready
+            this.onReady.emit();
+            
             return true;
         } catch (error) {
             console.error('[AppModel] Initialization failed:', error);
@@ -419,16 +428,25 @@ export class AppModel implements Model {
      * Initialize LLMManager
      */
     private async initLLMManager(): Promise<LLMManager> {
-        console.log('[LLMManagerInit] Initializing LLMManager');
-        
         if (!this._channelManager) {
-            throw new Error('[LLMManagerInit] ChannelManager is undefined, cannot initialize LLMManager');
+            throw new Error('AppModel.initLLMManager: ChannelManager is undefined');
         }
-
-        // Use very simple type assertion to avoid TypeScript errors
-        // This works because we know LLMManager's getInstance only needs channelManager
-        const manager = await LLMManager.getInstance({ channelManager: this._channelManager } as any);
-        console.log('[LLMManagerInit] LLMManager initialized successfully');
+        
+        if (!this.leuteModel) {
+            throw new Error('AppModel.initLLMManager: LeuteModel is undefined');
+        }
+        
+        // It's critical to pass the leuteModel to the LLMManager
+        // so it can correctly identify AI contacts
+        const manager = await LLMManager.getInstance({
+            channelManager: this._channelManager,
+            fs: { // Minimal required fs implementation
+                createReadStream: () => ({}),
+                createWriteStream: () => ({})
+            } as any,
+            leuteModel: this.leuteModel
+        });
+        
         return manager;
     }
     
@@ -450,6 +468,9 @@ export class AppModel implements Model {
         }
         
         try {
+            // Set LLMManager on AIAssistantModel before initialization
+            this.aiAssistantModel.setLLMManager(this._llmManager);
+            
             // Initialize AIAssistantModel
             await this.aiAssistantModel.initialize();
             console.log('[AppModel] AIAssistantModel initialized successfully');
@@ -466,104 +487,74 @@ export class AppModel implements Model {
      */
     async shutdown() {
         console.log('[AppModel] Starting shutdown...');
-        this.state.triggerEvent('shutdown');
         
-        // Clean up event handlers to prevent memory leaks
-        console.log('[AppModel] Cleaning up event handlers...');
-        for (const disconnectFn of this.disconnectFunctions) {
-            try {
-                if (typeof disconnectFn === 'function') {
-                    disconnectFn();
-                }
-            } catch (error) {
-                console.error('[AppModel] Error disconnecting event handler:', error);
-            }
-        }
-        this.disconnectFunctions = [];
-        this._eventHandlersRegistered = false;
-        
-        // Clean up channel diagnostics if running
-        if (this._channelDiagnosticsCleanup) {
-            try {
-                console.log('[AppModel] Cleaning up channel diagnostics');
-                this._channelDiagnosticsCleanup();
-                this._channelDiagnosticsCleanup = undefined;
-            } catch (error) {
-                console.error('[AppModel] Error cleaning up channel diagnostics:', error);
-            }
+        // Check state machine before proceeding
+        if (this.state.currentState !== 'Initialised') {
+            console.warn(`[AppModel] Cannot shutdown: state machine in wrong state: ${this.state.currentState}`);
+            return;
         }
         
-        const safeShutdown = async (name: string, shutdownFn: () => Promise<void>) => {
-            try {
-                console.log(`[AppModel] Shutting down ${name}`);
-                await shutdownFn();
-                console.log(`[AppModel] Successfully shut down ${name}`);
-            } catch (error) {
-                console.error(`[AppModel] Error shutting down ${name}:`, error);
-            }
-        };
-        
-        // Shut down in reverse order of dependencies
-        
-        // AI and LLM models first
-        if (this.aiAssistantModel) {
-            await safeShutdown('AIAssistantModel', async () => {
-                if (typeof this.aiAssistantModel.shutdown === 'function') {
-                    await this.aiAssistantModel.shutdown();
-                }
-            });
-        }
-        
-        if (this._llmManager) {
-            await safeShutdown('LLMManager', async () => {
-                // Use type assertion for compatibility if LLMManager doesn't have a shutdown method in its type definition
-                await (this._llmManager as any).shutdown?.();
-            });
-        }
-        
-        // Models that depend on ChannelManager
-        await safeShutdown('JournalModel', async () => {
-            await this.journalModel.shutdown();
-        });
-        
-        await safeShutdown('Notifications', async () => {
-            // Use type assertion for compatibility if Notifications doesn't have a shutdown method in its type definition
-            await (this.notifications as any).shutdown?.();
-        });
-        
-        await safeShutdown('TopicModel', async () => {
-            await this.topicModel.shutdown();
-        });
-        
-        await safeShutdown('QuestionnaireModel', async () => {
-            await this.questionnaireModel.shutdown();
-        });
-        
-        // ChannelManager after all models that depend on it
-        if (this._channelManager) {
-            await safeShutdown('ChannelManager', async () => {
-                await this._channelManager!.shutdown();
-            });
-        }
-        
-        // LeuteModel last, since it's the foundation
-        await safeShutdown('LeuteModel', async () => {
-            await this.leuteModel.shutdown();
-        });
-        
-        // Dispose of all registered services
-        for (const [name, service] of this.services.entries()) {
-            if (service.dispose) {
+        try {
+            // Clean up event handlers to prevent memory leaks
+            console.log('[AppModel] Cleaning up event handlers...');
+            for (const disconnectFn of this.disconnectFunctions) {
                 try {
-                    console.log(`[AppModel] Disposing service: ${name}`);
-                    service.dispose();
+                    if (typeof disconnectFn === 'function') {
+                        disconnectFn();
+                    }
                 } catch (error) {
-                    console.error(`[AppModel] Error disposing service ${name}:`, error);
+                    console.error('[AppModel] Error during disconnect:', error);
                 }
             }
+            this.disconnectFunctions = [];
+            
+            // Clean up channel diagnostics if running
+            if (this._channelDiagnosticsCleanup) {
+                try {
+                    this._channelDiagnosticsCleanup();
+                    this._channelDiagnosticsCleanup = undefined;
+                } catch (error) {
+                    console.error('[AppModel] Error cleaning up channel diagnostics:', error);
+                }
+            }
+            
+            // Helper function for safely shutting down models
+            const safeShutdown = async (name: string, shutdownFn: () => Promise<void>) => {
+                try {
+                    console.log(`[AppModel] Shutting down ${name}`);
+                    await shutdownFn();
+                    console.log(`[AppModel] Successfully shut down ${name}`);
+                } catch (error) {
+                    console.error(`[AppModel] Error shutting down ${name}:`, error);
+                }
+            };
+            
+            // Shut down all models in reverse initialization order
+            const models = [
+                { name: 'AIAssistantModel', model: this.aiAssistantModel },
+                { name: 'JournalModel', model: this.journalModel },
+                { name: 'QuestionnaireModel', model: this.questionnaireModel },
+                { name: 'TopicModel', model: this.topicModel },
+                { name: 'ChannelManager', model: this._channelManager },
+                { name: 'LeuteModel', model: this.leuteModel }
+            ];
+            
+            for (const { name, model } of models) {
+                await safeShutdown(name, async () => {
+                    if (model && typeof model.shutdown === 'function') {
+                        await model.shutdown();
+                    }
+                });
+            }
+            
+            // Trigger state machine transition
+            this.state.triggerEvent('shutdown');
+            this.isInitialized = false;
+            console.log('[AppModel] Shutdown complete, state is now Uninitialised');
+        } catch (error) {
+            console.error('[AppModel] Error during shutdown:', error);
+            throw error;
         }
-        
-        console.log('[AppModel] Shutdown complete');
     }
 
     setAuth(auth: any) {

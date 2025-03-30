@@ -115,12 +115,59 @@ const isAIProfileAsync = async (profile: ProfileModel, aiAssistant?: AIAssistant
         // Now synchronous call
         const isAI = aiAssistant.isAIContact(personId);
         console.log(`[ContactList:isAIProfileAsync] aiAssistant.isAIContact result for ${personId}: ${isAI}`);
-        return isAI;
+        if (isAI) {
+          return true;
+        }
       } catch (e) {
         console.log(`[ContactList:isAIProfileAsync] Error checking with AIAssistant:`, e);
       }
     } else {
       console.log(`[ContactList:isAIProfileAsync] No aiAssistant available or isAIContact method not found`);
+    }
+    
+    // Check profile data directly
+    try {
+      // We need to cast to access runtime properties that may not be in the type definitions
+      const profileAny = profile as any;
+      
+      // Check for email patterns
+      if (personId.toString().includes('@llama.local')) {
+        console.log(`[ContactList:isAIProfileAsync] Found AI email pattern in personId: ${personId}`);
+        return true;
+      }
+      
+      // Check for data patterns
+      if (profileAny.data) {
+        if (
+          profileAny.data.isAI === true ||
+          profileAny.data.llm ||
+          profileAny.data.modelName ||
+          profileAny.data.provider === 'openai' ||
+          profileAny.data.provider === 'anthropic'
+        ) {
+          console.log(`[ContactList:isAIProfileAsync] Found AI indicators in profile data for ${personId}`);
+          return true;
+        }
+      }
+      
+      // Check personDescriptions
+      if (profileAny.personDescriptions && Array.isArray(profileAny.personDescriptions)) {
+        for (const desc of profileAny.personDescriptions) {
+          if (
+            (typeof desc === 'object' && 
+             desc.$type$ === 'AIPersonDescription') ||
+            (typeof desc === 'object' && 
+             desc.$type$ === 'OrganisationName' && 
+             desc.name && 
+             desc.name.includes('AI Model'))
+          ) {
+            console.log(`[ContactList:isAIProfileAsync] Found AI-related description in profile for ${personId}`);
+            return true;
+          }
+        }
+      }
+    } catch (err) {
+      console.log(`[ContactList:isAIProfileAsync] Error checking profile data:`, err);
     }
     
     // Default to false if we couldn't check or there was an error

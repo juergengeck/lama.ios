@@ -108,6 +108,15 @@ export class CloudProvider implements AIProvider {
     }
   }
 
+  // Add input transformation to adapt from different parameter formats
+  private adaptGenerateParams(params: GenerateParams): { input: string; systemPrompt?: string } {
+    // If we have a prompt property (from older interface), use that
+    const input = 'prompt' in params ? (params as any).prompt : params.input;
+    const systemPrompt = params.systemPrompt;
+    
+    return { input, systemPrompt };
+  }
+
   /**
    * Generate text using the Anthropic API
    */
@@ -126,6 +135,9 @@ export class CloudProvider implements AIProvider {
       const temperature = this.config.temperature ?? 0.7;
       const maxTokens = this.config.maxTokens || 1000;
       
+      // Get adapted parameters
+      const { input, systemPrompt } = this.adaptGenerateParams(params);
+      
       // Determine if we're using the Anthropic or other endpoint
       const isAnthropicModel = this.config.model.includes('claude') || 
                               this.config.endpoint.includes('anthropic');
@@ -134,24 +146,28 @@ export class CloudProvider implements AIProvider {
       let totalTokens = 0;
       
       // Capture start time for timing info
-      const startTime = Date.now() / 1000; // in seconds
+      const startTime = Date.now() / 1000;
       
       if (isAnthropicModel) {
-        // Format for Anthropic API
+        // Format for Anthropic API (latest version)
         const body = {
           model: this.config.model,
           messages: [
-            { role: "user", content: params.input }
+            { role: "user", content: input }
           ],
           max_tokens: maxTokens,
-          temperature: temperature
+          temperature: temperature,
+          stream: false, // Set to true to enable streaming when supported
+          system: systemPrompt || "You are Claude, an AI assistant created by Anthropic."
         };
         
-        // Setup streaming from Anthropic
+        // Setup request to Anthropic
         const controller = new AbortController();
         const { signal } = controller;
         
         const apiEndpoint = this.config.endpoint || 'https://api.anthropic.com/v1/messages';
+        
+        console.log('[CloudProvider] Sending request to Anthropic API:', apiEndpoint);
         
         // Make the API request
         const fetchResponse = await fetch(apiEndpoint, {
@@ -159,7 +175,8 @@ export class CloudProvider implements AIProvider {
           headers: {
             'Content-Type': 'application/json',
             'x-api-key': this.config.apiKey,
-            'anthropic-version': '2023-06-01'
+            'anthropic-version': '2023-06-01',
+            'anthropic-beta': 'messages-2023-12-15' // Latest beta features
           },
           body: JSON.stringify(body),
           signal
@@ -171,7 +188,19 @@ export class CloudProvider implements AIProvider {
         }
         
         const data = await fetchResponse.json();
-        response = data.content[0].text;
+        
+        if (!data.content || data.content.length === 0) {
+          throw new Error('Empty response from Anthropic API');
+        }
+        
+        // Extract text from the response (handling potential array of content blocks)
+        response = '';
+        for (const contentBlock of data.content) {
+          if (contentBlock.type === 'text') {
+            response += contentBlock.text;
+          }
+        }
+        
         totalTokens = data.usage?.output_tokens || response.split(/\s+/).length;
         
         // Calculate elapsed time
@@ -185,13 +214,18 @@ export class CloudProvider implements AIProvider {
           elapsedTime: elapsedTime,
           tokensPerSecond: totalTokens / elapsedTime
         });
+        
+        console.log('[CloudProvider] Response received from Anthropic API:', {
+          tokenCount: totalTokens,
+          elapsedTime: elapsedTime.toFixed(2) + 's'
+        });
       } else {
         // Generic implementation for other providers
         throw new Error(`Unsupported provider for model ${this.config.model}`);
       }
       
       // Calculate end time and elapsed time
-      const endTime = Date.now() / 1000; // in seconds
+      const endTime = Date.now() / 1000;
       const elapsedTime = endTime - startTime;
       
       // Emit state change event
@@ -200,14 +234,28 @@ export class CloudProvider implements AIProvider {
         error: undefined
       });
       
+      // Return response with both new and backward compatible formats
       return {
         text: response,
-        tokens: totalTokens,
+        tokens: totalTokens, // For backward compatibility
+        finishReason: 'stop',
+        timing: {
+          startTime: startTime,
+          endTime: endTime,
+          elapsedTime: elapsedTime,
+          tokensPerSecond: totalTokens / elapsedTime
+        },
+        // For backward compatibility
         timings: {
           start: startTime,
           end: endTime,
           elapsed: elapsedTime,
           tokensPerSecond: totalTokens / elapsedTime
+        },
+        usage: {
+          promptTokens: input.split(/\s+/).length,
+          completionTokens: totalTokens,
+          totalTokens: input.split(/\s+/).length + totalTokens
         }
       };
     } catch (error) {

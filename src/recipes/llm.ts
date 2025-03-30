@@ -89,6 +89,12 @@ export const LLMRecipe: Recipe = {
             itemprop: 'usageCount',
             itemtype: { type: 'number' }
         },
+        // Person reference
+        {
+            itemprop: 'personId',
+            itemtype: { type: 'string' },
+            optional: true
+        },
         // Model parameters
         {
             itemprop: 'temperature',

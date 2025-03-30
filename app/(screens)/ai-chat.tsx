@@ -11,9 +11,14 @@ import { ChatHeader } from '@src/components/chat/ChatHeader';
 import { useInstance } from '@src/providers/app';
 import { ChatModel } from '@src/models/chat/ChatModel';
 import { useChatModel } from '@src/hooks/chat/useChatModel';
-import type { AppModel } from '@src/models/AppModel';
-import type { AIAssistantTopic } from '@src/types/llm';
+import { AppModel } from '@src/models/AppModel';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes';
+import type { LLM } from '@src/@OneObjectInterfaces';
+
+// Topic with AI assistant properties
+interface AIAssistantTopic extends Topic {
+  type: 'ai-assistant';
+}
 
 /**
  * AI Chat Screen
@@ -43,14 +48,18 @@ export default function AIChatScreen() {
 
       try {
         setInfo('Initializing AI chat...');
+        
+        // Cast to AppModel safely
+        const appModel = instance as unknown as AppModel;
 
         // Wait for models to be ready
-        if (!(instance as AppModel).isModelManagerReady()) {
+        if (!appModel.isModelManagerReady()) {
+          setInfo('Waiting for model manager...');
           await new Promise<void>((resolve) => {
-            (instance as AppModel).onModelManagerReady.onListen(() => resolve());
+            appModel.onModelManagerReady.listen(() => resolve());
           });
         }
-
+        
         // Create chat model
         const model = new ChatModel(
           instance.topicModel,
@@ -58,24 +67,44 @@ export default function AIChatScreen() {
           instance.leuteModel
         );
 
-        // Initialize AI topics if needed
-        await (instance as AppModel).aiAssistantModel.initializeAITopics();
-
+        // Ensure we have AI assistant initialized
+        await appModel.aiAssistantModel.initializeAITopics();
+        
         // Get AI topics
+        setInfo('Finding AI topics...');
         const topics = await instance.topicModel.topics;
-        const aiTopic = Object.values(topics).find(t => {
+        const aiTopics = Object.values(topics).filter(t => {
           if (!t || typeof t === 'function') return false;
-          const topic = t as Topic;
-          return (topic as AIAssistantTopic).type === 'ai-assistant';
-        }) as AIAssistantTopic | undefined;
-
-        if (!aiTopic) {
-          setError('No AI topic available');
-          return;
+          const topic = t as any;
+          return topic.type === 'ai-assistant';
+        });
+        
+        if (aiTopics.length === 0) {
+          // No AI-assistant topics found, try to mark existing model topics
+          setInfo('No AI topics found, trying to fix...');
+          const topicId = await fixAITopics(appModel);
+          
+          if (!topicId) {
+            // If we still couldn't find a topic, try to create one
+            setInfo('Creating new AI topic...');
+            const newTopicId = await createAITopicWithAvailableModel(appModel);
+            
+            if (!newTopicId) {
+              setError('Failed to create AI topic. Please import an AI model in Settings first.');
+              return;
+            }
+            
+            // Enter topic room
+            await model.enterTopicRoom(newTopicId);
+          } else {
+            // Enter the fixed topic room
+            await model.enterTopicRoom(topicId);
+          }
+        } else {
+          // Use the first available AI topic
+          await model.enterTopicRoom((aiTopics[0] as any).id);
         }
-
-        // Enter topic room
-        await model.enterTopicRoom(aiTopic.id);
+        
         setChatModel(model);
         setInfo(null);
         setIsLoading(false);
@@ -146,6 +175,167 @@ export default function AIChatScreen() {
       />
     </KeyboardAvoidingView>
   );
+}
+
+/**
+ * Try to fix existing AI topics by marking them with the proper type
+ * 
+ * @param appModel The AppModel instance
+ * @returns The ID of a fixed topic or null if none could be fixed
+ */
+async function fixAITopics(appModel: AppModel): Promise<string | null> {
+  try {
+    console.log('[fixAITopics] Looking for model topics without proper type');
+    
+    // Get model manager
+    const llmManager = appModel.getModelManager();
+    if (!llmManager) {
+      console.error('[fixAITopics] Model manager not available');
+      return null;
+    }
+    
+    // Get models with their personIds
+    const models = await llmManager.listModels();
+    if (!models || models.length === 0) {
+      console.error('[fixAITopics] No models available');
+      return null;
+    }
+    
+    // Create map of personIds to model names for quick lookup
+    const modelPersonIds = new Map<string, string>();
+    for (const model of models) {
+      if (model.personId) {
+        modelPersonIds.set(model.personId, model.name);
+      }
+    }
+    
+    // Look through all topics for ones that have an AI model as participant but no type
+    const topics = await appModel.topicModel.topics;
+    const potentialAITopics = Object.values(topics).filter(t => {
+      if (!t || typeof t === 'function') return false;
+      
+      const topic = t as any;
+      if (topic.type === 'ai-assistant') return false; // Already typed properly
+      
+      // Check if any participant is an AI model
+      if (topic.participants && Array.isArray(topic.participants)) {
+        return topic.participants.some((p: string) => modelPersonIds.has(p));
+      }
+      
+      return false;
+    });
+    
+    console.log(`[fixAITopics] Found ${potentialAITopics.length} potential AI topics to fix`);
+    
+    if (potentialAITopics.length === 0) {
+      return null;
+    }
+    
+    // Fix each topic by setting its type to 'ai-assistant'
+    for (const topic of potentialAITopics) {
+      try {
+        const topicObj = topic as any;
+        console.log(`[fixAITopics] Fixing topic ${topicObj.id}`);
+        
+        // Enter the topic room to update its properties
+        const topicRoom = await appModel.topicModel.enterTopicRoom(topicObj.id);
+        if (!topicRoom) {
+          console.error(`[fixAITopics] Failed to enter topic room for ${topicObj.id}`);
+          continue;
+        }
+        
+        // Set the type property
+        await (topicRoom as any).setTopicProperty('type', 'ai-assistant');
+        console.log(`[fixAITopics] Successfully fixed topic ${topicObj.id}`);
+        
+        // Return the first successfully fixed topic
+        return topicObj.id;
+      } catch (error) {
+        console.error(`[fixAITopics] Error fixing topic:`, error);
+      }
+    }
+    
+    // No topics could be fixed
+    return null;
+  } catch (error) {
+    console.error('[fixAITopics] Error fixing AI topics:', error);
+    return null;
+  }
+}
+
+/**
+ * Create an AI topic using any available model
+ * 
+ * @param appModel The AppModel instance
+ * @returns The ID of the created topic or null if no model is available
+ */
+async function createAITopicWithAvailableModel(appModel: AppModel): Promise<string | null> {
+  try {
+    console.log('[createAITopicWithAvailableModel] Attempting to create AI topic');
+    
+    // Get model manager
+    const llmManager = appModel.getModelManager();
+    if (!llmManager) {
+      console.error('[createAITopicWithAvailableModel] Model manager not available');
+      return null;
+    }
+    
+    // Get AI assistant model
+    const aiModel = appModel.getAIAssistantModel();
+    if (!aiModel) {
+      console.error('[createAITopicWithAvailableModel] AI Assistant Model not available');
+      return null;
+    }
+    
+    // Get available models
+    const models = await llmManager.listModels();
+    if (!models || models.length === 0) {
+      console.error('[createAITopicWithAvailableModel] No models available');
+      return null;
+    }
+    
+    // Find a suitable model (prefer local if available)
+    let selectedModel = models.find(model => model.isLocal === true);
+    if (!selectedModel) {
+      // Fall back to any available model
+      selectedModel = models[0];
+    }
+    
+    console.log(`[createAITopicWithAvailableModel] Selected model: ${selectedModel.name}`);
+    
+    // Create AI contact with topic
+    const result = await aiModel.createAIContact(
+      selectedModel,
+      selectedModel.name,
+      {
+        createTopic: true,
+        topicName: `Chat with ${selectedModel.name}`
+      }
+    );
+    
+    if (!result || !result.topicId) {
+      console.error('[createAITopicWithAvailableModel] Failed to create AI topic');
+      return null;
+    }
+    
+    // Set the topic type to 'ai-assistant' since createAIContact doesn't do this
+    try {
+      const topicRoom = await appModel.topicModel.enterTopicRoom(result.topicId);
+      if (topicRoom) {
+        await (topicRoom as any).setTopicProperty('type', 'ai-assistant');
+        console.log(`[createAITopicWithAvailableModel] Successfully set topic type to ai-assistant`);
+      }
+    } catch (error) {
+      console.error('[createAITopicWithAvailableModel] Failed to set topic type:', error);
+      // Continue anyway since we created the topic
+    }
+    
+    console.log(`[createAITopicWithAvailableModel] Successfully created AI topic: ${result.topicId}`);
+    return result.topicId;
+  } catch (error) {
+    console.error('[createAITopicWithAvailableModel] Error creating AI topic:', error);
+    return null;
+  }
 }
 
 const styles = StyleSheet.create({

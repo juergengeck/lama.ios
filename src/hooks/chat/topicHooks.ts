@@ -141,11 +141,23 @@ export function useTopics(
 
     const loadTopics = async () => {
       try {
+        console.log('[useTopics] Loading topics...');
+        
         // Get all topics - the model is initialized by AppModel so we can use it directly
         const allTopics = await Promise.resolve(topicModel.topics);
+        console.log(`[useTopics] Found ${Object.keys(allTopics).length} topics in topicModel.topics`);
+        
+        // Debug list all topic IDs
+        console.log('[useTopics] All topic IDs:', Object.keys(allTopics));
+        
         const rooms = await Promise.all(
           Object.entries(allTopics)
-            .filter(([_, topic]) => topic && typeof topic !== 'function')
+            .filter(([id, topic]) => {
+              // Filter out functions and system topics
+              if (typeof topic === 'function') return false;
+              // Keep all user topics (don't filter system topics anymore)
+              return true;
+            })
             .map(async ([id]) => {
               try {
                 // Get topic hash and verify existence
@@ -154,7 +166,7 @@ export function useTopics(
 
                 return await topicModel.enterTopicRoom(id);
               } catch (error) {
-                console.error('Error loading topic:', id, error);
+                console.error('[useTopics] Error loading topic:', id, error);
                 return null;
               }
             })
@@ -172,22 +184,27 @@ export function useTopics(
               const lastMessage = messages[0];
 
               // Get channel info to get participant count
-              const channelInfo = await channelManager.getObjectsWithType(
+              // Use getObjectsWithType to get channel info as getChannelInfo might not exist
+              const channelInfoObjects = await channelManager.getObjectsWithType(
                 'ChannelInfo',
                 { channelId: room.topic.id }
               );
-              const channelData = channelInfo[0];
+              const channelInfo = channelInfoObjects[0];
+              
+              console.log(`[useTopics] Topic ${room.topic.id} (${room.topic.name}): ${
+                messages.length > 0 ? 'Has messages' : 'No messages'}, Participants: ${
+                channelInfo?.sharedWith?.length || 0}`);
 
               const item: TopicListItem = {
                 id: room.topic.id,
                 name: room.topic.name || 'Untitled Topic',
-                lastMessage: lastMessage?.data?.text,
-                lastMessageTimestamp: lastMessage?.creationTime?.getTime(),
-                participantCount: channelData?.sharedWith?.length || 0
+                lastMessage: lastMessage?.data?.text || '',
+                lastMessageTimestamp: lastMessage?.creationTime?.getTime() || Date.now(),
+                participantCount: channelInfo?.sharedWith?.length || 0
               };
               return item;
             } catch (error) {
-              console.error('Error getting topic details:', room.topic.id, error);
+              console.error('[useTopics] Error getting topic details:', room.topic.id, error);
               return null;
             }
           })
@@ -199,10 +216,12 @@ export function useTopics(
           const sortedTopics = validTopics
             .sort((a, b) => ((b.lastMessageTimestamp || 0) - (a.lastMessageTimestamp || 0)))
             .slice(0, limit);
+          
+          console.log(`[useTopics] Loaded ${sortedTopics.length} topics`);
           setTopics(sortedTopics);
         }
       } catch (error) {
-        console.error('Error loading topics:', error);
+        console.error('[useTopics] Error loading topics:', error);
         if (isSubscribed) {
           setTopics([]);
         }
@@ -211,21 +230,43 @@ export function useTopics(
 
     // Initial load
     loadTopics().catch(error => {
-      console.error('Error in initial topics load:', error);
+      console.error('[useTopics] Error in initial topics load:', error);
     });
 
-    // Subscribe to topic updates
-    const disconnect = topicModel.onNewTopicEvent(() => {
-      loadTopics().catch(error => {
-        console.error('Error in topics update:', error);
+    // Subscribe to topic updates from the topic model
+    let unsubscribe = () => {};
+    if (typeof topicModel.onUpdated?.listen === 'function') {
+      const unsub = topicModel.onUpdated.listen(() => {
+        console.log('[useTopics] Topic model updated, refreshing topics');
+        loadTopics().catch(error => {
+          console.error('[useTopics] Error refreshing topics after update:', error);
+        });
       });
-    });
+      if (typeof unsub === 'function') {
+        unsubscribe = unsub;
+      }
+    }
+
+    // Also listen to channel updates since topics use channels
+    let channelUnsubscribe = () => {};
+    if (typeof channelManager.onUpdated?.listen === 'function') {
+      const unsub = channelManager.onUpdated.listen(() => {
+        console.log('[useTopics] Channel updated, refreshing topics');
+        loadTopics().catch(error => {
+          console.error('[useTopics] Error refreshing topics after channel update:', error);
+        });
+      });
+      if (typeof unsub === 'function') {
+        channelUnsubscribe = unsub;
+      }
+    }
 
     return () => {
       isSubscribed = false;
-      disconnect();
+      unsubscribe();
+      channelUnsubscribe();
     };
-  }, [topicModel, channelManager, limit, isReady]);
+  }, [topicModel, channelManager, isReady, limit]);
 
   return topics;
 } 

@@ -1,6 +1,6 @@
 import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
-import type { LLM } from '../../types/llm';
+import type { LLM } from '../../@OneObjectInterfaces';
 import { LLMManager } from './LLMManager';
 
 /**
