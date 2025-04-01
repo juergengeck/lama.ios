@@ -240,7 +240,7 @@ export class AppModel implements Model {
         // Store the singleton instance
         appModelInstance = this;
         
-        // 8. Initialize state machine FIRST to ensure we're in the correct state
+        // Initialize state machine FIRST to ensure we're in the correct state
         console.log('[AppModel] Initializing state machine');
         this.state = new StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">();
         this.state.addState('Uninitialised');
@@ -294,7 +294,8 @@ export class AppModel implements Model {
             this
         );
         
-        // 9. Set up event handlers with default parameters
+        // 7. Initialize event handlers
+        console.log('[AppModel] Setting up event handlers');
         this.onUpdated = new OEvent();
         this.onModelManagerReady = new OEvent();
         this.onReady = new OEvent();
@@ -315,12 +316,6 @@ export class AppModel implements Model {
         console.log('[AppModel] Starting initialization');
         
         try {
-            // Check state machine before proceeding
-            if (this.state.currentState !== 'Uninitialised') {
-                console.error(`[AppModel] Cannot initialize: state machine in wrong state: ${this.state.currentState}`);
-                throw new Error(`The current state of the state machine is not Uninitialised`);
-            }
-            
             // 1. Configure object events priority like one.leute does
             console.log('[AppModel] Configuring objectEvents priorities');
             objectEvents.determinePriorityOverride = (result: any) => {
@@ -353,15 +348,9 @@ export class AppModel implements Model {
             await this._channelManager.init();
             console.log('[AppModel] ChannelManager initialized successfully');
             
-            // 5. Initialize all other models in proper sequence
-            console.log('[AppModel] Initializing TopicModel');
-            await this.topicModel.init();
-            
-            console.log('[AppModel] Initializing QuestionnaireModel');
-            await this.questionnaireModel.init();
-            
-            console.log('[AppModel] Initializing JournalModel');
-            await this.journalModel.init();
+            // 5. Initialize all models that depend on ChannelManager
+            await this._initializeModels();
+            console.log('[AppModel] Models initialized successfully');
             
             // 6. Set up event handlers
             this.setupEventHandlers();
@@ -371,45 +360,10 @@ export class AppModel implements Model {
                 throw new Error('System topics creation failed - app cannot function without working topics');
             }
             
-            // 8. Initialize LLMManager
-            console.log('[AppModel] Initializing LLMManager');
-            try {
-                // Use initLLMManager helper which properly handles initialization
-                this._llmManager = await this.initLLMManager();
-                this._isModelManagerReady = true;
-                this.onModelManagerReady.emit();
-                console.log('[AppModel] LLMManager initialization successful');
-                
-                // Start channel diagnostics after LLMManager initialization
-                try {
-                    const channelDiagnostics = await import('../utils/channelDiagnostics');
-                    console.log('[AppModel] Starting channel diagnostics');
-                    const cleanup = channelDiagnostics.default.startChannelDiagnostics(this, { validateStorage: false });
-                    // Only store if it's a function
-                    if (typeof cleanup === 'function') {
-                        this._channelDiagnosticsCleanup = cleanup;
-                    }
-                    console.log('[AppModel] Channel diagnostics started successfully');
-                } catch (error) {
-                    console.error('[AppModel] Error starting channel diagnostics:', error);
-                    // Continue anyway, diagnostics are optional
-                }
-            } catch (error) {
-                console.error('[AppModel] Failed to initialize LLMManager:', error);
-                // We'll continue anyway since this is not a critical error
-            }
-            
-            // 9. Initialize AI-related models last
-            if (this.aiAssistantModel) {
-                console.log('[AppModel] Initializing AIAssistantModel');
-                await this.initializeAIAssistantModel();
-                console.log('[AppModel] AIAssistantModel initialized successfully');
-            }
-            
-            // 10. Initialize settings
+            // 8. Initialize settings
             await this.initSettings();
             
-            // 11. Transition to initialized state
+            // 9. Transition to initialized state
             this.state.triggerEvent('init');
             this.isInitialized = true;
             console.log('[AppModel] Successfully initialized, state is now Initialised');
@@ -835,122 +789,52 @@ export class AppModel implements Model {
     }
 
     /**
-     * Create a topic with a timeout to prevent deadlocks, providing the user's identity as owner
-     * @param createFn Function that creates the topic
-     * @param timeoutMs Timeout in milliseconds
-     * @param topicName Name of the topic for logging
-     */
-    private async createTopicWithTimeout<T>(
-        createFn: () => Promise<T>,
-        timeoutMs: number = 10000,
-        topicName: string
-    ): Promise<T | null> {
-        return new Promise<T | null>((resolve) => {
-            // Set up a timeout
-            const timeoutId = setTimeout(() => {
-                console.warn(`[AppModel] Timeout (${timeoutMs}ms) reached when creating ${topicName}`);
-                resolve(null); // Resolve with null to allow continuation rather than hanging
-            }, timeoutMs);
-            
-            // Try to create the topic
-            createFn()
-                .then((result) => {
-                    clearTimeout(timeoutId);
-                    resolve(result);
-                })
-                .catch((error) => {
-                    console.error(`[AppModel] Error creating ${topicName}:`, error);
-                    clearTimeout(timeoutId);
-                    resolve(null);
-                });
-        });
-    }
-
-    /**
-     * Create a topic with the given name and ID
+     * Create a topic with proper error handling and timeouts
      * @param topicName Display name for the topic
      * @param topicId Unique ID for the topic
+     * @param timeoutMs Optional timeout in milliseconds
      * @returns The created or existing topic
      */
-    private async createTopicWithOwner(topicName: string, topicId: string): Promise<any> {
+    private async createTopic(topicName: string, topicId: string, timeoutMs: number = 15000): Promise<any> {
+        console.log(`[AppModel] Creating topic ${topicId}`);
+        
         // Check if topic already exists first
-        console.log(`[AppModel] Checking if topic ${topicId} already exists`);
         const existingTopic = await this.topicModel.topics.queryById(topicId);
         if (existingTopic) {
             console.log(`[AppModel] Topic ${topicId} already exists, using existing one`);
             return existingTopic;
         }
 
-        // Get the instance owner (just for logging)
+        // Get the instance owner
         const instanceOwner = await getInstanceOwnerIdHash();
         console.log(`[AppModel] Creating topic ${topicId} with owner: ${instanceOwner}`);
         
-        // For EveryoneTopic, do additional checks before proceeding
+        // For EveryoneTopic, verify channel events
         if (topicId === "EveryoneTopic") {
             console.log(`[AppModel] Special handling for EveryoneTopic creation`);
-            // Verify channel events are working correctly
-            const eventsWorking = await this.verifyChannelEvents();
-            if (!eventsWorking) {
-                console.warn('[AppModel] Channel events verification failed before creating EveryoneTopic');
-            }
+            await this.verifyChannelEvents();
         }
         
-        // Add a safeguard timeout for topic creation
-        const createTopicPromise = async () => {
-            console.log(`[AppModel] Running createTopicPromise for ${topicId}`);
-            // Create the topic based on type
-            if (topicId === "EveryoneTopic") {
-                console.log(`[AppModel] Creating EveryoneTopic via topicModel.createEveryoneTopic()`);
-                return await this.topicModel.createEveryoneTopic();
-            } else if (topicId === "GlueTopic") {
-                console.log(`[AppModel] Creating GlueTopic via topicModel.createGlueTopic()`);
-                return await this.topicModel.createGlueTopic();
-            } else {
-                console.log(`[AppModel] Creating group topic with name: ${topicName}, id: ${topicId}`);
-                const result = await (this.topicModel as TopicModelWithCreateGroupTopic)
-                    .createGroupTopic(topicName, topicId, instanceOwner as any);
-                console.log(`[AppModel] Group topic created successfully:`, typeof result === 'object' ? {
-                    id: result?.id,
-                    type: result?.type,
-                    hash: result?.hash
-                } : result);
-                return result;
-            }
-        };
-        
-        // Adjust timeout based on topic type - give EveryoneTopic more time since it's critical
-        const timeout = topicId === "EveryoneTopic" ? 30000 : 15000;
-        
+        // Create the topic with timeout
         try {
-            // Attempt to create the topic with a timeout
-            console.log(`[AppModel] Attempting to create topic ${topicId} with ${timeout}ms timeout`);
+            const createTopicPromise = async () => {
+                if (topicId === "EveryoneTopic") {
+                    return await this.topicModel.createEveryoneTopic();
+                } else if (topicId === "GlueTopic") {
+                    return await this.topicModel.createGlueTopic();
+                } else {
+                    return await (this.topicModel as TopicModelWithCreateGroupTopic)
+                        .createGroupTopic(topicName, topicId, instanceOwner as any);
+                }
+            };
+            
             return await this.promiseWithTimeout(
                 createTopicPromise(),
-                timeout,
+                timeoutMs,
                 `Create topic ${topicName} (${topicId})`
             );
         } catch (error) {
-            console.error(`[AppModel] Error or timeout in topic creation for ${topicId}:`, error);
-            
-            // Additional diagnostics for EveryoneTopic failures
-            if (topicId === "EveryoneTopic") {
-                console.log(`[AppModel] Detailed diagnostic for EveryoneTopic creation failure:`, {
-                    channelManagerHasListeners: this._channelManager?.onUpdated ? this._channelManager.onUpdated.listenerCount() : 'no event',
-                    topicModelState: this.topicModel.state?.currentState
-                });
-            }
-            
-            // If we hit a timeout, check if the topic was actually created despite the timeout
-            // This handles the case where the topic was created but the event listener didn't resolve
-            console.log(`[AppModel] Checking if topic ${topicId} was created despite the error/timeout`);
-            const topicAfterError = await this.topicModel.topics.queryById(topicId);
-            if (topicAfterError) {
-                console.log(`[AppModel] Topic ${topicId} was created despite apparent timeout/error, using it`);
-                return topicAfterError;
-            }
-            
-            // No topic found even after checking again
-            console.log(`[AppModel] Topic ${topicId} was not found after error/timeout`);
+            console.error(`[AppModel] Error creating topic ${topicId}:`, error);
             throw error;
         }
     }
@@ -959,12 +843,8 @@ export class AppModel implements Model {
      * Create system topics required for app functionality
      * This must be called after LeuteModel and ChannelManager are initialized
      */
-    public async createSystemTopics(refreshConfig = false): Promise<boolean> {
+    public async createSystemTopics(): Promise<boolean> {
         console.log('[AppModel] Creating system topics');
-        
-        // IMPORTANT: System topics rely on channels which implement a time-sorted Merkle tree 
-        // that predates modern CRDTs. The channel implementation must remain compatible with 
-        // one.leute to ensure proper synchronization and data consistency.
         
         if (!this._channelManager) {
             console.error('[AppModel] Cannot create system topics - ChannelManager not initialized');
@@ -972,38 +852,40 @@ export class AppModel implements Model {
         }
         
         try {
-            console.log('[AppModel] Creating EveryoneTopic');
-            this.everyoneTopic = await (this.topicModel as TopicModelWithCreateGroupTopic).createGroupTopic('Everyone', 'EveryoneTopic');
-            
-            // If creation fails, provide diagnostic information
+            // Create EveryoneTopic with extended timeout
+            this.everyoneTopic = await this.createTopic('Everyone', 'EveryoneTopic', 30000);
             if (!this.everyoneTopic) {
-                console.log(`[AppModel] Detailed diagnostic for EveryoneTopic creation failure:`, {
-                    channelManagerHasListeners: this._channelManager.onUpdated ? this._channelManager.onUpdated.listenerCount() : 'no event',
-                    topicModelState: this.topicModel.state?.currentState
-                });
+                console.error('[AppModel] Failed to create EveryoneTopic');
                 return false;
             }
-            
-            // Configure channel settings for EveryoneTopic
-            console.log('[AppModel] Configuring channel settings for EveryoneTopic');
-            this._channelManager!.setChannelSettingsMaxSize(this.everyoneTopic.channel, 1024 * 1024 * 100);
-            this._channelManager!.setChannelSettingsAppendSenderProfile(this.everyoneTopic.channel, true);
-            this._channelManager!.setChannelSettingsRegisterSenderProfileAtLeute(this.everyoneTopic.channel, true);
+            this.configureChannelSettings(this.everyoneTopic);
             
             // Create GlueTopic
-            console.log('[AppModel] Creating GlueTopic');
-            this.glueTopic = await (this.topicModel as TopicModelWithCreateGroupTopic).createGroupTopic('Glue', 'GlueTopic');
-            
-            // Configure channel settings for GlueTopic
-            console.log('[AppModel] Configuring channel settings for GlueTopic');
-            this._channelManager!.setChannelSettingsMaxSize(this.glueTopic.channel, 1024 * 1024 * 100);
-            this._channelManager!.setChannelSettingsAppendSenderProfile(this.glueTopic.channel, true);
-            this._channelManager!.setChannelSettingsRegisterSenderProfileAtLeute(this.glueTopic.channel, true);
+            this.glueTopic = await this.createTopic('Glue', 'GlueTopic');
+            if (!this.glueTopic) {
+                console.error('[AppModel] Failed to create GlueTopic');
+                return false;
+            }
+            this.configureChannelSettings(this.glueTopic);
             
             return true;
         } catch (error) {
             console.error('[AppModel] Error creating system topics:', error);
             return false;
+        }
+    }
+
+    /**
+     * Configure channel settings for a topic
+     */
+    private configureChannelSettings(topic: any, maxSize: number = 1024 * 1024 * 100): void {
+        try {
+            this._channelManager!.setChannelSettingsMaxSize(topic.channel, maxSize);
+            this._channelManager!.setChannelSettingsAppendSenderProfile(topic.channel, true);
+            this._channelManager!.setChannelSettingsRegisterSenderProfileAtLeute(topic.channel, true);
+        } catch (error) {
+            console.error(`[AppModel] Error configuring channel settings:`, error);
+            throw error; // Rethrow to handle at caller level
         }
     }
 
@@ -1197,25 +1079,6 @@ export class AppModel implements Model {
     }
 
     /**
-     * Configure channel settings for a topic
-     */
-    private configureChannelSettings(topic: any, maxSize: number = 1024 * 1024 * 100): void {
-        // First check if ChannelManager is initialized
-        if (!this._channelManager) {
-            console.error('[AppModel] Cannot configure channel settings - ChannelManager not initialized');
-            return;
-        }
-        
-        try {
-            this._channelManager.setChannelSettingsMaxSize(topic.channel, maxSize);
-            this._channelManager.setChannelSettingsAppendSenderProfile(topic.channel, true);
-            this._channelManager.setChannelSettingsRegisterSenderProfileAtLeute(topic.channel, true);
-        } catch (error) {
-            console.error(`[AppModel] Error configuring channel settings:`, error);
-        }
-    }
-
-    /**
      * Gets the LeuteModel instance with initialization check
      * @returns The LeuteModel instance or undefined if not initialized
      */
@@ -1371,6 +1234,40 @@ export class AppModel implements Model {
                     }
                 ];
                 await this.journalModel.init();
+            }
+
+            // Initialize LLMManager
+            console.log('[AppModel] Initializing LLMManager');
+            try {
+                this._llmManager = await this.initLLMManager();
+                this._isModelManagerReady = true;
+                this.onModelManagerReady.emit();
+                console.log('[AppModel] LLMManager initialization successful');
+                
+                // Start channel diagnostics after LLMManager initialization
+                try {
+                    const channelDiagnostics = await import('../utils/channelDiagnostics');
+                    console.log('[AppModel] Starting channel diagnostics');
+                    const cleanup = channelDiagnostics.default.startChannelDiagnostics(this, { validateStorage: false });
+                    // Only store if it's a function
+                    if (typeof cleanup === 'function') {
+                        this._channelDiagnosticsCleanup = cleanup;
+                    }
+                    console.log('[AppModel] Channel diagnostics started successfully');
+                } catch (error) {
+                    console.error('[AppModel] Error starting channel diagnostics:', error);
+                    // Continue anyway, diagnostics are optional
+                }
+            } catch (error) {
+                console.error('[AppModel] Failed to initialize LLMManager:', error);
+                // We'll continue anyway since this is not a critical error
+            }
+
+            // Initialize AIAssistantModel after LLMManager
+            if (this.aiAssistantModel) {
+                console.log('[AppModel] Initializing AIAssistantModel');
+                await this.initializeAIAssistantModel();
+                console.log('[AppModel] AIAssistantModel initialized successfully');
             }
             
             console.log('[AppModel] All models initialized successfully');

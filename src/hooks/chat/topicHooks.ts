@@ -78,33 +78,54 @@ export function useTopicRoomByChannelId(
 
     async function enterRoom() {
       try {
+        console.log(`[useTopicRoomByChannelId] Starting to enter room for topic ID: ${id}`);
+        
         // Get the topic hash first
+        console.log(`[useTopicRoomByChannelId] Getting topic hash for ID: ${id}`);
         const topicHash = await topicModel.topics.queryHashById(id);
         if (!topicHash) {
-          console.error('Topic not found:', id);
+          console.error('[useTopicRoomByChannelId] Topic not found:', id);
           return;
         }
+        console.log(`[useTopicRoomByChannelId] Found topic hash: ${topicHash}`);
 
         // Get the topic object
+        console.log(`[useTopicRoomByChannelId] Getting topic object for ID: ${id}`);
         const topic = await topicModel.topics.queryById(id);
         if (!topic) {
-          console.error('Topic data not found:', id);
+          console.error('[useTopicRoomByChannelId] Topic data not found:', id);
           return;
         }
+        console.log(`[useTopicRoomByChannelId] Found topic: ${JSON.stringify({
+          id: topic.id,
+          name: topic.name,
+          channel: topic.channel
+        })}`);
 
         // Enter the room with verified topic
+        console.log(`[useTopicRoomByChannelId] Entering topic room for ID: ${id}`);
         const room = await topicModel.enterTopicRoom(id);
+        console.log(`[useTopicRoomByChannelId] Successfully entered room for topic: ${id}`);
+        
         if (isSubscribed) {
           setTopicRoom(room);
+          console.log(`[useTopicRoomByChannelId] Set topic room state for ID: ${id}`);
 
           // Subscribe to new messages using a stable callback
           const onNewMessage = () => {
-            // Handle new message
+            console.log(`[useTopicRoomByChannelId] New message received in topic: ${id}`);
           };
           disconnect = room.onNewMessageReceived(onNewMessage);
+          console.log(`[useTopicRoomByChannelId] Subscribed to new messages for topic: ${id}`);
         }
       } catch (error) {
-        console.error('Error entering topic room:', error);
+        console.error(`[useTopicRoomByChannelId] Error entering topic room for ID ${id}:`, error);
+        // Additional details for debugging
+        if (error instanceof Error) {
+          console.error(`[useTopicRoomByChannelId] Error type: ${error.name}`);
+          console.error(`[useTopicRoomByChannelId] Error message: ${error.message}`);
+          console.error(`[useTopicRoomByChannelId] Error stack: ${error.stack}`);
+        }
       }
     }
 
@@ -143,33 +164,22 @@ export function useTopics(
       try {
         console.log('[useTopics] Loading topics...');
         
-        // Get all topics - the model is initialized by AppModel so we can use it directly
-        const allTopics = await Promise.resolve(topicModel.topics);
-        console.log(`[useTopics] Found ${Object.keys(allTopics).length} topics in topicModel.topics`);
+        // Get all topics - using the all() method to properly access topics
+        const allTopics = await topicModel.topics.all();
+        console.log(`[useTopics] Found ${allTopics.length} topics from topicModel.topics.all()`);
         
         // Debug list all topic IDs
-        console.log('[useTopics] All topic IDs:', Object.keys(allTopics));
+        console.log('[useTopics] All topic IDs:', allTopics.map(topic => topic.id));
         
         const rooms = await Promise.all(
-          Object.entries(allTopics)
-            .filter(([id, topic]) => {
-              // Filter out functions and system topics
-              if (typeof topic === 'function') return false;
-              // Keep all user topics (don't filter system topics anymore)
-              return true;
-            })
-            .map(async ([id]) => {
-              try {
-                // Get topic hash and verify existence
-                const topic = await topicModel.topics.queryById(id);
-                if (!topic) return null;
-
-                return await topicModel.enterTopicRoom(id);
-              } catch (error) {
-                console.error('[useTopics] Error loading topic:', id, error);
-                return null;
-              }
-            })
+          allTopics.map(async (topic) => {
+            try {
+              return await topicModel.enterTopicRoom(topic.id);
+            } catch (error) {
+              console.error('[useTopics] Error loading topic:', topic.id, error);
+              return null;
+            }
+          })
         );
 
         // Get last message and participants for each room

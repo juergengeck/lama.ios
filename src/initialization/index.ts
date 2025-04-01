@@ -72,6 +72,7 @@ import { ALL_RECIPES } from '../recipes/index';
 import { getInstanceIdHash } from '@refinio/one.core/lib/instance';
 import { createDeviceSettingsService } from '@src/services/createDeviceSettingsService';
 import { registerServices } from '@src/services/registerServices';
+import { ModelService } from '@src/services/ModelService';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
@@ -87,9 +88,6 @@ const earlyDebug = (msg: string) => {
 };
 
 earlyDebug('Loading initialization module');
-
-// Global model instance (to be initialized AFTER login)
-let modelInstance: AppModel | undefined = undefined;
 
 // Global authenticator instance (initialized before login)
 let authInstance: MultiUser | undefined = undefined;
@@ -125,17 +123,24 @@ export function getAuthenticator(): MultiUser | undefined {
  * Returns undefined if not logged in
  */
 export function getModel(): AppModel | undefined {
-  return isLoggedIn ? modelInstance : undefined;
+  return isLoggedIn ? ModelService.getModel() : undefined;
 }
 
 /**
  * Clear the model instance
  * Called during logout
  */
-export function clearModel(): void {
-  if (modelInstance) {
+export async function clearModel(): Promise<void> {
+  const model = ModelService.getModel();
+  if (model) {
     console.log('[Initialization] Clearing model instance');
-    modelInstance = undefined;
+    try {
+      await model.shutdown();
+      ModelService.clearModel();
+      console.log('[Initialization] Model shutdown completed');
+    } catch (error: unknown) {
+      console.error('[Initialization] Error during model shutdown:', error);
+    }
   }
   isLoggedIn = false;
 }
@@ -266,8 +271,8 @@ export async function createInstance(): Promise<MultiUser> {
     
     authInstance.onLogout(() => {
       console.log('[Initialization] Logout detected, shutting down model');
-      if (modelInstance) {
-        modelInstance.shutdown().then(() => {
+      if (ModelService.getModel()) {
+        ModelService.clearModel().then(() => {
           console.log('[Initialization] Model shutdown completed');
           clearModel();
         }).catch((error) => {
@@ -306,46 +311,28 @@ const initializeMessageBus = async () => {
 };
 
 /**
- * Initialize the model and all related services
- * Only called AFTER successful login
+ * Initialize the model after successful login
  */
 export async function initModel(auth?: MultiUser): Promise<AppModel> {
-  if (modelInstance && isLoggedIn) {
-    console.log('[Initialization] Using existing model instance');
-    return modelInstance;
-  }
-  
-  if (!isLoggedIn) {
-    throw new Error('[Initialization] Cannot initialize model before login');
-  }
-  
-  if (!auth) {
-    auth = authInstance;
-    if (!auth) {
-      throw new Error('[Initialization] No authenticator instance available');
-    }
-  }
-  
   console.log('[Initialization] Initializing model after successful login');
   
   try {
-    // 1. First initialize the message bus (after login)
-    await initializeMessageBus();
+    // Create new model instance
+    const model = new AppModel();
     
-    // 2. Create the model instance
-    console.log('[Initialization] Creating model instance');
-    modelInstance = new AppModel(COMMSERVER_URL);
-    modelInstance.setAuth(auth);
+    // Store in ModelService
+    ModelService.setModel(model);
     
-    // 3. Initialize the model (this will follow one.leute pattern internally)
-    console.log('[Initialization] Initializing model');
-    await modelInstance.init();
-    console.log('[Initialization] Model initialization complete');
+    // Set logged in state
+    isLoggedIn = true;
     
-    return modelInstance;
-  } catch (error) {
-    console.error('[Initialization] Error during model initialization:', error);
-    isLoggedIn = false;
+    // Initialize the model
+    await model.init();
+    
+    return model;
+  } catch (error: unknown) {
+    console.error('[Initialization] Error initializing model:', error);
+    await clearModel(); // Clean up on error
     throw error;
   }
 }
@@ -418,6 +405,17 @@ export async function initializePlatform() {
       console.log('[Initialization] one.core logger disabled');
     } catch (error) {
       console.warn('[Initialization] Unable to disable one.core logger:', error);
+    }
+
+    // Initialize storage system first
+    try {
+      console.log('[Initialization] Initializing storage system');
+      const { init: initStorage } = await import('@refinio/one.core/lib/system/expo/storage-base.js');
+      await initStorage();
+      console.log('[Initialization] Storage system initialized');
+    } catch (error) {
+      console.error('[Initialization] Failed to initialize storage:', error);
+      throw error;
     }
 
     // Initialize QUIC transport as early as possible

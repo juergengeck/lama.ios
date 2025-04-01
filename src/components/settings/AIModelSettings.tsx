@@ -496,34 +496,9 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     let timeoutId: ReturnType<typeof setTimeout> | undefined;
     
     if (importing.active) {
-      console.log('[AIModelSettings] Setting 15 second timeout for import spinner');
-      timeoutId = setTimeout(() => {
-        console.log('[AIModelSettings] Import spinner timeout reached');
-        
-        // Only clear the spinner if we're still showing it for the same import
-        if (importing.active) {
-          console.error('[AIModelSettings] IMPORT TIMEOUT ERROR: Import spinner stuck for 15 seconds');
-          console.error(`[AIModelSettings] Model being imported: ${importedModelRef.current || 'unknown'}`);
-          
-          // Clear the importing state
-          setImporting(current => ({
-            ...current,
-            active: false,
-            file: null,
-            progress: 0,
-            status: null
-          }));
-          
-          // Clear the pending completion flag
-          setPendingImportCompletion(false);
-          
-          // Force a model reload to ensure we pick up any partial imports
-          console.log('[AIModelSettings] Import timed out, forcing model reload');
-          loadModels().catch(err => {
-            console.error('[AIModelSettings] Error reloading models after timeout:', err);
-          });
-        }
-      }, 15000); // Reduced from 30s to 15s
+      console.log('[AIModelSettings] Import is active but not setting a timeout');
+      // No timeout - removed as requested
+      // Previously had a 15-second timeout that would force-clear the spinner
     }
     
     return () => {
@@ -636,9 +611,6 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         }
         console.log('[AIModelSettings] Got model manager, starting import');
 
-        // Set the model name we're waiting for
-        importedModelRef.current = file.name;
-        
         // Set up import options
         const importOptions = {
           uri: file.uri,
@@ -653,13 +625,68 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
 
         // Start import
         console.log('[AIModelSettings] Calling manager.importFromFile...');
-        await manager.importFromFile(file.uri, {
+        const importedModelDef = await manager.importFromFile(file.uri, {
           name: importOptions.name,
           filename: importOptions.filename,
           size: importOptions.size,
           active: importOptions.active,
           deleted: importOptions.deleted,
           creator: importOptions.creator
+        });
+
+        console.log('[AIModelSettings] Model definition imported:', importedModelDef);
+        
+        // Set the model name we're waiting for
+        importedModelRef.current = importedModelDef.name || file.name;
+        
+        setImporting(current => ({
+          ...current,
+          status: 'Setting up AI assistant...',
+          progress: 0.7
+        }));
+        
+        // Get AI assistant model to access owner personId
+        const aiAssistantModel = appModel.getAIAssistantModel();
+        console.log('[AIModelSettings] Got AI assistant model');
+        
+        // Get the model manager to create the LLM properly with hashes
+        const modelManager = appModel.getModelManager();
+        
+        // Prepare the LLM metadata with safe access to properties
+        const llmMetadata: Partial<LLM> = {
+          name: importedModelDef?.name || file.name.replace(/\.[^/.]+$/, ''),
+          filename: file.name, // Use the original filename directly
+          modelType: 'local',
+          deleted: false,
+          active: false,  // Explicitly set as required by validation
+          creator: 'user',
+          size: file.size || 0,
+          capabilities: importedModelDef?.capabilities || ['chat', 'inference'],
+          personId: aiAssistantModel?.ownerPersonId,
+          architecture: importedModelDef?.architecture || 'unknown',
+          contextLength: importedModelDef?.metadata?.contextLength || 2048,
+          threads: importedModelDef?.metadata?.threads || 4,
+          parameters: {
+            temperature: 0.7,
+            maxTokens: 2048,
+            threads: importedModelDef?.metadata?.threads || 4,
+            contextSize: importedModelDef?.metadata?.contextLength || 2048,
+          },
+          quantization: importedModelDef?.metadata?.quantization || 'unknown',
+          localModel: {
+            path: importedModelDef?.metadata?.path || '',
+            loaded: false
+          }
+        };
+        
+        // Use the manager's createLLM method to ensure proper hash calculation
+        const importedModel = await modelManager.createLLM(llmMetadata);
+        
+        console.log('[AIModelSettings] Created LLM object:', {
+          name: importedModel.name,
+          filename: importedModel.filename,
+          modelType: importedModel.modelType,
+          size: importedModel.size
         });
 
         // Note: We don't clear the importing state here
@@ -699,8 +726,6 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   };
 
   const handleUrlImport = async (url: string) => {
-    let importTimeout: ReturnType<typeof setTimeout> | null = null;
-    
     if (!url) return;
     
     setUrlDialog({
@@ -723,20 +748,8 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       const manager = appModel.getModelManager();
       console.log('[AIModelSettings] Got model manager, starting URL import');
       
-      // Set a timeout to detect if the importFromUrl call hangs
-      importTimeout = setTimeout(() => {
-        console.error('[AIModelSettings] CRITICAL: importFromUrl call has been running for over 60 seconds');
-        throw new Error(`importFromUrl operation timed out after 60 seconds for URL: ${url}`);
-      }, 60000);
-      
       console.log('[AIModelSettings] Calling manager.importFromUrl...');
       const importedModelDef = await manager.importFromUrl(url);
-      
-      // Clear the timeout since import completed
-      if (importTimeout) {
-        clearTimeout(importTimeout);
-        importTimeout = null;
-      }
       
       console.log('[AIModelSettings] Model definition imported:', importedModelDef);
       
@@ -755,53 +768,49 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       const aiAssistantModel = appModel.getAIAssistantModel();
       console.log('[AIModelSettings] Got AI assistant model');
       
-      // Convert LLMDefinition to LLM format for the AI assistant
-      const importedModel: LLM = {
-        $type$: 'LLM',
-        name: importedModelDef.name,
-        filename: importedModelDef.metadata.filename || 'model.gguf',
+      // Get the model manager to create the LLM properly with hashes
+      const modelManager = appModel.getModelManager();
+      
+      // Prepare the LLM metadata with safe access to properties
+      const llmMetadata: Partial<LLM> = {
+        name: importedModelDef?.name || 'model.gguf',
+        filename: importedModelDef?.metadata?.filename || 'model.gguf',
         modelType: 'local',
         deleted: false,
         active: false,  // Explicitly set as required by validation
         creator: 'user',
-        created: Date.now(),
-        modified: Date.now(),
-        createdAt: new Date().toISOString(),
-        size: importedModelDef.size,
-        capabilities: importedModelDef.capabilities,
-        lastInitialized: Date.now(),
-        lastUsed: new Date().toISOString(),
-        usageCount: 0,
-        personId: aiAssistantModel.ownerPersonId,
-        architecture: importedModelDef.architecture,
-        contextLength: importedModelDef.metadata.contextLength || 2048,
-        threads: importedModelDef.metadata.threads || 4,
-        // Convert parameters to object format as required by LLM interface
+        size: importedModelDef?.size || 0,
+        capabilities: importedModelDef?.capabilities || ['chat', 'inference'],
+        personId: aiAssistantModel?.ownerPersonId,
+        architecture: importedModelDef?.architecture || 'unknown',
+        contextLength: importedModelDef?.metadata?.contextLength || 2048,
+        threads: importedModelDef?.metadata?.threads || 4,
         parameters: {
           temperature: 0.7,
           maxTokens: 2048,
-          threads: importedModelDef.metadata.threads || 4,
-          contextSize: importedModelDef.metadata.contextLength || 2048,
+          threads: importedModelDef?.metadata?.threads || 4,
+          contextSize: importedModelDef?.metadata?.contextLength || 2048,
         },
-        quantization: importedModelDef.metadata.quantization || 'unknown',
+        quantization: importedModelDef?.metadata?.quantization || 'unknown',
         localModel: {
-          path: importedModelDef.metadata.path || '',
+          path: importedModelDef?.metadata?.path || '',
           loaded: false
         }
       };
+      
+      // Use the manager's createLLM method to ensure proper hash calculation
+      const importedModel = await modelManager.createLLM(llmMetadata);
       
       console.log('[AIModelSettings] Created LLM object:', {
         name: importedModel.name,
         filename: importedModel.filename,
         modelType: importedModel.modelType,
-        size: importedModel.size
+        size: importedModel.size,
+        hash: importedModel.hash,
+        idHash: importedModel.idHash
       });
       
       try {
-        // Get the AI assistant model from the app model
-        const aiAssistantModel = appModel.aiAssistantModel;
-        console.log('[AIModelSettings] Got AI assistant model');
-        
         // Log the imported model details
         console.log(`[AIModelSettings] Imported model details:`, {
           name: importedModel.name,
@@ -931,11 +940,6 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         }
       }
     } catch (err) {
-      // Clear the import timeout if it exists
-      if (importTimeout) {
-        clearTimeout(importTimeout);
-      }
-      
       console.error('[AIModelSettings] URL import error:', err);
       console.error('[AIModelSettings] Error details:', JSON.stringify(err, null, 2));
       setError(getErrorMessage(err));
@@ -958,26 +962,6 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         t('ai.importErrorMessage', { defaultValue: 'Failed to import model: ' }) + 
           getErrorMessage(err)
       );
-    } finally {
-      // Double-check that spinner is hidden in all cases
-      setTimeout(() => {
-        if (importing.active) {
-          console.error('[AIModelSettings] CRITICAL: URL import spinner still active in finally block, this indicates a deeper issue');
-          console.log('[AIModelSettings] URL import: Forcing spinner hide');
-          setImporting(current => ({
-            ...current,
-            active: false,
-            file: null,
-            progress: 0,
-            status: null
-          }));
-          
-          // Throw error for stuck spinner in development, log in production
-          if (__DEV__) {
-            throw new Error('Import spinner did not clear properly after URL import');
-          }
-        }
-      }, 100);
     }
   };
 
@@ -1186,50 +1170,34 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
    * @param modelName The name of the model to create a topic for
    */
   const createTopicForModel = async (modelName: string): Promise<string | undefined> => {
-    console.log(`[AIModelSettings] Creating topic for model: ${modelName}`);
+    console.log(`[AIModelSettings] Getting topic for model: ${modelName}`);
     try {
       if (!appModel || !appModel.aiAssistantModel || !(appModel as any).topicModel) {
-        console.warn('[AIModelSettings] Cannot create topic - required models not available');
+        console.warn('[AIModelSettings] Cannot get topic - required models not available');
         return undefined;
       }
       
-      // Generate a deterministic topic ID based on the model name
+      // Generate the same deterministic topic ID that AIAssistantModel uses
       const slugifiedName = modelName
         .toLowerCase()
         .replace(/\s+/g, '-')
         .replace(/[^a-z0-9-]/g, '');
       const topicId = `chat-with-${slugifiedName}`;
       
-      // Check if topic already exists
+      // Check if topic exists - AIAssistantModel will have created it
       console.log(`[AIModelSettings] Checking if topic ${topicId} exists`);
       const existingTopic = await (appModel as any).topicModel.topics.queryById(topicId);
       
       if (existingTopic) {
-        console.log(`[AIModelSettings] Topic ${topicId} already exists`);
+        console.log(`[AIModelSettings] Found existing topic ${topicId}`);
         return topicId;
       }
       
-      // Create the topic
-      console.log(`[AIModelSettings] Creating new topic: ${topicId}`);
-      
-      // Get LLM personId
-      const llmManager = appModel.getModelManager();
-      const models = await llmManager.listModels();
-      const model = models.find((m: any) => m.name === modelName);
-      
-      if (!model || !model.personId) {
-        console.warn(`[AIModelSettings] Cannot create topic - model ${modelName} not found or no personId`);
-        return undefined;
-      }
-      
-      // Create the topic by calling appModel.aiAssistantModel.createNewTopic
-      const topicName = `Chat with ${modelName}`;
-      const newTopicId = await appModel.aiAssistantModel.createNewTopic(modelName);
-      
-      console.log(`[AIModelSettings] Created topic with ID: ${newTopicId}`);
-      return newTopicId;
+      // If topic doesn't exist, let AIAssistantModel create it
+      console.log(`[AIModelSettings] Topic ${topicId} not found - AIAssistantModel will create it`);
+      return undefined;
     } catch (error) {
-      console.error(`[AIModelSettings] Error creating topic:`, error);
+      console.error(`[AIModelSettings] Error getting topic:`, error);
       return undefined;
     }
   };

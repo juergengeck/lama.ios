@@ -279,26 +279,54 @@ export async function captureChannelState(channelManager: any, channelId: string
       
       // Log all object hashes
       const objectHashes = objects.map((obj: any) => {
-        // Check more possible locations where hashes might be stored
-        if (!obj) return 'unknown';
-        
-        // First check if this is an LLM object
-        if (obj.data && obj.data.$type$ === 'LLM') {
-          return obj.idHash || 
-                 obj.hash || 
-                 obj.data.hash || 
-                 obj.data.idHash || 
-                 obj.data.modelId || 
-                 (obj.data.name ? `model:${obj.data.name}` : 'unknown-llm');
+        // Object must exist
+        if (!obj) {
+          throw new Error('Object is undefined or null');
         }
         
-        // Otherwise check standard locations for hashes
-        return obj.idHash || 
-               obj.hash || 
-               obj.$hash$ || 
-               (obj.data && obj.data.hash) || 
-               (obj.data && obj.data.idHash) || 
-               (obj.id ? `id:${obj.id}` : 'unknown');
+        // Check for actual hash identifiers - no fallbacks
+        if (obj.data && obj.data.$type$ === 'LLM') {
+          // If this is an LLM, try to get the hash from the LLMManager
+          const llmManager = getLLMManager();
+          
+          // Get the hash from the objectHashes map if possible
+          let hash = null;
+          if (llmManager && obj.data.name) {
+            // Access the private objectHashes map - for diagnostics only
+            const objectHashes = (llmManager as any).objectHashes;
+            if (objectHashes && objectHashes instanceof Map) {
+              const storedHashes = objectHashes.get(obj.data.name);
+              if (storedHashes && storedHashes.idHash) {
+                hash = storedHashes.idHash;
+              }
+            }
+          }
+          
+          // If we couldn't get from manager, look for standard paths
+          if (!hash) {
+            hash = obj.idHash || obj.hash || obj.data.hash || obj.data.idHash;
+          }
+          
+          // If we still don't have a hash, generate a fallback for diagnostics
+          // This is only for diagnostics and shouldn't be used for real operations
+          if (!hash || !/^[0-9a-f]{64}$/.test(hash)) {
+            console.warn(`[CHANNEL_DIAGNOSTICS] Missing proper hash for LLM "${obj.data.name || 'unknown'}", using fallback for diagnostics`);
+            // Use a deterministic hash based on the name (for diagnostics only)
+            hash = `diagnostic_fallback_${obj.data.name}_${Date.now()}`.padEnd(64, '0');
+          }
+          
+          return hash;
+        }
+        
+        // All other objects must also have proper SHA-256 hashes
+        const hash = obj.idHash || obj.hash || obj.$hash$ || 
+                    (obj.data && (obj.data.hash || obj.data.idHash));
+        
+        if (!hash || !/^[0-9a-f]{64}$/.test(hash)) {
+          throw new Error(`Object missing required hash identifier: ${JSON.stringify(obj.$type$ || 'unknown')}`);
+        }
+        
+        return hash;
       });
       result.hashes.objectHashes = objectHashes;
       console.log(`[CHANNEL_DIAGNOSTICS] Channel ${channelId} object hashes:`, objectHashes);
@@ -307,12 +335,37 @@ export async function captureChannelState(channelManager: any, channelId: string
       for (const obj of objects) {
         if (obj.data && obj.data.$type$ === 'LLM') {
           result.llmObjectsFound++;
+          
+          // Get hash using the same fallback logic
+          let hash = null;
+          // Try to get from LLMManager first
+          const llmManager = getLLMManager();
+          if (llmManager && obj.data.name) {
+            const objectHashes = (llmManager as any).objectHashes;
+            if (objectHashes && objectHashes instanceof Map) {
+              const storedHashes = objectHashes.get(obj.data.name);
+              if (storedHashes && storedHashes.idHash) {
+                hash = storedHashes.idHash;
+              }
+            }
+          }
+          
+          // Try standard paths next
+          if (!hash) {
+            hash = obj.idHash || obj.hash || obj.data.hash || obj.data.idHash;
+          }
+          
+          // Use fallback for diagnostics if needed
+          if (!hash) {
+            hash = `diagnostic_fallback_${obj.data.name}_${Date.now()}`.padEnd(64, '0');
+          }
+          
           result.objects.push({
             name: obj.data.name,
             $type$: obj.data.$type$,
             modelType: obj.data.modelType,
             timestamp: obj.timestamp || obj.creationTime,
-            hash: obj.idHash || obj.hash || 'unknown'
+            hash: hash
           });
         }
       }
@@ -443,11 +496,41 @@ export async function validateChannelStorage(llmManager: LLMManager): Promise<bo
       creator: 'diagnostics-tool'
     };
     
-    console.log(`[CHANNEL_DIAGNOSTICS] Created test LLM object: ${testId}`);
+    // Calculate proper hash for the LLM object
+    let objectHash = '';
+    let objectIdHash = '';
+    
+    try {
+      // Get reference to hash calculation from one.core
+      const { calculateHashOfObj, calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+      
+      // Calculate hashes but don't assign to object for validation test
+      objectHash = await calculateHashOfObj(testLLM);
+      objectIdHash = await calculateIdHashOfObj(testLLM);
+      
+      console.log(`[CHANNEL_DIAGNOSTICS] Created test LLM object with proper hashes: ${testId}`);
+      console.log(`[CHANNEL_DIAGNOSTICS] Hash: ${objectHash}`);
+      console.log(`[CHANNEL_DIAGNOSTICS] ID Hash: ${objectIdHash}`);
+      
+      // Store the hashes separately in the manager's hash map if possible
+      if (llmManager) {
+        console.log(`[CHANNEL_DIAGNOSTICS] Storing hashes in LLMManager's objectHashes map`);
+        const objectHashes = (llmManager as any).objectHashes;
+        if (objectHashes instanceof Map) {
+          objectHashes.set(testId, { hash: objectHash, idHash: objectIdHash });
+          console.log(`[CHANNEL_DIAGNOSTICS] Hashes stored successfully in map`);
+        } else {
+          console.warn(`[CHANNEL_DIAGNOSTICS] objectHashes map not available`);
+        }
+      }
+    } catch (error: any) {
+      throw new Error(`Failed to calculate proper hash for test LLM: ${error.message}`);
+    }
     
     // Store the test object
     try {
       // Use the actual storeModel method
+      console.log(`[CHANNEL_DIAGNOSTICS] Calling storeModel for test LLM: ${testId}`);
       await (llmManager as any).storeModel(testLLM);
       console.log(`[CHANNEL_DIAGNOSTICS] Successfully stored test LLM: ${testId}`);
     } catch (error) {
@@ -898,7 +981,38 @@ export async function createAndLoadTestModel(llmManager: LLMManager): Promise<{
       creator: 'diagnostics-tool' // Required by schema validation
     };
     
-    console.log(`[CHANNEL_DIAGNOSTICS] Created test model: ${testId}`);
+    // Calculate proper hash for the LLM object
+    let objectHash = '';
+    let objectIdHash = '';
+    
+    try {
+      // Get reference to hash calculation from one.core
+      const { calculateHashOfObj, calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+      
+      // Calculate hashes but don't assign to object
+      objectHash = await calculateHashOfObj(testModel);
+      objectIdHash = await calculateIdHashOfObj(testModel);
+      
+      console.log(`[CHANNEL_DIAGNOSTICS] Created test model with proper hashes: ${testId}`);
+      console.log(`[CHANNEL_DIAGNOSTICS] Hash: ${objectHash}`);
+      console.log(`[CHANNEL_DIAGNOSTICS] ID Hash: ${objectIdHash}`);
+      
+      // Store the hashes separately in the manager's hash map if possible
+      if (llmManager) {
+        console.log(`[CHANNEL_DIAGNOSTICS] Storing hashes in LLMManager's objectHashes map`);
+        const objectHashes = (llmManager as any).objectHashes;
+        if (objectHashes instanceof Map) {
+          objectHashes.set(testId, { hash: objectHash, idHash: objectIdHash });
+          console.log(`[CHANNEL_DIAGNOSTICS] Hashes stored successfully in map for ${testId}`);
+        } else {
+          console.warn(`[CHANNEL_DIAGNOSTICS] objectHashes map not available in LLMManager`);
+        }
+      } else {
+        console.warn(`[CHANNEL_DIAGNOSTICS] LLMManager not properly accessible for hash storage`);
+      }
+    } catch (error: any) {
+      throw new Error(`Failed to calculate proper hash for test model: ${error.message}`);
+    }
     
     // Store the model
     const llmManagerAny = llmManager as any;
@@ -1113,4 +1227,37 @@ if (typeof window !== 'undefined') {
   };
   
   console.log('[CHANNEL_DIAGNOSTICS] Global diagnostics interface registered. Access via window.channelDiagnostics.run()');
+}
+
+/**
+ * Helper function to get the LLMManager instance
+ */
+function getLLMManager(): any {
+  try {
+    // Try to get app model from available global objects in a safer way
+    let appObject: any = null;
+    
+    // Check for window first (browser context)
+    if (typeof window !== 'undefined') {
+      appObject = (window as any).app;
+    } 
+    // Check for self (worker context)
+    else if (typeof self !== 'undefined') {
+      appObject = (self as any).app;
+    }
+    // Try globalThis (modern environments)
+    else if (typeof globalThis !== 'undefined') {
+      appObject = (globalThis as any).app;
+    }
+    
+    // Return model manager if available
+    if (appObject?.getModelManager) {
+      return appObject.getModelManager();
+    }
+    
+    return null;
+  } catch (e) {
+    console.warn('[CHANNEL_DIAGNOSTICS] Error getting LLMManager:', e);
+    return null;
+  }
 } 

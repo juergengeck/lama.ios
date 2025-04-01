@@ -33,28 +33,37 @@
 
 ### Initialization
 
-When creating topics, it's necessary to send an initial message to trigger events from the storage system and to make the initialization work properly. This is a common pattern used throughout the codebase.
+Topic creation follows a specific sequence that must be followed to ensure proper initialization and storage:
 
-The typical flow when creating a topic is:
+1. Create topic using `topicModel.createGroupTopic` or similar methods
+   - This creates the channel with a null head
+   - Stores the topic object
+   - Adds it to the registry
 
-1. Create the topic using `topicModel.createOneToOneTopic` or similar methods
 2. Enter the topic room with `topicModel.enterTopicRoom`
-3. Send an initial message with `topicRoom.sendMessage`
+   - This validates the topic exists in registry
+   - Sets up the channel connection
 
-This sequence ensures that the topic is properly initialized in the storage system.
+3. Send an initial message with `topicRoom.sendMessage`
+   - This initializes the channel head
+   - Triggers storage events that complete topic registration
+
+This sequence is required because:
+- The channel needs a valid head to be properly initialized
+- Storage events from the first message complete the topic registration
+- The sequence cannot be reordered or have steps skipped
 
 #### Example:
 
 ```typescript
-// Create a topic between two identities
-await topicModel.createOneToOneTopic(mainIdentity, otherIdentity);
+// Create a topic (creates channel with null head)
+const topic = await topicModel.createGroupTopic(name, id);
 
-// Enter the topic room
-const topicChannelId = [mainIdentity, otherIdentity].sort().join('<->');
-const topicRoom = await topicModel.enterTopicRoom(topicChannelId);
+// Enter topic room
+const topicRoom = await topicModel.enterTopicRoom(id);
 
-// Send an initial message to trigger events and complete initialization
-await topicRoom.sendMessage("Initial topic setup message");
+// Send initial message to initialize channel and trigger storage events
+await topicRoom.sendMessage("Topic created");
 ```
 
 ### Topic ID Structure

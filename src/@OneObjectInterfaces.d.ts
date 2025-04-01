@@ -26,6 +26,16 @@ declare module '@OneObjectInterfaces' {
         AIMetadata: AIMetadata;
         GlobalLLMSettings: GlobalLLMSettings;
         LLM: LLM;
+        Topic: {
+            $type$: 'Topic';
+            id: string;
+            name?: string;
+            description?: string;
+            created: number;
+            modified: number;
+            messages?: any[];
+            participants?: string[];
+        };
     }
     
     /**

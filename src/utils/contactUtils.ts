@@ -4,6 +4,8 @@
  * Core utility functions for working with contacts in the ONE system.
  */
 
+import { ModelService } from '../services/ModelService';
+import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
@@ -18,8 +20,11 @@ import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import type { PersonDescriptionTypes, PersonStatus } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions.js';
 import { debug } from './DebugService';
-import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
-import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
+import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
+import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
+import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile.js';
+import { AppModel } from '../models/AppModel';
+import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
 
 // Temporarily remove problematic imports that cause circular references or path issues
 // In a production environment, these should be properly defined using the right paths
@@ -35,6 +40,11 @@ interface TopicId {
   idHash?: string;
   type?: string;
   hash?: string;
+}
+
+// Interface for the TopicModel with createGroupTopic method
+interface TopicModelWithCreateGroupTopic extends TopicModel {
+  createGroupTopic(topicName: string, topicId?: string, channelOwner?: string): Promise<any>;
 }
 
 /**
@@ -94,6 +104,45 @@ export interface CreateContactResult {
 }
 
 /**
+ * Sanitize a topic name and validate it exists
+ * @throws {Error} If name is undefined, empty, or contains only whitespace
+ */
+function sanitizeTopicName(name: string | undefined): string {
+  if (typeof name !== 'string') {
+    throw new Error(`Topic name must be a string, got ${typeof name}`);
+  }
+  const trimmed = name.trim();
+  if (!trimmed) {
+    throw new Error('Topic name cannot be empty or only whitespace');
+  }
+  return trimmed;
+}
+
+/**
+ * Generate a topic ID from a name
+ * @param name The name to generate a topic ID from
+ * @returns A slugified version of the name for use as a topic ID
+ */
+function generateTopicId(name: string): string {
+  return name.toLowerCase()
+    .trim()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9-]/g, '');
+}
+
+/**
+ * Slugify a model name consistently for use in IDs and emails
+ * This is the CANONICAL way to slugify model names in the system.
+ * ALL code paths MUST use this function to ensure content-addressing works.
+ * 
+ * @param modelName The model name to slugify
+ * @returns Consistently slugified name
+ */
+export function slugifyModelName(modelName: string): string {
+  return modelName.toLowerCase().replace(/[^a-z0-9]/g, '-');
+}
+
+/**
  * Normalize a model name to an email address format
  * This ensures consistent email generation for model names
  * 
@@ -101,33 +150,7 @@ export interface CreateContactResult {
  * @returns Normalized email address
  */
 export function normalizeModelNameToEmail(modelName: string): string {
-  if (!modelName) {
-    throw new Error('[contactUtils] Cannot normalize email - model name is missing');
-  }
-  
-  if (typeof modelName !== 'string') {
-    throw new Error('[contactUtils] Cannot normalize email - model name must be a string');
-  }
-  
-  console.log(`[DEBUG:normalizeModelNameToEmail] Input model name: "${modelName}"`);
-  
-  // Consistently slugify the model name
-  const slugifiedName = modelName
-    .toLowerCase()
-    .replace(/\s+/g, '-')
-    .replace(/[^a-z0-9-]/g, '');
-  
-  console.log(`[DEBUG:normalizeModelNameToEmail] Slugified name: "${slugifiedName}"`);
-  
-  if (!slugifiedName) {
-    throw new Error(`[contactUtils] Cannot normalize email - model name "${modelName}" produced empty slug`);
-  }
-  
-  // Always use llama.local as the domain
-  const result = `${slugifiedName}@llama.local`;
-  console.log(`[DEBUG:normalizeModelNameToEmail] Final email: "${result}"`);
-  
-  return result;
+  return `${slugifyModelName(modelName)}@llm.refinio.com`;
 }
 
 /**
@@ -177,40 +200,82 @@ export async function getPersonIdByEmailOrModelName(emailOrModelName: string): P
   return await calculateIdHashOfObj({ $type$: 'Person', email: normalizedEmail }) as SHA256IdHash<Person>;
 }
 
+interface PersonWithEmail extends Person {
+  email: string;
+  name: string;
+}
+
+interface SomeoneInterface extends Someone {
+  idHash: SHA256IdHash<Someone>;
+  personId: SHA256IdHash<Person>;
+  mainProfile: SHA256IdHash<Profile>;
+  identities: Map<SHA256IdHash<Person>, Set<SHA256IdHash<Profile>>>;
+}
+
 /**
- * Get Person ID for an LLM
- * 
- * This is the CANONICAL way to get a Person ID for an LLM.
- * ALL code paths MUST use this function to ensure consistent identity creation.
- * 
- * @param llm LLM object or model name
- * @returns The SHA256 hash of the Person ID
+ * Validates if a string is a valid SHA256 hash
  */
-export async function getPersonIdForLLM(llm: LLM | string): Promise<SHA256IdHash<Person>> {
-  // Get the model name - either from the object or use directly if string
-  const modelName = typeof llm === 'string' ? llm : (llm.name || llm.filename || '');
-  console.log(`[DEBUG:getPersonIdForLLM] Call #${Math.random().toString(36).substring(2, 15)} for model name: "${modelName}"`);
-  console.log(`[DEBUG:getPersonIdForLLM] Input object type: ${typeof llm === 'string' ? 'string' : 'LLM object'}`);
-  
-  if (typeof llm !== 'string') {
-    console.log(`[DEBUG:getPersonIdForLLM] LLM details: ${JSON.stringify({
-      name: llm.name,
-      filename: llm.filename,
-      modelType: llm.modelType,
-      provider: llm.provider,
-      existingPersonId: llm.personId || 'none'
-    }, null, 2)}`);
+function isValidSHA256(hash: string): boolean {
+  return /^[a-f0-9]{64}$/.test(hash);
+}
+
+/**
+ * Validates if a hash is a valid SHA256IdHash for a specific type
+ */
+function isValidIdHashForType<T>(hash: string | undefined, type: string): hash is SHA256IdHash<T> {
+  return typeof hash === 'string' && isValidSHA256(hash);
+}
+
+/**
+ * Validates if an object is a valid Person with required fields
+ */
+function isValidPerson(obj: any): obj is PersonWithEmail {
+  return obj && 
+    obj.$type$ === 'Person' &&
+    typeof obj.email === 'string' &&
+    typeof obj.name === 'string';
+}
+
+/**
+ * Type guard to check if a value is a valid SHA256IdHash
+ */
+function isValidSHA256IdHash<T>(value: unknown): value is SHA256IdHash<T> {
+  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+}
+
+/**
+ * Creates a new Person object with required fields
+ */
+function createPersonObject(modelName: string): PersonWithEmail {
+  return {
+    $type$: 'Person',
+    email: normalizeModelNameToEmail(modelName),
+    name: modelName
+  };
+}
+
+/**
+ * Safely creates a Person ID hash
+ */
+async function createPersonIdHash(person: PersonWithEmail): Promise<SHA256IdHash<Person> | undefined> {
+  try {
+    const hash = await calculateIdHashOfObj(person);
+    return isValidSHA256IdHash<Person>(hash) ? hash : undefined;
+  } catch (error) {
+    debug.warn('Error calculating person ID:', error);
+    return undefined;
   }
-  
-  // Normalize model name to email consistently
-  const normalizedEmail = normalizeModelNameToEmail(modelName);
-  
-  // Calculate the Person ID hash
-  const personObj = { $type$: 'Person', email: normalizedEmail };
-  const personId = await calculateIdHashOfObj(personObj) as SHA256IdHash<Person>;
-  console.log(`[DEBUG:getPersonIdForLLM] Generated personId: ${personId} for email: ${normalizedEmail}`);
-  
-  return personId;
+}
+
+export async function getPersonIdForLLM(modelNameOrLLM: string | LLM): Promise<SHA256IdHash<Person> | undefined> {
+  const modelName = typeof modelNameOrLLM === 'string' ? modelNameOrLLM : modelNameOrLLM.name;
+  if (!modelName) {
+    debug.warn('Model name is required');
+    return undefined;
+  }
+
+  const person = createPersonObject(modelName);
+  return createPersonIdHash(person);
 }
 
 /**
@@ -344,6 +409,9 @@ export async function createContactForLLM(
   
   // Step 1: Get canonical personId 
   const personId = await getPersonIdForLLM(llmName);
+  if (!personId) {
+    throw new Error('Failed to generate person ID for LLM');
+  }
   
   // Step 2: Check if contact already exists
   const existing = await leuteModel.getSomeone(personId);
@@ -357,12 +425,7 @@ export async function createContactForLLM(
       // Generate topic name
       const sanitizedTopicName = (topicName || `Chat with ${llmName}`).trim();
       
-      await createTopic(topicModel, {
-        topicName: sanitizedTopicName,
-        topicId: llmId,
-        participants: [personId.toString()],
-        welcomeMessage: ''
-      });
+      await createTopic(sanitizedTopicName, llmId);
     }
     
     // Notify that model import is complete
@@ -386,7 +449,7 @@ export async function createContactForLLM(
   // Step 4: Create a Someone object for this profile
   console.log(`[createContactForLLM] Creating Someone object for ${llmName}`);
   const someone = await SomeoneModel.constructWithNewSomeone(
-    personId,       // personId 
+    personId as string,       // personId 
     profile.idHash  // profileId
   );
   
@@ -400,12 +463,7 @@ export async function createContactForLLM(
     // Generate topic name
     const sanitizedTopicName = (topicName || `Chat with ${llmName}`).trim();
     
-    await createTopic(topicModel, {
-      topicName: sanitizedTopicName,
-      topicId: llmId,
-      participants: [personId.toString()],
-      welcomeMessage: ''
-    });
+    await createTopic(sanitizedTopicName, llmId);
   }
   
   // Notify that model import is complete
@@ -416,103 +474,48 @@ export async function createContactForLLM(
   return someone.idHash;
 }
 
-interface CreateTopicParams {
-  topicName: string;
-  topicId?: string;
-  participants?: string[];
-  welcomeMessage?: string;
-  owner?: string;
-}
-
 /**
- * Creates a topic and initializes it with the given parameters.
- * The topic becomes available after the welcome message is stored.
- * 
- * @param topicModel The topic model instance
- * @param params Parameters for topic creation
- * @returns The ID of the created topic
- * @throws Error if topic creation fails
+ * Create a topic with the given name and optional ID
+ * @param name The name of the topic (required)
+ * @param initialTopicId Optional topic ID, will be generated if not provided
+ * @returns The topic ID
+ * @throws {Error} If name is undefined, empty, or contains only whitespace
  */
-export async function createTopic(
-  topicModel: any,
-  params: CreateTopicParams
-): Promise<string> {
-  const { topicName, topicId, participants = [], welcomeMessage, owner } = params;
-  
-  // Sanitize topic name
-  const sanitizedName = topicName.trim();
-  if (!sanitizedName) {
-    throw new Error('Topic name cannot be empty');
+export async function createTopic(name: string | undefined, initialTopicId?: string): Promise<string> {
+  if (!name) {
+    throw new Error('Topic name parameter is required');
   }
 
-  console.log(`[createTopic] Creating topic "${sanitizedName}" with ID ${topicId || 'auto'} and ${participants.length} participants ${owner ? `(owner: ${owner})` : ''}`);
-  
-  // Validate that required methods are available
-  if (typeof topicModel.createGroupTopic !== 'function') {
-    throw new Error('TopicModel.createGroupTopic method is required but not available');
+  // This will throw if name is invalid
+  const sanitizedName = sanitizeTopicName(name);
+  const generatedId = initialTopicId || generateTopicId(sanitizedName);
+
+  // Get the model instance
+  const model = ModelService.getModel();
+  if (!model?.topicModel) {
+    throw new Error('Topic model not available');
   }
-  
-  if (typeof topicModel.enterTopicRoom !== 'function') {
-    throw new Error('TopicModel.enterTopicRoom method is required but not available');
-  }
-  
-  // Create the topic using the available API method (createGroupTopic)
-  let topic;
-  try {
-    // Generate a topic ID if not provided
-    const finalTopicId = topicId || `topic-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
-    
-    // Create the topic with the owner if provided
-    if (owner) {
-      // Try with owner parameter
-      topic = await topicModel.createGroupTopic(sanitizedName, finalTopicId, owner);
-    } else {
-      // Standard call without owner
-      topic = await topicModel.createGroupTopic(sanitizedName, finalTopicId);
-    }
-  } catch (error) {
-    console.error(`[createTopic] Error creating topic: ${error}`);
-    throw new Error(`Failed to create topic: ${error}`);
-  }
-  
+
+  // Create the topic
+  const topic = await (model.topicModel as TopicModelWithCreateGroupTopic).createGroupTopic(sanitizedName, generatedId);
   if (!topic) {
-    throw new Error('Failed to create topic - returned null');
+    throw new Error('Failed to create topic');
   }
 
-  console.log(`[createTopic] Topic created successfully with ID ${topic.id}`);
-    
-  // Enter the topic room
-  const topicRoom = await topicModel.enterTopicRoom(topic.id);
+  // Enter topic room to initialize the channel
+  const topicRoom = await model.topicModel.enterTopicRoom(generatedId);
   if (!topicRoom) {
     throw new Error('Failed to enter topic room');
   }
 
-  // Send initialization message to trigger storage events
-  const initMessage = welcomeMessage || `Topic "${sanitizedName}" created`;
-  
-  // Use sendMessage for initialization
-  if (typeof topicRoom.sendMessage === 'function') {
-    await topicRoom.sendMessage(initMessage);
-    console.log(`[createTopic] Sent welcome message to topic ${topic.id}`);
-  } else {
-    console.warn(`[createTopic] Warning: Could not send welcome message to topic ${topic.id}`);
-  }
+  // Initialize channel with first message
+  await topicRoom.sendMessage('Topic created');
 
-  // Add participants after topic is registered
-  if (participants.length > 0) {
-    if (typeof topicRoom.addParticipants === 'function') {
-      await topicRoom.addParticipants(participants);
-      console.log(`[createTopic] Added ${participants.length} participants to topic ${topic.id} via topicRoom.addParticipants`);
-    } else if (typeof topicModel.addParticipantsToTopic === 'function') {
-      await topicModel.addParticipantsToTopic(topic.id, participants);
-      console.log(`[createTopic] Added ${participants.length} participants to topic ${topic.id} via addParticipantsToTopic`);
-    } else {
-      console.warn(`[createTopic] Warning: Could not add participants to topic ${topic.id}`);
-    }
-  }
-
-  return topic.id;
+  return generatedId;
 }
+
+// Remove redundant functions since we're handling everything in createTopic
+const WELCOME_MESSAGE = 'Topic created';
 
 /**
  * Fallback topic creation for when TopicModel.createGroupTopic isn't available
@@ -660,4 +663,255 @@ export async function getProfileDisplayName(
     console.error('[getProfileDisplayName] Error getting display name:', error);
     return options.fallbackName || 'Unnamed Contact';
   }
+}
+
+export async function createTopicForLLM(modelNameOrLLM: string | LLM): Promise<any> {
+  const modelName = typeof modelNameOrLLM === 'string' ? modelNameOrLLM : modelNameOrLLM.name;
+  const topicModel = ModelService.getTopicModel();
+  if (!topicModel) {
+    debug.warn('TopicModel not available');
+    return undefined;
+  }
+  const topics = await topicModel.createGroupTopic(modelName);
+  // Handle case where topics is an array
+  const topic = Array.isArray(topics) ? topics[0] : topics;
+  if (!topic || !topic.id) {
+    return undefined;
+  }
+  return topicModel.enterTopicRoom(topic.id);
+}
+
+/**
+ * Get an existing topic for an LLM
+ */
+export async function getTopicForLLM(modelNameOrLLM: string | LLM): Promise<any> {
+  const modelName = typeof modelNameOrLLM === 'string' ? modelNameOrLLM : modelNameOrLLM.name;
+  
+  // First ensure the LLM exists and is initialized
+  const someone = await getOrCreateSomeoneForLLM(modelNameOrLLM);
+  if (!someone) {
+    debug.warn('Failed to get or create Someone for LLM');
+    return undefined;
+  }
+
+  // Then try to get existing topic
+  const existingTopic = await getTopicForLLM(modelNameOrLLM);
+  if (existingTopic) {
+    return existingTopic;
+  }
+
+  // Now create the topic since we know the LLM exists
+  const topicId = await createTopic(`Chat with ${modelName}`, `chat-with-${modelName.toLowerCase()}`);
+  
+  const topicModel = ModelService.getTopicModel();
+  if (!topicModel) {
+    throw new Error('TopicModel not available');
+  }
+
+  return topicModel.enterTopicRoom(topicId);
+}
+
+/**
+ * Get or create a topic for an LLM
+ */
+export async function getOrCreateTopicForLLM(
+  model: AppModel,
+  llmName: string
+): Promise<any> {
+  const { topicModel } = model;
+
+  // Get the instance owner - this should be consistent with the LLM channel owner
+  const instanceOwner = await getInstanceOwnerIdHash();
+
+  // Create a deterministic topic ID based on the model name
+  const modelName = llmName;
+  const slugifiedName = modelName
+    .toLowerCase()
+    .replace(/\s+/g, '-')
+    .replace(/[^a-z0-9-]/g, '');
+  const topicId = `chat-with-${slugifiedName}`;
+
+  // Try to find existing topic first
+  const existingTopic = await topicModel.topics.queryById(topicId);
+  if (existingTopic) {
+    return topicModel.enterTopicRoom(existingTopic.id);
+  }
+
+  // Create new topic with the instance owner
+  const topics = await topicModel.createGroupTopic(modelName, topicId, instanceOwner);
+  if (!topics || !Array.isArray(topics)) {
+    return undefined;
+  }
+
+  const topic = topics[0];
+  if (!topic || !topic.id) {
+    return undefined;
+  }
+
+  return topicModel.enterTopicRoom(topic.id);
+}
+
+export async function getSomeoneForLLM(modelNameOrLLM: string | LLM): Promise<Someone | undefined> {
+  const personId = await getPersonIdForLLM(modelNameOrLLM);
+  if (!personId) {
+    return undefined;
+  }
+  const leuteModel = ModelService.getLeuteModel();
+  if (!leuteModel) {
+    debug.warn('LeuteModel not available');
+    return undefined;
+  }
+  const someone = await leuteModel.getSomeone(personId);
+  return someone as Someone | undefined;
+}
+
+export async function createPersonForLLM(modelNameOrLLM: string | LLM): Promise<Person | undefined> {
+  const modelName = typeof modelNameOrLLM === 'string' ? modelNameOrLLM : modelNameOrLLM.name;
+  const email = normalizeModelNameToEmail(modelName);
+  
+  const person: Person = {
+    $type$: 'Person',
+    email,
+    name: modelName
+  };
+
+  const personId = await calculateIdHashOfObj(person) as SHA256IdHash<Person>;
+  await storeVersionedObject(personId, person as any);
+  return person;
+}
+
+export async function getOrCreatePersonForLLM(modelNameOrLLM: string | LLM): Promise<PersonWithEmail | undefined> {
+  const personId = await getPersonIdForLLM(modelNameOrLLM);
+  if (!personId) {
+    return undefined;
+  }
+
+  // Try to get existing person
+  const existingPerson = await getObjectByIdHash<Person>(personId);
+  if (existingPerson && isValidPerson(existingPerson)) {
+    return existingPerson as PersonWithEmail;
+  }
+
+  // Create new person if not found
+  const modelName = typeof modelNameOrLLM === 'string' ? modelNameOrLLM : modelNameOrLLM.name;
+  if (!modelName) {
+    return undefined;
+  }
+
+  const person = createPersonObject(modelName);
+  await storeVersionedObject(personId, person as any);
+  return person;
+}
+
+export async function createSomeoneForLLM(modelNameOrLLM: string | LLM): Promise<SomeoneInterface | undefined> {
+  try {
+    const modelName = typeof modelNameOrLLM === 'string' ? modelNameOrLLM : modelNameOrLLM.name;
+    if (!modelName) {
+      debug.warn('Model name is required');
+      return undefined;
+    }
+
+    // Create and validate person
+    const person = createPersonObject(modelName);
+    const personId = await createPersonIdHash(person);
+    if (!personId) {
+      debug.warn('Failed to create valid person ID');
+      return undefined;
+    }
+
+    // Store the person object
+    await storeVersionedObject(personId, person as any);
+
+    // Create profile with all required parameters
+    const profile = await ProfileModel.constructWithNewProfile(
+      personId,
+      personId,
+      'default',
+      [],
+      [{ $type$: 'PersonName', name: person.name }]
+    );
+
+    if (!profile?.idHash || !isValidSHA256IdHash<Profile>(profile.idHash)) {
+      debug.warn('Failed to create valid profile for LLM');
+      return undefined;
+    }
+
+    const profileIdHash = profile.idHash;
+
+    // Create Someone with required parameters
+    const someone = await SomeoneModel.constructWithNewSomeone(
+      personId,
+      profileIdHash
+    );
+
+    if (!someone?.idHash || !isValidSHA256IdHash<Someone>(someone.idHash)) {
+      debug.warn('Failed to create valid Someone for LLM');
+      return undefined;
+    }
+
+    const someoneIdHash = someone.idHash;
+
+    // Create a Set for profile IDs
+    const profileIds = new Set<SHA256IdHash<Profile>>();
+    profileIds.add(profileIdHash);
+
+    // Create the identities map
+    const identities = new Map<SHA256IdHash<Person>, Set<SHA256IdHash<Profile>>>();
+    identities.set(personId, profileIds);
+
+    // Create a properly typed Someone interface
+    const someoneInterface: SomeoneInterface = {
+      $type$: 'Someone',
+      someoneId: someoneIdHash,
+      idHash: someoneIdHash,
+      personId,
+      mainProfile: profileIdHash,
+      identities
+    };
+
+    return someoneInterface;
+  } catch (error) {
+    debug.warn('Error creating Someone for LLM:', error);
+    return undefined;
+  }
+}
+
+export async function getOrCreateSomeoneForLLM(modelNameOrLLM: string | LLM): Promise<SomeoneInterface | undefined> {
+  const someone = await getSomeoneForLLM(modelNameOrLLM);
+  if (someone) {
+    // Access Someone properties safely with type assertion
+    const someoneAny = someone as any;
+    return {
+      $type$: 'Someone',
+      someoneId: someoneAny.someoneId || someoneAny.idHash,
+      idHash: someoneAny.someoneId || someoneAny.idHash,
+      personId: someoneAny.personId || someoneAny.mainIdentity,
+      mainProfile: someoneAny.mainProfile,
+      identities: someoneAny.identities || new Map()
+    } as SomeoneInterface;
+  }
+  return createSomeoneForLLM(modelNameOrLLM);
+}
+
+export async function addLLMToContacts(modelNameOrLLM: string | LLM): Promise<boolean> {
+  const someone = await getOrCreateSomeoneForLLM(modelNameOrLLM);
+  if (!someone?.someoneId || !isValidSHA256IdHash<Someone>(someone.someoneId)) {
+    debug.warn('Failed to get or create valid Someone for LLM');
+    return false;
+  }
+
+  const leuteModel = ModelService.getLeuteModel();
+  if (!leuteModel) {
+    debug.warn('LeuteModel not available');
+    return false;
+  }
+
+  // Add to contacts with validated ID
+  await leuteModel.addSomeoneElse(someone.someoneId);
+  
+  // Verify the contact was added by checking others list
+  const others = await leuteModel.others();
+  return Array.isArray(others) && others.some(contact => 
+    contact && isValidSHA256IdHash<Someone>(contact.idHash) && contact.idHash === someone.someoneId
+  );
 }

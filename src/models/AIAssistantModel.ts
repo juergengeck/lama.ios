@@ -1,6 +1,7 @@
 import { SHA256IdHash, ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import { calculateIdHashOfObj, calculateHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import { createContact, normalizeEmailOrModelName, getPersonIdByEmailOrModelName, createContactForLLM, getPersonIdForLLM, createTopic } from '../utils/contactUtils';
@@ -10,6 +11,7 @@ import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import type { LLM } from '../@OneObjectInterfaces';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 
 // Add missing imports
 import type { Model } from '../models/chat/types';
@@ -161,31 +163,26 @@ export default class AIAssistantModel {
       // Create topic if requested and not already exists
       if (options?.createTopic && this.appModel?.topicModel) {
         const topicId = `chat-with-${modelName.toLowerCase().replace(/\s+/g, '-')}`;
-        const existingTopic = await this.appModel.topicModel.topics.queryById(topicId);
         
-        if (!existingTopic) {
+        try {
+          const existingTopic = await this.appModel.topicModel.topics.queryById(topicId);
+          console.log(`[AIAssistantModel.createAIContact] Topic ${topicId} already exists`);
+          return {
+            personId,
+            someoneId: existing.idHash,
+            topicId: existingTopic.id
+          };
+        } catch (error) {
+          // Topic doesn't exist, create it
           console.log(`[AIAssistantModel.createAIContact] Creating topic for existing contact ${modelName}`);
-          
-          // Use the centralized createTopic function
-          const topic = await createTopic(this.appModel.topicModel, {
-            topicName: options.topicName || `Chat with ${modelName}`,
-            topicId,
-            participants: [personId],
-            welcomeMessage: `Welcome to your chat with ${modelName}`
-          });
+          const newTopicId = await createTopic(options.topicName || `Chat with ${modelName}`, topicId);
           
           return {
             personId,
             someoneId: existing.idHash,
-            topicId: topic
+            topicId: newTopicId
           };
         }
-        
-        return {
-          personId,
-          someoneId: existing.idHash,
-          topicId: existingTopic.id
-        };
       }
       
       return {
@@ -222,13 +219,8 @@ export default class AIAssistantModel {
       // Generate deterministic topic ID
       topicId = `chat-with-${modelName.toLowerCase().replace(/\s+/g, '-')}`;
       
-      // Use the centralized createTopic function
-      topicId = await createTopic(this.appModel.topicModel, {
-        topicName: options.topicName || `Chat with ${modelName}`,
-        topicId,
-        participants: [personId],
-        welcomeMessage: `Welcome to your chat with ${modelName}`
-      });
+      // Create topic
+      const newTopicId = await createTopic(options.topicName || `Chat with ${modelName}`, topicId);
     }
     
     // Return the created IDs
@@ -252,7 +244,7 @@ export default class AIAssistantModel {
       console.log('[AIAssistantModel] Already initializing, skipping duplicate initialization request');
       return;
     }
-    
+
     // Fail fast if already initialized
     if (this.initialized) {
       console.log('[AIAssistantModel] Already initialized, skipping initialization');
@@ -271,6 +263,9 @@ export default class AIAssistantModel {
       
       console.log(`[AIAssistantModel] Using owner person ID: ${this._ownerPersonId}`);
       
+      // Create required system topics
+      await this.ensureSystemTopicsExist();
+      
       // If we have the LLMManager, subscribe to its events
       if (this.llmManager) {
         console.log('[AIAssistantModel] Subscribing to LLMManager events');
@@ -281,7 +276,7 @@ export default class AIAssistantModel {
       } else {
         console.warn('[AIAssistantModel] No LLMManager available, skipping event subscription');
       }
-      
+
       // Mark as initialized
       this.initialized = true;
       this.initializing = false;
@@ -291,6 +286,69 @@ export default class AIAssistantModel {
       this.initializing = false;
       console.error('[AIAssistantModel] Initialization error:', error);
       throw error;
+    }
+  }
+  
+  /**
+   * Ensure that system topics like Everyone and Glue exist
+   */
+  private async ensureSystemTopicsExist(): Promise<void> {
+    if (!this.appModel?.topicModel) {
+      console.warn('[AIAssistantModel] No topic model available, cannot create system topics');
+      return;
+    }
+    
+    console.log('[AIAssistantModel] Ensuring system topics exist');
+    
+    try {
+      // Check if Everyone topic exists
+      if (this.appModel.topicModel.topicRegistry) {
+        console.log('[AIAssistantModel] Creating Everyone and Glue topics');
+        
+        // Create Everyone topic if it doesn't exist
+        try {
+          const everyoneTopicId = 'EveryoneTopic';
+          const existingEveryone = await this.appModel.topicModel.topics.queryById(everyoneTopicId);
+          console.log('[AIAssistantModel] Everyone topic already exists');
+        } catch (error) {
+          console.log('[AIAssistantModel] Creating Everyone topic');
+          
+          // Create Everyone topic
+          const everyone = await this.appModel.topicModel.createGroupTopic('Everyone', 'EveryoneTopic', this._ownerPersonId);
+          console.log(`[AIAssistantModel] Created Everyone topic: ${JSON.stringify({
+            id: everyone.id,
+            name: everyone.name
+          })}`);
+          
+          // Enter and initialize topic with a message
+          const everyoneRoom = await this.appModel.topicModel.enterTopicRoom('EveryoneTopic');
+          await everyoneRoom.sendMessage('Welcome to the Everyone topic!');
+        }
+        
+        // Create Glue topic if it doesn't exist
+        try {
+          const glueTopicId = 'GlueOneTopic';
+          const existingGlue = await this.appModel.topicModel.topics.queryById(glueTopicId);
+          console.log('[AIAssistantModel] Glue topic already exists');
+        } catch (error) {
+          console.log('[AIAssistantModel] Creating Glue topic');
+          
+          // Create Glue topic
+          const glue = await this.appModel.topicModel.createGroupTopic('Glue One', 'GlueOneTopic', this._ownerPersonId);
+          console.log(`[AIAssistantModel] Created Glue topic: ${JSON.stringify({
+            id: glue.id,
+            name: glue.name
+          })}`);
+          
+          // Enter and initialize topic with a message
+          const glueRoom = await this.appModel.topicModel.enterTopicRoom('GlueOneTopic');
+          await glueRoom.sendMessage('Welcome to the Glue One topic!');
+        }
+        
+        console.log('[AIAssistantModel] System topics created successfully');
+      }
+    } catch (error) {
+      console.error('[AIAssistantModel] Error creating system topics:', error);
     }
   }
   
@@ -313,14 +371,14 @@ export default class AIAssistantModel {
     try {
       // Subscribe to model updated events - should trigger topic creation
       console.log('[AIAssistantModel.subscribeToLLMManager] Subscribing to onModelUpdated');
-      this.llmManager.onModelUpdated.listen(this.onModelUpdated);
-      
+    this.llmManager.onModelUpdated.listen(this.onModelUpdated);
+    
       // Subscribe to model refreshed events
       console.log('[AIAssistantModel.subscribeToLLMManager] Subscribing to onModelRefreshed');
-      this.llmManager.onModelRefreshed.listen(this.onModelRefreshed);
-      
-      // Mark as subscribed
-      this.eventsSubscribed = true;
+    this.llmManager.onModelRefreshed.listen(this.onModelRefreshed);
+    
+    // Mark as subscribed
+    this.eventsSubscribed = true;
       console.log('[AIAssistantModel.subscribeToLLMManager] Successfully subscribed to LLMManager events');
       
       // Force-create topics for any existing models
@@ -432,88 +490,39 @@ export default class AIAssistantModel {
   }
   
   /**
-   * Handle when a model is updated - create a topic for it
+   * Generate consistent topic ID for an LLM model
+   * @param modelName The name of the model
+   * @returns Consistent topic ID
    */
-  private onModelUpdated = async (model: LLM): Promise<void> => {
-    console.log(`[AIAssistantModel] Model updated: ${model.name}`);
-    
-    if (!model || !model.personId) {
-      console.warn('[AIAssistantModel] Model missing personId, cannot create topic');
-      return;
-    }
-    
-    // Check if we have a topic model
-    if (!this.appModel?.topicModel) {
-      console.warn('[AIAssistantModel] No topic model available, cannot create topic');
-      return;
-    }
-    
-    // Generate a deterministic topic ID for this model
-    const topicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-')}`;
-    
-    // Check if the topic already exists
-    try {
-      const existingTopic = await this.appModel.topicModel.topics.queryById(topicId);
-      console.log(`[AIAssistantModel] Topic ${topicId} already exists for model ${model.name}`);
-      return;
-    } catch (error) {
-      console.log(`[AIAssistantModel] Topic ${topicId} doesn't exist yet for model ${model.name}, creating it`);
-    }
-    
-    // 1. Create the topic
-    console.log(`[AIAssistantModel] Creating topic for model ${model.name} with ID ${topicId}`);
-    const topic = await this.appModel.topicModel.createGroupTopic(
-      `Chat with ${model.name}`,
-      topicId,
-      this._ownerPersonId
-    );
-    
-    console.log(`[AIAssistantModel] Created topic: ${JSON.stringify({
-      id: topic.id,
-      name: topic.name
-    })}`);
-    
-    // 2. Enter the topic room 
-    console.log(`[AIAssistantModel] Entering topic room ${topicId}`);
-    const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
-    if (!topicRoom) {
-      console.error(`[AIAssistantModel] Failed to enter topic room for ${topicId}`);
-      return;
-    }
-    
-    // 3. Send a welcome message to initialize the topic
-    console.log(`[AIAssistantModel] Sending welcome message to initialize topic ${topicId}`);
-    await topicRoom.sendMessage(`Welcome to your chat with ${model.name}`);
-    console.log(`[AIAssistantModel] Sent welcome message to topic ${topicId}`);
-    
-    // 4. Now that topic is initialized with a message, add participants
-    console.log(`[AIAssistantModel] Adding model ${model.name} as participant to topic ${topicId}`);
-    if (typeof topicRoom.addParticipants === 'function') {
-      await topicRoom.addParticipants([model.personId]);
-      console.log(`[AIAssistantModel] Added model ${model.name} as participant`);
-    } else if (typeof this.appModel.topicModel.addParticipantsToTopic === 'function') {
-      await this.appModel.topicModel.addParticipantsToTopic(topicId, [model.personId]);
-      console.log(`[AIAssistantModel] Added model ${model.name} as participant`);
-    } else {
-      console.error(`[AIAssistantModel] No method available to add participants`);
-    }
-    
-    console.log(`[AIAssistantModel] Successfully initialized topic for ${model.name}`);
+  private getLLMTopicId(modelName: string): string {
+    return `chat-with-${modelName.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
   }
 
   /**
-   * Handle when a model is refreshed - create a topic if needed
+   * Handle when a model is updated - create a topic if needed
    */
-  onModelRefreshed = async (model: LLM) => {
-    console.log(`[AIAssistantModel] Model refreshed: ${model.name || model.id}`);
+  onModelUpdated = async (model: LLM) => {
+    console.log(`[AIAssistantModel] Model updated: ${model.name || model.id}`);
     
     if (!model || !model.personId) {
-      console.warn('[AIAssistantModel] Refreshed model missing personId, cannot update topic');
+      console.warn('[AIAssistantModel] Updated model missing personId, cannot create topic');
       return;
     }
     
-    // Handle same as model update - create topic if needed
-    await this.onModelUpdated(model);
+    // Create topic if needed
+    try {
+      await this.createModelTopic(model.name);
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error creating topic for model ${model.name}:`, error);
+    }
+  }
+
+  /**
+   * Handle when a model is refreshed - no need to recreate topic
+   */
+  onModelRefreshed = async (model: LLM) => {
+    console.log(`[AIAssistantModel] Model refreshed: ${model.name || model.id}`);
+    // No need to create topic on refresh - it should already exist
   }
 
   onModelError = (error: any, model?: LLM) => {
@@ -534,85 +543,40 @@ export default class AIAssistantModel {
    * Initialize AI provider and model topics
    */
   async initializeAITopics(): Promise<void> {
-    console.log('[AIAssistantModel] Initializing AI topics');
+    console.log('[AIAssistantModel] Initializing AI topics for existing models');
     
     if (!this.appModel?.topicModel) {
-      console.warn('[AIAssistantModel] No topic model available, cannot initialize AI topics');
+      console.error('[AIAssistantModel] No topic model available, cannot initialize AI topics');
       return;
     }
     
     if (!this.llmManager) {
-      console.warn('[AIAssistantModel] No LLMManager available, skipping AI topics initialization');
+      console.error('[AIAssistantModel] No LLM manager available, cannot initialize AI topics');
       return;
     }
     
-    const models = await this.llmManager.listModels();
-    
-    if (models.length === 0) {
-      console.log('[AIAssistantModel] No models available yet, skipping topic creation');
-      return;
+    try {
+      // Get list of all models from the LLM manager
+      const allModels = await this.llmManager.listModels();
+      console.log(`[AIAssistantModel] Found ${allModels.length} total models`);
+      
+      // Filter for models that have a personId
+      const modelsWithPersonId = allModels.filter(model => model.personId);
+      console.log(`[AIAssistantModel] Found ${modelsWithPersonId.length} models with personId`);
+      
+      // Create topics for each model
+      for (const model of modelsWithPersonId) {
+        try {
+          await this.createModelTopic(model.name);
+        } catch (error) {
+          console.error(`[AIAssistantModel] Error creating topic for model ${model.name}:`, error);
+        }
+      }
+      
+      console.log('[AIAssistantModel] Finished initializing AI topics');
+    } catch (error) {
+      console.error('[AIAssistantModel] Error initializing AI topics:', error);
     }
-    
-    console.log(`[AIAssistantModel] Creating topics for ${models.length} available models`);
-    
-    for (const model of models) {
-      if (!model.personId) {
-        console.warn(`[AIAssistantModel] Model ${model.name} has no personId, skipping topic creation`);
-        continue;
-      }
-      
-      // Generate a deterministic topic ID for this model
-      const topicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-')}`;
-      
-      // Check if topic already exists
-      try {
-        const existingTopic = await this.appModel.topicModel.topics.queryById(topicId);
-        console.log(`[AIAssistantModel] Topic already exists for ${model.name}`);
-        continue;
-      } catch (error) {
-        console.log(`[AIAssistantModel] Creating new topic for model ${model.name}`);
-      }
-      
-      // 1. Create the topic
-      console.log(`[AIAssistantModel] Creating topic for model ${model.name} with ID ${topicId}`);
-      const topic = await this.appModel.topicModel.createGroupTopic(
-        `Chat with ${model.name}`,
-        topicId,
-        this._ownerPersonId
-      );
-      
-      console.log(`[AIAssistantModel] Created topic: ${JSON.stringify({
-        id: topic.id,
-        name: topic.name
-      })}`);
-      
-      // 2. Enter the topic room
-      console.log(`[AIAssistantModel] Entering topic room ${topicId}`);
-      const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
-      if (!topicRoom) {
-        console.error(`[AIAssistantModel] Failed to enter topic room for ${topicId}`);
-        continue;
-      }
-      
-      // 3. Send a welcome message to initialize the topic
-      console.log(`[AIAssistantModel] Sending welcome message to initialize topic ${topicId}`);
-      await topicRoom.sendMessage(`Welcome to your chat with ${model.name}`);
-      console.log(`[AIAssistantModel] Sent welcome message to topic ${topicId}`);
-      
-      // 4. Now that topic is initialized with a message, add participants
-      console.log(`[AIAssistantModel] Adding model ${model.name} as participant to topic ${topicId}`);
-      if (typeof topicRoom.addParticipants === 'function') {
-        await topicRoom.addParticipants([model.personId]);
-        console.log(`[AIAssistantModel] Added model ${model.name} as participant`);
-      } else if (typeof this.appModel.topicModel.addParticipantsToTopic === 'function') {
-        await this.appModel.topicModel.addParticipantsToTopic(topicId, [model.personId]);
-        console.log(`[AIAssistantModel] Added model ${model.name} as participant`);
-      } else {
-        console.error(`[AIAssistantModel] No method available to add participants`);
-      }
-    }
-    
-    console.log('[AIAssistantModel] AI topics initialization complete');
   }
 
   /**
@@ -677,12 +641,7 @@ export default class AIAssistantModel {
       const topicId = `user-topic-${name.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}`;
       
       // Create the topic
-      const newTopicId = await createTopic(this.appModel.topicModel, {
-        topicName: name,
-        topicId,
-        participants: [this._ownerPersonId],
-        welcomeMessage: `Welcome to your new topic: ${name}`
-      });
+      const newTopicId = await createTopic(name, topicId);
       
       console.log(`[AIAssistantModel] Created new topic with ID: ${newTopicId}`);
       return newTopicId;
@@ -767,5 +726,65 @@ export default class AIAssistantModel {
     }
     
     return result;
+  }
+
+  /**
+   * Creates a topic for chatting with an AI model
+   */
+  private async createModelTopic(modelName: string | undefined): Promise<string> {
+    if (!this.appModel?.topicModel) {
+      throw new Error('SB-NO-INIT: Topic model not initialized');
+    }
+
+    if (!modelName) {
+      throw new Error('Model name is required to create a topic');
+    }
+
+    // Get the person ID first
+    const personId = await getPersonIdForLLM(modelName);
+
+    // Generate topic ID and name
+    const topicId = this.getLLMTopicId(modelName);
+    const topicName = `Chat with ${modelName}`;
+
+    try {
+      // Skip the verification and directly create the channel and topic
+      console.log(`[AIAssistantModel] Creating topic for ${modelName} with ID ${topicId}`);
+      
+      // Get the channelManager directly
+      const channelManager = this.appModel.topicModel.channelManager;
+      if (!channelManager) {
+        throw new Error('ChannelManager not available');
+      }
+      
+      // Create the channel directly
+      const channelInfoIdHash = await channelManager.createChannel(topicId);
+      
+      // Create the topic object without going through TopicModel.createGroupTopic
+      const topic = {
+        $type$: 'Topic',
+        id: topicId,
+        name: topicName,
+        channel: channelInfoIdHash
+      };
+      
+      // Store topic directly
+      const storedTopic = await storeUnversionedObject(topic);
+      console.log(`[AIAssistantModel] Stored topic directly: ${JSON.stringify({
+        id: topicId,
+        hash: storedTopic.hash
+      })}`);
+      
+      // Enter the topic room
+      const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
+      
+      // Send an initialization message to ensure the channel has a head
+      await topicRoom.sendMessage(`Chat initialized with ${modelName}`);
+      
+      return topicId;
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error creating topic for ${modelName}:`, error);
+      throw error;
+    }
   }
 }
