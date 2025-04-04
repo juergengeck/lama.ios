@@ -11,7 +11,7 @@ import type {
   Instance,
   Person,
   Group
-} from '@refinio/one.core/lib/recipes';
+} from '@refinio/one.core/lib/recipes.d.ts';
 
 import type {
   SHA256Hash,

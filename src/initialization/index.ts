@@ -147,11 +147,10 @@ export async function clearModel(): Promise<void> {
 
 /**
  * Create a new authenticator instance
- * This happens BEFORE login
+ * This happens BEFORE login - minimal setup only
  */
 export async function createInstance(): Promise<MultiUser> {
-  // Only create auth instance here - minimal setup
-  console.log('[Initialization] Creating authenticator instance');
+  console.log('[Initialization] Creating minimal authenticator instance');
   
   try {
     // Ensure platform is initialized first
@@ -160,41 +159,7 @@ export async function createInstance(): Promise<MultiUser> {
       await initializePlatform();
     }
     
-    // Debug logging for recipes before registration
-    console.log('[Initialization] About to register recipes:', {
-      stableCount: RecipesStable.length,
-      experimentalCount: RecipesExperimental.length,
-      appRecipesCount: ALL_RECIPES.length
-    });
-    
-    // Log specific info about the LLM recipe
-    const llmRecipe = ALL_RECIPES.find(r => r.name === 'LLM');
-    if (llmRecipe) {
-      console.log('[Initialization] Found LLM recipe in ALL_RECIPES:', {
-        name: llmRecipe.name,
-        $type$: llmRecipe.$type$,
-        ruleCount: llmRecipe.rule.length
-      });
-      
-      // Check if modelPath is properly defined in the recipe
-      const modelPathRule = llmRecipe.rule.find(r => r.itemprop === 'modelPath');
-      if (modelPathRule) {
-        console.log('[Initialization] modelPath rule configuration:', {
-          optional: modelPathRule.optional || false,
-          type: modelPathRule.itemtype?.type || 'undefined'
-        });
-      } else {
-        console.error('[Initialization] modelPath rule not found in LLM recipe!');
-      }
-    } else {
-      console.error('[Initialization] LLM recipe not found in ALL_RECIPES array!');
-      
-      // Log each recipe name to debug
-      console.log('[Initialization] Available recipes in ALL_RECIPES:', 
-        ALL_RECIPES.map(r => r.name).join(', '));
-    }
-    
-    // Create auth instance (minimal setup before login)
+    // Create auth instance with minimal setup
     authInstance = new MultiUser({
       directory: APP_CONFIG.name,
       recipes: [
@@ -211,59 +176,15 @@ export async function createInstance(): Promise<MultiUser> {
       ])
     });
     
-    console.log('[Initialization] Authenticator instance created');
-    
-    // Verify if recipes are properly registered
-    if (typeof (authInstance as any).getRecipes === 'function') {
-      const registeredRecipes = (authInstance as any).getRecipes() || [];
-      console.log('[Initialization] Registered recipes count:', registeredRecipes.length);
-      
-      // Look for LLM recipe in registered recipes
-      const registeredLLMRecipe = registeredRecipes.find((r: any) => r.name === 'LLM');
-      if (registeredLLMRecipe) {
-        console.log('[Initialization] LLM recipe successfully registered', {
-          name: registeredLLMRecipe.name,
-          ruleCount: registeredLLMRecipe.rule?.length || 0
-        });
-        
-        // Check if modelPath is properly registered
-        const registeredModelPathRule = registeredLLMRecipe.rule?.find((r: any) => r.itemprop === 'modelPath');
-        if (registeredModelPathRule) {
-          console.log('[Initialization] Registered modelPath rule:', {
-            optional: registeredModelPathRule.optional || false,
-            type: registeredModelPathRule.itemtype?.type
-          });
-        } else {
-          console.error('[Initialization] modelPath rule NOT found in registered LLM recipe!');
-        }
-      } else {
-        console.error('[Initialization] LLM recipe NOT found in registered recipes!');
-        
-        // Check for any duplicate recipe names
-        const recipeNameCounts = registeredRecipes.reduce((acc: any, recipe: any) => {
-          acc[recipe.name] = (acc[recipe.name] || 0) + 1;
-          return acc;
-        }, {});
-        
-        const duplicates = Object.entries(recipeNameCounts)
-          .filter(([_, count]) => (count as number) > 1)
-          .map(([name]) => name);
-          
-        if (duplicates.length > 0) {
-          console.error('[Initialization] Found duplicate recipe names:', duplicates);
-        }
-      }
-    }
-    
     // Set up login/logout handlers
     authInstance.onLogin((instanceName, _secret) => {
       console.log(`[Initialization] Login successful for instance: ${instanceName}`);
       isLoggedIn = true;
       
-      // Initialize everything else AFTER login succeeds
-      initModel(authInstance).then((model) => {
+      // Initialize model after login
+      void initModel(authInstance).then((model) => {
         console.log('[Initialization] Model initialized successfully after login');
-      }).catch((error) => {
+      }).catch((error: Error) => {
         console.error('[Initialization] Failed to initialize model after login:', error);
         isLoggedIn = false;
       });
@@ -271,18 +192,22 @@ export async function createInstance(): Promise<MultiUser> {
     
     authInstance.onLogout(() => {
       console.log('[Initialization] Logout detected, shutting down model');
-      if (ModelService.getModel()) {
-        ModelService.clearModel().then(() => {
+      const model = ModelService.getModel();
+      if (model) {
+        void model.shutdown().then(() => {
           console.log('[Initialization] Model shutdown completed');
-          clearModel();
-        }).catch((error) => {
+          ModelService.clearModel();
+          isLoggedIn = false;
+        }).catch((error: Error) => {
           console.error('[Initialization] Error during model shutdown:', error);
-          clearModel();
+          ModelService.clearModel();
+          isLoggedIn = false;
         });
       }
       isLoggedIn = false;
     });
     
+    console.log('[Initialization] Authenticator instance created');
     return authInstance;
   } catch (error) {
     console.error('[Initialization] Error creating authenticator instance:', error);
@@ -299,9 +224,9 @@ const initializeMessageBus = async () => {
     // Import our streamlined message bus utility
     const messageBusUtils = await import('../utils/message-bus').then(m => m.default);
     
-    // Set log level to 'debug' to enable channel-related output
-    messageBusUtils.setLogLevel('debug');
-    console.log('[Initialization] MessageBus output set to debug level to show channel logs');
+    // Set log level to 'none' to disable all output including channel-related logs
+    messageBusUtils.setLogLevel('none');
+    console.log('[Initialization] MessageBus output disabled to reduce log noise');
     
     return true;
   } catch (error) {
@@ -317,8 +242,8 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
   console.log('[Initialization] Initializing model after successful login');
   
   try {
-    // Create new model instance
-    const model = new AppModel();
+    // Create new model instance with commserver URL
+    const model = new AppModel(COMMSERVER_URL);
     
     // Store in ModelService
     ModelService.setModel(model);

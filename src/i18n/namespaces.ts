@@ -9,6 +9,7 @@ export const Namespaces = {
   JOURNAL: 'journal',
   MESSAGES: 'messages',
   CONTACTS: 'contacts',
+  CHAT: 'chat',
   UI: {
     BUTTONS: 'buttons'
   },

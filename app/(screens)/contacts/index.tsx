@@ -14,18 +14,20 @@ export default function ContactsScreen() {
   const { appModel } = useAppModel();
 
   // Get AIAssistantModel from the AppModel
-  const aiAssistantModel = useMemo<AIAssistantModel | undefined>(() => {
-    if (!appModel) return undefined;
+  const aiAssistantModel = useMemo<AIAssistantModel | null>(() => {
+    if (!appModel) return null;
     
     try {
-      return appModel.getAIAssistantModel();
+      const model = appModel.getAIAssistantModel();
+      return model || null;
     } catch (e) {
-      console.warn('[ContactsScreen] Error getting AIAssistantModel:', e);
-      return undefined;
+      console.error('[ContactsScreen] Error getting AIAssistantModel:', e);
+      return null;
     }
   }, [appModel]);
 
-  if (!instance || !instance.leuteModel) {
+  // Show loading state if any required model isn't available
+  if (!instance || !instance.leuteModel || !aiAssistantModel) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" />

@@ -51,7 +51,9 @@ export default function App() {
           clearInterval(interval);
           
           // Let the debug overlay know the app is initialized
-          debugService.info("[App] App fully initialized with model");
+          if (__DEV__) {
+            debugService.info("[App] App fully initialized with model");
+          }
         }
       }, 1000);
       
@@ -64,20 +66,35 @@ export default function App() {
 
   if (!isLoadingComplete) {
     return null;
-  } else {
+  }
+
+  // In production, render without debug wrappers
+  if (!__DEV__) {
     return (
       <SafeAreaProvider>
-        <DebugProvider>
-          <DebugGesture>
-            {appModel ? (
-              <Navigation colorScheme={colorScheme} appModel={appModel} />
-            ) : (
-              <StatusBar /> // Just show status bar while waiting for appModel
-            )}
-            <StatusBar />
-          </DebugGesture>
-        </DebugProvider>
+        {appModel ? (
+          <Navigation colorScheme={colorScheme} appModel={appModel} />
+        ) : (
+          <StatusBar />
+        )}
+        <StatusBar />
       </SafeAreaProvider>
     );
   }
+
+  // In development, include debug wrappers
+  return (
+    <SafeAreaProvider>
+      <DebugProvider>
+        <DebugGesture>
+          {appModel ? (
+            <Navigation colorScheme={colorScheme} appModel={appModel} />
+          ) : (
+            <StatusBar />
+          )}
+          <StatusBar />
+        </DebugGesture>
+      </DebugProvider>
+    </SafeAreaProvider>
+  );
 } 

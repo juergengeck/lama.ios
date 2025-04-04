@@ -25,81 +25,49 @@ export interface LLMManager {
 }
 
 /**
- * Base settings for LLM configuration
+ * Settings for a Large Language Model
  */
-export interface BaseAISettings {
-    temperature: number;
-    contactId?: string;
-    topicId?: string;
-}
-
-/**
- * Settings for local LLM models
- */
-export interface LocalAISettings extends BaseAISettings {
-    modelPath?: string;
-    modelName?: string;
-    architecture?: string;
-    threads: number;
-    batchSize: number;
-    nGpuLayers?: number;
-    modelBlobHash?: SHA256Hash<BLOB>;
-    lastSummary?: {
-        text: string;
-        timestamp: number;
-    };
-}
-
-/**
- * Settings for cloud LLM models
- */
-export interface CloudAISettings extends BaseAISettings {
-    endpoint: string;
-    maxTokens: number;
-    apiKey: string;
-}
-
-/**
- * Base configuration for LLM models
- */
-export interface BaseModelConfig {
-    name: string;
-    version: string;
-    architecture: string;
-    parameters: number;
-    temperature: number;
-    maxTokens: number;
-}
-
-/**
- * Configuration for local LLM models
- */
-export interface LocalModelConfig extends BaseModelConfig {
-    threads: number;
-    batchSize: number;
-    nGpuLayers?: number;
-}
-
-/**
- * Configuration for cloud LLM models
- */
-export interface CloudModelConfig extends BaseModelConfig {
-    endpoint: string;
-    apiKey: string;
-}
-
-/**
- * Configuration for LLM providers
- */
-export interface AIProviderConfig {
-    $type$: 'AIProviderConfig';
-    id: 'local' | 'cloud';
-    name: string;
-    model: string;
-    capabilities: string[];
-    enabled: boolean;
-    lastUpdated: number;
-    settings: LocalAISettings | CloudAISettings;
+export interface LLMSettings {
+    $type$: 'LLMSettings';  // Type identifier for ONE object
+    name: string;           // Name used as ID (matches llm.name)
+    creator: string;        // Creator of the settings
+    created: number;        // Creation timestamp
+    modified: number;       // Last modification timestamp
+    createdAt: string;      // Human-readable creation date for audit purposes
+    lastUsed: string;       // Last time the model was used (ISO date string)
+    
+    // Reference to an LLM object by its ID hash
+    llm: string;  // SHA256IdHash string referencing an LLM object
+    
+    // Model state
+    isLoaded: boolean;      // Runtime state not stored in LLM
+    loadProgress?: number;  // Progress during model loading (0-1)
+    
+    // Optional configuration parameters
+    temperature?: number;   // Generation temperature (0.0-1.0)
+    maxTokens?: number;     // Maximum tokens to generate
+    threads?: number;       // Number of CPU threads to use
+    batchSize?: number;     // Processing batch size
+    nGpuLayers?: number;    // Number of layers to offload to GPU
+    
+    // File paths and references
+    modelPath?: string;     // Path to the model file on disk
+    modelBlobHash?: string; // Hash of model binary if stored as BLOB
+    
+    // UI state
+    uiExpanded?: boolean;   // UI state for expanded view
+    
+    // Context-specific attributes
+    channelId?: string;     // Channel ID for storing the model
+    downloadUrl?: string;   // URL to download the model from
+    contactId?: SHA256IdHash<Person>;
+    topicId?: SHA256IdHash<Topic>;
+    
+    // Summaries
+    lastSummary?: { [key: string]: any };
+    
+    // Optional version hash for ONE versioning
+    $versionHash$?: string;
 }
 
 /**
@@ -130,55 +98,6 @@ export interface AIAssistantTopic extends Topic {
         };
     };
     metadata: LLM;
-}
-
-/**
- * Settings for a Large Language Model
- */
-export interface LLMSettings {
-    id: string;
-    name: string;
-    size: number;
-    parametersCount: number;
-    // Flattened parameters
-    temperature?: number;
-    batchSize?: number;
-    threads?: number;
-    maxTokens?: number;
-    contextSize?: number;
-    mirostat?: number;
-    topK?: number;
-    topP?: number;
-    // Flattened metadata
-    architecture: string;
-    version: string;
-    isLoaded: boolean;
-    capabilities: string[];
-    filename: string;
-    contextLength: number;
-    quantization: string;
-    downloadUrl?: string;
-    path?: string;
-    modelPath?: string;
-}
-
-// Export type aliases for backward compatibility
-export type LocalAIProviderConfig = AIProviderConfig & { id: 'local', settings: LocalAISettings };
-export type CloudAIProviderConfig = AIProviderConfig & { id: 'cloud', settings: CloudAISettings };
-
-/**
- * UI representation of an LLM
- * Used for model selection and display in the UI
- */
-export interface LLMUIModel extends Recipe {
-    $type$: 'Recipe';
-    type: 'LLM';
-    id: string;
-    name: OneObjectTypeNames;
-    description: string;
-    isLocal: boolean;
-    capabilities: string[];
-    rule: RecipeRule[];
 }
 
 /**

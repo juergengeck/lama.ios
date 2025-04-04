@@ -10,7 +10,7 @@
 process.env.ONE_CORE_DEBUG = 'false';
 process.env.ONE_CORE_PROMISE_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
-process.env.ONE_MODELS_DEBUG = 'true';  // Enable one.models debugging
+process.env.ONE_MODELS_DEBUG = 'false';  // Disable one.models debugging
 process.env.ONE_CORE_LOCK_DEBUG = 'false';
 process.env.ONE_CORE_VERSION_DEBUG = 'false';
 process.env.ONE_CORE_STORAGE_DEBUG = 'false';
@@ -19,14 +19,14 @@ process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
 process.env.ONE_CORE_NETWORK_DEBUG = 'false';
 process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
-process.env.DEBUG = 'one:models:channel*,one:*:channel*,*channel*';  // Enable channel debug namespaces only
+process.env.DEBUG = '-*'; // Disable all debug namespaces
 process.env.NODE_DEBUG = '';
 process.env.DEBUG_COLORS = 'true';  // Enable colors for better readability
-process.env.ONE_MODELS_CHANNEL_DEBUG = 'true';  // Enable channel debugging
-process.env.ONE_MODELS_CHANNEL_VERBOSE = 'true';  // Enable verbose channel logging
-process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';  // Set debug level to show all channel logs
+process.env.ONE_MODELS_CHANNEL_DEBUG = 'false';  // Disable channel debugging
+process.env.ONE_MODELS_CHANNEL_VERBOSE = 'false';  // Disable verbose channel logging
+process.env.ONE_MODELS_DEBUG_LEVEL = 'none';  // Set debug level to disable all logs
 process.env.MESSAGE_BUS_DEBUG = 'false';
-process.env.CHANNEL_MANAGER_DEBUG = 'true';  // Enable channel manager debugging
+process.env.CHANNEL_MANAGER_DEBUG = 'false';  // Disable channel manager debugging
 process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
 
 import { createMessageBus as createOneCoreBus } from '@refinio/one.core/lib/message-bus.js';
@@ -133,15 +133,16 @@ const formatMessage = (type: string, source: string, ...args: unknown[]): string
 
 // Should the message be logged based on current log level
 const shouldLog = (type: string, source?: string, ...args: unknown[]): boolean => {
-  // Always allow channel-related logs regardless of log level
-  if (type.toLowerCase().includes('channel') || 
-      (source && source.toLowerCase().includes('channel')) ||
-      args.some(arg => typeof arg === 'string' && arg.toLowerCase().includes('channel'))) {
-    return true;
+  // For 'none' level, reject everything
+  if (currentLogLevel === 'none') {
+    return false;
   }
   
-  // For 'none' level, reject everything except channel-related logs
-  if (currentLogLevel === 'none') {
+  // Reject channel and topic related logs
+  if (type.toLowerCase().includes('channel') || 
+      type.toLowerCase().includes('topic') ||
+      (source && (source.toLowerCase().includes('channel') || source.toLowerCase().includes('topic'))) ||
+      args.some(arg => typeof arg === 'string' && (arg.toLowerCase().includes('channel') || arg.toLowerCase().includes('topic')))) {
     return false;
   }
   

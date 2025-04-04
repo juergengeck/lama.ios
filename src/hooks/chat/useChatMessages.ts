@@ -8,18 +8,18 @@ import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.j
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
-import type { ChatMessage as OneChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
+import type { ChatMessageCard } from '@src/models/chat/types';
+import { createMessageCard } from '@src/models/chat/transformers';
 
 interface ChannelSelectionOptions {
   id?: string;
 }
 
-interface MessageWithMetadata extends OneChatMessage {
-  _metadata?: {
-    creationTime: Date;
-    channelEntryHash: string;
-  };
+interface MessageEntry {
+  message: ChatMessageCard;
+  creationTime: Date;
 }
 
 /**
@@ -33,8 +33,8 @@ export function useChatMessages(
   channelId: string | undefined,
   leuteModel: LeuteModel,
   channelManager: ChannelManager
-): [MessageWithMetadata[], () => Promise<void>, boolean, () => Promise<void>, SHA256IdHash<Person> | undefined] {
-  const [messages, setMessages] = useState<MessageWithMetadata[]>([]);
+): [ChatMessageCard[], () => Promise<void>, boolean, () => Promise<void>, SHA256IdHash<Person> | undefined] {
+  const [messageEntries, setMessageEntries] = useState<MessageEntry[]>([]);
   const [hasNewMessages, setHasNewMessages] = useState(false);
   const [channelOwner, setChannelOwner] = useState<SHA256IdHash<Person>>();
   
@@ -85,23 +85,46 @@ export function useChatMessages(
       channelId,
       orderBy: Order.Descending
     });
+
+    const myId = await leuteModel.myMainIdentity();
     
-    setMessages(messageList.map(msg => ({
-      $type$: 'ChatMessage' as const,
-      text: msg.data.text,
-      sender: msg.data.sender,
-      status: 'sent' as const,
-      attachments: msg.data.attachments,
-      _metadata: {
-        creationTime: msg.creationTime,
-        channelEntryHash: msg.channelEntryHash
-      }
-    })));
+    const transformedMessages = messageList.map(msg => {
+      // Check if this is a system message
+      const isSystemMessage = msg.data.text?.startsWith('Chat initialized') ||
+                             msg.data.text?.startsWith('Topic created');
+                             
+      // Check if sender matches current user
+      const hasDifferentSender = myId && 
+                                msg.data.sender && 
+                                msg.data.sender.toString() !== myId.toString();
+                                
+      // Create a ChatMessage from the channel data
+      const chatMessage: ChatMessage = {
+        $type$: 'ChatMessage',
+        text: msg.data.text || '',
+        sender: msg.data.sender,
+        attachments: msg.data.attachments || []
+      };
+      
+      // Create a ChatMessageCard with the message and metadata
+      return {
+        message: createMessageCard(
+          { ...chatMessage, idHash: msg.channelEntryHash },
+          !hasDifferentSender && !isSystemMessage,
+          hasDifferentSender && !isSystemMessage,
+          isSystemMessage,
+          msg.creationTime || new Date()
+        ),
+        creationTime: msg.creationTime || new Date()
+      };
+    });
+    
+    setMessageEntries(transformedMessages);
     setHasNewMessages(false);
   };
   
   const loadNextBatch = async () => {
-    if (!channelId || messages.length === 0) {
+    if (!channelId || messageEntries.length === 0) {
       return;
     }
     
@@ -111,28 +134,48 @@ export function useChatMessages(
       return;
     }
     
-    const oldestMessage = messages[messages.length - 1];
+    const oldestEntry = messageEntries[messageEntries.length - 1];
     const olderMessages = await channelManager.getObjectsWithType('ChatMessage', {
       channelId,
       orderBy: Order.Descending,
-      to: oldestMessage._metadata?.creationTime
+      to: oldestEntry.creationTime
+    });
+
+    const myId = await leuteModel.myMainIdentity();
+    
+    const transformedMessages = olderMessages.map(msg => {
+      // Check if this is a system message
+      const isSystemMessage = msg.data.text?.startsWith('Chat initialized') ||
+                             msg.data.text?.startsWith('Topic created');
+                             
+      // Check if sender matches current user
+      const hasDifferentSender = myId && 
+                                msg.data.sender && 
+                                msg.data.sender.toString() !== myId.toString();
+                                
+      // Create a ChatMessage from the channel data
+      const chatMessage: ChatMessage = {
+        $type$: 'ChatMessage',
+        text: msg.data.text || '',
+        sender: msg.data.sender,
+        attachments: msg.data.attachments || []
+      };
+      
+      // Create a ChatMessageCard with the message and metadata
+      return {
+        message: createMessageCard(
+          { ...chatMessage, idHash: msg.channelEntryHash },
+          !hasDifferentSender && !isSystemMessage,
+          hasDifferentSender && !isSystemMessage,
+          isSystemMessage,
+          msg.creationTime || new Date()
+        ),
+        creationTime: msg.creationTime || new Date()
+      };
     });
     
-    setMessages([
-      ...messages,
-      ...olderMessages.map(msg => ({
-        $type$: 'ChatMessage' as const,
-        text: msg.data.text,
-        sender: msg.data.sender,
-        status: 'sent' as const,
-        attachments: msg.data.attachments,
-        _metadata: {
-          creationTime: msg.creationTime,
-          channelEntryHash: msg.channelEntryHash
-        }
-      }))
-    ]);
+    setMessageEntries([...messageEntries, ...transformedMessages]);
   };
   
-  return [messages, loadNextBatch, hasNewMessages, loadMessages, channelOwner];
+  return [messageEntries.map(entry => entry.message), loadNextBatch, hasNewMessages, loadMessages, channelOwner];
 } 

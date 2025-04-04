@@ -12,10 +12,20 @@ import type { LLM } from '../@OneObjectInterfaces';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
+// Direct import for llama.rn
+import * as llama from 'llama.rn';
+import * as FileSystem from 'expo-file-system';
 
 // Add missing imports
 import type { Model } from '../models/chat/types';
 import type { LLMManager } from '../models/ai/LLMManager';
+import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
+import { AppModel } from "./AppModel";
+import type { LLMSettings } from "@/types/ai";
+import { ContactSearchResult } from "@/types/contacts";
+import { channelUtils } from "../utils/channelUtils";
+import { contactUtils } from "../utils/contactUtils";
+import { OneCliqueMembership, ShareScope } from "@refinio/one.core";
 
 /**
  * Default AI model options available in the system
@@ -44,7 +54,7 @@ export const DEFAULT_AI_MODELS: Model[] = [
 
 // Define the TopicModelAPI interface here since we can't import it
 interface TopicModelAPI {
-  createGroupTopic: (name: string, topicId?: string) => Promise<any>;
+  createGroupTopic: (name: string, topicId?: string, channelOwner?: string) => Promise<any>;
   topics: {
     queryById: (id: string) => Promise<any>;
   };
@@ -53,18 +63,27 @@ interface TopicModelAPI {
 
 // Define the interface for the TopicModel
 interface TopicModelWithCreateGroupTopic {
-  createGroupTopic(topicName: string): Promise<Topic>;
+  createGroupTopic(topicName: string, topicId?: string, channelOwner?: string): Promise<Topic>;
 }
 
+/**
+ * AI Assistant Model handling communication with LLM models
+ * and integration with the Lama chat system
+ */
 export default class AIAssistantModel {
   private leuteModel: LeuteModel;
   private _ownerPersonId: SHA256IdHash<Person>;
   private _profileId: SHA256IdHash<Profile>;
   private appModel?: any;
-  private llmManager?: LLMManager;
+  
+  // Make LLMManager public for direct access by UI components
+  public llmManager?: LLMManager;
   
   // Track event subscription state
   private eventsSubscribed = false;
+
+  // Track if we're initialized
+  private initialized = false;
 
   constructor(
     leuteModel: LeuteModel | any,
@@ -73,6 +92,14 @@ export default class AIAssistantModel {
     appModel?: any,
     llmManager?: LLMManager
   ) {
+    console.log('=== AIAssistantModel constructor called ===', { 
+      hasLeuteModel: !!leuteModel,
+      hasOwnerPersonId: !!ownerPersonId,
+      hasProfileId: !!profileId,
+      hasAppModel: !!appModel,
+      hasLLMManager: !!llmManager
+    });
+    
     this.leuteModel = leuteModel;
     this._ownerPersonId = ownerPersonId;
     this._profileId = profileId;
@@ -132,10 +159,7 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Create an AI contact for a large language model
-   * @param llmObj The LLM object or email data
-   * @param modelName Model name
-   * @param options Additional options
+   * Create an AI contact for a model
    */
   async createAIContact(
     llmObj: any,
@@ -155,6 +179,35 @@ export default class AIAssistantModel {
     const personId = await getPersonIdForLLM(modelName);
     console.log(`[AIAssistantModel.createAIContact] Generated personId: ${personId}`);
     
+    // Check if personId was successfully generated
+    if (!personId) {
+      console.error(`[AIAssistantModel.createAIContact] Failed to generate personId for ${modelName}`);
+      throw new Error(`Failed to generate personId for model ${modelName}`);
+    }
+    
+    // Check if default keys exist for this person, create them if not
+    try {
+      const { getDefaultKeys, createDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain');
+      
+      // Try to get keys to see if they exist
+      try {
+        await getDefaultKeys(personId);
+        console.log(`[AIAssistantModel.createAIContact] Default keys exist for ${modelName}`);
+      } catch (keyError) {
+        if (keyError instanceof Error && keyError.message && keyError.message.includes('KEYCH-NODEFKEYS')) {
+          console.log(`[AIAssistantModel.createAIContact] No default keys found for ${modelName}, creating them...`);
+          await createDefaultKeys(personId);
+          console.log(`[AIAssistantModel.createAIContact] Default keys created for ${modelName}`);
+        } else {
+          console.error(`[AIAssistantModel.createAIContact] Error checking keys:`, keyError);
+          throw keyError;
+        }
+      }
+    } catch (error) {
+      console.error(`[AIAssistantModel.createAIContact] Error handling key setup:`, error);
+      throw error;
+    }
+    
     // Check if contact already exists
     const existing = await this.leuteModel.getSomeone(personId);
     if (existing) {
@@ -162,31 +215,48 @@ export default class AIAssistantModel {
       
       // Create topic if requested and not already exists
       if (options?.createTopic && this.appModel?.topicModel) {
-        const topicId = `chat-with-${modelName.toLowerCase().replace(/\s+/g, '-')}`;
+        // Generate deterministic topic ID
+        const topicId = this.getLLMTopicId(modelName);
         
         try {
-          const existingTopic = await this.appModel.topicModel.topics.queryById(topicId);
+          // Try to find existing topic first
+          const allTopics = await this.appModel.topicModel.topics.all();
+          const existingTopic = allTopics.find((topic: { id: string }) => topic.id === topicId);
+          
+          if (existingTopic) {
           console.log(`[AIAssistantModel.createAIContact] Topic ${topicId} already exists`);
           return {
-            personId,
+            personId: personId.toString(),
             someoneId: existing.idHash,
             topicId: existingTopic.id
           };
-        } catch (error) {
+          }
+
           // Topic doesn't exist, create it
           console.log(`[AIAssistantModel.createAIContact] Creating topic for existing contact ${modelName}`);
-          const newTopicId = await createTopic(options.topicName || `Chat with ${modelName}`, topicId);
+          const topicName = options.topicName || `Chat with ${modelName}`;
+          
+          // Create the topic using the utility function that handles the full sequence
+          const newTopicId = await createTopic(topicName, topicId);
+          console.log(`[AIAssistantModel.createAIContact] Created topic with ID: ${newTopicId}`);
           
           return {
-            personId,
+            personId: personId.toString(),
             someoneId: existing.idHash,
             topicId: newTopicId
+          };
+        } catch (error) {
+          console.error(`[AIAssistantModel.createAIContact] Error creating topic:`, error);
+          // Return without topic ID on error
+          return {
+            personId: personId.toString(),
+            someoneId: existing.idHash
           };
         }
       }
       
       return {
-        personId,
+        personId: personId.toString(),
         someoneId: existing.idHash
       };
     }
@@ -204,7 +274,7 @@ export default class AIAssistantModel {
     // Create Someone object
     console.log(`[AIAssistantModel.createAIContact] Creating Someone object for ${modelName}`);
     const someone = await SomeoneModel.constructWithNewSomeone(
-      personId,
+      personId.toString(),
       profile.idHash
     );
     
@@ -217,22 +287,32 @@ export default class AIAssistantModel {
       console.log(`[AIAssistantModel.createAIContact] Creating topic for new contact ${modelName}`);
       
       // Generate deterministic topic ID
-      topicId = `chat-with-${modelName.toLowerCase().replace(/\s+/g, '-')}`;
+      topicId = this.getLLMTopicId(modelName);
       
-      // Create topic
-      const newTopicId = await createTopic(options.topicName || `Chat with ${modelName}`, topicId);
+      try {
+        // Create topic with standardized name and ID
+        const topicName = options.topicName || `Chat with ${modelName}`;
+        
+        // Use the createTopic utility function that handles the full creation sequence
+        console.log(`[AIAssistantModel.createAIContact] Creating topic with name "${topicName}" and ID "${topicId}"`);
+        topicId = await createTopic(topicName, topicId);
+        console.log(`[AIAssistantModel.createAIContact] Topic created with ID: ${topicId}`);
+      } catch (error) {
+        console.error(`[AIAssistantModel.createAIContact] Error creating topic:`, error);
+        // Don't rethrow - continue without a topic
+        topicId = undefined;
+      }
     }
     
     // Return the created IDs
     return {
-      personId,
+      personId: personId.toString(),
       someoneId: someone.idHash,
       topicId
     };
   }
 
   // Track initialization state
-  private initialized = false;
   private initializing = false;
 
   /**
@@ -254,6 +334,27 @@ export default class AIAssistantModel {
     try {
       console.log('[AIAssistantModel] Initializing...');
       this.initializing = true;
+      
+      // Check for native module availability during initialization
+      console.log('[AIAssistantModel] Checking for native module availability');
+      try {
+        // For Expo Turbo Modules, we need to check the module through import, not NativeModules
+        const llamaRnModule = require('llama.rn');
+        const availableFunctions = Object.keys(llamaRnModule);
+        
+        console.log('[AIAssistantModel] Available llama.rn functions:', availableFunctions.join(', '));
+        
+        const hasInitFunction = typeof llamaRnModule.initLlama === 'function';
+        console.log(`[AIAssistantModel] initLlama function available: ${hasInitFunction}`);
+        
+        if (!hasInitFunction) {
+          console.error('[AIAssistantModel] CRITICAL ERROR: llama.rn Turbo Module functions not found');
+          console.error('[AIAssistantModel] This suggests the Expo module is not properly installed or configured');
+          console.error('[AIAssistantModel] Attempting to continue, but AI functionality will likely fail');
+        }
+      } catch (e) {
+        console.error('[AIAssistantModel] Error checking llama.rn module:', e);
+      }
       
       // Verify we have a valid owner person ID
       if (!this._ownerPersonId) {
@@ -420,6 +521,8 @@ export default class AIAssistantModel {
   
   /**
    * Check if a person ID represents an AI contact
+   * Direct check to determine if a personId belongs to an LLM model
+   * 
    * @param personId The person ID to check
    * @returns True if this is an AI contact
    */
@@ -429,30 +532,30 @@ export default class AIAssistantModel {
       throw new Error('[AIAssistantModel.isAIContact] Invalid personId provided');
     }
 
+    console.log(`[AIAssistantModel.isAIContact] Checking if ${personId.toString()} is an AI contact`);
+
     // If we have access to the LLMManager, check if this personId is associated with any model
     if (this.llmManager) {
       try {
-        // Instead of doing a list models call which might be expensive, 
-        // use our in-memory models Map from the LLMManager
-        // This is much faster than an async call
-        for (const model of this.llmManager['models'].values()) {
-          if (model.personId && model.personId.toString() === personId.toString()) {
-            console.log(`[AIAssistantModel.isAIContact] Found matching LLM for personId ${personId}: ${model.name}`);
+        // NOTE: This is a direct check that must be synchronous for UI components
+        const models = Array.from(this.llmManager['models'].values());
+        console.log(`[AIAssistantModel.isAIContact] Checking against ${models.length} LLM models`);
+        
+        // Check if any model has this personId
+        const personIdStr = personId.toString();
+        const matchingModel = models.find(model => model.personId && model.personId.toString() === personIdStr);
+        
+        if (matchingModel) {
+          console.log(`[AIAssistantModel.isAIContact] Found matching LLM for personId ${personId}: ${matchingModel.name}`);
             return true;
           }
-        }
+        
+        console.log(`[AIAssistantModel.isAIContact] No matching LLM found for personId ${personId}`);
       } catch (e) {
         console.error('[AIAssistantModel.isAIContact] Error checking LLM models:', e);
       }
-    }
-
-    // Fallback to email pattern check if direct model check fails
-    const personIdStr = personId.toString();
-    
-    if (personIdStr.includes('@llama.local') || 
-        personIdStr.includes('@anthropic.local') ||
-        personIdStr.includes('@ai.local')) {
-      return true;
+    } else {
+      console.warn('[AIAssistantModel.isAIContact] No LLMManager available to check personId');
     }
     
     return false;
@@ -567,7 +670,7 @@ export default class AIAssistantModel {
       // Create topics for each model
       for (const model of modelsWithPersonId) {
         try {
-          await this.createModelTopic(model.name);
+        await this.createModelTopic(model.name);
         } catch (error) {
           console.error(`[AIAssistantModel] Error creating topic for model ${model.name}:`, error);
         }
@@ -709,18 +812,30 @@ export default class AIAssistantModel {
     // If we have LLMManager, use its diagnostic function
     if (this.llmManager) {
       try {
-        const diagnostics = await this.llmManager.diagnoseContactRelationships();
+        // Call built-in diagnostic capabilities
+        const models = await this.llmManager.listModels();
         
-        // Combine results
-        result.models = diagnostics.models;
-        result.contacts = diagnostics.contacts;
-        result.fixedAssociations = diagnostics.fixedAssociations;
-        result.errors.push(...diagnostics.errors);
+        // Add results to the diagnostics
+        result.models = models.length;
+        
+        // Check which models have proper contact associations
+        for (const model of models) {
+          if (model.personId) {
+            const someone = await this.leuteModel.getSomeone(model.personId);
+            if (someone) {
+              result.contacts++;
+            } else {
+              result.errors.push(`Model ${model.name} has personId ${model.personId} but no Someone found`);
+            }
+          } else {
+            result.errors.push(`Model ${model.name} has no personId`);
+          }
+        }
       } catch (error) {
-        console.error('[AIAssistantModel] Error running LLMManager diagnostics:', error);
-        result.errors.push(`LLMManager diagnostic error: ${error}`);
+        console.error('[AIAssistantModel] Error running LLM diagnostics:', error);
+        result.errors.push(`LLM diagnostic error: ${error}`);
       }
-      } else {
+    } else {
       console.warn('[AIAssistantModel] No LLMManager available for diagnostics');
       result.errors.push('No LLMManager available for diagnostics');
     }
@@ -733,57 +848,635 @@ export default class AIAssistantModel {
    */
   private async createModelTopic(modelName: string | undefined): Promise<string> {
     if (!this.appModel?.topicModel) {
-      throw new Error('SB-NO-INIT: Topic model not initialized');
+      throw new Error('Topic model not available');
     }
 
     if (!modelName) {
-      throw new Error('Model name is required to create a topic');
+      modelName = 'unknown-model';
     }
-
-    // Get the person ID first
-    const personId = await getPersonIdForLLM(modelName);
-
-    // Generate topic ID and name
+    
+    // Create a standardized topic ID from the model name
     const topicId = this.getLLMTopicId(modelName);
+    
+    // Create a user-friendly topic name
     const topicName = `Chat with ${modelName}`;
 
-    try {
-      // Skip the verification and directly create the channel and topic
-      console.log(`[AIAssistantModel] Creating topic for ${modelName} with ID ${topicId}`);
+    console.log(`[AIAssistantModel] Creating topic for ${modelName} with ID ${topicId}`);
       
-      // Get the channelManager directly
-      const channelManager = this.appModel.topicModel.channelManager;
-      if (!channelManager) {
-        throw new Error('ChannelManager not available');
+    try {
+      // Get the owner's identity
+      const myId = await this.leuteModel.myMainIdentity();
+      console.log(`[AIAssistantModel] Using owner identity: ${myId}`);
+      
+      // Check if the topic exists in topics.all()
+      const allTopics = await this.appModel.topicModel.topics.all();
+      const topicExists = allTopics.some((topic: { id: string }) => topic.id === topicId);
+      
+      if (topicExists) {
+        console.log(`[AIAssistantModel] Topic ${topicId} found in topics.all(), using existing topic`);
+        return topicId;
       }
       
-      // Create the channel directly
-      const channelInfoIdHash = await channelManager.createChannel(topicId);
+      console.log(`[AIAssistantModel] Topic ${topicId} not found in topics.all(), creating new topic`);
       
-      // Create the topic object without going through TopicModel.createGroupTopic
-      const topic = {
-        $type$: 'Topic',
-        id: topicId,
-        name: topicName,
-        channel: channelInfoIdHash
-      };
+      // Get LLM settings if available
+      let llmSettings = null;
+      try {
+        // Get the LLM manager
+        const llmManager = this.getLLMManager();
+        if (llmManager) {
+          // Try to find the model settings - make sure to await the result
+          llmSettings = await llmManager.findKnownModel(topicName) || 
+                        await llmManager.findKnownModel(modelName);
+          
+          if (llmSettings) {
+            console.log(`[AIAssistantModel] Found LLM settings for topic ${topicName}`);
+          }
+        }
+      } catch (error) {
+        console.warn(`[AIAssistantModel] Error getting LLM settings for topic ${topicName}:`, error);
+        // Continue without settings if there's an error
+      }
       
-      // Store topic directly
-      const storedTopic = await storeUnversionedObject(topic);
-      console.log(`[AIAssistantModel] Stored topic directly: ${JSON.stringify({
-        id: topicId,
-        hash: storedTopic.hash
+      // Step 1: Create the topic
+      console.log(`[AIAssistantModel] Creating group topic with createGroupTopic(${topicName}, ${topicId}, ${myId})`);
+      const topic = await this.appModel.topicModel.createGroupTopic(
+        topicName,      // The topic name
+        topicId,        // The specific topic ID
+        myId            // The owner's person ID
+      );
+      
+      if (!topic) {
+        throw new Error(`Failed to create topic ${topicId}`);
+      }
+      
+      console.log(`[AIAssistantModel] Topic created: ${JSON.stringify({
+        id: topic.id || topicId,
+        name: topic.name || topicName
       })}`);
       
-      // Enter the topic room
+      // Step 2: Enter the topic room
+      console.log(`[AIAssistantModel] Entering topic room ${topicId}`);
       const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
       
-      // Send an initialization message to ensure the channel has a head
-      await topicRoom.sendMessage(`Chat initialized with ${modelName}`);
+      if (!topicRoom) {
+        throw new Error(`Failed to enter topic room ${topicId}`);
+      }
+      
+      // Step 3: Send the welcome message with LLM settings if available
+      if (llmSettings) {
+        console.log(`[AIAssistantModel] Sending welcome message with LLM settings`);
+        try {
+          const formattedMessage = await this.formatLLMSettingsMessage(llmSettings);
+          // Make sure we're using a plain string
+          if (typeof formattedMessage === 'string') {
+            await topicRoom.sendMessage(formattedMessage);
+          } else {
+            // Handle case where we somehow got a non-string
+            console.warn(`[AIAssistantModel] Unexpected non-string message format, converting to string`);
+            await topicRoom.sendMessage(`Topic created for AI chat with ${modelName} (Settings ID: ${llmSettings.name})`);
+          }
+        } catch (messageError) {
+          console.error(`[AIAssistantModel] Error sending formatted settings message:`, messageError);
+          // Fallback to basic message
+          await topicRoom.sendMessage(`Topic created for AI chat with ${modelName}`);
+        }
+      } else {
+        console.log(`[AIAssistantModel] Sending default welcome message`);
+        await topicRoom.sendMessage(`Topic created for AI chat with ${modelName}`);
+      }
       
       return topicId;
     } catch (error) {
-      console.error(`[AIAssistantModel] Error creating topic for ${modelName}:`, error);
+      console.error(`[AIAssistantModel] Error creating model topic ${topicId}:`, error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Format an LLMSettings message for display
+   * @param settings The LLMSettings object
+   * @returns Formatted message string
+   */
+  async formatLLMSettingsMessage(settings: LLMSettings): Promise<string> {
+    console.log(`[AIAssistantModel.formatLLMSettingsMessage] Formatting settings for ${settings.name}`);
+    
+    if (!settings) {
+      throw new Error('Cannot format settings: No LLMSettings provided');
+    }
+    
+    // Start building our message
+    let message = "Model settings:\n";
+    
+    // Get the LLM object using the settings.llm hash
+    let llmObj: LLM | null = null;
+    
+    if (settings.llm && typeof settings.llm === 'string') {
+      try {
+        // Convert to SHA256IdHash using ensureIdHash helper
+        const idHash = ensureIdHash(settings.llm);
+        // Try to get the LLM object using getObjectByIdHash
+        const result = await getObjectByIdHash(idHash);
+        
+        if (result && result.obj && result.obj.$type$ === 'LLM') {
+          llmObj = result.obj as LLM;
+          console.log(`[AIAssistantModel.formatLLMSettingsMessage] Retrieved LLM object for ${settings.name}`);
+        }
+      } catch (error) {
+        console.error(`[AIAssistantModel.formatLLMSettingsMessage] Error retrieving LLM object: ${error}`);
+        throw new Error(`Could not retrieve LLM information for ${settings.name}: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    } else {
+      throw new Error(`LLM reference missing or invalid for settings ${settings.name}`);
+    }
+    
+    // Add model information
+    message += `Model: ${llmObj.name}\n`;
+    if (llmObj.architecture) message += `Architecture: ${llmObj.architecture}\n`;
+    if (llmObj.contextLength) message += `Context length: ${llmObj.contextLength} tokens\n`;
+    
+    // Add configuration settings
+    message += "\nConfiguration:\n";
+    message += `Temperature: ${settings.temperature || 0.7}\n`;
+    message += `Max tokens: ${settings.maxTokens || 4096}\n`;
+    
+    return message;
+  }
+
+  /**
+   * Check if a model file exists and is accessible
+   * @param modelPath Path to the model file
+   * @param modelName Name of the model for error reporting
+   * @returns True if the model file exists and can be accessed
+   * @throws Error if the model file does not exist or cannot be accessed
+   */
+  private async ensureModelExists(modelPath: string, modelName: string): Promise<boolean> {
+    console.log(`[AIAssistantModel.ensureModelExists] Checking if model file exists: ${modelPath}`);
+    
+    try {
+      // Verify the file exists
+      const fileInfo = await FileSystem.getInfoAsync(modelPath);
+      
+      if (!fileInfo.exists) {
+        console.error(`[AIAssistantModel.ensureModelExists] Model file does not exist: ${modelPath}`);
+        throw new Error(
+          `Model file for '${modelName}' does not exist at path: ${modelPath}\n` +
+          `This may happen if you haven't downloaded the model yet or if the model was moved/deleted.\n` +
+          `Please go to Settings > AI Models to download or import the model.`
+        );
+      }
+      
+      console.log(`[AIAssistantModel.ensureModelExists] Model file exists: ${modelPath}, size: ${(fileInfo as any).size || 'unknown'}`);
+      
+      // Try to read a small portion of the file to verify it's accessible
+      await FileSystem.readAsStringAsync(modelPath, {
+        encoding: FileSystem.EncodingType.Base64,
+        length: 16, // Just read first 16 bytes to verify access
+        position: 0
+      });
+      
+      console.log(`[AIAssistantModel.ensureModelExists] Model file is accessible`);
+      return true;
+    } catch (error) {
+      console.error(`[AIAssistantModel.ensureModelExists] Error checking model file: ${error}`);
+      
+      // If this is already our custom error, just rethrow it
+      if (error instanceof Error && error.message.includes('Model file for')) {
+        throw error;
+      }
+      
+      // Otherwise wrap with a more informative error
+      throw new Error(
+        `Cannot access model file for '${modelName}': ${error instanceof Error ? error.message : String(error)}\n` +
+        `Please check if the file exists and has proper permissions.`
+      );
+    }
+  }
+
+  /**
+   * Handle a message in a topic
+   *
+   * @param topicId topic to handle the message in
+   * @param messageText message text
+   * @returns Promise<void>
+   */
+  public async handleTopicMessage(topicId: string, messageText: string): Promise<void> {
+    console.log(`[AIAssistantModel] Handling message in topic: ${topicId}`);
+    
+    const appModel = await this.getAppModel();
+    if (!appModel) {
+      throw new Error('AIAssistantModel.handleTopicMessage: appModel not available');
+    }
+    
+    try {
+      // Enter the topic room (ensures that all members are loaded)
+      await appModel.topicModel.enterTopicRoom(topicId);
+      
+      // Get the active model for this topic
+      const activeModel = await this.getActiveModelForTopic(topicId);
+      
+      console.log(`[AIAssistantModel.handleTopicMessage] Active model for topic: ${activeModel.name}`);
+      
+      // Calculate ID hash from the model object using ONE core
+      const modelIdHash = await calculateIdHashOfObj(activeModel);
+      // Ensure we have a string representation of the hash
+      const modelIdHashString = typeof modelIdHash === 'string' 
+        ? modelIdHash 
+        : typeof modelIdHash === 'object' 
+          ? JSON.stringify(modelIdHash) 
+          : String(modelIdHash);
+          
+      console.log(`[AIAssistantModel.handleTopicMessage] Model ID hash: ${modelIdHashString}`);
+      
+      // Get the llm manager
+      const llmManager = await this.getLLMManager();
+      
+      // Get the model path
+      console.log(`[AIAssistantModel.handleTopicMessage] Getting model path for: ${modelIdHashString}`);
+      const modelPath = await llmManager.getModelPath(modelIdHashString);
+      
+      // Get the topic room to access channel messages
+      const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
+      if (!topicRoom) {
+        throw new Error('Failed to enter topic room');
+      }
+      
+      // Log model info
+      console.log(`[AIAssistantModel.handleTopicMessage] Model loaded successfully: ${activeModel.name}`);
+      console.log(`[AIAssistantModel.handleTopicMessage] Model path: ${modelPath}`);
+      
+      // Verify the model file exists before proceeding
+      await this.ensureModelExists(modelPath, activeModel.name);
+      
+      // Retrieve previous messages for context (up to last 10 messages)
+      const channelMessages = await this.appModel.channelManager.getObjects(
+        { channelId: topicRoom.topic.channel, orderBy: Order.Descending, limit: 10 }
+      );
+      
+      // Build conversation history
+      let conversationHistory = '';
+      // Reverse to get chronological order (oldest first)
+      const orderedMessages = [...channelMessages].reverse();
+      
+      for (const msg of orderedMessages) {
+        // Skip system messages
+        if (msg.data?.text?.startsWith('Chat initialized') || 
+            msg.data?.text?.startsWith('Topic created') || 
+            msg.data?.text?.startsWith('System:')) {
+          continue;
+        }
+        
+        const myId = await this.leuteModel.myMainIdentity();
+        const isUserMessage = myId && msg.data?.sender?.toString() === myId.toString();
+        
+        if (isUserMessage) {
+          // Don't include the current message as it's handled separately
+          if (msg.data?.text !== messageText) {
+            conversationHistory += `USER: ${msg.data?.text || ''}\n`;
+          }
+        } else {
+          // This is an AI message
+          conversationHistory += `ASSISTANT: ${msg.data?.text || ''}\n`;
+        }
+      }
+
+      // Create the formatted prompt
+      const systemPrompt = "You are a helpful AI assistant. Respond to the user's questions and requests clearly and concisely.";
+      const formattedPrompt = `${systemPrompt}\n\n${conversationHistory}USER: ${messageText}\nASSISTANT:`;
+      
+      console.log(`[AIAssistantModel.handleTopicMessage] Formatted prompt (truncated): ${formattedPrompt.substring(0, 100)}...`);
+
+      // Initialize llama context
+      try {
+        console.log(`[AIAssistantModel.handleTopicMessage] About to initialize llama with model path: ${modelPath}`);
+        // Check if the llama module has all required functions
+        console.log(`[AIAssistantModel.handleTopicMessage] Available llama functions: ${Object.keys(llama).join(', ')}`);
+        
+        if (typeof llama.initLlama !== 'function') {
+          throw new Error('llama.initLlama is not a function. Available functions: ' + Object.keys(llama).join(', '));
+        }
+        
+        const initParams = {
+          model: modelPath,
+          n_threads: activeModel.threads || 4,
+          n_ctx: activeModel.contextLength || 2048,
+          n_batch: activeModel.batchSize || 512
+        };
+        
+        console.log(`[AIAssistantModel.handleTopicMessage] Init params: ${JSON.stringify(initParams)}`);
+        
+        const context = await llama.initLlama(initParams);
+        console.log(`[AIAssistantModel.handleTopicMessage] Llama initialized successfully`);
+        
+        // Generate response with formatted prompt
+        const completionResult = await context.completion({
+          prompt: formattedPrompt,
+          temperature: activeModel.temperature || 0.7,
+          top_p: activeModel.topP || 1.0,
+          n_predict: activeModel.maxTokens || 2048,
+          stop: ["USER:", "\nUSER:", "USER ", "\nUSER "] // Stop generating when a new user message would start
+        });
+        
+        // Extract just the assistant's response (trim any trailing whitespace)
+        let assistantResponse = completionResult.content.trim();
+        
+        // Remove any "ASSISTANT:" prefix if the model included it
+        if (assistantResponse.startsWith("ASSISTANT:")) {
+          assistantResponse = assistantResponse.substring("ASSISTANT:".length).trim();
+        }
+
+        // Clean up
+        await context.release();
+        
+        // Forward the response to the AI message
+        if (assistantResponse) {
+          await this.handleAIMessage(topicId, assistantResponse);
+        }
+      } catch (innerError) {
+        console.error(`[AIAssistantModel.handleTopicMessage] Error initializing llama:`, innerError);
+        
+        if (innerError instanceof Error) {
+          console.error(`[AIAssistantModel.handleTopicMessage] Error stack:`, innerError.stack);
+          
+          // Send an error message to the chat if it's a model access error
+          if (innerError.message.includes('Model file') || innerError.message.includes('Cannot access model')) {
+            // Send a user-friendly error message to the chat
+            await this.sendErrorMessageToChat(topicId, 
+              `Error: ${innerError.message}\n\n` +
+              `Please go to Settings > AI Models to download or import the model.`
+            );
+          } else {
+            // For other errors, send a generic message
+            await this.sendErrorMessageToChat(topicId,
+              `I encountered an error while processing your message. Please try again later or contact support if the issue persists.`
+            );
+          }
+        } else {
+          await this.sendErrorMessageToChat(topicId, 
+            `I encountered an unknown error while processing your message. Please try again later.`
+          );
+        }
+        
+        throw innerError;
+      }
+    } catch (error) {
+      console.error(`[AIAssistantModel.handleTopicMessage] Error handling message in topic ${topicId}:`, error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Send an error message to the chat
+   * @param topicId Topic ID to send the message to
+   * @param errorMessage The error message to send
+   */
+  private async sendErrorMessageToChat(topicId: string, errorMessage: string): Promise<void> {
+    try {
+      console.log(`[AIAssistantModel.sendErrorMessageToChat] Sending error message to topic ${topicId}`);
+      const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
+      if (!topicRoom) {
+        console.error(`[AIAssistantModel.sendErrorMessageToChat] Failed to enter topic room ${topicId}`);
+        return;
+      }
+      
+      // Create a system message
+      const systemMessage = {
+        $type$: 'ChatMessage',
+        text: errorMessage,
+        sender: this.ownerPersonId, // Use the owner's ID for system messages
+        attachments: [],
+        metadata: {
+          isSystem: true,
+          isError: true
+        }
+      };
+      
+      // Post to the channel
+      await this.appModel.channelManager.postToChannel(
+        topicRoom.topic.id,
+        systemMessage,
+        undefined,
+        undefined,
+        this.ownerPersonId
+      );
+      
+      console.log(`[AIAssistantModel.sendErrorMessageToChat] Error message sent successfully`);
+    } catch (error) {
+      console.error(`[AIAssistantModel.sendErrorMessageToChat] Error sending error message:`, error);
+      // Don't throw here to avoid double errors
+    }
+  }
+
+  /**
+   * Get participants for a topic
+   * @param topicId The topic ID to get participants for
+   * @returns Array of participant person IDs
+   */
+  private async getTopicParticipants(topicId: string): Promise<string[]> {
+    console.log(`[AIAssistantModel.getTopicParticipants] Getting participants for topic ${topicId}`);
+    
+    if (!this.appModel) {
+      console.warn('[AIAssistantModel.getTopicParticipants] No app model available');
+      return [];
+    }
+    
+    try {
+      // Enter the topic room to get access to participants
+      if (!this.appModel.topicModel) {
+        console.warn('[AIAssistantModel.getTopicParticipants] No topic model available');
+        return [];
+      }
+      
+      const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
+      
+      // Get participants from the channel directly
+      const channelId = topicRoom.topic.channel;
+      if (!channelId) {
+        console.warn('[AIAssistantModel.getTopicParticipants] No channel ID for topic');
+        return [];
+      }
+      
+      // Access channelManager through the public getter
+      try {
+        const channelManager = this.appModel.channelManager;
+        
+        // Get channel objects to extract participants
+        const channelInfoObjects = await channelManager.getObjectsWithType(
+          'ChannelInfo', 
+          { channelId: channelId }
+        );
+        
+        if (!channelInfoObjects || channelInfoObjects.length === 0) {
+          console.warn('[AIAssistantModel.getTopicParticipants] No channel info objects found');
+          return [];
+        }
+        
+        const channelInfo = channelInfoObjects[0];
+        if (!channelInfo) {
+          console.warn('[AIAssistantModel.getTopicParticipants] No channel info found');
+          return [];
+        }
+        
+        // Extract participant IDs with proper type assertion
+        const participants = channelInfo.sharedWith?.map((p: unknown) => String(p)) || [];
+        console.log(`[AIAssistantModel.getTopicParticipants] Found ${participants.length} participants`);
+        
+        return participants;
+      } catch (error) {
+        console.error('[AIAssistantModel.getTopicParticipants] Error accessing channel manager:', error);
+        return [];
+      }
+    } catch (error) {
+      console.error('[AIAssistantModel.getTopicParticipants] Error getting participants:', error);
+      return [];
+    }
+  }
+
+  /**
+   * Get the active LLM model for a topic
+   * @param topicId The topic ID to get the model for
+   * @returns The active model for the topic
+   * @throws Error if no model can be determined for the topic
+   */
+  private async getActiveModelForTopic(topicId: string): Promise<LLM> {
+    console.log(`[AIAssistantModel.getActiveModelForTopic] Finding model for topic: ${topicId}`);
+    
+    // Get the LLM manager
+    const llmManager = this.getLLMManager();
+
+    // Get available models
+    const models = await llmManager.listModels();
+    if (!models || models.length === 0) {
+      throw new Error(`No LLM models available for topic ${topicId}`);
+    }
+
+    // Get the topic room
+    const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
+    if (!topicRoom) {
+      throw new Error(`Failed to enter topic room for ${topicId}`);
+    }
+
+    // First try: Find model by direct topic ID lookup
+    // Topic IDs for models follow the pattern: chat-with-{model-name-slug}
+    if (topicId.startsWith('chat-with-')) {
+      const sluggedModelName = topicId.substring('chat-with-'.length);
+      // Try exact match on slugged name
+      for (const model of models) {
+        const modelSlug = model.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '');
+        if (modelSlug === sluggedModelName) {
+          console.log(`[AIAssistantModel.getActiveModelForTopic] Found model by topic ID slug: ${model.name}`);
+          return model;
+        }
+      }
+    }
+
+    // Second try: Find model by topic name
+    // Topic names follow the pattern: "Chat with {Model Name}"
+    const topicName = topicRoom.topic.name;
+    if (topicName && topicName.includes('with')) {
+      const modelNameFromTopic = topicName.split('with ')[1]?.trim();
+      if (modelNameFromTopic) {
+        const model = models.find(m => m.name === modelNameFromTopic);
+        if (model) {
+          console.log(`[AIAssistantModel.getActiveModelForTopic] Found model by topic name: ${model.name}`);
+          return model;
+        }
+      }
+    }
+
+    // If we can't determine the model from the topic ID or name, this is an error
+    throw new Error(`Could not determine which model to use for topic ${topicId} (${topicName || 'unnamed'})`);
+  }
+
+  /**
+   * Get the LLM manager instance
+   * @returns The LLM manager instance
+   * @throws Error if LLM manager is not available
+   */
+  private getLLMManager(): LLMManager {
+    if (!this.llmManager) {
+      throw new Error('LLM manager not available');
+    }
+    return this.llmManager;
+  }
+
+  /**
+   * Gets the AppModel instance
+   * @returns The AppModel instance
+   */
+  private async getAppModel(): Promise<any> {
+    if (!this.appModel) {
+      throw new Error('AppModel not available');
+    }
+    return this.appModel;
+  }
+
+  /**
+   * Handle sending an AI message to a topic
+   * @param topicId The topic ID to send the message to
+   * @param message The message text to send
+   */
+  private async handleAIMessage(topicId: string, message: string): Promise<void> {
+    console.log(`[AIAssistantModel.handleAIMessage] Sending AI message to topic ${topicId}`);
+    
+    try {
+      // Get the topic room
+      const topicRoom = await this.appModel.topicModel.enterTopicRoom(topicId);
+      if (!topicRoom) {
+        throw new Error('Failed to enter topic room');
+      }
+      
+      // Get the active model for this topic to use its personId
+      const activeModel = await this.getActiveModelForTopic(topicId);
+      if (!activeModel.personId) {
+        throw new Error(`Active model ${activeModel.name} has no personId`);
+      }
+      
+      console.log(`[AIAssistantModel.handleAIMessage] Using model ${activeModel.name} with personId ${activeModel.personId.toString()}`);
+      
+      // Ensure default keys exist for this person ID
+      try {
+        const { getDefaultKeys, createDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain');
+        
+        try {
+          // Check if default keys exist
+          await getDefaultKeys(activeModel.personId);
+          console.log(`[AIAssistantModel.handleAIMessage] Default keys exist for model ${activeModel.name}`);
+        } catch (keyError) {
+          // If error is about missing default keys, create them
+          if (keyError instanceof Error && keyError.message && keyError.message.includes('KEYCH-NODEFKEYS')) {
+            console.log(`[AIAssistantModel.handleAIMessage] Creating default keys for model ${activeModel.name}`);
+            await createDefaultKeys(activeModel.personId);
+            console.log(`[AIAssistantModel.handleAIMessage] Successfully created default keys for model ${activeModel.name}`);
+          } else {
+            throw keyError;
+          }
+        }
+      } catch (keyError) {
+        console.error(`[AIAssistantModel.handleAIMessage] Error handling keys for model ${activeModel.name}:`, keyError);
+        throw new Error(`Cannot send message as AI model ${activeModel.name}: ${keyError instanceof Error ? keyError.message : String(keyError)}`);
+      }
+      
+      // Create message object with the model's personId as the sender
+      const chatMessage = {
+        $type$: 'ChatMessage',
+        text: message,
+        sender: activeModel.personId,
+        attachments: []
+      };
+      
+      // Post directly to the channel using the model's personId
+      await this.appModel.channelManager.postToChannel(
+        topicRoom.topic.id,
+        chatMessage,
+        undefined, // channelOwner
+        undefined, // metadata
+        activeModel.personId // author - use the AI model's ID
+      );
+      
+      console.log(`[AIAssistantModel.handleAIMessage] Message sent successfully with model's personId`);
+    } catch (error) {
+      console.error('[AIAssistantModel.handleAIMessage] Error sending AI message:', error);
       throw error;
     }
   }

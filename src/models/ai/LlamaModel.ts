@@ -1,7 +1,19 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent, ModelInfo } from './types';
-import { initLlama, LlamaContext, loadLlamaModelInfo, type ContextParams, type TokenData, type CompletionParams, type ModelInfo as LlamaModelInfo } from 'llama.rn';
+import { initLlama, LlamaContext, loadLlamaModelInfo, type ContextParams, type TokenData, type CompletionParams, type CompletionResult } from 'llama.rn';
 import * as FileSystem from 'expo-file-system';
+import React from 'react';
+import * as llama from 'llama.rn';
+
+// Runtime properties that might be present but not in TypeScript definition
+interface LlamaContextRuntime {
+  id?: number;
+  gpu?: boolean;
+  reasonNoGPU?: string;
+  model?: {
+    architecture?: string;
+  };
+}
 
 export interface LlamaRNModel {
   getModelInfo(): Promise<ModelInfo>;
@@ -19,6 +31,9 @@ export class LlamaModel implements LlamaRNModel {
   private state: ModelState = 'loading';
   private gpuEnabled: boolean = false;
   private gpuReason?: string;
+  private isInitialized: boolean = false;
+  private modelLoaded: boolean = false;
+  private contextSize: number = 2048;
 
   /**
    * Event emitted during text generation
@@ -36,6 +51,7 @@ export class LlamaModel implements LlamaRNModel {
   public readonly onLoadProgress = new OEvent<(event: { progress: number }) => void>();
 
   constructor(modelPath: string) {
+    console.log(`[LlamaModel] Constructor called with model path: ${modelPath}`);
     this.modelPath = modelPath;
   }
 
@@ -71,47 +87,113 @@ export class LlamaModel implements LlamaRNModel {
    * Initialize the model with optimal defaults
    */
   async initialize(): Promise<void> {
-    if (this.model) {
+    if (this.isInitialized) {
+      console.log('[LlamaModel] Already initialized, skipping');
       return;
     }
-
+    
+    console.log('[LlamaModel] Initializing LlamaModel');
+    
     try {
-      this.setState('loading');
-      
-      // Check if file exists
+      // First verify that the model file exists and is accessible
+      console.log(`[LlamaModel] Checking if model file exists at: ${this.modelPath}`);
       const fileInfo = await FileSystem.getInfoAsync(this.modelPath);
-      if (!fileInfo.exists) {
-        throw new Error(`Model file not found: ${this.modelPath}`);
-      }
-
-      // Clean up path - handle both file:// and file: prefixes
-      const cleanPath = this.modelPath.replace(/^file:\/\/|^file:/i, '');
       
-      // Initialize with optimal defaults for TinyLlama
-      const modelConfig: ContextParams = {
-        model: cleanPath,
+      if (!fileInfo.exists) {
+        console.error(`[LlamaModel] CRITICAL ERROR: Model file does not exist at path: ${this.modelPath}`);
+        throw new Error(`Model file does not exist at path: ${this.modelPath}`);
+      }
+      
+      console.log(`[LlamaModel] Model file exists. Size: ${fileInfo.size} bytes`);
+      
+      // Verify the file is actually readable by reading a small portion
+      try {
+        const testRead = await FileSystem.readAsStringAsync(this.modelPath, {
+          encoding: FileSystem.EncodingType.Base64,
+          length: 16, // Just read first 16 bytes to verify access
+          position: 0
+        });
+        console.log('[LlamaModel] File read test successful');
+      } catch (readError) {
+        console.error('[LlamaModel] ERROR: Cannot read model file:', readError);
+        throw new Error(`Cannot read model file: ${readError}`);
+      }
+      
+      // Initialize llama bindings
+      console.log('[LlamaModel] Initializing llama.rn module');
+      
+      // Verify the initLlama function exists and is callable
+      if (typeof llama.initLlama !== 'function') {
+        console.error('[LlamaModel] CRITICAL ERROR: llama.initLlama is not a function');
+        console.error('[LlamaModel] Available functions:', Object.keys(llama).join(', '));
+        throw new Error('llama.initLlama is not available');
+      }
+      
+      // Call the initLlama function with proper parameters
+      console.log('[LlamaModel] Calling llama.initLlama() with model path:', this.modelPath);
+      
+      // Create parameters object with explicit values
+      const initParams = {
+        model: this.modelPath,
+        n_ctx: this.contextSize,
         n_threads: 4,
-        n_ctx: 2048,  // Match TinyLlama's context size
-        n_batch: 512,
-        n_gpu_layers: 1  // Try with 1 GPU layer for acceleration
+        n_batch: 512
       };
       
-      console.log('[LlamaModel] Creating model with config:', JSON.stringify(modelConfig, null, 2));
-      this.model = await initLlama(modelConfig);
+      // Log exact parameter structure for debugging
+      console.log('[LlamaModel] initLlama parameters:', JSON.stringify(initParams));
       
-      // GPU status not directly available, but we can infer from config
-      this.gpuEnabled = (modelConfig.n_gpu_layers ?? 0) > 0;
-      
-      if (this.gpuEnabled) {
-        console.log('[LlamaModel] GPU acceleration enabled');
+      // Use explicit try/catch for the initLlama call
+      let llamaContext: LlamaContext;
+      try {
+        llamaContext = await llama.initLlama(initParams);
+      } catch (initError) {
+        console.error('[LlamaModel] Failed to initialize LlamaContext:', initError);
+        throw new Error(`Failed to initialize LlamaContext: ${initError}`);
       }
-
-      this.setState('ready');
+      
+      // Verify llamaContext is not undefined
+      if (!llamaContext) {
+        console.error('[LlamaModel] CRITICAL ERROR: initLlama returned undefined');
+        throw new Error('initLlama returned undefined');
+      }
+      
+      // Store the LlamaContext
+      this.model = llamaContext;
+      
+      // Debug the LlamaContext properties
+      console.log('[LlamaModel] LlamaContext properties:', Object.keys(llamaContext));
+      
+      // Check for specific model properties
+      if (!llamaContext.completion || typeof llamaContext.completion !== 'function') {
+        console.error('[LlamaModel] LlamaContext missing completion method');
+        throw new Error('Invalid LlamaContext: missing completion method');
+      }
+      
+      // Set GPU status and reason
+      this.gpuEnabled = !!llamaContext.gpu;
+      this.gpuReason = llamaContext.reasonNoGPU;
+      
+      console.log('[LlamaModel] LlamaContext created successfully:', {
+        id: llamaContext.id,
+        gpu: llamaContext.gpu,
+        model: llamaContext.model?.architecture || 'unknown'
+      });
+      
+      this.modelLoaded = true;
+      this.isInitialized = true;
+      this.state = 'ready';
+      
+      console.log('[LlamaModel] Initialization complete');
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error('[LlamaModel] Initialization failed:', message);
-      this.setState('error', message);
-      throw error;
+      console.error('[LlamaModel] Error during initialization:', error);
+      
+      // Additional diagnostic information
+      console.error('[LlamaModel] Model Path:', this.modelPath);
+      console.error('[LlamaModel] llama.rn available functions:', Object.keys(llama).join(', '));
+      
+      this.state = 'error';
+      throw new Error(`Failed to initialize LlamaModel: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -119,18 +201,24 @@ export class LlamaModel implements LlamaRNModel {
    * Clean up resources
    */
   async cleanup(): Promise<void> {
-    if (this.model) {
-      try {
-        console.log('[LlamaModel] Cleaning up resources');
-        await this.model.release();
-        this.model = null;
-        this.setState('loading');
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        console.error('[LlamaModel] Cleanup failed:', message);
-        this.setState('error', message);
-        throw error;
-      }
+    console.log('[LlamaModel] Cleaning up resources');
+    
+    if (!this.isInitialized || this.model === null) {
+      console.log('[LlamaModel] No resources to clean up');
+      return;
+    }
+    
+    try {
+      console.log(`[LlamaModel] Releasing LlamaContext with ID: ${this.model.id}`);
+      await this.model.release();
+      console.log('[LlamaModel] LlamaContext released successfully');
+      
+      this.model = null;
+      this.modelLoaded = false;
+      this.isInitialized = false;
+      this.state = 'loading';
+    } catch (error) {
+      console.error('[LlamaModel] Error cleaning up resources:', error);
     }
   }
 
@@ -245,87 +333,103 @@ export class LlamaModel implements LlamaRNModel {
    * Generate text using the model
    */
   async complete(params: GenerateParams): Promise<GenerateResult> {
-    if (!this.model) {
+    if (!this.isInitialized || !this.modelLoaded) {
+      console.error('[LlamaModel] Model not initialized, cannot complete');
       throw new Error('Model not initialized');
     }
-
+    
+    if (!this.model) {
+      console.error('[LlamaModel] Model object is null despite initialized flag being true');
+      throw new Error('Invalid model state: model object is null');
+    }
+    
+    // Check if the completion function is available
+    if (!this.model.completion || typeof this.model.completion !== 'function') {
+      console.error('[LlamaModel] Model missing completion method');
+      throw new Error('Invalid model state: missing completion method');
+    }
+    
+    console.log(`[LlamaModel] Starting completion for input: "${params.input.substring(0, 50)}${params.input.length > 50 ? '...' : ''}"`);
+    
+    const startTime = Date.now();
+    
     try {
-      // Set state to generating
-      this.setState('generating');
+      // Defaults for generation parameters
+      const maxTokens = params.maxTokens || 500;
+      const temperature = params.temperature || 0.7;
+      const topP = params.topP || 0.9;
+      const stopTokens = params.stopTokens || ['\n\n'];
       
-      // Configure completion parameters
-      const completionParams: CompletionParams = {
-        prompt: params.input,
-        n_predict: params.maxTokens ?? 1024,
-        temperature: params.temperature ?? 0.7,
-        top_p: params.topP ?? 1.0,
-        stop: params.stopTokens,
-      };
-      
-      // Track generation metrics
-      let generatedText = '';
-      let totalTokens = 0;
-      const startTime = Date.now() / 1000; // in seconds
-      
-      // Generate with token callback for streaming
-      generatedText = await this.model.completion(completionParams, (token: TokenData) => {
-        totalTokens++;
-        
-        // Calculate current metrics
-        const partialText = generatedText + token.token;
-        const currentTime = Date.now() / 1000; // in seconds
-        const elapsedTime = currentTime - startTime;
-        const tokensPerSecond = totalTokens / elapsedTime;
-        
-        // Emit progress event
-        this.onProgress.emit({
-          generatedTokens: totalTokens,
-          partialText,
-          elapsedTime,
-          tokensPerSecond
-        });
-        
-        // Update generated text
-        generatedText = partialText;
+      console.log(`[LlamaModel] Generating with parameters:`, {
+        maxTokens,
+        temperature,
+        topP,
+        stopTokens: stopTokens.join(', '),
+        inputLength: params.input.length
       });
       
-      // Set state back to ready
-      this.setState('ready');
+      // Create explicit completion parameters
+      const completionParams: CompletionParams = {
+        n_predict: maxTokens,
+        temperature,
+        top_p: topP,
+        stop: stopTokens,
+        prompt: params.input
+      };
       
-      // Calculate final metrics
-      const endTime = Date.now() / 1000;
-      const elapsedTime = endTime - startTime;
-      const tokensPerSecond = totalTokens / elapsedTime;
+      // Call the completion method on the LlamaContext instance
+      console.log('[LlamaModel] Calling completion method with params:', JSON.stringify({
+        ...completionParams,
+        prompt: completionParams.prompt.substring(0, 50) + (completionParams.prompt.length > 50 ? '...' : '')
+      }));
       
-      // Return result with all necessary metadata
+      const result = await this.model.completion(completionParams);
+      
+      if (!result) {
+        console.error('[LlamaModel] Completion returned null or undefined result');
+        throw new Error('Completion returned null or undefined result');
+      }
+      
+      console.log('[LlamaModel] Result type:', typeof result);
+      console.log('[LlamaModel] Result properties:', Object.keys(result));
+      
+      const endTime = Date.now();
+      const elapsedTime = (endTime - startTime) / 1000; // in seconds
+      
+      // Safely extract token counts with fallbacks
+      const tokensGenerated = result.tokens_predicted || 0;
+      const tokensEvaluated = result.tokens_evaluated || 0;
+      
+      console.log(`[LlamaModel] Generation complete in ${elapsedTime.toFixed(2)}s. Generated ${tokensGenerated} tokens.`);
+      console.log(`[LlamaModel] Generated text: "${result.content.substring(0, 100)}${result.content.length > 100 ? '...' : ''}"`);
+      
+      const tokensPerSecond = tokensGenerated / elapsedTime;
+      
       return {
-        text: generatedText,
-        tokens: totalTokens,
-        finishReason: 'stop',
+        text: result.content,
+        tokens: tokensGenerated,
+        finishReason: result.stop_reason === 0 ? 'length' : 'stop',
         timing: {
           startTime,
           endTime,
           elapsedTime,
           tokensPerSecond
         },
-        // For backward compatibility
-        timings: {
-          start: startTime,
-          end: endTime,
-          elapsed: elapsedTime,
-          tokensPerSecond
-        },
         usage: {
-          promptTokens: params.input.split(/\s+/).length,
-          completionTokens: totalTokens,
-          totalTokens: params.input.split(/\s+/).length + totalTokens
+          promptTokens: tokensEvaluated,
+          completionTokens: tokensGenerated,
+          totalTokens: tokensEvaluated + tokensGenerated
         }
       };
     } catch (error) {
-      // Set state to error and propagate
-      const message = error instanceof Error ? error.message : String(error);
-      this.setState('error', message);
-      throw error;
+      console.error('[LlamaModel] Error during text generation:', error);
+      console.error('[LlamaModel] Model state:', {
+        isInitialized: this.isInitialized,
+        modelLoaded: this.modelLoaded,
+        hasModel: !!this.model,
+        modelProperties: this.model ? Object.keys(this.model) : []
+      });
+      throw new Error(`Text generation failed: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 

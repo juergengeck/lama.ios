@@ -156,7 +156,7 @@ interface IPropertyTreeStore {
 declare module '@refinio/one.models/lib/misc/OEvent.js' {
     interface OEvent<T> {
         emit(...args: any[]): void;
-        listen(callback: T): void;
+        listen(callback: T): () => void;
     }
 }
 
@@ -227,9 +227,6 @@ export class AppModel implements Model {
 
     // Flag to run diagnostic tests after initialization
     private _runDiagnostics: boolean = false; // Default to false, can be enabled via setter
-    
-    // Store channel diagnostics cleanup function
-    private _channelDiagnosticsCleanup?: () => void;
     
     public onReady = new OEvent<() => void>();
     
@@ -461,16 +458,6 @@ export class AppModel implements Model {
                 }
             }
             this.disconnectFunctions = [];
-            
-            // Clean up channel diagnostics if running
-            if (this._channelDiagnosticsCleanup) {
-                try {
-                    this._channelDiagnosticsCleanup();
-                    this._channelDiagnosticsCleanup = undefined;
-                } catch (error) {
-                    console.error('[AppModel] Error cleaning up channel diagnostics:', error);
-                }
-            }
             
             // Helper function for safely shutting down models
             const safeShutdown = async (name: string, shutdownFn: () => Promise<void>) => {
@@ -1188,12 +1175,12 @@ export class AppModel implements Model {
     }
 
     /**
-     * Get the ChannelManager instance
+     * Get the channel manager instance
      * @returns The ChannelManager instance
      */
     public get channelManager(): ChannelManager {
         if (!this._channelManager) {
-            throw new Error('ChannelManager not initialized yet');
+            throw new Error('[AppModel] Channel manager accessed before initialization');
         }
         return this._channelManager;
     }
@@ -1243,21 +1230,6 @@ export class AppModel implements Model {
                 this._isModelManagerReady = true;
                 this.onModelManagerReady.emit();
                 console.log('[AppModel] LLMManager initialization successful');
-                
-                // Start channel diagnostics after LLMManager initialization
-                try {
-                    const channelDiagnostics = await import('../utils/channelDiagnostics');
-                    console.log('[AppModel] Starting channel diagnostics');
-                    const cleanup = channelDiagnostics.default.startChannelDiagnostics(this, { validateStorage: false });
-                    // Only store if it's a function
-                    if (typeof cleanup === 'function') {
-                        this._channelDiagnosticsCleanup = cleanup;
-                    }
-                    console.log('[AppModel] Channel diagnostics started successfully');
-                } catch (error) {
-                    console.error('[AppModel] Error starting channel diagnostics:', error);
-                    // Continue anyway, diagnostics are optional
-                }
             } catch (error) {
                 console.error('[AppModel] Failed to initialize LLMManager:', error);
                 // We'll continue anyway since this is not a critical error
@@ -1275,5 +1247,60 @@ export class AppModel implements Model {
             console.error('[AppModel] Error initializing models:', error);
             throw error;
         }
+    }
+
+    /**
+     * Connect ChatModel with AIAssistantModel to handle AI messages
+     * @param chatModel The ChatModel to connect
+     */
+    public connectChatWithAI(chatModel: any): void {
+        if (!chatModel) {
+            console.error('[AppModel] Cannot connect null ChatModel with AI');
+            return;
+        }
+        
+        if (!this.aiAssistantModel) {
+            console.error('[AppModel] Cannot connect ChatModel with AI: AIAssistantModel not available');
+            return;
+        }
+        
+        console.log('[AppModel] **DIAGNOSTIC** Connecting ChatModel with AIAssistantModel');
+        console.log('[AppModel] **DIAGNOSTIC** AIAssistantModel available:', {
+            available: !!this.aiAssistantModel,
+            handleTopicMessage: typeof this.aiAssistantModel.handleTopicMessage === 'function',
+            isReady: this.aiAssistantModel.isReady ? this.aiAssistantModel.isReady() : 'not a function'
+        });
+        
+        // Check if the ChatModel has the registerAIMessageHandler method
+        if (typeof chatModel.registerAIMessageHandler !== 'function') {
+            console.error('[AppModel] **DIAGNOSTIC** ChatModel does not have registerAIMessageHandler method. ChatModel methods:', 
+                Object.getOwnPropertyNames(chatModel)
+                .filter(prop => typeof chatModel[prop] === 'function')
+                .join(', ')
+            );
+            return;
+        }
+        
+        // Register the AI message handler
+        console.log('[AppModel] **DIAGNOSTIC** Registering AI message handler on ChatModel');
+        chatModel.registerAIMessageHandler((topicId: string, message: string) => {
+            console.log(`[AppModel] **DIAGNOSTIC** AI message handler called for topic ${topicId}`);
+            console.log(`[AppModel] **DIAGNOSTIC** Message: "${message.substring(0, 30)}${message.length > 30 ? '...' : ''}"`);
+            
+            // Forward to AIAssistantModel
+            if (!this.aiAssistantModel || typeof this.aiAssistantModel.handleTopicMessage !== 'function') {
+                console.error('[AppModel] **DIAGNOSTIC** Cannot forward to AIAssistantModel: Component or method not available');
+                return;
+            }
+            
+            console.log('[AppModel] **DIAGNOSTIC** Forwarding to AIAssistantModel.handleTopicMessage');
+            this.aiAssistantModel.handleTopicMessage(topicId, message).then(() => {
+                console.log('[AppModel] **DIAGNOSTIC** AIAssistantModel.handleTopicMessage completed successfully');
+            }).catch((error: Error) => {
+                console.error('[AppModel] **DIAGNOSTIC** Error in AI message handling:', error);
+            });
+        });
+        
+        console.log('[AppModel] **DIAGNOSTIC** Successfully connected ChatModel with AIAssistantModel');
     }
 }

@@ -2,6 +2,7 @@ import React, { useState, useRef, useCallback } from 'react';
 import { View, TextInput, StyleSheet, Keyboard, Platform } from 'react-native';
 import { IconButton, useTheme } from 'react-native-paper';
 import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 export interface InputToolbarProps {
   /**
@@ -25,14 +26,22 @@ export function InputToolbar({
   isProcessing = false,
   placeholder = 'Type a message...'
 }: InputToolbarProps) {
+  // Component instance ID for tracking
+  const instanceId = React.useRef(`input-${Math.random().toString(36).substring(2, 10)}`);
+  console.log(`[InputToolbar] Component instance ${instanceId.current} created`);
+  
   const theme = useTheme();
+  const insets = useSafeAreaInsets();
   const [message, setMessage] = useState('');
   const inputRef = useRef<TextInput>(null);
   
   const handleSend = useCallback(() => {
     if (message.trim() && !isProcessing) {
       Haptics.selectionAsync();
+      console.log(`[InputToolbar] handleSend called on instance ${instanceId.current} with message:`, message.substring(0, 20) + (message.length > 20 ? '...' : ''));
+      console.log('[InputToolbar] Calling onSend function');
       onSend(message.trim());
+      console.log('[InputToolbar] onSend function called successfully');
       setMessage('');
       Keyboard.dismiss();
     }
@@ -44,7 +53,7 @@ export function InputToolbar({
       alignItems: 'center',
       paddingHorizontal: 8,
       paddingTop: 8,
-      paddingBottom: Platform.OS === 'ios' ? 28 : 8,
+      paddingBottom: Platform.OS === 'ios' ? Math.max(insets.bottom, 8) : 8,
       backgroundColor: theme.colors.background,
       borderTopWidth: StyleSheet.hairlineWidth,
       borderTopColor: theme.colors.outline,

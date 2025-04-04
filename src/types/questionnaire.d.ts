@@ -86,16 +86,6 @@ declare module '@refinio/one.models/lib/recipes/Questionnaire/types' {
     export { QuestionnaireItem, QuestionnaireData, QuestionType };
 }
 
-export type {
-    QuestionnaireItem,
-    QuestionnaireOption,
-    QuestionnaireValidation,
-    EnableWhen,
-    Answer,
-    QuestionnaireData,
-    QuestionType
-};
-
 // Default export to satisfy module requirements
 export default interface QuestionnaireTypes {
     QuestionnaireItem: QuestionnaireItem;

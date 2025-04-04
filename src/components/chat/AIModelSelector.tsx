@@ -59,7 +59,7 @@ export function LLMSelector({
             loading={loading}
             disabled={loading}
           >
-            {selectedModel?.name || 'Select Model'}
+            {selectedModel?.displayName || 'Select Model'}
           </Button>
         }
       >
@@ -67,7 +67,7 @@ export function LLMSelector({
           <Menu.Item
             key={model.id}
             onPress={() => handleSelect(model)}
-            title={model.name}
+            title={model.displayName}
             disabled={loading}
           />
         ))}

@@ -56,15 +56,15 @@ interface ProfileData {
   [key: string]: any;
 }
 
-// Helper type for internal use only - not exposed in the component interface
-type SomeoneModelWithMethods = SomeoneModel & {
-  getMainProfileDisplayName(): Promise<string>;
+/**
+ * Extended SomeoneModel interface with the methods we need
+ * to work around TypeScript definition limitations
+ */
+interface SomeoneModelWithMethods extends Omit<SomeoneModel, 'mainIdentity'> {
   mainProfile(): Promise<ProfileModel>;
-  profiles(): Promise<ProfileModel[]>;
-  leuteModel?: any;
-  personId?: SHA256IdHash<Person>;
   mainIdentity?: () => Promise<SHA256IdHash<Person>>;
-};
+  personId?: SHA256IdHash<Person>;
+}
 
 interface ContactListProps {
   /**
@@ -76,15 +76,16 @@ interface ContactListProps {
    */
   channelManager?: ChannelManager;
   /**
-   * Optional AIAssistantModel for AI contact information
+   * AIAssistantModel for AI contact identification
    */
-  aiModel?: AIAssistantModel;
+  aiModel: AIAssistantModel;
 }
 
+// Update the SomeonePreview interface to use our extended SomeoneModel
 interface SomeonePreview {
   name: string;
   mainProfile: ProfileModel;
-  model: SomeoneModel;
+  model: SomeoneModelWithMethods;
   avatar?: string;
 }
 
@@ -98,8 +99,9 @@ interface ExtendedSomeonePreview extends SomeonePreview {
 
 /**
  * Checks if a profile is an AI model (LLM assistant)
+ * Only uses the direct personId check via AIAssistantModel.isAIContact
  */
-const isAIProfileAsync = async (profile: ProfileModel, aiAssistant?: AIAssistantModel): Promise<boolean> => {
+const isAIProfileAsync = async (profile: ProfileModel, aiAssistant: AIAssistantModel): Promise<boolean> => {
   try {
     // Get the person ID from the profile
     const personId = profile.personId;
@@ -108,71 +110,10 @@ const isAIProfileAsync = async (profile: ProfileModel, aiAssistant?: AIAssistant
       return false;
     }
     
-    // Check using the AI assistant model if available
-    if (aiAssistant && typeof aiAssistant.isAIContact === 'function') {
-      try {
-        console.log(`[ContactList:isAIProfileAsync] Checking with aiAssistant.isAIContact for personId: ${personId}`);
-        // Now synchronous call
-        const isAI = aiAssistant.isAIContact(personId);
-        console.log(`[ContactList:isAIProfileAsync] aiAssistant.isAIContact result for ${personId}: ${isAI}`);
-        if (isAI) {
-          return true;
-        }
-      } catch (e) {
-        console.log(`[ContactList:isAIProfileAsync] Error checking with AIAssistant:`, e);
-      }
-    } else {
-      console.log(`[ContactList:isAIProfileAsync] No aiAssistant available or isAIContact method not found`);
-    }
-    
-    // Check profile data directly
-    try {
-      // We need to cast to access runtime properties that may not be in the type definitions
-      const profileAny = profile as any;
-      
-      // Check for email patterns
-      if (personId.toString().includes('@llama.local')) {
-        console.log(`[ContactList:isAIProfileAsync] Found AI email pattern in personId: ${personId}`);
-        return true;
-      }
-      
-      // Check for data patterns
-      if (profileAny.data) {
-        if (
-          profileAny.data.isAI === true ||
-          profileAny.data.llm ||
-          profileAny.data.modelName ||
-          profileAny.data.provider === 'openai' ||
-          profileAny.data.provider === 'anthropic'
-        ) {
-          console.log(`[ContactList:isAIProfileAsync] Found AI indicators in profile data for ${personId}`);
-          return true;
-        }
-      }
-      
-      // Check personDescriptions
-      if (profileAny.personDescriptions && Array.isArray(profileAny.personDescriptions)) {
-        for (const desc of profileAny.personDescriptions) {
-          if (
-            (typeof desc === 'object' && 
-             desc.$type$ === 'AIPersonDescription') ||
-            (typeof desc === 'object' && 
-             desc.$type$ === 'OrganisationName' && 
-             desc.name && 
-             desc.name.includes('AI Model'))
-          ) {
-            console.log(`[ContactList:isAIProfileAsync] Found AI-related description in profile for ${personId}`);
-            return true;
-          }
-        }
-      }
-    } catch (err) {
-      console.log(`[ContactList:isAIProfileAsync] Error checking profile data:`, err);
-    }
-    
-    // Default to false if we couldn't check or there was an error
-    console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} is NOT an AI model`);
-    return false;
+    // Check directly using the AI assistant model
+    const isAI = aiAssistant.isAIContact(personId);
+    console.log(`[ContactList:isAIProfileAsync] aiAssistant.isAIContact result for ${personId}: ${isAI}`);
+    return isAI;
   } catch (error) {
     console.error('[ContactList:isAIProfileAsync] Error checking if profile is AI:', error);
     return false;
@@ -276,10 +217,6 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
   const { t } = useTranslation('contacts');
   const router = useRouter();
   const theme = useTheme();
-  // Get direct access to the appModel
-  const { appModel } = useAppModel() as { appModel: AppModel | null };
-  // Get AIAssistantModel directly from the appModel
-  const aiAssistant = appModel?.getAIAssistantModel?.();
   
   const [me, setMe] = useState<ExtendedSomeonePreview | null>(null);
   const [others, setOthers] = useState<ExtendedSomeonePreview[]>([]);
@@ -326,14 +263,14 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
           const meProfile = await meModel.mainProfile();
           console.log(`[ContactList] Got profile with ID: ${meProfile.idHash}`);
           
-          // Use the aiAssistant from instance for AI checks
-          const isAI = await isAIProfileAsync(meProfile, aiAssistant || aiModel);
+          // Use the required aiModel for AI checks
+          const isAI = await isAIProfileAsync(meProfile, aiModel);
           console.log(`[ContactList:isAIProfileAsync] Profile ${meProfile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
           
           // Use proper personId
           const myPersonId = meModel.personId || (meModel.mainIdentity && typeof meModel.mainIdentity === 'function' ? await meModel.mainIdentity() : undefined);
           
-          // Get display name with direct access to aiAssistant
+          // Get display name
           let name;
           if (myPersonId) {
             name = await getDisplayName(meModel, leuteModel);
@@ -409,7 +346,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
           console.log(`[ContactList] Loaded profile for contact ${contact.idHash}: ${profile.idHash}`);
           
           // Use the aiAssistant from instance for AI checks
-          const isAI = await isAIProfileAsync(profile, aiAssistant || aiModel);
+          const isAI = await isAIProfileAsync(profile, aiModel);
           console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
           
           // Get the display name for this contact using aiAssistant directly
@@ -514,7 +451,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       console.error('[ContactList] Error loading contacts:', error);
       setError('Failed to load contacts');
     }
-  }, [leuteModel, channelManager, aiModel, aiAssistant]);
+  }, [leuteModel, channelManager, aiModel]);
 
   // Load contacts when the screen is focused
   useFocusEffect(
@@ -583,74 +520,50 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
 
   // Handler for creating a topic with a contact
   const handleCreateTopic = useCallback(async (contact: ExtendedSomeonePreview) => {
-    // Close the menu
     setMenuVisible(null);
     
     try {
-      console.log(`[ContactList] Creating topic with contact ${contact.name}`);
-      
-      if (!leuteModel) {
-        throw new Error('LeuteModel is required to create a topic');
-      }
-      
-      // Get the contact's personId using the standard method
-      const someone = contact.model as SomeoneModelWithMethods;
-      if (!someone.mainIdentity || typeof someone.mainIdentity !== 'function') {
-        throw new Error(`Contact ${contact.name} has no mainIdentity method`);
-      }
-      
-      const personId = await someone.mainIdentity();
+      // Get the personId for this contact
+      const personId = await contact.model.mainIdentity?.();
       if (!personId) {
-        throw new Error(`Could not get personId for contact ${contact.name}`);
+        throw new Error(`Contact ${contact.name} has no person ID`);
       }
       
-      console.log(`[ContactList] Got personId for contact: ${personId}`);
+      console.log(`[ContactList] Creating topic with contact ${contact.name} (${personId})`);
       
       // Get current user's personId - try multiple approaches
       let myPersonId;
       
-      // First try from appModel directly (if available)
-      if (appModel && appModel._typedPersonId) {
-        console.log(`[ContactList] Using typed person ID from appModel: ${appModel._typedPersonId}`);
-        myPersonId = appModel._typedPersonId;
-      }
-      // Then try from profile
-      else if (appModel && appModel.profile && appModel.profile.personId) {
-        console.log(`[ContactList] Using personId from appModel.profile: ${appModel.profile.personId}`);
-        myPersonId = appModel.profile.personId;
-      }
-      // Then try from leuteModel.me()
-      else {
-        console.log(`[ContactList] Getting personId from leuteModel.me()`);
-        try {
-          const me = await leuteModel.me();
-          console.log(`[ContactList] Got me from leuteModel:`, me);
-          
-          if (me) {
-            // Try direct property
-            if (me.personId) {
-              console.log(`[ContactList] Using personId property: ${me.personId}`);
-              myPersonId = me.personId;
-            } 
-            // Try mainIdentity method
-            else if (typeof me.mainIdentity === 'function') {
-              console.log(`[ContactList] Using mainIdentity method`);
-              myPersonId = await me.mainIdentity();
-              console.log(`[ContactList] Got personId from mainIdentity: ${myPersonId}`);
-            }
-            // Try getting from mainProfile
-            else if (typeof me.mainProfile === 'function') {
-              console.log(`[ContactList] Using mainProfile method`);
-              const profile = await me.mainProfile();
-              if (profile && profile.personId) {
-                console.log(`[ContactList] Got personId from mainProfile: ${profile.personId}`);
-                myPersonId = profile.personId;
-              }
+      // Try from leuteModel.me()
+      console.log(`[ContactList] Getting personId from leuteModel.me()`);
+      try {
+        const me = await leuteModel.me();
+        console.log(`[ContactList] Got me from leuteModel:`, me);
+        
+        if (me) {
+          // Try direct property
+          if (me.personId) {
+            console.log(`[ContactList] Using personId property: ${me.personId}`);
+            myPersonId = me.personId;
+          } 
+          // Try mainIdentity method
+          else if (typeof me.mainIdentity === 'function') {
+            console.log(`[ContactList] Using mainIdentity method`);
+            myPersonId = await me.mainIdentity();
+            console.log(`[ContactList] Got personId from mainIdentity: ${myPersonId}`);
+          }
+          // Try getting from mainProfile
+          else if (typeof me.mainProfile === 'function') {
+            console.log(`[ContactList] Using mainProfile method`);
+            const profile = await me.mainProfile();
+            if (profile && profile.personId) {
+              console.log(`[ContactList] Got personId from mainProfile: ${profile.personId}`);
+              myPersonId = profile.personId;
             }
           }
-        } catch (meError) {
-          console.error(`[ContactList] Error getting me:`, meError);
         }
+      } catch (meError) {
+        console.error(`[ContactList] Error getting me:`, meError);
       }
       
       if (!myPersonId) {
@@ -686,7 +599,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       // We want to see the exact error for debugging
       alert(`Failed to create topic: ${error instanceof Error ? error.message : String(error)}`);
     }
-  }, [leuteModel, router, appModel, me]);
+  }, [leuteModel, router, me]);
 
   /**
    * Get a description for the contact (email or organization)
@@ -695,7 +608,7 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
   const getContactDescription = async (profile: ProfileModel): Promise<string | undefined> => {
     try {
       // Check if it's an AI profile
-      const isAI = await isAIProfileAsync(profile, aiAssistant || aiModel);
+      const isAI = await isAIProfileAsync(profile, aiModel);
       
       if (isAI) {
         // For AI profiles, use the model name or other AI identifiers
@@ -781,6 +694,71 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
 
   const meContact = me;
 
+  // Add handler for showing LLM details
+  const handleShowDetails = useCallback(async (contact: ExtendedSomeonePreview) => {
+    setMenuVisible(null);
+    
+    try {
+      // Get the profile data
+      const profile = contact.mainProfile;
+      const profileData = profile.data;
+      
+      // Try to get LLM info from profile data
+      let llmInfo = '';
+      
+      if (profileData?.llm?.name) {
+        llmInfo += `Model: ${profileData.llm.name}\n`;
+      }
+      if (profileData?.llm?.provider) {
+        llmInfo += `Provider: ${profileData.llm.provider}\n`;
+      }
+      if (profileData?.modelName) {
+        llmInfo += `Model Name: ${profileData.modelName}\n`;
+      }
+      if (profileData?.modelType) {
+        llmInfo += `Model Type: ${profileData.modelType}\n`;
+      }
+      if (profileData?.architecture) {
+        llmInfo += `Architecture: ${profileData.architecture}\n`;
+      }
+      
+      // Get the model info directly from the AI assistant
+      const personId = await contact.model.mainIdentity();
+      if (personId && aiModel.isAIContact(personId)) {
+        // The model name is available in the logs when isAIContact is called
+        llmInfo += `\nModel Details:\n`;
+        
+        // Try to get model path and load additional info if we have an LLMManager
+        if (aiModel.llmManager) {
+          try {
+            const models = await aiModel.llmManager.listModels();
+            const model = models.find(m => m.personId && m.personId.toString() === personId.toString());
+            
+            if (model) {
+              if (model.name) llmInfo += `Name: ${model.name}\n`;
+              if (model.architecture) llmInfo += `Architecture: ${model.architecture}\n`;
+              if (model.parameters) llmInfo += `Parameters: ${model.parameters}\n`;
+              if (model.contextLength) llmInfo += `Context Length: ${model.contextLength}\n`;
+              if (model.quantization) llmInfo += `Quantization: ${model.quantization}\n`;
+            }
+          } catch (e) {
+            console.log('Could not load additional model info:', e);
+          }
+        }
+      }
+      
+      // Show the info in an alert
+      if (llmInfo) {
+        alert(llmInfo);
+      } else {
+        alert('No model details available');
+      }
+    } catch (error) {
+      console.error('Error showing LLM details:', error);
+      alert('Failed to load model details');
+    }
+  }, [aiModel]);
+
   // Custom component to render the three-dots menu
   const renderContactMenu = useCallback((contact: ExtendedSomeonePreview) => {
     return (
@@ -811,10 +789,17 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
               router.push(`/(screens)/contacts/edit/${contact.model.idHash}`);
             }} 
           />
+          {contact.isAI && (
+            <Menu.Item
+              title="Details"
+              leadingIcon="information"
+              onPress={() => handleShowDetails(contact)}
+            />
+          )}
         </Menu>
       </View>
     );
-  }, [menuVisible, t, handleCreateTopic, router, theme.colors.primary]);
+  }, [menuVisible, t, handleCreateTopic, router, theme.colors.primary, handleShowDetails]);
 
   // Updated MeContactSection to include the three-dots menu
   const MeContactSection = React.memo(({ meContact }: { meContact: ExtendedSomeonePreview | null }) => {

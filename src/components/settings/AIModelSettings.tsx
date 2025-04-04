@@ -109,6 +109,19 @@ interface Model extends BaseModel {
   };
 }
 
+// Define additional utility functions
+/**
+ * Get the name part of a filename without extension
+ * 
+ * @param filename The filename to extract the name from
+ * @returns The name without extension
+ */
+function getNameWithoutExtension(filename: string): string {
+  if (!filename) return '';
+  const dotIndex = filename.lastIndexOf('.');
+  return dotIndex === -1 ? filename : filename.substring(0, dotIndex);
+}
+
 export function AIModelSettings({ loading: parentLoading = false, error: parentError }: AIModelSettingsProps) {
   const { t } = useTranslation('settings');
   const { t: tButtons } = useTranslation('buttons');
@@ -572,7 +585,11 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     }
   };
 
-  const handleFileImport = async () => {
+  /**
+   * Handle file import process
+   * Imports a model file from DocumentPicker
+   */
+  const handleFileImport = useCallback(async () => {
     try {
       console.log('[AIModelSettings] Starting file import process');
       
@@ -584,121 +601,64 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         status: 'Selecting file...'
       }));
       console.log('[AIModelSettings] Set importing active=true for file selection');
-
+      
       // Pick file
       const result = await DocumentPicker.getDocumentAsync({
         type: '*/*',
         copyToCacheDirectory: true
       });
-
+      
       if (!result.canceled) {
         const file = result.assets[0];
         console.log(`[AIModelSettings] Selected file: ${file.name}, URI: ${file.uri}`);
         
         // Update importing state
         setImporting(current => ({
-          ...current,
-          file: file.name,
+          ...current, 
           progress: 0.3,
           status: 'Importing model...'
         }));
         console.log('[AIModelSettings] Updated importing state: Importing model... (0.3)');
-
+        
         // Get model manager
         const manager = appModel?.getModelManager();
         if (!manager) {
           throw new Error('Model manager not available');
         }
         console.log('[AIModelSettings] Got model manager, starting import');
-
-        // Set up import options
+        
+        // Create timestamp for naming if needed
+        const now = Date.now();
+        
+        // Create import options with the original filename
         const importOptions = {
-          uri: file.uri,
-          name: file.name.replace(/\.[^/.]+$/, ''), // Remove file extension
+          name: file.name ? getNameWithoutExtension(file.name) : undefined,
           filename: file.name,
-          size: file.size || 0,
-          active: false,
-          deleted: false,
-          creator: 'user'
-        };
-        console.log('[AIModelSettings] Import options:', importOptions);
-
-        // Start import
-        console.log('[AIModelSettings] Calling manager.importFromFile...');
-        const importedModelDef = await manager.importFromFile(file.uri, {
-          name: importOptions.name,
-          filename: importOptions.filename,
-          size: importOptions.size,
-          active: importOptions.active,
-          deleted: importOptions.deleted,
-          creator: importOptions.creator
-        });
-
-        console.log('[AIModelSettings] Model definition imported:', importedModelDef);
-        
-        // Set the model name we're waiting for
-        importedModelRef.current = importedModelDef.name || file.name;
-        
-        setImporting(current => ({
-          ...current,
-          status: 'Setting up AI assistant...',
-          progress: 0.7
-        }));
-        
-        // Get AI assistant model to access owner personId
-        const aiAssistantModel = appModel.getAIAssistantModel();
-        console.log('[AIModelSettings] Got AI assistant model');
-        
-        // Get the model manager to create the LLM properly with hashes
-        const modelManager = appModel.getModelManager();
-        
-        // Prepare the LLM metadata with safe access to properties
-        const llmMetadata: Partial<LLM> = {
-          name: importedModelDef?.name || file.name.replace(/\.[^/.]+$/, ''),
-          filename: file.name, // Use the original filename directly
-          modelType: 'local',
-          deleted: false,
-          active: false,  // Explicitly set as required by validation
+          active: false,  // Start as inactive
           creator: 'user',
-          size: file.size || 0,
-          capabilities: importedModelDef?.capabilities || ['chat', 'inference'],
-          personId: aiAssistantModel?.ownerPersonId,
-          architecture: importedModelDef?.architecture || 'unknown',
-          contextLength: importedModelDef?.metadata?.contextLength || 2048,
-          threads: importedModelDef?.metadata?.threads || 4,
-          parameters: {
-            temperature: 0.7,
-            maxTokens: 2048,
-            threads: importedModelDef?.metadata?.threads || 4,
-            contextSize: importedModelDef?.metadata?.contextLength || 2048,
-          },
-          quantization: importedModelDef?.metadata?.quantization || 'unknown',
-          localModel: {
-            path: importedModelDef?.metadata?.path || '',
-            loaded: false
-          }
+          deleted: false,
+          size: file.size || 0
         };
         
-        // Use the manager's createLLM method to ensure proper hash calculation
-        const importedModel = await modelManager.createLLM(llmMetadata);
+        // Log the import options
+        console.log('[AIModelSettings] Import options:', importOptions);
+        
+        // Remember what model we're importing so we can match it in the import callback
+        importedModelRef.current = importOptions.name;
+        
+        // Initiate import
+        const llmObject = await manager.importFromFile(file.uri, importOptions);
         
         console.log('[AIModelSettings] Created LLM object:', {
-          name: importedModel.name,
-          filename: importedModel.filename,
-          modelType: importedModel.modelType,
-          size: importedModel.size
+          filename: llmObject.filename,
+          name: llmObject.name,
+          modelType: llmObject.modelType,
+          size: llmObject.size
         });
-
-        // Note: We don't clear the importing state here
-        // It will be cleared when we receive the model imported event
-        setPendingImportCompletion(true);
-        console.log('[AIModelSettings] Import initiated, waiting for completion event with pendingImportCompletion=true');
         
-        // Reload models to ensure we see the imported model right away
-        loadModels().catch(error => {
-          console.error('[AIModelSettings] Error reloading models after import initiation:', error);
-        });
-
+        // Set flag to wait for import completion event
+        setPendingImportCompletion(true);
+        
       } else {
         // User cancelled
         console.log('[AIModelSettings] File selection cancelled');
@@ -712,18 +672,13 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       }
     } catch (error) {
       console.error('[AIModelSettings] Error importing file:', error);
-      setError(getErrorMessage(error));
-      
-      // Clear importing state
       setImporting(current => ({
         ...current,
         active: false,
-        file: null,
-        progress: 0,
-        status: null
+        error: String(error)
       }));
     }
-  };
+  }, [appModel, setImporting, importedModelRef]);
 
   const handleUrlImport = async (url: string) => {
     if (!url) return;
@@ -771,52 +726,49 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       // Get the model manager to create the LLM properly with hashes
       const modelManager = appModel.getModelManager();
       
-      // Prepare the LLM metadata with safe access to properties
-      const llmMetadata: Partial<LLM> = {
+      // Create a complete LLM object instead of a partial one
+      const now = Date.now();
+      const llmObject: LLM = {
+        $type$: 'LLM',
         name: importedModelDef?.name || 'model.gguf',
         filename: importedModelDef?.metadata?.filename || 'model.gguf',
         modelType: 'local',
         deleted: false,
-        active: false,  // Explicitly set as required by validation
+        active: false,
         creator: 'user',
+        created: now,
+        modified: now,
+        createdAt: new Date(now).toISOString(),
+        lastUsed: new Date(now).toISOString(),
+        usageCount: 0,
+        lastInitialized: 0,
         size: importedModelDef?.size || 0,
         capabilities: importedModelDef?.capabilities || ['chat', 'inference'],
         personId: aiAssistantModel?.ownerPersonId,
         architecture: importedModelDef?.architecture || 'unknown',
         contextLength: importedModelDef?.metadata?.contextLength || 2048,
+        temperature: 0.7,
+        maxTokens: 2048,
         threads: importedModelDef?.metadata?.threads || 4,
-        parameters: {
-          temperature: 0.7,
-          maxTokens: 2048,
-          threads: importedModelDef?.metadata?.threads || 4,
-          contextSize: importedModelDef?.metadata?.contextLength || 2048,
-        },
-        quantization: importedModelDef?.metadata?.quantization || 'unknown',
-        localModel: {
-          path: importedModelDef?.metadata?.path || '',
-          loaded: false
-        }
+        quantization: importedModelDef?.metadata?.quantization || 'unknown'
       };
       
-      // Use the manager's createLLM method to ensure proper hash calculation
-      const importedModel = await modelManager.createLLM(llmMetadata);
-      
-      console.log('[AIModelSettings] Created LLM object:', {
-        name: importedModel.name,
-        filename: importedModel.filename,
-        modelType: importedModel.modelType,
-        size: importedModel.size,
-        hash: importedModel.hash,
-        idHash: importedModel.idHash
+      // Store the model directly
+      await modelManager.storeModel(llmObject);
+      console.log('[AIModelSettings] Stored LLM object:', {
+        name: llmObject.name,
+        filename: llmObject.filename,
+        modelType: llmObject.modelType,
+        size: llmObject.size
       });
       
       try {
         // Log the imported model details
         console.log(`[AIModelSettings] Imported model details:`, {
-          name: importedModel.name,
-          filename: importedModel.filename,
-          provider: importedModel.provider || 'lama',
-          modelType: importedModel.modelType || 'local'
+          name: importedModelDef.name,
+          filename: importedModelDef.metadata?.filename || 'model.gguf',
+          provider: importedModelDef.provider || 'lama',
+          modelType: importedModelDef.modelType || 'local'
         });
         
         // Ensure aiAssistantModel exists before using it
@@ -858,11 +810,11 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
 
         // Activate the model to ensure contacts and topics are created
         try {
-          console.log(`[AIModelSettings] Activating imported model: ${importedModel.name}`);
+          console.log(`[AIModelSettings] Activating imported model: ${importedModelDef.name}`);
           const modelManager = appModel.getModelManager();
           if (modelManager && typeof modelManager.activateModel === 'function') {
-            await modelManager.activateModel(importedModel.name);
-            console.log(`[AIModelSettings] Model activated successfully: ${importedModel.name}`);
+            await modelManager.activateModel(importedModelDef.name);
+            console.log(`[AIModelSettings] Model activated successfully: ${importedModelDef.name}`);
           } else {
             console.warn(`[AIModelSettings] Cannot activate model - activateModel method not available`);
           }
@@ -880,7 +832,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
         console.log('[AIModelSettings] Updated importing state: Updating models list... (0.9)');
         
         // Mark that we're waiting for the models list to update
-        importedModelRef.current = importedModel.name;
+        importedModelRef.current = importedModelDef.name;
         setPendingImportCompletion(true);
         
         // Load models - this will now work correctly using the proper manager getter

@@ -6,10 +6,10 @@
 
 import React from 'react';
 import { View, StyleSheet, Platform, TouchableOpacity } from 'react-native';
-import { Appbar, Text, Menu, Surface, useTheme, Avatar } from 'react-native-paper';
+import { Appbar, Text, Menu, Surface, useTheme, Avatar, IconButton } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import type { LLMUIModel } from '@src/types/llm';
+import type { LLMUIModel } from '@src/types/ai';
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected';
 
@@ -81,15 +81,16 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   const insets = useSafeAreaInsets();
   const [menuVisible, setMenuVisible] = React.useState(false);
   const { t } = useTranslation('settings');
+  const tChat = useTranslation('chat').t;
   
-  const getStatusText = (status: ConnectionStatus) => {
+  const getStatusIcon = (status: ConnectionStatus) => {
     switch (status) {
       case 'connected':
-        return t('settings.aiProviders.status.connected');
+        return 'antenna';
       case 'connecting':
-        return t('settings.aiProviders.status.connecting');
+        return 'antenna-off';
       case 'disconnected':
-        return t('settings.aiProviders.status.disconnected');
+        return 'antenna-off';
     }
   };
 
@@ -107,7 +108,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         >
           <View style={styles.topicContainer}>
             <Text variant="titleMedium" numberOfLines={1} style={styles.topicName}>
-              {topicName}
+              {topicName || tChat('title')}
             </Text>
             {topicDescription && (
               <Text variant="bodySmall" numberOfLines={1} style={styles.topicDescription}>
@@ -132,9 +133,12 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                   <Text variant="bodySmall" style={styles.modelName}>
                     {selectedModel?.name}
                   </Text>
-                  <Text variant="labelSmall" style={styles.status}>
-                    {getStatusText(status)}
-                  </Text>
+                  <IconButton
+                    icon={getStatusIcon(status)}
+                    size={16}
+                    style={styles.statusIcon}
+                    iconColor={status === 'connected' ? theme.colors.primary : theme.colors.error}
+                  />
                 </View>
               </TouchableOpacity>
             }
@@ -203,10 +207,10 @@ const styles = StyleSheet.create({
   modelName: {
     fontWeight: '600',
     fontSize: 12,
+    marginRight: 4,
   },
-  status: {
-    opacity: 0.5,
-    marginLeft: 4,
-    fontSize: 12,
+  statusIcon: {
+    margin: 0,
+    padding: 0,
   }
 });

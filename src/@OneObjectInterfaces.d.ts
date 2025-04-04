@@ -4,6 +4,7 @@ import type { Recipe, RecipeRule, OneObjectTypeNames, BLOB, Person } from '@refi
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone'
 import type { AIMetadata, AICapability } from './types/one'
 import type { GlobalLLMSettings } from './models/ai/LLMSettingsManager'
+import type { LLMSettings } from './types/ai'
 
 declare module '@OneObjectInterfaces' {
     interface OneUnversionedObjectInterfaces {
@@ -20,22 +21,19 @@ declare module '@OneObjectInterfaces' {
             $type$: 'GlobalLLMSettings';
             creator: string;
         };
+        LLMSettings: {
+            $type$: 'LLMSettings';
+            name: string;
+            llm: string;
+        };
     }
 
     interface OneVersionedObjectInterfaces {
         AIMetadata: AIMetadata;
         GlobalLLMSettings: GlobalLLMSettings;
         LLM: LLM;
-        Topic: {
-            $type$: 'Topic';
-            id: string;
-            name?: string;
-            description?: string;
-            created: number;
-            modified: number;
-            messages?: any[];
-            participants?: string[];
-        };
+        LLMSettings: LLMSettings;
+        Topic: Topic;
     }
     
     /**
@@ -76,9 +74,8 @@ declare module '@OneObjectInterfaces' {
         checksum?: string;
         provider?: string;
         modelLoaded?: boolean;
-        modelPath: string;
         $versionHash$?: string;
     }
 }
 
-export type { AIMetadata, AICapability, GlobalLLMSettings, LLM }; 
+export type { AIMetadata, AICapability, GlobalLLMSettings, LLM, LLMSettings }; 

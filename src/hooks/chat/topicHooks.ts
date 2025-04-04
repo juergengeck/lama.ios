@@ -201,16 +201,29 @@ export function useTopics(
               );
               const channelInfo = channelInfoObjects[0];
               
+              // Calculate correct participant count based on topic type
+              let participantCount = 0;
+              if (room.topic.id === 'EveryoneTopic' || room.topic.id === 'GlueOneTopic') {
+                // System topics always have the owner as participant
+                participantCount = 1;
+              } else if (room.topic.id.startsWith('chat-with-')) {
+                // AI chat topics always have the owner and the AI assistant
+                participantCount = 2;
+              } else {
+                // Normal topics have the owner plus any shared users
+                participantCount = (channelInfo?.sharedWith?.length || 0) + 1;
+              }
+              
               console.log(`[useTopics] Topic ${room.topic.id} (${room.topic.name}): ${
                 messages.length > 0 ? 'Has messages' : 'No messages'}, Participants: ${
-                channelInfo?.sharedWith?.length || 0}`);
+                participantCount}`);
 
               const item: TopicListItem = {
                 id: room.topic.id,
                 name: room.topic.name || 'Untitled Topic',
                 lastMessage: lastMessage?.data?.text || '',
                 lastMessageTimestamp: lastMessage?.creationTime?.getTime() || Date.now(),
-                participantCount: channelInfo?.sharedWith?.length || 0
+                participantCount
               };
               return item;
             } catch (error) {

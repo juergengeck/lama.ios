@@ -48,10 +48,17 @@ Topic creation follows a specific sequence that must be followed to ensure prope
    - This initializes the channel head
    - Triggers storage events that complete topic registration
 
+4. Wait for storage event completion
+   - Storage layer emits event when message is stored
+   - ChannelManager's `processNewVersion` handles event
+   - Head pointer is updated
+   - Channel is fully initialized
+
 This sequence is required because:
 - The channel needs a valid head to be properly initialized
 - Storage events from the first message complete the topic registration
 - The sequence cannot be reordered or have steps skipped
+- Messages cannot be retrieved until the storage event completes
 
 #### Example:
 
@@ -64,6 +71,17 @@ const topicRoom = await topicModel.enterTopicRoom(id);
 
 // Send initial message to initialize channel and trigger storage events
 await topicRoom.sendMessage("Topic created");
+
+// Wait for storage event to complete before trying to read messages
+await new Promise<void>((resolve) => {
+  const unsubscribe = channelManager.onUpdated.listen(() => {
+    unsubscribe();
+    resolve();
+  });
+});
+
+// Now the channel is fully initialized and messages can be retrieved
+const messages = await topicRoom.retrieveAllMessages();
 ```
 
 ### Topic ID Structure

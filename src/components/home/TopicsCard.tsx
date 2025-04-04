@@ -28,11 +28,11 @@ export function TopicsCard() {
   const topics = useTopics(model?.topicModel, model?.channelManager, 10); // Limit to 10 entries
 
   const handleTopicPress = (topicId: string) => {
-    router.push(`/chat/${topicId}`);
+    router.push(`/(screens)/topics/${topicId}`);
   };
 
   const handleAddTopic = () => {
-    router.push('/chat/new');
+    router.push('/(screens)/topics/new');
   };
 
   // If model is not initialized, show a loading state
@@ -78,12 +78,16 @@ export function TopicsCard() {
                   style={styles.topicItem}
                 >
                   <View style={styles.topicContent}>
-                    <Text style={themedStyles.itemTitle}>{topic.name}</Text>
-                    <Text style={themedStyles.itemDescription}>{topic.lastMessage}</Text>
+                    <Text style={[themedStyles.itemTitle, styles.topicTitle]} numberOfLines={1} ellipsizeMode="tail">
+                      {topic.name}
+                    </Text>
+                    <Text style={[themedStyles.itemDescription, styles.topicDescription]} numberOfLines={2} ellipsizeMode="tail">
+                      {topic.lastMessage}
+                    </Text>
                   </View>
                   <View style={styles.rightContent}>
                     <Text style={styles.participantCount}>
-                      {topic.participantCount} participants
+                      {topic.participantCount} {topic.participantCount === 1 ? 'participant' : 'participants'}
                     </Text>
                     <IconButton icon="chevron-right" size={20} />
                   </View>
@@ -114,6 +118,14 @@ const styles = StyleSheet.create({
   },
   topicContent: {
     flex: 1,
+    maxWidth: '75%', // Limit width to 75% of container
+  },
+  topicTitle: {
+    fontSize: 16,
+  },
+  topicDescription: {
+    fontSize: 14,
+    opacity: 0.6,
   },
   rightContent: {
     flexDirection: 'row',

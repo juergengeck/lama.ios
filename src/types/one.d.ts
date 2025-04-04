@@ -45,11 +45,7 @@ declare module '@refinio/one.core/lib/recipes' {
   interface RecipeTypes {
     'AIMetadata': AIMetadata;
     'AICapability': AICapability;
-  }
-
-  interface OneObjectTypeNames {
-    'AIMetadata': 'AIMetadata';
-    'AICapability': 'AICapability';
+    'LLMSettings': import('../types/ai').LLMSettings;
   }
 }
 
@@ -60,21 +56,30 @@ declare module '@OneObjectInterfaces' {
   }
 
   interface OneIdObjectInterfaces {
-    AIMetadata: AIMetadata;
+    AIMetadata: {
+      $type$: 'AIMetadata';
+      filename: string;
+    };
+    LLMSettings: {
+      $type$: 'LLMSettings';
+      name: string;
+      llm: string;
+    };
   }
 
   interface OneVersionedObjectInterfaces {
     AIMetadata: AIMetadata;
+    LLMSettings: import('../types/ai').LLMSettings;
   }
 }
 
 declare module '@refinio/one.core' {
-  export * from '@refinio/one.core/lib';
+  // Type declarations for one.core/lib
 }
 
 declare module '@refinio/one.models' {
-  export * from '@refinio/one.models/lib';
-  export interface Questionnaire {
+  // Type declarations for one.models/lib
+  interface Questionnaire {
     url?: string;
     name?: string;
     title?: string;

@@ -141,9 +141,23 @@ declare module 'llama.rn' {
     parameters: number;
     contextLength: number;
   }
+  
+  export interface CompletionResult {
+    content: string;
+    tokens_predicted?: number;
+    tokens_evaluated?: number;
+    stop_reason?: number;
+  }
 
   export class LlamaContext {
-    completion(params: CompletionParams, onToken?: (token: TokenData) => void): Promise<string>;
+    id: number;
+    gpu: boolean;
+    reasonNoGPU?: string;
+    model?: {
+      architecture?: string;
+    };
+    
+    completion(params: CompletionParams, onToken?: (token: TokenData) => void): Promise<CompletionResult>;
     release(): Promise<void>;
   }
 

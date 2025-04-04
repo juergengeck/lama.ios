@@ -405,6 +405,12 @@ export async function createContactForLLM(
   topicName?: string,
   onModelImported?: () => void
 ): Promise<string> {
+  // Validate inputs
+  if (!llmName) {
+    console.error(`[createContactForLLM] Missing model name, cannot create contact`);
+    throw new Error('Model name is required to create a contact');
+  }
+
   console.log(`[createContactForLLM] Creating contact for ${llmName} with ID ${llmId}`);
   
   // Step 1: Get canonical personId 
@@ -460,10 +466,20 @@ export async function createContactForLLM(
   if (shouldCreateTopic && topicModel) {
     console.log(`[createContactForLLM] Creating topic for new contact ${llmName}`);
     
-    // Generate topic name
-    const sanitizedTopicName = (topicName || `Chat with ${llmName}`).trim();
+    // Generate deterministic topic ID
+    const topicId = `chat-with-${llmName.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
     
-    await createTopic(sanitizedTopicName, llmId);
+    try {
+      // Create topic with standardized name and ID
+      const sanitizedTopicName = (topicName || `Chat with ${llmName}`).trim();
+      
+      // Use the createTopic utility function that handles the full creation sequence
+      console.log(`[createContactForLLM] Creating topic with name "${sanitizedTopicName}" and ID "${topicId}"`);
+      await createTopic(sanitizedTopicName, topicId);
+    } catch (error) {
+      console.error(`[createContactForLLM] Error creating topic:`, error);
+      // Don't rethrow - continue without a topic
+    }
   }
   
   // Notify that model import is complete
@@ -478,10 +494,15 @@ export async function createContactForLLM(
  * Create a topic with the given name and optional ID
  * @param name The name of the topic (required)
  * @param initialTopicId Optional topic ID, will be generated if not provided
+ * @param llmSettings Optional LLMSettings object to post as a welcome message for audit purposes
  * @returns The topic ID
  * @throws {Error} If name is undefined, empty, or contains only whitespace
  */
-export async function createTopic(name: string | undefined, initialTopicId?: string): Promise<string> {
+export async function createTopic(
+  name: string | undefined, 
+  initialTopicId?: string,
+  llmSettings?: any
+): Promise<string> {
   if (!name) {
     throw new Error('Topic name parameter is required');
   }
@@ -502,14 +523,113 @@ export async function createTopic(name: string | undefined, initialTopicId?: str
     throw new Error('Failed to create topic');
   }
 
-  // Enter topic room to initialize the channel
+  // Enter the topic room
   const topicRoom = await model.topicModel.enterTopicRoom(generatedId);
   if (!topicRoom) {
     throw new Error('Failed to enter topic room');
   }
 
-  // Initialize channel with first message
-  await topicRoom.sendMessage('Topic created');
+  // If this is a "Chat with" topic for an LLM and no settings provided, try to get them
+  if (!llmSettings && sanitizedName.startsWith('Chat with ') && generatedId.startsWith('chat-with-')) {
+    try {
+      const modelName = sanitizedName.substring('Chat with '.length);
+      console.log(`[createTopic] Looking for LLM settings for model: ${modelName}`);
+      
+      // Try to get the LLMManager
+      const llmManager = model.getModelManager?.();
+      if (llmManager) {
+        // Get all models and find the one with matching name
+        const models = await llmManager.listModels();
+        const llmModel = models.find(m => m.name === modelName);
+        
+        if (llmModel) {
+          // Try to use the topic name directly to get settings
+          // Most LLMSettings now have the topic name as their name property
+          const topicBasedSettingsKey = sanitizedName;
+          
+          // Use findKnownModel which is a public method
+          const settings = llmManager.findKnownModel?.(topicBasedSettingsKey) || 
+                           llmManager.findKnownModel?.(modelName);
+          
+          if (settings) {
+            llmSettings = settings;
+            console.log(`[createTopic] Found LLM settings for topic: ${sanitizedName}`);
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(`[createTopic] Error getting LLM settings for topic: ${error}`);
+      // Continue without settings if there was an error
+    }
+  }
+
+  // If we have LLM settings, format them for display and post as the welcome message
+  if (llmSettings) {
+    try {
+      // Get the LLM object from its ID hash
+      let llmObj: any = null;
+      
+      try {
+        if (llmSettings.llm) {
+          const { getObjectByIdHash } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
+          llmObj = await getObjectByIdHash(llmSettings.llm);
+        }
+      } catch (error) {
+        console.warn(`[createTopic] Error getting LLM from ID hash: ${error}`);
+      }
+      
+      if (llmObj) {
+        // Format the model settings for the welcome message
+        const settingsMsg = `Topic created with model: ${llmObj.name}
+Model version: ${llmObj.architecture || 'Unknown'} (${llmObj.quantization || 'Unknown'})
+Context size: ${llmObj.contextLength || 'Default'} tokens
+Parameters: 
+- Temperature: ${llmObj.temperature || 'Default'}
+- Max tokens: ${llmObj.maxTokens || 'Default'}
+- Threads: ${llmObj.threads || 'Default'}
+Settings ID: ${llmSettings.name}
+Created: ${llmSettings.createdAt}
+Modified: ${new Date(llmSettings.modified).toISOString()}
+`;
+        // Post the formatted message to the topic
+        await topicRoom.sendMessage(settingsMsg);
+      } else {
+        // Fall back to basic message if we couldn't get the LLM object
+        await topicRoom.sendMessage(`Topic created with model settings: ${llmSettings.name}`);
+      }
+    } catch (error) {
+      console.error('[createTopic] Error posting LLM settings:', error);
+      // Fall back to standard message if error occurs
+      await topicRoom.sendMessage("Topic created");
+    }
+  } else {
+    // Initialize channel with default message if no settings provided
+    await topicRoom.sendMessage("Topic created");
+  }
+
+  // Add journal entry for topic creation
+  if (model.journalModel) {
+    try {
+      const entry = {
+        $type$: 'JournalEntry',
+        id: `topic-created-${generatedId}-${Date.now()}`,
+        timestamp: Date.now(),
+        type: 'topic_created',
+        data: {
+          topicId: generatedId,
+          topicName: sanitizedName,
+          event: 'created'
+        }
+      };
+      model.journalModel.onUpdated.emit({
+        type: 'topic_created',
+        entry
+      });
+    } catch (error) {
+      console.error('[createTopic] Failed to create journal entry:', error);
+      // Don't throw - topic creation was successful
+    }
+  }
 
   return generatedId;
 }
@@ -748,7 +868,16 @@ export async function getOrCreateTopicForLLM(
     return undefined;
   }
 
-  return topicModel.enterTopicRoom(topic.id);
+  // Enter the topic room
+  const topicRoom = await topicModel.enterTopicRoom(topic.id);
+  if (!topicRoom) {
+    return undefined;
+  }
+
+  // Initialize channel with first message
+  await topicRoom.sendMessage("Topic created");
+
+  return topicRoom;
 }
 
 export async function getSomeoneForLLM(modelNameOrLLM: string | LLM): Promise<Someone | undefined> {

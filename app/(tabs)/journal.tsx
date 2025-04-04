@@ -9,27 +9,6 @@ import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
 import CalendarScreen from '../(screens)/calendar';
 
-// Simple diagnostic component
-function DiagnosticPanel({ journalModel }: { journalModel: any }) {
-    return (
-        <Card style={{ marginBottom: 10 }}>
-            <Card.Title title="Journal Diagnostics" />
-            <Card.Actions>
-                <Button
-                    onPress={() => {
-                        console.log('JournalModel:', journalModel);
-                        if (journalModel) {
-                            console.log('Channel manager:', journalModel.channelManager);
-                        }
-                    }}
-                >
-                    Log Debug
-                </Button>
-            </Card.Actions>
-        </Card>
-    );
-}
-
 export default function JournalScreen() {
     const { instance, isAuthenticated } = useInstance();
     const { t } = useTranslation('journal');
@@ -237,8 +216,6 @@ export default function JournalScreen() {
 
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-            <DiagnosticPanel journalModel={instance?.journalModel} />
-            
             <View style={styles.header}>
                 <Text style={styles.title}>{t('title')}</Text>
                 <View style={styles.viewToggle}>

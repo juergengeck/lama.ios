@@ -11,15 +11,29 @@ import RoleCertificate from './RoleCertificate';
 import { LLMRecipe } from './llm';
 import { JournalEntryRecipe } from './JournalRecipes';
 import { GlobalLLMSettingsRecipe } from './GlobalLLMSettingsRecipe';
-// Import AIRecipes which may have a conflicting LLM definition
-import AIRecipes from './AIRecipes';
+import LLMSettingsRecipes, { LLMSettingsRecipe } from './LLMSettingsRecipe';
 
-// Application recipes in registration order
+// Debug log to check what LLMSettingsRecipes contains
+console.log('[RECIPES] LLMSettingsRecipe definition:', 
+  LLMSettingsRecipe ? 
+  `Found (type: ${LLMSettingsRecipe.$type$}, name: ${LLMSettingsRecipe.name})` : 
+  'Not found');
+
+// Verify the recipe array
+console.log('[RECIPES] LLMSettingsRecipes array:', 
+  Array.isArray(LLMSettingsRecipes) ? 
+  `Array with ${LLMSettingsRecipes.length} items` : 
+  'Not an array');
+
+// Application recipes in registration order 
+// Make sure each recipe appears exactly once
 export const ALL_RECIPES: Recipe[] = [
   // Core functionality
   RoleCertificate.Recipe,
   LLMRecipe,
   GlobalLLMSettingsRecipe,
+  // Include LLMSettingsRecipe only once
+  LLMSettingsRecipe,
   
   // Journal
   JournalEntryRecipe,
@@ -27,10 +41,22 @@ export const ALL_RECIPES: Recipe[] = [
   // Communication
   MessageRecipe,
   TypingStatusRecipe,
-
-  // Log AI Recipes to check for conflicts
-  ...AIRecipes,
 ];
+
+// Log all registered recipes for diagnostics
+console.log('[RECIPES] Registered recipes:', ALL_RECIPES.map(recipe => {
+  const name = recipe.name || 'unnamed';
+  return `${recipe.$type$} - ${name}`;
+}));
+
+// Check for duplicate recipes
+const recipeNames = ALL_RECIPES.map(recipe => recipe.name);
+const uniqueNames = new Set(recipeNames);
+if (recipeNames.length !== uniqueNames.size) {
+  const duplicates = recipeNames.filter((name, index) => 
+    recipeNames.indexOf(name) !== index);
+  console.warn('[RECIPES] ⚠️ Found duplicate recipes:', [...new Set(duplicates)]);
+}
 
 // Export individual recipes for direct access
 export {
@@ -39,5 +65,7 @@ export {
   MessageRecipe,
   TypingStatusRecipe,
   JournalEntryRecipe,
-  GlobalLLMSettingsRecipe
+  GlobalLLMSettingsRecipe,
+  LLMSettingsRecipe,
+  LLMSettingsRecipes
 }; 

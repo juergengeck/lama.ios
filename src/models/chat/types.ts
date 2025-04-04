@@ -1,6 +1,6 @@
 import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
-import type { Topic, ChatMessage as OneChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Topic, ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import type { SHA256IdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 /**
@@ -14,13 +14,20 @@ export interface Model {
 }
 
 /**
- * Chat message extending ONE's ChatMessage type
+ * UI representation of a chat message with reference to the core message
  */
-export interface ChatMessage extends OneChatMessage {
-  authorIdHash: SHA256IdHash<Person>;
-  timestamp: number;
-  content: string;
-  attachments?: any[];
+export interface ChatMessageCard {
+  hash: SHA256Hash;  // Reference to the ChatMessage object
+  messageRef?: ChatMessage;  // Optional cached message data
+  isUser?: boolean;
+  isAI?: boolean;
+  isSystem?: boolean;
+  creationTime?: Date;  // Message creation timestamp
+  metadata?: {
+    isAI?: boolean;
+    modelName?: string;
+    [key: string]: any;
+  };
 }
 
 /**
@@ -29,7 +36,7 @@ export interface ChatMessage extends OneChatMessage {
 export interface ChatSession {
   id: string;
   model: Model;
-  messages: ChatMessage[];
+  messages: ChatMessageCard[];
   createdAt: number;
   updatedAt: number;
 }
@@ -38,7 +45,7 @@ export interface ChatSession {
  * Chat state for UI components
  */
 export interface ChatState {
-  messages: ChatMessage[];
+  messages: ChatMessageCard[];
   topic?: Topic;
   isProcessing: boolean;
   error: Error | null;

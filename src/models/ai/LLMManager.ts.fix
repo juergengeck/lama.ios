@@ -234,71 +234,59 @@ private async initChannel(): Promise<boolean> {
 /**
  * Adds an LLM object to the channel with proper validation
  * @param llm The LLM object to add
- * @returns Promise<boolean> true if the model was successfully added
+ * @returns Promise<void>
  */
-private async addLLMToChannel(llm: LLM): Promise<boolean> {
-  try {
-    console.log(`[LLMManager.addLLMToChannel] Adding LLM to channel: ${llm.name}`);
-    
-    // 1. Validate required fields
-    const requiredFields = ['name', 'filename', 'creator', 'created', 'modified'];
-    const missingFields = requiredFields.filter(field => !(field in llm));
-    
-    if (missingFields.length > 0) {
-      console.error(`[LLMManager.addLLMToChannel] LLM object missing required fields: ${missingFields.join(', ')}`);
-      return false;
-    }
-    
-    // 2. Ensure channel is initialized
-    const channelInitialized = await this.initChannel();
-    if (!channelInitialized) {
-      console.error(`[LLMManager.addLLMToChannel] Channel initialization failed`);
-      return false;
-    }
-    
-    // 3. Add LLM to channel
-    try {
-      await this.channelManager.postToChannel(this._llmChannelId, llm);
-      console.log(`[LLMManager.addLLMToChannel] Posted LLM to channel: ${llm.name}`);
-    } catch (error) {
-      console.error(`[LLMManager.addLLMToChannel] Error posting to channel: ${error}`);
-      return false;
-    }
-    
-    // 4. CRITICAL: Synchronize head pointer after post
-    const headPointerSynced = await this.syncHeadPointer();
-    if (!headPointerSynced) {
-      console.error(`[LLMManager.addLLMToChannel] Failed to synchronize head pointer after post`);
-      // Continue despite error - the object was posted but head pointer might be stale
-    }
-    
-    // 5. Verify the model was added by retrieving it
-    try {
-      const objects = await this.channelManager.getObjects({
-        channelId: this._llmChannelId,
-        type: 'LLM' as OneObjectTypeNames,
-        timestamp: Date.now()
-      });
-      
-      const modelExists = objects.some(obj => 
-        (obj.data as LLM).filename === llm.filename
-      );
-      
-      if (!modelExists) {
-        console.error(`[LLMManager.addLLMToChannel] Post-import check: Model ${llm.name} NOT FOUND in channel`);
-        return false;
-      }
-      
-      console.log(`[LLMManager.addLLMToChannel] Post-import check: Model ${llm.name} successfully verified in channel`);
-      return true;
-    } catch (error) {
-      console.error(`[LLMManager.addLLMToChannel] Error verifying model: ${error}`);
-      return false;
-    }
-  } catch (error) {
-    console.error(`[LLMManager.addLLMToChannel] Unexpected error: ${error}`);
-    return false;
+private async addLLMToChannel(llm: LLM): Promise<void> {
+  console.log(`[LLMManager.addLLMToChannel] Adding LLM to channel: ${llm.name}`);
+  
+  // 1. Validate required fields
+  const requiredFields = ['name', 'filename', 'creator', 'created', 'modified'];
+  const missingFields = requiredFields.filter(field => !(field in llm));
+  
+  if (missingFields.length > 0) {
+    const error = new Error(`LLM object missing required fields: ${missingFields.join(', ')}`);
+    console.error(`[LLMManager.addLLMToChannel] ${error.message}`);
+    throw error;
   }
+  
+  // 2. Ensure channel is initialized
+  await this.initChannel();
+  
+  // 3. Add LLM to channel
+  try {
+    await this.channelManager.postToChannel(this._llmChannelId, llm);
+    console.log(`[LLMManager.addLLMToChannel] Posted LLM to channel: ${llm.name}`);
+  } catch (error) {
+    console.error(`[LLMManager.addLLMToChannel] Error posting to channel:`, error);
+    throw error;
+  }
+  
+  // 4. CRITICAL: Synchronize head pointer after post
+  const headPointerSynced = await this.syncHeadPointer();
+  if (!headPointerSynced) {
+    const error = new Error('Failed to synchronize head pointer after post');
+    console.error(`[LLMManager.addLLMToChannel] ${error.message}`);
+    throw error;
+  }
+  
+  // 5. Verify the model was added by retrieving it
+  const objects = await this.channelManager.getObjects({
+    channelId: this._llmChannelId,
+    type: 'LLM' as OneObjectTypeNames,
+    timestamp: Date.now()
+  });
+  
+  const modelExists = objects.some(obj => 
+    (obj.data as LLM).filename === llm.filename
+  );
+  
+  if (!modelExists) {
+    const error = new Error(`Post-import check: Model ${llm.name} NOT FOUND in channel`);
+    console.error(`[LLMManager.addLLMToChannel] ${error.message}`);
+    throw error;
+  }
+  
+  console.log(`[LLMManager.addLLMToChannel] Post-import check: Model ${llm.name} successfully verified in channel`);
 }
 
 /**

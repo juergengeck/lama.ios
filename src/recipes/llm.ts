@@ -8,10 +8,9 @@ import type { LLM } from '../@OneObjectInterfaces'
  * NOTE: This recipe uses the LLM interface from src/@OneObjectInterfaces.d.ts,
  * which is the canonical definition for LLM objects in the application.
  * 
- * IMPORTANT: The modelPath property must be included in this recipe as a non-optional
- * property to ensure proper model storage. When a LLM object is stored in a channel,
- * all properties must be defined in this recipe, otherwise ONE will reject the object
- * with an "Unknown properties" error.
+ * IMPORTANT: The modelPath property has been removed from this recipe and LLM objects.
+ * Path information is now stored only in the LLMSettings wrapper object, providing
+ * better separation between persistent data and runtime configuration.
  * 
  * This follows the pattern described in one.core README.md where each property
  * in the interface must have a corresponding entry in the recipe's rule array.
@@ -23,10 +22,6 @@ export const LLMRecipe: Recipe = {
     $type$: 'Recipe',
     name: 'LLM',
     rule: [
-        {
-            itemprop: '$type$',
-            itemtype: { type: 'string', regexp: /^LLM$/ }
-        },
         {
             itemprop: 'name',
             itemtype: { type: 'string' },
@@ -165,15 +160,6 @@ export const LLMRecipe: Recipe = {
         {
             itemprop: 'modelLoaded',
             itemtype: { type: 'boolean' },
-            optional: true
-        },
-        {
-            itemprop: 'modelPath',
-            itemtype: { type: 'string' }
-        },
-        {
-            itemprop: '$versionHash$',
-            itemtype: { type: 'string' },
             optional: true
         }
     ]

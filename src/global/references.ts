@@ -27,65 +27,14 @@ globalRef.__OEvent = OEvent;
 globalRef.StateMachine = StateMachine;
 globalRef.OEvent = OEvent;
 
-// Add debug wrapper for StateMachine to trace issues
-const OriginalStateMachine = StateMachine;
-
-// Create a debug wrapper around the StateMachine
-// Create a debug wrapper for better tracing
-function DebugStateMachine() {
-    console.log('[DebugStateMachine] Creating instance');
-    // @ts-ignore - we know what we're doing here
-    OriginalStateMachine.apply(this, arguments);
-}
-
-// Add all the prototype methods
-DebugStateMachine.prototype = {
-    ...OriginalStateMachine.prototype,
-    addState(state: string) {
-        console.log(`[DebugStateMachine] Adding state: ${state}`);
-        // @ts-ignore - we know what we're doing here
-        return OriginalStateMachine.prototype.addState.apply(this, arguments);
-    },
-    addTransition(sourceState: string, event: string, targetState: string) {
-        console.log(`[DebugStateMachine] Adding transition: ${sourceState} -> ${targetState} on event '${event}'`);
-        // @ts-ignore - we know what we're doing here
-        return OriginalStateMachine.prototype.addTransition.apply(this, arguments);
-    },
-    triggerEvent(event: string) {
-        console.log(`[DebugStateMachine] Triggering event: '${event}' from state '${this.currentState}'`);
-        try {
-            // @ts-ignore - we know what we're doing here
-            const result = OriginalStateMachine.prototype.triggerEvent.apply(this, arguments);
-            console.log(`[DebugStateMachine] After event '${event}', new state is '${this.currentState}'`);
-            return result;
-        } catch (err) {
-            console.error(`[DebugStateMachine] ERROR in triggerEvent('${event}'):`, err);
-            throw err;
-        }
-    }
-};
-
-// Make the debug wrapper have the same prototype
-DebugStateMachine.prototype = OriginalStateMachine.prototype;
-
-try {
-    // Replace the global StateMachine with our debug wrapper
-    globalRef.StateMachine = DebugStateMachine;
-    globalRef.__StateMachine = DebugStateMachine;
-
-    console.log('[GlobalReferences] Installed debug wrapper for StateMachine');
-} catch (err) {
-    console.error('[GlobalReferences] Error creating debug wrapper:', err);
-}
-
 // Force import the Model module to ensure it sees our globals
 // This is a hack, but it's necessary in React Native's module system
 try {
   // We use this technique to force the module to load
   // but we don't need to use the import directly
   console.log('[GlobalReferences] Successfully pre-loaded Model module', {
-    Model: typeof ModelModule.Model,
-    ModelUses: ModelModule.Model ? 'Has own StateMachine' : 'Uses global StateMachine'
+    Model: typeof ModelModule,
+    ModelLoaded: !!ModelModule
   });
 } catch (err) {
   console.error('[GlobalReferences] Error pre-loading Model module:', err);

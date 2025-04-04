@@ -89,12 +89,25 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
               );
               const channelInfo = channelData[0];
 
+              // Calculate correct participant count based on topic type
+              let participantCount = 0;
+              if (topic.id === 'EveryoneTopic' || topic.id === 'GlueOneTopic') {
+                // System topics always have the owner as participant
+                participantCount = 1;
+              } else if (topic.id.startsWith('chat-with-')) {
+                // AI chat topics always have the owner and the AI assistant
+                participantCount = 2;
+              } else {
+                // Normal topics have the owner plus any shared users
+                participantCount = (channelInfo?.sharedWith?.length || 0) + 1;
+              }
+
               const item: TopicListItem = {
                 id: topic.id,
                 name: topic.name || 'Untitled Topic',
                 lastMessage: messages[0]?.data?.text || '',
                 lastMessageTimestamp: messages[0]?.creationTime?.getTime() || 0,
-                participantCount: channelInfo?.sharedWith?.length || 0
+                participantCount
               };
               
               console.log(`[TopicList] Processed topic: ${item.name} (${item.id})`);
@@ -167,7 +180,7 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
             onPress={() => onTopicSelect(item.id)}
             right={() => (
               <Text style={styles.participantCount}>
-                {item.participantCount} participants
+                {item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}
               </Text>
             )}
           />

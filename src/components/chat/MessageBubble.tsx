@@ -7,9 +7,9 @@ export type MessageStatus = 'sending' | 'sent' | 'delivered' | 'seen' | 'error';
 
 export interface MessageBubbleProps {
   /**
-   * The message content
+   * The message text
    */
-  content: string;
+  text: string;
   
   /**
    * Whether this is a user message (right) or LLM message (left)
@@ -33,7 +33,7 @@ export interface MessageBubbleProps {
 }
 
 export function MessageBubble({ 
-  content, 
+  text, 
   isUser, 
   timestamp, 
   status = 'sent',
@@ -49,9 +49,12 @@ export function MessageBubble({
     }
   ];
   
-  const textStyle = {
-    color: isUser ? theme.colors.onPrimary : theme.colors.onSurfaceVariant,
-  };
+  const textStyle = [
+    styles.text,
+    {
+      color: isUser ? theme.colors.onPrimary : theme.colors.onSurfaceVariant,
+    }
+  ];
   
   const timeString = timestamp.toLocaleTimeString([], { 
     hour: '2-digit', 
@@ -60,29 +63,28 @@ export function MessageBubble({
 
   const markdownStyles = {
     body: {
-      color: textStyle.color,
+      color: isUser ? theme.colors.onPrimary : theme.colors.onSurfaceVariant,
       fontSize: 16,
       lineHeight: 20,
     } as TextStyle,
     code_inline: {
-      color: textStyle.color,
-      backgroundColor: isUser ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
-      fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
-      fontSize: 14,
+      backgroundColor: isUser ? theme.colors.primaryContainer : theme.colors.surface,
+      color: isUser ? theme.colors.onPrimaryContainer : theme.colors.onSurface,
+      borderRadius: 4,
       paddingHorizontal: 4,
-      borderRadius: 3,
+      paddingVertical: 2,
+      fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
     } as TextStyle,
     code_block: {
-      color: textStyle.color,
-      backgroundColor: isUser ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
-      fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
-      fontSize: 14,
+      backgroundColor: isUser ? theme.colors.primaryContainer : theme.colors.surface,
+      color: isUser ? theme.colors.onPrimaryContainer : theme.colors.onSurface,
+      borderRadius: 8,
       padding: 8,
-      borderRadius: 4,
       marginVertical: 4,
+      fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
     } as TextStyle,
     fence: {
-      color: textStyle.color,
+      color: isUser ? theme.colors.onPrimary : theme.colors.onSurfaceVariant,
       backgroundColor: isUser ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.05)',
       fontFamily: Platform.select({ ios: 'Menlo', android: 'monospace' }),
       fontSize: 14,
@@ -113,10 +115,10 @@ export function MessageBubble({
       <View style={bubbleStyle}>
         {isMarkdown ? (
           <Markdown style={markdownStyles}>
-            {content}
+            {text}
           </Markdown>
         ) : (
-          <Text style={[styles.text, textStyle]}>{content}</Text>
+          <Text style={[styles.text, textStyle]}>{text}</Text>
         )}
         <View style={styles.metadata}>
           <Text style={[styles.timestamp, textStyle]}>
