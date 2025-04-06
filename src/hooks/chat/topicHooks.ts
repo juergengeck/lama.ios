@@ -179,9 +179,43 @@ export function useTopics(
       try {
         // Get all topic rooms
         console.log('[useTopics] Calling topicModel.getAllTopicRooms()');
-        const rooms = await topicModel.getAllTopicRooms();
+        
+        // Handle the case where getAllTopicRooms doesn't exist - use alternative methods
+        let rooms = {};
+        if (typeof topicModel.getAllTopicRooms === 'function') {
+          rooms = await topicModel.getAllTopicRooms() || {};
+        } else {
+          console.log('[useTopics] getAllTopicRooms not found, using alternative method');
+          // Alternative implementation: Query topics directly from the store
+          try {
+            // Get all topics from the topics collection
+            if (topicModel.topics && typeof topicModel.topics.getAll === 'function') {
+              const allTopics = await topicModel.topics.getAll();
+              console.log('[useTopics] Got topics from store, count:', Object.keys(allTopics || {}).length);
+              
+              // Convert topics to room-like objects
+              rooms = Object.values(allTopics || {}).reduce((acc, topic) => {
+                if (topic && topic.id) {
+                  acc[topic.id] = {
+                    id: topic.id,
+                    name: topic.name || topic.id,
+                    mainChannelId: topic.channel
+                  };
+                }
+                return acc;
+              }, {});
+            } else {
+              console.warn('[useTopics] Cannot access topics collection, using empty rooms list');
+            }
+          } catch (error) {
+            console.error('[useTopics] Error getting topics from store:', error);
+          }
+        }
+        
         console.log('[useTopics] Topic rooms result:', rooms ? `Found ${Object.keys(rooms).length} rooms` : 'No rooms found');
-        if (!rooms) return;
+        if (!rooms || Object.keys(rooms).length === 0) {
+          console.log('[useTopics] No rooms found, will only check for system topics');
+        }
 
         // Check for system topics specifically (EveryoneTopic and GlueTopic)
         console.log('[useTopics] Checking for system topics in model');
@@ -416,25 +450,56 @@ export function useTopics(
     loadTopics();
     
     // Set up listeners for topic changes
-    const unsubscribeAdded = topicModel.onTopicAdded.listen(topicId => {
-      console.log(`[useTopics] Topic added event: ${topicId}`);
-      loadTopics();
-    });
+    let unsubscribeAdded = { remove: () => {} };
+    let unsubscribeRemoved = { remove: () => {} };
+    let unsubscribeUpdated = { remove: () => {} };
     
-    const unsubscribeRemoved = topicModel.onTopicRemoved.listen(topicId => {
-      console.log(`[useTopics] Topic removed event: ${topicId}`);
-      loadTopics();
-    });
-    
-    const unsubscribeUpdated = channelManager.onUpdated.listen(() => {
-      console.log(`[useTopics] Channel updated event`);
-      loadTopics();
-    });
+    try {
+      // Only set up listeners if they exist
+      if (topicModel.onTopicAdded && typeof topicModel.onTopicAdded.listen === 'function') {
+        unsubscribeAdded = topicModel.onTopicAdded.listen((topicId: string) => {
+          console.log(`[useTopics] Topic added event: ${topicId}`);
+          loadTopics();
+        });
+      } else {
+        console.warn('[useTopics] onTopicAdded event listener not available');
+      }
+      
+      if (topicModel.onTopicRemoved && typeof topicModel.onTopicRemoved.listen === 'function') {
+        unsubscribeRemoved = topicModel.onTopicRemoved.listen((topicId: string) => {
+          console.log(`[useTopics] Topic removed event: ${topicId}`);
+          loadTopics();
+        });
+      } else {
+        console.warn('[useTopics] onTopicRemoved event listener not available');
+      }
+      
+      if (channelManager.onUpdated && typeof channelManager.onUpdated.listen === 'function') {
+        unsubscribeUpdated = channelManager.onUpdated.listen(() => {
+          console.log(`[useTopics] Channel updated event`);
+          loadTopics();
+        });
+      } else {
+        console.warn('[useTopics] channelManager.onUpdated event listener not available');
+      }
+    } catch (error) {
+      console.error('[useTopics] Error setting up event listeners:', error);
+    }
     
     return () => {
-      unsubscribeAdded.remove();
-      unsubscribeRemoved.remove();
-      unsubscribeUpdated.remove();
+      try {
+        if (unsubscribeAdded && typeof unsubscribeAdded.remove === 'function') {
+          unsubscribeAdded.remove();
+        }
+        if (unsubscribeRemoved && typeof unsubscribeRemoved.remove === 'function') {
+          unsubscribeRemoved.remove();
+        }
+        if (unsubscribeUpdated && typeof unsubscribeUpdated.remove === 'function') {
+          unsubscribeUpdated.remove();
+        }
+      } catch (error) {
+        console.error('[useTopics] Error removing event listeners:', error);
+      }
     };
   }, [topicModel, channelManager, isReady, model, includeSystemTopics]);
   
