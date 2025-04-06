@@ -29,49 +29,9 @@ export function useAITopics(): Array<{id: string, name: string, isLoading: boole
     // Define update function
     const updateTopics = () => {
       try {
-        // Directly retrieve topics from AIAssistantModel's getAllAITopicIds method
+        // Get topic IDs directly from AIAssistantModel
         const topicIds = aiAssistantModel.getAllAITopicIds ? aiAssistantModel.getAllAITopicIds() : [];
         console.log(`[useAITopics] Retrieved ${topicIds.length} topic IDs from AIAssistantModel`);
-        
-        if (topicIds.length === 0) {
-          // If no topics found through getAllAITopicIds, try direct access to the LLMManager
-          try {
-            const aiAssistantModelAny = aiAssistantModel as any;
-            if (typeof aiAssistantModelAny.getLLMManager === 'function') {
-              const llmManager = aiAssistantModelAny.getLLMManager();
-              if (llmManager && typeof llmManager.cachedListModels === 'function') {
-                const models = llmManager.cachedListModels() || [];
-                console.log(`[useAITopics] Retrieved ${models.length} models from LLMManager`);
-                
-                if (models.length > 0) {
-                  // Generate topics based on model names for direct visibility
-                  const topics = models.map((llm: any) => {
-                    if (!llm || !llm.name) return null;
-                    
-                    const topicId = `chat-with-${llm.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
-                    const isLoading = typeof aiAssistantModel.isTopicLoading === 'function' ? 
-                      aiAssistantModel.isTopicLoading(topicId) : false;
-                      
-                    return {
-                      id: topicId,
-                      name: `Chat with ${llm.name}`,
-                      isLoading
-                    };
-                  }).filter(Boolean);
-                  
-                  console.log(`[useAITopics] Using ${topics.length} topics directly from LLMManager models`);
-                  setAiTopics(topics as any[]);
-                  return;
-                }
-              }
-            }
-          } catch (err) {
-            console.warn('[useAITopics] Error getting models from LLMManager:', err);
-          }
-          
-          setAiTopics([]);
-          return;
-        }
         
         // Convert topic IDs to topic info objects
         const topics = topicIds.map(id => {
