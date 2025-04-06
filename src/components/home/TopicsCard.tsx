@@ -52,138 +52,71 @@ export function TopicsCard() {
   
   // Combine and deduplicate topics
   const mergedTopics = useMemo(() => {
-    if (!regularTopics.length) {
-      // If there are no regular topics but we need to ensure system topics are shown, 
-      // create fallback system topics
-      const systemFallbacks = [
-        {
-          id: 'EveryoneTopic',
-          name: 'Everyone',
-          lastMessageTimestamp: new Date().getTime() + 10000,
-          participants: [],
-          participantCount: 1,
-          isSystemTopic: true
-        },
-        {
-          id: 'GlueTopic',
-          name: 'Glue',
-          lastMessageTimestamp: new Date().getTime() + 9000,
-          participants: [],
-          participantCount: 1,
-          isSystemTopic: true
-        }
-      ];
-      
-      // Only include AI topics that are available
-      const validAiTopics = aiTopics
-        .filter(aiTopic => !aiTopic.isLoading || true) // Include all AI topics, filtering happens elsewhere
-        .map(aiTopic => ({
-          id: aiTopic.id,
-          name: aiTopic.name,
-          lastMessageTimestamp: new Date().getTime(),
-          participants: [],
-          participantCount: 2,
-          lastMessage: aiTopic.isLoading ? "Loading..." : "",
-          isAITopic: true,
-          isLoading: aiTopic.isLoading
-        }));
-      
-      // Combine system fallbacks with AI topics
-      return [
-        ...systemFallbacks,
-        ...validAiTopics
-      ];
-    }
+    // Ensure all valid topics are displayed
+    const allValidTopics = new Map();
     
-    // Normal case with regular topics
-    // Only include AI topics that are properly initialized
-    const convertedAiTopics = aiTopics
-      .filter(aiTopic => true) // Include all AI topics, isLoading flag handles availability
-      .map(aiTopic => ({
-        id: aiTopic.id,
-        name: aiTopic.name,
-        lastMessageTimestamp: new Date().getTime(), // Use number timestamp
-        participants: [],
-        participantCount: 2, // User + AI
-        lastMessage: aiTopic.isLoading ? "Loading..." : "",
-        isAITopic: true,
-        isLoading: aiTopic.isLoading
-      }));
-    
-    // Create a map of existing topic IDs to avoid duplicates
-    const topicMap = new Map(regularTopics.map(topic => [topic.id, topic]));
-    
-    // Add AI topics that don't already exist in topics
-    convertedAiTopics.forEach(aiTopic => {
-      if (!topicMap.has(aiTopic.id)) {
-        topicMap.set(aiTopic.id, aiTopic);
-      }
-    });
-    
-    // Ensure system topics exist even if not in regularTopics
-    if (!topicMap.has('EveryoneTopic')) {
-      topicMap.set('EveryoneTopic', {
-        id: 'EveryoneTopic',
-        name: 'Everyone',
-        lastMessageTimestamp: new Date().getTime() + 10000,
-        participants: [],
-        participantCount: 1,
-        isSystemTopic: true
-      });
-    } else {
-      // Ensure the existing topic has the isSystemTopic flag
-      const everyoneTopic = topicMap.get('EveryoneTopic');
-      if (everyoneTopic) {
-        everyoneTopic.isSystemTopic = true;
-        // Boost timestamp to ensure it appears at the top
-        everyoneTopic.lastMessageTimestamp = new Date().getTime() + 10000;
-      }
-    }
-    
-    if (!topicMap.has('GlueTopic')) {
-      topicMap.set('GlueTopic', {
-        id: 'GlueTopic',
-        name: 'Glue',
-        lastMessageTimestamp: new Date().getTime() + 9000,
-        participants: [],
-        participantCount: 1,
-        isSystemTopic: true
-      });
-    } else {
-      // Ensure the existing topic has the isSystemTopic flag
-      const glueTopic = topicMap.get('GlueTopic');
-      if (glueTopic) {
-        glueTopic.isSystemTopic = true;
-        // Boost timestamp to ensure it appears at the top
-        glueTopic.lastMessageTimestamp = new Date().getTime() + 9000;
-      }
-    }
-    
-    // Convert map back to array
-    const allTopics = Array.from(topicMap.values());
-    
-    // Separate system topics to prioritize them
-    const systemTopics = allTopics.filter(topic => 
+    // Add system topics first (they should always be present)
+    const systemTopics = regularTopics.filter(topic => 
       topic.isSystemTopic || 
       topic.id === 'EveryoneTopic' || 
       topic.id === 'GlueTopic'
     );
     
-    const nonSystemTopics = allTopics.filter(topic => 
+    // Add all system topics to the map
+    systemTopics.forEach(topic => {
+      // Ensure system topics are at the top
+      const enhancedTopic = {
+        ...topic,
+        lastMessageTimestamp: Date.now() + 10000 // Boost timestamp to ensure it appears at the top
+      };
+      allValidTopics.set(topic.id, enhancedTopic);
+    });
+    
+    // Add all AI topics to the map
+    aiTopics.forEach(topic => {
+      if (!allValidTopics.has(topic.id)) {
+        allValidTopics.set(topic.id, topic);
+      }
+    });
+    
+    // Add remaining regular topics
+    regularTopics
+      .filter(topic => 
+        !topic.isSystemTopic && 
+        topic.id !== 'EveryoneTopic' && 
+        topic.id !== 'GlueTopic'
+      )
+      .forEach(topic => {
+        if (!allValidTopics.has(topic.id)) {
+          allValidTopics.set(topic.id, topic);
+        }
+      });
+    
+    // Convert map to array and sort non-system topics by timestamp
+    const result = Array.from(allValidTopics.values());
+    
+    // Separate system and non-system topics for sorting
+    const resultSystemTopics = result.filter(topic => 
+      topic.isSystemTopic || 
+      topic.id === 'EveryoneTopic' || 
+      topic.id === 'GlueTopic'
+    );
+    
+    const resultNonSystemTopics = result.filter(topic => 
       !topic.isSystemTopic && 
       topic.id !== 'EveryoneTopic' && 
       topic.id !== 'GlueTopic'
     );
     
     // Sort non-system topics by timestamp
-    nonSystemTopics.sort((a, b) => {
+    resultNonSystemTopics.sort((a, b) => {
       if (!a.lastMessageTimestamp) return 1;
       if (!b.lastMessageTimestamp) return -1;
       return b.lastMessageTimestamp - a.lastMessageTimestamp;
     });
     
     // Return system topics first, then sorted non-system topics
-    return [...systemTopics, ...nonSystemTopics];
+    return [...resultSystemTopics, ...resultNonSystemTopics];
   }, [regularTopics, aiTopics]);
 
   // Set up listeners for topic loading states
