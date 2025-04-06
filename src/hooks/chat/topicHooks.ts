@@ -240,14 +240,27 @@ export function useTopics(
           const participants: string[] = [];
           const channelId = systemTopic.channel;
           
-          if (channelId) {
+          if (channelId && channelManager) {
             try {
-              // Use a type assertion for getChannelInfo
-              const info = await (channelManager as any).getChannelInfo(channelId);
-              if (info && info.members) {
-                for (const member of info.members) {
-                  if (member) participants.push(member);
+              // First check if channelManager has the expected method
+              if (typeof (channelManager as any).getChannelInfo === 'function') {
+                // Use a type assertion for getChannelInfo
+                const info = await (channelManager as any).getChannelInfo(channelId);
+                if (info && info.members) {
+                  for (const member of info.members) {
+                    if (member) participants.push(member);
+                  }
                 }
+              } else if (typeof channelManager.getChannelMembers === 'function') {
+                // Alternative API that might be available
+                const members = await channelManager.getChannelMembers(channelId);
+                if (members && Array.isArray(members)) {
+                  for (const member of members) {
+                    if (member) participants.push(member);
+                  }
+                }
+              } else {
+                console.log('[useTopics] Channel manager does not have expected APIs for member access');
               }
             } catch (error) {
               console.warn(`[useTopics] Error getting channel info for system topic:`, error);
