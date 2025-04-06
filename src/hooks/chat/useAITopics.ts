@@ -25,20 +25,13 @@ export function useAITopics(): Array<{id: string, name: string, isLoading: boole
       console.log('[useAITopics] AIAssistantModel not available yet');
       return;
     }
-
-    console.log('[useAITopics] AIAssistantModel state:', {
-      isReady: aiAssistantModel.isReady ? aiAssistantModel.isReady() : 'N/A',
-      hasGetAllAITopicIds: !!aiAssistantModel.getAllAITopicIds,
-      hasIsTopicLoading: !!aiAssistantModel.isTopicLoading
-    });
     
     // Define update function
     const updateTopics = () => {
       try {
         // Get topic IDs directly from AIAssistantModel
-        console.log('[useAITopics] About to call getAllAITopicIds()');
         const topicIds = aiAssistantModel.getAllAITopicIds ? aiAssistantModel.getAllAITopicIds() : [];
-        console.log(`[useAITopics] Retrieved ${topicIds.length} topic IDs from AIAssistantModel:`, topicIds);
+        console.log(`[useAITopics] Retrieved ${topicIds.length} topic IDs from AIAssistantModel`);
         
         // Convert topic IDs to topic info objects
         const topics = topicIds.map(id => {
@@ -61,7 +54,7 @@ export function useAITopics(): Array<{id: string, name: string, isLoading: boole
         console.log(`[useAITopics] Final AI topics list: ${topics.length} topics`);
         setAiTopics(topics);
       } catch (error) {
-        console.error('[useAITopics] Error getting AI topics info:', error);
+        console.warn('[useAITopics] Error getting AI topics info:', error);
         setAiTopics([]);
       }
     };

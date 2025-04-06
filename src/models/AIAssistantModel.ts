@@ -241,38 +241,54 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Initialize AI topics based on available models
-   * @returns A promise that resolves when topics are initialized
+   * Initialize AI topics for conversation
+   * Creates necessary topics and rooms for AI conversations
    */
   private async initializeAITopics(): Promise<void> {
     console.log('[AIAssistantModel] Initializing AI topics');
-    
     try {
-      // Get models from LLM manager
-      const llmManager = this.getLLMManager();
-      const models = await llmManager.listModels();
+      // Load available models
+      const models = await this.getLLMManager().cachedListModels();
+      console.log(`[AIAssistantModel] Found ${models.length} models for topic mapping`);
       
-      console.log(`[AIAssistantModel] Found ${models.length} models`);
+      // Log the state of topicModelMap before initialization
+      console.log(`[AIAssistantModel:TRACE] Initial topicModelMap state: ${this.topicModelMap.size} entries`);
       
-      // Pre-populate model->topic map before creating any topics
+      // First, ensure ALL model topics have mappings, regardless of async operations
       for (const model of models) {
-        if (model && model.name) {
-          const expectedTopicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
-          if (model.idHash) {
-            this.topicModelMap.set(expectedTopicId, model.idHash);
-            console.log(`[AIAssistantModel] Pre-mapped topic ${expectedTopicId} to model ${model.idHash}`);
-          }
+        if (!model.idHash || !model.name) {
+          console.warn(`[AIAssistantModel:TRACE] Skipping model without idHash or name: ${JSON.stringify(model)}`);
+          continue;
+        }
+        
+        // Calculate expected topic ID
+        const topicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
+        
+        // Ensure we have a mapping for this topic, even before creating it
+        if (!this.topicModelMap.has(topicId)) {
+          console.log(`[AIAssistantModel:TRACE] Adding initialization mapping for ${model.name}: ${topicId} -> ${model.idHash}`);
+          this.topicModelMap.set(topicId, model.idHash);
+        } else {
+          console.log(`[AIAssistantModel:TRACE] Mapping already exists for ${model.name}: ${topicId} -> ${this.topicModelMap.get(topicId)}`);
         }
       }
       
-      // Create topics for all models
+      console.log(`[AIAssistantModel:TRACE] After initial mapping: topicModelMap has ${this.topicModelMap.size} entries`);
+      // Log all mappings for debugging
+      this.topicModelMap.forEach((modelId, topicId) => {
+        console.log(`[AIAssistantModel:TRACE] Mapping: ${topicId} -> ${modelId}`);
+      });
+      
+      // For each model, ensure a topic exists
       for (const model of models) {
         await this.ensureTopicForModel(model);
       }
       
+      console.log(`[AIAssistantModel:TRACE] Final topicModelMap state: ${this.topicModelMap.size} entries`);
       console.log('[AIAssistantModel] AI topics initialized successfully');
     } catch (error) {
       console.error('[AIAssistantModel] Error initializing AI topics:', error);
+      throw new Error(`Failed to initialize AI topics: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -410,8 +426,19 @@ export default class AIAssistantModel {
   private async ensureTopicForModel(model: LLM): Promise<void> {
     console.log(`[AIAssistantModel] Ensuring topic exists for model: ${model.name}`);
     
+    // Validate model has required properties
+    if (!model.idHash) {
+      console.warn(`[AIAssistantModel:TRACE] Model ${model.name} has no idHash, cannot map topic properly`);
+    }
+    
     // Calculate expected topic ID
     const expectedTopicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
+    
+    // Check if we already have this mapping
+    const existingMapping = this.topicModelMap.get(expectedTopicId);
+    if (existingMapping) {
+      console.log(`[AIAssistantModel:TRACE] Topic ${expectedTopicId} already mapped to ${existingMapping}`);
+    }
     
     // Set loading state to true IMMEDIATELY - before any async operations
     // This makes the topic visible in UI right away with a loading spinner
@@ -440,8 +467,17 @@ export default class AIAssistantModel {
       
       // Store the mapping between topic ID and model ID
       if (model.idHash) {
+        console.log(`[AIAssistantModel:TRACE] Setting topic mapping: ${expectedTopicId} -> ${model.idHash}`);
         this.topicModelMap.set(expectedTopicId, model.idHash);
-        console.log(`[AIAssistantModel] Mapped topic ${expectedTopicId} to model ${model.idHash}`);
+        console.log(`[AIAssistantModel:TRACE] TopicModelMap now has ${this.topicModelMap.size} entries`);
+        
+        // Verify mapping was set correctly
+        const verifyMapping = this.topicModelMap.get(expectedTopicId);
+        if (verifyMapping !== model.idHash) {
+          console.error(`[AIAssistantModel:TRACE] Mapping verification failed! Expected ${model.idHash}, got ${verifyMapping}`);
+        }
+      } else {
+        console.warn(`[AIAssistantModel:TRACE] Cannot map topic ${expectedTopicId} properly, model.idHash is missing`);
       }
       
       console.log(`[AIAssistantModel] Topic created/verified for ${model.name} with Someone ID: ${someoneId}`);
@@ -1277,73 +1313,23 @@ export default class AIAssistantModel {
    * @returns Array of topic IDs
    */
   public getAllAITopicIds(): string[] {
-    console.log("[AIAssistantModel] topicModelMap size:", this.topicModelMap.size);
-    console.log("[AIAssistantModel] topicLoadingState size:", this.topicLoadingState.size);
+    console.log(`[AIAssistantModel:TRACE] getAllAITopicIds called, current map size: ${this.topicModelMap.size}`);
     
-    // Force topic recreation if we have a model but no topics
-    try {
-      const llmManager = this.getLLMManager();
-      if (llmManager && this.topicModelMap.size === 0) {
-        const models = llmManager.cachedListModels();
-        if (Array.isArray(models) && models.length > 0) {
-          console.warn(`[AIAssistantModel] LLM models exist but no topics found - attempting emergency repair`);
-          
-          // Create topics directly from models
-          for (const model of models) {
-            if (model && model.name) {
-              const topicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
-              if (model.idHash) {
-                this.topicModelMap.set(topicId, model.idHash);
-                console.log(`[AIAssistantModel] Emergency repair: added mapping ${topicId} -> ${model.idHash}`);
-              }
-            }
-          }
-        }
-      }
-    } catch (error) {
-      console.error('[AIAssistantModel] Error in emergency repair:', error);
-    }
-    
-    // Get known topics from topicModelMap
+    // Get known and loading topics
     const knownTopics = Array.from(this.topicModelMap.keys());
-    
-    // Check if the topic map is empty but we have loaded models - this indicates a bug
-    if (knownTopics.length === 0) {
-      try {
-        // Try to get models directly and convert to topic IDs as a fallback
-        const llmManager = this.getLLMManager();
-        if (llmManager) {
-          const models = llmManager.cachedListModels();
-          
-          if (Array.isArray(models) && models.length > 0) {
-            console.warn(`[AIAssistantModel] No topic mappings found but LLMManager has ${models.length} models - rebuilding mappings`);
-            
-            // Rebuild topic mappings from models
-            for (const model of models) {
-              if (model && model.name && model.idHash) {
-                const topicId = `chat-with-${model.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
-                this.topicModelMap.set(topicId, model.idHash);
-                console.log(`[AIAssistantModel] Rebuilt mapping for model ${model.name}: ${topicId} -> ${model.idHash}`);
-              }
-            }
-          }
-        }
-      } catch (error) {
-        console.error('[AIAssistantModel] Error checking for models during getAllAITopicIds:', error);
-      }
-    }
-    
-    // Get topic IDs from all sources after potential rebuild
-    const knownTopicsAfterRebuild = Array.from(this.topicModelMap.keys());
     const loadingTopics = Array.from(this.topicLoadingState.entries())
       .filter(([_, isLoading]) => isLoading)
       .map(([topicId]) => topicId);
+    
+    console.log(`[AIAssistantModel:TRACE] Known topics: ${knownTopics.length}, Loading topics: ${loadingTopics.length}`);
     
     // Find the models directly from LLM Manager to get potentially available topics
     const availableModelTopics: string[] = [];
     try {
       const llmManager = this.getLLMManager();
       const models = llmManager.cachedListModels();
+      
+      console.log(`[AIAssistantModel:TRACE] Checking ${models.length} models from LLMManager for topic mapping`);
       
       if (Array.isArray(models) && models.length > 0) {
         for (const model of models) {
@@ -1354,34 +1340,56 @@ export default class AIAssistantModel {
             if (model.active !== false) {
               availableModelTopics.push(topicId);
               
-              // Add mapping if missing
+              // Add mapping if missing, but don't create placeholder mappings
               if (model.idHash && !this.topicModelMap.has(topicId)) {
-                console.log(`[AIAssistantModel] Adding topic mapping for existing model ${model.name}: ${topicId} -> ${model.idHash}`);
+                console.log(`[AIAssistantModel:TRACE] Adding missing topic mapping for model ${model.name}: ${topicId} -> ${model.idHash}`);
                 this.topicModelMap.set(topicId, model.idHash);
+                
+                // Verify the mapping was set correctly
+                const verifyMapping = this.topicModelMap.get(topicId);
+                if (verifyMapping !== model.idHash) {
+                  console.error(`[AIAssistantModel:TRACE] Mapping verification failed! Expected ${model.idHash}, got ${verifyMapping}`);
+                }
+              } else if (this.topicModelMap.has(topicId)) {
+                const currentMapping = this.topicModelMap.get(topicId);
+                if (currentMapping !== model.idHash) {
+                  console.log(`[AIAssistantModel:TRACE] Topic ${topicId} has different mapping: ${currentMapping} (current) vs ${model.idHash} (from model)`);
+                }
+              } else {
+                console.log(`[AIAssistantModel:TRACE] Model ${model.name} has no idHash, can't create mapping for ${topicId}`);
               }
+            } else {
+              console.log(`[AIAssistantModel:TRACE] Skipping inactive model ${model.name}`);
             }
+          } else {
+            console.log(`[AIAssistantModel:TRACE] Skipping invalid model without name`);
           }
         }
       }
     } catch (error) {
-      console.warn('[AIAssistantModel] Error getting models for topic IDs:', error);
+      console.warn('[AIAssistantModel:TRACE] Error getting models for topic IDs:', error);
     }
     
     // Combine and deduplicate all valid topic sources
-    const allTopics = [...new Set([...knownTopicsAfterRebuild, ...loadingTopics, ...availableModelTopics])];
+    // We only include topics that:
+    // 1. Are already in the topic map (existing), OR
+    // 2. Are currently loading, OR
+    // 3. Have a corresponding active model (can be created)
+    const allTopics = [...new Set([...knownTopics, ...loadingTopics, ...availableModelTopics])];
     
-    // Create a direct mapping if we know there should be a particular model
-    if (allTopics.length === 0) {
-      // Hard-code DeepSeek model we know should exist
-      const deepSeekTopicId = 'chat-with-deepseek-r1-distill-qwen-15b-q4km';
-      console.warn(`[AIAssistantModel] EMERGENCY FIX: No topics found, adding ${deepSeekTopicId}`);
-      allTopics.push(deepSeekTopicId);
-    }
+    console.log(`[AIAssistantModel:TRACE] Final combined topic list has ${allTopics.length} topics`);
+    console.log(`[AIAssistantModel:TRACE] Final topicModelMap size: ${this.topicModelMap.size}`);
     
-    // Log diagnostic information about the topics
-    console.log(`[AIAssistantModel] getAllAITopicIds: Found ${allTopics.length} AI topics (${knownTopicsAfterRebuild.length} known, ${loadingTopics.length} loading, ${availableModelTopics.length} from active models)`);
-    if (allTopics.length > 0) {
-      console.log(`[AIAssistantModel] Direct AI topic IDs from AIAssistantModel: ${allTopics.length} ${JSON.stringify(allTopics)}`);
+    // Log but not too frequently to avoid spam
+    if (!this._lastAITopicCount || this._lastAITopicCount !== allTopics.length) {
+      this._lastAITopicCount = allTopics.length;
+      console.log(`[AIAssistantModel] getAllAITopicIds: Found ${allTopics.length} AI topics (${knownTopics.length} known, ${loadingTopics.length} loading, ${availableModelTopics.length} from active models)`);
+      
+      // Detailed logging of final topic map
+      console.log(`[AIAssistantModel:TRACE] Final topic mappings:`);
+      this.topicModelMap.forEach((modelId, topicId) => {
+        console.log(`[AIAssistantModel:TRACE] - ${topicId} -> ${modelId}`);
+      });
     }
     
     return allTopics;
