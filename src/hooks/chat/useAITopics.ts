@@ -15,6 +15,7 @@ export function useAITopics(): Array<{id: string, name: string, isLoading: boole
   useEffect(() => {
     // If model is not ready, return empty array
     if (!model || model.state?.currentState !== 'Initialised') {
+      console.log('[useAITopics] Model not initialized yet');
       return;
     }
     
@@ -28,53 +29,13 @@ export function useAITopics(): Array<{id: string, name: string, isLoading: boole
     // Define update function
     const updateTopics = () => {
       try {
-        let topicsFound = false;
-        let topics: Array<{id: string, name: string, isLoading: boolean}> = [];
+        // Directly retrieve topics from AIAssistantModel's getAllAITopicIds method
+        const topicIds = aiAssistantModel.getAllAITopicIds ? aiAssistantModel.getAllAITopicIds() : [];
+        console.log(`[useAITopics] Retrieved ${topicIds.length} topic IDs from AIAssistantModel`);
         
-        // First try to get direct info from the AIAssistantModel
-        if (typeof aiAssistantModel.getAITopicsInfo === 'function') {
-          const topicInfo = aiAssistantModel.getAITopicsInfo() || [];
-          console.log(`[useAITopics] Retrieved ${topicInfo.length} topics from AIAssistantModel.getAITopicsInfo()`);
-          
-          if (topicInfo.length > 0) {
-            topics = topicInfo;
-            topicsFound = true;
-          }
-        }
-        
-        // If no topics found directly, try alternative methods
-        if (!topicsFound && typeof aiAssistantModel.getAllAITopicIds === 'function') {
-          const topicIds = aiAssistantModel.getAllAITopicIds() || [];
-          console.log(`[useAITopics] Retrieved ${topicIds.length} topic IDs from AIAssistantModel.getAllAITopicIds()`);
-          
-          if (topicIds.length > 0) {
-            // Convert IDs to topic info objects
-            const derivedTopics = topicIds.map(id => {
-              // Extract model name from topic ID for display
-              const modelName = id.replace('chat-with-', '')
-                .split('-')
-                .map(word => word.charAt(0).toUpperCase() + word.slice(1))
-                .join(' ');
-                
-              const isLoading = typeof aiAssistantModel.isTopicLoading === 'function' ? 
-                aiAssistantModel.isTopicLoading(id) : false;
-                
-              return {
-                id,
-                name: `Chat with ${modelName}`,
-                isLoading
-              };
-            });
-            
-            topics = derivedTopics;
-            topicsFound = true;
-          }
-        }
-        
-        // If still no topics, check if we need to directly query the LLMManager
-        if (!topicsFound && topics.length === 0) {
+        if (topicIds.length === 0) {
+          // If no topics found through getAllAITopicIds, try direct access to the LLMManager
           try {
-            // Use type assertion to access private methods
             const aiAssistantModelAny = aiAssistantModel as any;
             if (typeof aiAssistantModelAny.getLLMManager === 'function') {
               const llmManager = aiAssistantModelAny.getLLMManager();
@@ -83,8 +44,8 @@ export function useAITopics(): Array<{id: string, name: string, isLoading: boole
                 console.log(`[useAITopics] Retrieved ${models.length} models from LLMManager`);
                 
                 if (models.length > 0) {
-                  // Create topics from models
-                  const topicsFromModels = models.map((llm: any) => {
+                  // Generate topics based on model names for direct visibility
+                  const topics = models.map((llm: any) => {
                     if (!llm || !llm.name) return null;
                     
                     const topicId = `chat-with-${llm.name.toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9-]/g, '')}`;
@@ -98,17 +59,37 @@ export function useAITopics(): Array<{id: string, name: string, isLoading: boole
                     };
                   }).filter(Boolean);
                   
-                  if (topicsFromModels.length > 0) {
-                    topics = topicsFromModels as any[];
-                    topicsFound = true;
-                  }
+                  console.log(`[useAITopics] Using ${topics.length} topics directly from LLMManager models`);
+                  setAiTopics(topics as any[]);
+                  return;
                 }
               }
             }
           } catch (err) {
             console.warn('[useAITopics] Error getting models from LLMManager:', err);
           }
+          
+          setAiTopics([]);
+          return;
         }
+        
+        // Convert topic IDs to topic info objects
+        const topics = topicIds.map(id => {
+          // Extract model name from topic ID for display
+          const modelName = id.replace('chat-with-', '')
+            .split('-')
+            .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+            .join(' ');
+          
+          const isLoading = typeof aiAssistantModel.isTopicLoading === 'function' ? 
+            aiAssistantModel.isTopicLoading(id) : false;
+          
+          return {
+            id,
+            name: `Chat with ${modelName}`,
+            isLoading
+          };
+        });
         
         console.log(`[useAITopics] Final AI topics list: ${topics.length} topics`);
         setAiTopics(topics);
@@ -129,6 +110,7 @@ export function useAITopics(): Array<{id: string, name: string, isLoading: boole
       // Listen for topic loading state changes
       if (aiAssistantModel.onTopicLoadingStateChanged?.listen) {
         topicLoadingUnsubscribe = aiAssistantModel.onTopicLoadingStateChanged.listen(() => {
+          console.log('[useAITopics] Topic loading state changed, refreshing topics');
           updateTopics();
         });
       }

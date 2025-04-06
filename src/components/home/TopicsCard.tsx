@@ -39,16 +39,40 @@ export function TopicsCard() {
   const topicModel = isModelInitialized ? model?.topicModel : undefined;
   const channelManager = isModelInitialized ? (model as any)?._channelManager : undefined;
   
-  // Get topics with a limit of 5 for the home screen
-  const topics = useTopics(topicModel, channelManager, 5);
+  // Log AI topics for debugging
+  console.log(`[TopicsCard] Checking for system topics...`);
+  if (isModelInitialized && model?.topicModel) {
+    if (model.topicModel.topics) {
+      console.log(`[TopicsCard] Everyone topic exists in model`);
+    }
+    // Use safer check for Glue topics
+    if (model.topicModel.topics && typeof model.topicModel.topics.queryById === 'function') {
+      console.log(`[TopicsCard] Topics registry exists in model`);
+    }
+  }
+
+  // Extract AI topics from useAITopics hook
+  const aiTopics = useAITopics();
+  console.log(`[TopicsCard] AI topics: ${aiTopics.length} ${JSON.stringify(aiTopics.map(t => t.id))}`);
+    
+  // Extract regular topics using the useTopics hook, making sure to not duplicate AI topics
+  const { topics: allTopics } = useTopics();
+  // Properly type the filter condition
+  const regularTopicIds = allTopics.filter((id: string) => !id.startsWith('chat-with-'));
+  console.log(`[TopicsCard] Regular topics: ${regularTopicIds.length} ${JSON.stringify(regularTopicIds)}`);
   
-  // Extract regular topics and AI topics
-  const regularTopics = topics.filter(topic => !topic.isAITopic);
-  const aiTopics = topics.filter(topic => topic.isAITopic);
-  
-  // Log topic counts for debugging
-  console.log('[TopicsCard] Regular topics:', regularTopics.length, regularTopics.map(t => t.id));
-  console.log('[TopicsCard] AI topics:', aiTopics.length, aiTopics.map(t => t.id));
+  // Debugging all topics
+  if (isModelInitialized && model?.aiAssistantModel) {
+    const aiModel = model.aiAssistantModel;
+    try {
+      if (typeof aiModel.getAllAITopicIds === 'function') {
+        const directAITopicIds = aiModel.getAllAITopicIds();
+        console.log(`[TopicsCard] Direct AI topic IDs from AIAssistantModel: ${directAITopicIds.length} ${JSON.stringify(directAITopicIds)}`);
+      }
+    } catch (error) {
+      console.warn('[TopicsCard] Error getting direct AI topic IDs:', error);
+    }
+  }
   
   // Combine and deduplicate topics
   const mergedTopics = useMemo(() => {
@@ -56,7 +80,7 @@ export function TopicsCard() {
     const allValidTopics = new Map();
     
     // Add system topics first (they should always be present)
-    const systemTopics = regularTopics.filter(topic => 
+    const systemTopics = regularTopicIds.filter(topic => 
       topic.isSystemTopic || 
       topic.id === 'EveryoneTopic' || 
       topic.id === 'GlueTopic'
@@ -88,7 +112,7 @@ export function TopicsCard() {
     });
     
     // Add remaining regular topics
-    regularTopics
+    regularTopicIds
       .filter(topic => 
         !topic.isSystemTopic && 
         topic.id !== 'EveryoneTopic' && 
@@ -125,7 +149,7 @@ export function TopicsCard() {
     
     // Return system topics first, then sorted non-system topics
     return [...resultSystemTopics, ...resultNonSystemTopics];
-  }, [regularTopics, aiTopics]);
+  }, [regularTopicIds, aiTopics]);
 
   // Set up listeners for topic loading states
   useEffect(() => {
