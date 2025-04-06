@@ -55,11 +55,14 @@ export function TopicsCard() {
   const aiTopics = useAITopics();
   console.log(`[TopicsCard] AI topics: ${aiTopics.length} ${JSON.stringify(aiTopics.map(t => t.id))}`);
     
-  // Extract regular topics using the useTopics hook, making sure to not duplicate AI topics
-  const { topics: allTopics } = useTopics();
-  // Properly type the filter condition
-  const regularTopicIds = allTopics.filter((id: string) => !id.startsWith('chat-with-'));
-  console.log(`[TopicsCard] Regular topics: ${regularTopicIds.length} ${JSON.stringify(regularTopicIds)}`);
+  // Extract regular topics using the useTopics hook
+  const topics = useTopics();
+  
+  // Filter out AI topics (those that start with 'chat-with-')
+  const regularTopicIds = topics.filter((topic: TopicListItem) => 
+    !topic.id.startsWith('chat-with-')
+  );
+  console.log(`[TopicsCard] Regular topics: ${regularTopicIds.length} ${JSON.stringify(regularTopicIds.map(t => t.id))}`);
   
   // Debugging all topics
   if (isModelInitialized && model?.aiAssistantModel) {
@@ -80,14 +83,14 @@ export function TopicsCard() {
     const allValidTopics = new Map();
     
     // Add system topics first (they should always be present)
-    const systemTopics = regularTopicIds.filter(topic => 
+    const systemTopics = regularTopicIds.filter((topic: TopicListItem) => 
       topic.isSystemTopic || 
       topic.id === 'EveryoneTopic' || 
       topic.id === 'GlueTopic'
     );
     
     // Add all system topics to the map
-    systemTopics.forEach(topic => {
+    systemTopics.forEach((topic: TopicListItem) => {
       // Ensure system topics are at the top
       const enhancedTopic = {
         ...topic,
@@ -113,12 +116,12 @@ export function TopicsCard() {
     
     // Add remaining regular topics
     regularTopicIds
-      .filter(topic => 
+      .filter((topic: TopicListItem) => 
         !topic.isSystemTopic && 
         topic.id !== 'EveryoneTopic' && 
         topic.id !== 'GlueTopic'
       )
-      .forEach(topic => {
+      .forEach((topic: TopicListItem) => {
         if (!allValidTopics.has(topic.id)) {
           allValidTopics.set(topic.id, topic);
         }
