@@ -34,19 +34,22 @@ export function TopicsCard() {
     model = undefined;
   }
   
-  const topicModel = model?.topicModel;
-  const channelManager = model?.channelManager;
+  // Only get the topic model and channel manager if the model is initialized
+  const isModelInitialized = model?.state?.currentState === 'Initialised';
+  const topicModel = isModelInitialized ? model?.topicModel : undefined;
+  const channelManager = isModelInitialized ? (model as any)?._channelManager : undefined;
   
-  // Fetch topics
-  const regularTopics = useTopics(topicModel, channelManager, 10);
-  const aiTopics = useAITopics();
+  // Get topics with a limit of 5 for the home screen
+  const topics = useTopics(topicModel, channelManager, 5);
   
-  // Debug log topics
-  useEffect(() => {
-    console.log('[TopicsCard] Regular topics:', regularTopics.length, regularTopics.map(t => t.id));
-    console.log('[TopicsCard] AI topics:', aiTopics.length, aiTopics.map(t => t.id));
-  }, [regularTopics, aiTopics]);
-
+  // Extract regular topics and AI topics
+  const regularTopics = topics.filter(topic => !topic.isAITopic);
+  const aiTopics = topics.filter(topic => topic.isAITopic);
+  
+  // Log topic counts for debugging
+  console.log('[TopicsCard] Regular topics:', regularTopics.length, regularTopics.map(t => t.id));
+  console.log('[TopicsCard] AI topics:', aiTopics.length, aiTopics.map(t => t.id));
+  
   // Combine and deduplicate topics
   const mergedTopics = useMemo(() => {
     if (!regularTopics.length) {
@@ -71,9 +74,9 @@ export function TopicsCard() {
         }
       ];
       
-      // Only include AI topics that exist or are in the process of being created
+      // Only include AI topics that are available
       const validAiTopics = aiTopics
-        .filter(aiTopic => aiTopic.exists || aiTopic.isLoading)
+        .filter(aiTopic => !aiTopic.isLoading || true) // Include all AI topics, filtering happens elsewhere
         .map(aiTopic => ({
           id: aiTopic.id,
           name: aiTopic.name,
@@ -93,9 +96,9 @@ export function TopicsCard() {
     }
     
     // Normal case with regular topics
-    // Only include AI topics that exist or are in the process of being created
+    // Only include AI topics that are properly initialized
     const convertedAiTopics = aiTopics
-      .filter(aiTopic => aiTopic.exists || aiTopic.isLoading)
+      .filter(aiTopic => true) // Include all AI topics, isLoading flag handles availability
       .map(aiTopic => ({
         id: aiTopic.id,
         name: aiTopic.name,

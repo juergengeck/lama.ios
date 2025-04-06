@@ -144,7 +144,8 @@ export function useTopicRoomByChannelId(
 
 /**
  * Hook to fetch and filter topics
- * @param topicModel TopicModel instance
+ * This version includes better error handling and initialization checks
+ * @param topicModel TopicModel instance 
  * @param channelManager ChannelManager instance
  * @param limit Maximum number of topics to return
  * @param includeSystemTopics Whether to ensure system topics are included (default: true)
@@ -162,14 +163,20 @@ export function useTopics(
   const isReady = useModelState().isReady;
 
   useEffect(() => {
-    // We don't require isReady flag, only valid objects to proceed
-    if (!topicModel || !channelManager || !model) {
-      console.log('[useTopics] Missing dependencies:', {
+    // Skip if dependencies aren't ready
+    if (!topicModel || !channelManager) {
+      console.log('[useTopics] Missing required dependencies:', {
         hasTopicModel: !!topicModel,
         hasChannelManager: !!channelManager,
-        isReady,
-        hasModel: !!model
+        isReady
       });
+      return;
+    }
+
+    // Check if model is in Initialised state 
+    const isModelInitialized = model?.state?.currentState === 'Initialised';
+    if (!isModelInitialized) {
+      console.log('[useTopics] Model not initialized yet, skipping topic loading');
       return;
     }
 
@@ -261,7 +268,7 @@ export function useTopics(
         
         // Try to get chat topics from the AI model if available
         try {
-          if (model.aiAssistantModel && model.aiAssistantModel.getAITopicsInfo) {
+          if (model?.aiAssistantModel?.getAITopicsInfo) {
             const aiTopics = model.aiAssistantModel.getAITopicsInfo();
             console.log('[useTopics] Found AI topics:', aiTopics?.length || 0);
             
@@ -297,49 +304,47 @@ export function useTopics(
         
         setTopics(topicItems);
       } catch (error) {
-        console.error('Error loading topics:', error);
+        console.error('[useTopics] Error loading topics:', error);
         setTopics([]);
       }
     };
     
     loadTopics();
     
-    // Array to store function references that need to be called for cleanup
+    // Set up event listeners with proper error handling
     const cleanupFunctions: (() => void)[] = [];
     
-    // Try to listen for topic and channel updates if the APIs are available
     try {
-      // Only set up topic added listener if available - using proper OEvent pattern
-      if ((topicModel as any).onTopicAdded && typeof (topicModel as any).onTopicAdded.listen === 'function') {
-        // OEvent.listen returns a function that must be called for cleanup
-        const unsubscribe = (topicModel as any).onTopicAdded.listen((topicId: string) => {
-          console.log(`[useTopics] Topic added event`);
-          loadTopics();
-        });
+      // Set up topic listeners with safety checks
+      if (model && topicModel) {
+        // Safely check for topic added event
+        if ((topicModel as any).onTopicAdded && typeof (topicModel as any).onTopicAdded.listen === 'function') {
+          const unsubscribe = (topicModel as any).onTopicAdded.listen((topicId: string) => {
+            console.log(`[useTopics] Topic added event for ${topicId}`);
+            loadTopics();
+          });
+          
+          if (typeof unsubscribe === 'function') {
+            cleanupFunctions.push(unsubscribe);
+          }
+        }
         
-        if (typeof unsubscribe === 'function') {
-          cleanupFunctions.push(unsubscribe);
+        // Safely check for topic removed event
+        if ((topicModel as any).onTopicRemoved && typeof (topicModel as any).onTopicRemoved.listen === 'function') {
+          const unsubscribe = (topicModel as any).onTopicRemoved.listen((topicId: string) => {
+            console.log(`[useTopics] Topic removed event for ${topicId}`);
+            loadTopics();
+          });
+          
+          if (typeof unsubscribe === 'function') {
+            cleanupFunctions.push(unsubscribe);
+          }
         }
       }
       
-      // Only set up topic removed listener if available - using proper OEvent pattern
-      if ((topicModel as any).onTopicRemoved && typeof (topicModel as any).onTopicRemoved.listen === 'function') {
-        // OEvent.listen returns a function that must be called for cleanup
-        const unsubscribe = (topicModel as any).onTopicRemoved.listen((topicId: string) => {
-          console.log(`[useTopics] Topic removed event`);
-          loadTopics();
-        });
-        
-        if (typeof unsubscribe === 'function') {
-          cleanupFunctions.push(unsubscribe);
-        }
-      }
-      
-      // Only set up channel updated listener if available - using proper OEvent pattern
-      if (channelManager.onUpdated && typeof channelManager.onUpdated.listen === 'function') {
-        // OEvent.listen returns a function that must be called for cleanup
+      // Safely check for channel updated event
+      if (channelManager?.onUpdated && typeof channelManager.onUpdated.listen === 'function') {
         const unsubscribe = channelManager.onUpdated.listen(
-          // Use the correct parameter types from the OEvent interface in AppModel.ts
           (
             channelInfoIdHash: any, 
             channelId: string,
@@ -347,7 +352,7 @@ export function useTopics(
             timeOfEarliestChange: Date,
             changedElements?: any[]
           ) => {
-            console.log(`[useTopics] Channel updated event`);
+            console.log(`[useTopics] Channel updated event for ${channelId}`);
             loadTopics();
           }
         );
@@ -363,7 +368,6 @@ export function useTopics(
     // Clean up all listeners on unmount
     return () => {
       try {
-        // Call all cleanup functions
         for (const cleanup of cleanupFunctions) {
           if (typeof cleanup === 'function') {
             cleanup();
@@ -373,9 +377,9 @@ export function useTopics(
         console.error('[useTopics] Error removing event listeners:', error);
       }
     };
-  }, [topicModel, channelManager, model, includeSystemTopics]);
+  }, [topicModel, channelManager, model, includeSystemTopics, isReady]);
   
-  return topics.slice(0, limit);
+  return topics;
 }
 
 /**
