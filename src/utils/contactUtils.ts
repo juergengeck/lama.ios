@@ -221,9 +221,16 @@ function isValidSHA256(hash: string): boolean {
 
 /**
  * Validates if a hash is a valid SHA256IdHash for a specific type
+ * Uses one.core's ensureIdHash under the hood for consistent validation
  */
 function isValidIdHashForType<T>(hash: string | undefined, type: string): hash is SHA256IdHash<T> {
-  return typeof hash === 'string' && isValidSHA256(hash);
+  if (!hash) return false;
+  try {
+    ensureIdHash(hash);
+    return true;
+  } catch (error) {
+    return false;
+  }
 }
 
 /**
@@ -238,9 +245,16 @@ function isValidPerson(obj: any): obj is PersonWithEmail {
 
 /**
  * Type guard to check if a value is a valid SHA256IdHash
+ * Uses one.core's ensureIdHash under the hood for consistent validation
  */
 function isValidSHA256IdHash<T>(value: unknown): value is SHA256IdHash<T> {
-  return typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+  if (typeof value !== 'string') return false;
+  try {
+    ensureIdHash(value);
+    return true;
+  } catch (error) {
+    return false;
+  }
 }
 
 /**
@@ -255,12 +269,15 @@ function createPersonObject(modelName: string): PersonWithEmail {
 }
 
 /**
- * Safely creates a Person ID hash
+ * Safely creates a Person ID hash using one.core utilities
+ * Ensures the resulting hash is a valid SHA256IdHash
  */
 async function createPersonIdHash(person: PersonWithEmail): Promise<SHA256IdHash<Person> | undefined> {
   try {
+    // Use one.core to calculate ID hash
     const hash = await calculateIdHashOfObj(person);
-    return isValidSHA256IdHash<Person>(hash) ? hash : undefined;
+    // Validate and ensure it's a proper SHA256IdHash
+    return ensureIdHash(hash) as SHA256IdHash<Person>;
   } catch (error) {
     debug.warn('Error calculating person ID:', error);
     return undefined;
@@ -819,16 +836,23 @@ export async function deduplicateByPersonId(contacts: any[]): Promise<any[]> {
       }
       
       if (personId) {
-        const personIdStr = personId.toString();
-        const timestamp = contact.modified || contact.created || 0;
-        
-        // If this is a newer Someone for the same Person ID, use this one
-        if (!personIdToSomeone.has(personIdStr) || 
-            personIdToSomeone.get(personIdStr)!.timestamp < timestamp) {
-          personIdToSomeone.set(personIdStr, {
-            someone: contact,
-            timestamp
-          });
+        try {
+          // Ensure personId is a valid SHA256IdHash
+          const safePersonId = ensureIdHash(personId);
+          const personIdStr = safePersonId.toString();
+          const timestamp = contact.modified || contact.created || 0;
+          
+          // If this is a newer Someone for the same Person ID, use this one
+          if (!personIdToSomeone.has(personIdStr) || 
+              personIdToSomeone.get(personIdStr)!.timestamp < timestamp) {
+            personIdToSomeone.set(personIdStr, {
+              someone: contact,
+              timestamp
+            });
+          }
+        } catch (error) {
+          console.error(`[deduplicateByPersonId] Invalid Person ID hash:`, error);
+          // Skip this contact if the ID hash is invalid
         }
       }
     } catch (error) {
