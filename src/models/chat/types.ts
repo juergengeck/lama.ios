@@ -20,14 +20,9 @@ export interface ChatMessageCard {
   hash: SHA256Hash;  // Reference to the ChatMessage object
   messageRef?: ChatMessage;  // Optional cached message data
   isUser?: boolean;
-  isAI?: boolean;
   isSystem?: boolean;
+  isAI?: boolean;    // Is message from an AI assistant
   creationTime?: Date;  // Message creation timestamp
-  metadata?: {
-    isAI?: boolean;
-    modelName?: string;
-    [key: string]: any;
-  };
 }
 
 /**

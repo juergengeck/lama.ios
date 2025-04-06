@@ -128,6 +128,7 @@ declare module 'llama.rn' {
     temperature?: number;
     top_p?: number;
     stop?: string[];
+    verbose?: boolean;
   }
 
   export interface TokenData {
@@ -158,6 +159,10 @@ declare module 'llama.rn' {
     };
     
     completion(params: CompletionParams, onToken?: (token: TokenData) => void): Promise<CompletionResult>;
+    
+    // Optional streaming API that might be available in future versions
+    completionStream?: (params: CompletionParams, onProgress?: (partialResponse: string) => void) => Promise<CompletionResult>;
+    
     release(): Promise<void>;
   }
 

@@ -128,4 +128,41 @@ export interface UIMessage {
   attachments?: SHA256Hash[];
   reactions?: MessageReaction[];
   isAI?: boolean;
+}
+
+/**
+ * Represents parts of an AI message that can be displayed as attachments
+ * Enables handling AI thinking, reasoning, and responses as separate components
+ */
+export interface AIMessagePart {
+  /** Unique identifier for the part */
+  id: string;
+  
+  /** Type of message part (thinking, reasoning, response, etc.) */
+  type: 'thinking' | 'reasoning' | 'response' | 'raw';
+  
+  /** The content of this part */
+  content: string;
+  
+  /** Optional metadata about this part */
+  metadata?: {
+    /** Timestamp when this part was created */
+    timestamp?: number;
+    /** Whether this part should be visible by default */
+    visible?: boolean;
+    /** Any additional metadata */
+    [key: string]: any;
+  };
+}
+
+export interface TopicListItem {
+  id: string;
+  name: string;
+  lastMessage?: string;
+  lastMessageTimestamp?: number;
+  participants: string[];
+  participantCount: number;
+  isAITopic?: boolean;
+  isLoading?: boolean;
+  isSystemTopic?: boolean;
 } 

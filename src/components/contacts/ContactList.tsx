@@ -254,6 +254,13 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       console.log('[ContactList] Loading contacts...');
       setError(null);
       
+      // Check if LeuteModel is ready before proceeding
+      if (!leuteModel || !leuteModel.state || leuteModel.state.currentState !== 'Initialised') {
+        console.error('[ContactList] LeuteModel is not initialized yet');
+        setError('Contact system is not ready yet. Please try again in a moment.');
+        return;
+      }
+      
       // Get current user first
       console.log('[ContactList] Getting current user...');
       const meModel = await leuteModel.me() as unknown as SomeoneModelWithMethods;
@@ -263,9 +270,18 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
           const meProfile = await meModel.mainProfile();
           console.log(`[ContactList] Got profile with ID: ${meProfile.idHash}`);
           
-          // Use the required aiModel for AI checks
-          const isAI = await isAIProfileAsync(meProfile, aiModel);
-          console.log(`[ContactList:isAIProfileAsync] Profile ${meProfile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
+          // Check if aiModel is ready before using it
+          let isAI = false;
+          try {
+            if (aiModel && aiModel.isReady && typeof aiModel.isReady === 'function' && aiModel.isReady()) {
+              isAI = await isAIProfileAsync(meProfile, aiModel);
+              console.log(`[ContactList:isAIProfileAsync] Profile ${meProfile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
+            } else {
+              console.log('[ContactList] AIAssistantModel not ready, skipping AI check');
+            }
+          } catch (aiError) {
+            console.warn('[ContactList] Error checking AI status, continuing without AI detection:', aiError);
+          }
           
           // Use proper personId
           const myPersonId = meModel.personId || (meModel.mainIdentity && typeof meModel.mainIdentity === 'function' ? await meModel.mainIdentity() : undefined);
@@ -346,8 +362,18 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
           console.log(`[ContactList] Loaded profile for contact ${contact.idHash}: ${profile.idHash}`);
           
           // Use the aiAssistant from instance for AI checks
-          const isAI = await isAIProfileAsync(profile, aiModel);
-          console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
+          let isAI = false;
+          try {
+            // Check if aiModel is ready before using it
+            if (aiModel && aiModel.isReady && typeof aiModel.isReady === 'function' && aiModel.isReady()) {
+              isAI = await isAIProfileAsync(profile, aiModel);
+              console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
+            } else {
+              console.log(`[ContactList] AIAssistantModel not ready for contact ${contact.idHash}, skipping AI check`);
+            }
+          } catch (aiError) {
+            console.warn(`[ContactList] Error checking AI status for ${contact.idHash}, continuing without AI detection:`, aiError);
+          }
           
           // Get the display name for this contact using aiAssistant directly
           let name;

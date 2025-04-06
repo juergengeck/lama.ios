@@ -3,11 +3,11 @@ import { View, FlatList, StyleSheet } from 'react-native';
 import { Text, useTheme, IconButton, Button, Card } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
-import { useRouter } from 'expo-router';
+import { useRouter, Stack } from 'expo-router';
 import type { JournalEntry } from '@src/recipes/JournalRecipes';
-import LoadingView from '@src/components/LoadingView';
 import ErrorView from '@src/components/ErrorView';
 import CalendarScreen from '../(screens)/calendar';
+import { LoadingSpinner } from '@src/components/LoadingSpinner';
 
 export default function JournalScreen() {
     const { instance, isAuthenticated } = useInstance();
@@ -211,7 +211,30 @@ export default function JournalScreen() {
     }
 
     if (modelState === 'initializing') {
-        return <LoadingView message="Loading journal..." />;
+        return (
+            <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+                <Stack.Screen options={{ 
+                    title: t('title', { defaultValue: 'Journal' }),
+                    headerLeft: () => (
+                        <Button 
+                            icon="arrow-left" 
+                            onPress={() => router.push('/(tabs)')} 
+                            mode="text" 
+                            compact
+                        >
+                            Back
+                        </Button>
+                    ),
+                }} />
+                <View style={styles.centerContent}>
+                    <LoadingSpinner
+                        message={t('loading.title', { defaultValue: 'Loading Journal' })}
+                        subtitle={t('loading.description', { defaultValue: 'Getting your entries...' })}
+                        size="large"
+                    />
+                </View>
+            </View>
+        );
     }
 
     return (
@@ -291,5 +314,11 @@ const styles = StyleSheet.create({
     },
     addButton: {
         margin: 16,
+    },
+    centerContent: {
+        flex: 1,
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: 20,
     },
 }); 

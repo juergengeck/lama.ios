@@ -1,12 +1,13 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useTheme, Text, List, FAB, ActivityIndicator, TouchableRipple, Menu } from 'react-native-paper';
+import { useTheme, Text, List, FAB, TouchableRipple, Menu, Button } from 'react-native-paper';
 import { useRouter, Stack } from 'expo-router';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
 import { Namespaces } from '@src/i18n/namespaces';
 import { useTopics } from '@src/hooks/chat/topicHooks';
 import QRCode from 'react-native-qrcode-svg';
+import { LoadingSpinner } from '@src/components/LoadingSpinner';
 
 export default function MessagesScreen() {
   const theme = useTheme();
@@ -18,7 +19,24 @@ export default function MessagesScreen() {
   const [menuPosition, setMenuPosition] = React.useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
   // Get topics with last messages and participant counts
-  const topics = useTopics(instance?.topicModel, instance?.channelManager);
+  const topics = useTopics(
+    instance?.topicModel, 
+    instance?.channelManager, 
+    10, // Limit to 10 topics
+    true // Include system topics
+  );
+
+  // Add debugging for topics
+  React.useEffect(() => {
+    console.log('[MessagesScreen] Topics updated:', {
+      count: topics.length,
+      topicIds: topics.map(t => t.id),
+      hasInstance: !!instance,
+      hasTopicModel: !!instance?.topicModel,
+      hasChannelManager: !!instance?.channelManager,
+      isAuthenticated
+    });
+  }, [topics, instance, isAuthenticated]);
 
   React.useEffect(() => {
     if (isAuthenticated && instance?.topicModel) {
@@ -56,7 +74,27 @@ export default function MessagesScreen() {
   if (isLoading) {
     return (
       <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-        <ActivityIndicator size="large" />
+        <Stack.Screen 
+          options={{
+            title: t('title'),
+            headerShadowVisible: false,
+            headerLeft: () => (
+              <Button 
+                icon="arrow-left" 
+                onPress={() => router.back()} 
+                mode="text" 
+                compact
+              >
+                Back
+              </Button>
+            ),
+          }}
+        />
+        <LoadingSpinner
+          message={t('loading.title')}
+          subtitle={t('loading.topics')}
+          size="large"
+        />
       </View>
     );
   }
@@ -87,7 +125,7 @@ export default function MessagesScreen() {
           <List.Subheader>{t('topics.title')}</List.Subheader>
           {topics.length > 0 ? (
             <>
-              {topics.map(topic => (
+              {topics.map((topic) => (
                 <React.Fragment key={topic.id}>
                   <TouchableRipple
                     onPress={() => handleTopicPress(topic.id)}

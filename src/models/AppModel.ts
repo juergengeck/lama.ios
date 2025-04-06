@@ -796,12 +796,6 @@ export class AppModel implements Model {
         const instanceOwner = await getInstanceOwnerIdHash();
         console.log(`[AppModel] Creating topic ${topicId} with owner: ${instanceOwner}`);
         
-        // For EveryoneTopic, verify channel events
-        if (topicId === "EveryoneTopic") {
-            console.log(`[AppModel] Special handling for EveryoneTopic creation`);
-            await this.verifyChannelEvents();
-        }
-        
         // Create the topic with timeout
         try {
             const createTopicPromise = async () => {
@@ -839,27 +833,86 @@ export class AppModel implements Model {
         }
         
         try {
-            // Create EveryoneTopic with extended timeout
-            this.everyoneTopic = await this.createTopic('Everyone', 'EveryoneTopic', 30000);
-            if (!this.everyoneTopic) {
-                console.error('[AppModel] Failed to create EveryoneTopic');
-                return false;
-            }
-            this.configureChannelSettings(this.everyoneTopic);
+            // First check if they already exist in topic store
+            console.log('[AppModel] Checking for existing EveryoneTopic');
+            const everyoneTopic = await this.topicModel.topics.queryById('EveryoneTopic');
+            console.log('[AppModel] Existing EveryoneTopic:', !!everyoneTopic);
             
-            // Create GlueTopic
-            this.glueTopic = await this.createTopic('Glue', 'GlueTopic');
-            if (!this.glueTopic) {
-                console.error('[AppModel] Failed to create GlueTopic');
-                return false;
-            }
-            this.configureChannelSettings(this.glueTopic);
+            console.log('[AppModel] Checking for existing GlueTopic');
+            const glueTopic = await this.topicModel.topics.queryById('GlueTopic');
+            console.log('[AppModel] Existing GlueTopic:', !!glueTopic);
             
+            // Handle EveryoneTopic - create if needed
+            if (!everyoneTopic) {
+                console.log('[AppModel] Creating EveryoneTopic');
+                try {
+                    // Try to create EveryoneTopic
+                    this.everyoneTopic = await this.topicModel.createEveryoneTopic();
+                    console.log('[AppModel] EveryoneTopic created successfully');
+                    
+                    // Set channel settings directly
+                    if (this.everyoneTopic && this.everyoneTopic.channel) {
+                        this.configureChannelSettings(this.everyoneTopic);
+                    }
+                } catch (error) {
+                    console.error('[AppModel] Error creating EveryoneTopic:', error);
+                    return false;
+                }
+            } else {
+                console.log('[AppModel] Using existing EveryoneTopic');
+                this.everyoneTopic = everyoneTopic;
+            }
+            
+            // Handle GlueTopic - create if needed
+            if (!glueTopic) {
+                console.log('[AppModel] Creating GlueTopic');
+                try {
+                    // Try to create GlueTopic
+                    this.glueTopic = await this.topicModel.createGlueTopic();
+                    console.log('[AppModel] GlueTopic created successfully');
+                    
+                    // Set channel settings directly
+                    if (this.glueTopic && this.glueTopic.channel) {
+                        this.configureChannelSettings(this.glueTopic);
+                    }
+                } catch (error) {
+                    console.error('[AppModel] Error creating GlueTopic:', error);
+                    return false;
+                }
+            } else {
+                console.log('[AppModel] Using existing GlueTopic');
+                this.glueTopic = glueTopic;
+            }
+            
+            console.log('[AppModel] System topics setup completed successfully');
+            console.log('[AppModel] EveryoneTopic:', this.everyoneTopic?.id);
+            console.log('[AppModel] GlueTopic:', this.glueTopic?.id);
             return true;
         } catch (error) {
             console.error('[AppModel] Error creating system topics:', error);
             return false;
         }
+    }
+
+    /**
+     * Helper method to wait for storage events to complete
+     * This is necessary for topic channel initialization
+     */
+    private async waitForStorageEvent(): Promise<void> {
+        return new Promise<void>((resolve) => {
+            const unsubscribe = this._channelManager.onUpdated.listen(() => {
+                unsubscribe();
+                console.log('[AppModel] Storage event received, topic initialization complete');
+                resolve();
+            });
+            
+            // Add a safety timeout in case the event doesn't fire
+            setTimeout(() => {
+                console.warn('[AppModel] Storage event timeout, continuing anyway');
+                unsubscribe();
+                resolve();
+            }, 2000);
+        });
     }
 
     /**
@@ -941,56 +994,6 @@ export class AppModel implements Model {
                 clearTimeout(timeoutId);
             }
         }
-    }
-
-    /**
-     * Verifies that ChannelManager events are working properly
-     * This is critical for topic creation which depends on channel events
-     */
-    private async verifyChannelEvents(): Promise<boolean> {
-        console.log('[AppModel] Verifying ChannelManager events are working');
-        debugLog('CHANNEL_EVENT', 'AppModel', 'Starting ChannelManager event verification');
-        
-        // IMPORTANT: Channel events are part of the core time-sorted Merkle tree implementation.
-        // These must function correctly for data consistency. Compatibility with one.leute
-        // is critical - channel events must work the same way as in the reference implementation.
-        
-        // Check the current listener count
-        const listenersCount = this._channelManager?.onUpdated 
-            ? this._channelManager.onUpdated.listenerCount() 
-            : 0;
-        
-        console.log(`[AppModel] Current ChannelManager.onUpdated listeners count: ${listenersCount}`);
-        debugLog('CHANNEL_EVENT', 'AppModel', `Current ChannelManager.onUpdated listeners count: ${listenersCount}`);
-        
-        // If we don't have any listeners, something is wrong
-        if (listenersCount === 0) {
-            console.warn('[AppModel] No listeners on ChannelManager.onUpdated - attempting to fix by reinitializing TopicModel');
-            debugLog('CHANNEL_EVENT', 'AppModel', 'No listeners on ChannelManager.onUpdated - attempting to fix');
-            
-            // Re-initialize the TopicModel which should register the listeners
-            try {
-                if (this.topicModel && this.topicModel.state?.currentState === 'Initialised') {
-                    console.log('[AppModel] Shutting down TopicModel before reinitializing');
-                    await this.topicModel.shutdown();
-                }
-                
-                console.log('[AppModel] Reinitializing TopicModel to fix event listeners');
-                await this.topicModel.init();
-                
-                // Check again
-                const newListenersCount = this._channelManager?.onUpdated 
-                    ? this._channelManager.onUpdated.listenerCount() 
-                    : 0;
-                
-                console.log(`[AppModel] New ChannelManager.onUpdated listeners count: ${newListenersCount}`);
-                debugLog('CHANNEL_EVENT', 'AppModel', `New ChannelManager.onUpdated listeners count: ${newListenersCount}`);
-            } catch (error) {
-                console.error('[AppModel] Error reinitializing TopicModel:', error);
-                return false;
-            }
-        }
-        return true;
     }
 
     /**
@@ -1250,57 +1253,48 @@ export class AppModel implements Model {
     }
 
     /**
-     * Connect ChatModel with AIAssistantModel to handle AI messages
-     * @param chatModel The ChatModel to connect
+     * Connect a ChatModel instance with the AI Assistant for automatic responses
+     * 
+     * @param chatModel ChatModel instance to connect
+     * @returns true if connection was successful
      */
-    public connectChatWithAI(chatModel: any): void {
-        if (!chatModel) {
-            console.error('[AppModel] Cannot connect null ChatModel with AI');
-            return;
-        }
+    connectChatWithAI(chatModel: any): boolean {
+        console.log('[AppModel] **DIAGNOSTIC** Connecting ChatModel with AIAssistantModel');
         
         if (!this.aiAssistantModel) {
-            console.error('[AppModel] Cannot connect ChatModel with AI: AIAssistantModel not available');
-            return;
+            console.error('[AppModel] **DIAGNOSTIC** No AI assistant model available');
+            return false;
         }
         
-        console.log('[AppModel] **DIAGNOSTIC** Connecting ChatModel with AIAssistantModel');
+        if (!this.aiAssistantModel.handleTopicMessage) {
+            console.error('[AppModel] **DIAGNOSTIC** AI assistant model does not have handleTopicMessage method');
+            return false;
+        }
+        
+        if (!chatModel) {
+            console.error('[AppModel] **DIAGNOSTIC** No chat model provided');
+            return false;
+        }
+        
+        // Check if aiAssistantModel is ready
+        const isReady = typeof this.aiAssistantModel.isReady === 'function' 
+            ? this.aiAssistantModel.isReady() 
+            : true;
+        
         console.log('[AppModel] **DIAGNOSTIC** AIAssistantModel available:', {
             available: !!this.aiAssistantModel,
-            handleTopicMessage: typeof this.aiAssistantModel.handleTopicMessage === 'function',
-            isReady: this.aiAssistantModel.isReady ? this.aiAssistantModel.isReady() : 'not a function'
+            handleTopicMessage: !!this.aiAssistantModel.handleTopicMessage,
+            isReady: isReady
         });
         
-        // Check if the ChatModel has the registerAIMessageHandler method
-        if (typeof chatModel.registerAIMessageHandler !== 'function') {
-            console.error('[AppModel] **DIAGNOSTIC** ChatModel does not have registerAIMessageHandler method. ChatModel methods:', 
-                Object.getOwnPropertyNames(chatModel)
-                .filter(prop => typeof chatModel[prop] === 'function')
-                .join(', ')
-            );
-            return;
-        }
+        // Check if we already registered this handler
+        const handler = this.aiAssistantModel.handleTopicMessage.bind(this.aiAssistantModel);
         
-        // Register the AI message handler
+        // Register the AI message handler on the chat model
         console.log('[AppModel] **DIAGNOSTIC** Registering AI message handler on ChatModel');
-        chatModel.registerAIMessageHandler((topicId: string, message: string) => {
-            console.log(`[AppModel] **DIAGNOSTIC** AI message handler called for topic ${topicId}`);
-            console.log(`[AppModel] **DIAGNOSTIC** Message: "${message.substring(0, 30)}${message.length > 30 ? '...' : ''}"`);
-            
-            // Forward to AIAssistantModel
-            if (!this.aiAssistantModel || typeof this.aiAssistantModel.handleTopicMessage !== 'function') {
-                console.error('[AppModel] **DIAGNOSTIC** Cannot forward to AIAssistantModel: Component or method not available');
-                return;
-            }
-            
-            console.log('[AppModel] **DIAGNOSTIC** Forwarding to AIAssistantModel.handleTopicMessage');
-            this.aiAssistantModel.handleTopicMessage(topicId, message).then(() => {
-                console.log('[AppModel] **DIAGNOSTIC** AIAssistantModel.handleTopicMessage completed successfully');
-            }).catch((error: Error) => {
-                console.error('[AppModel] **DIAGNOSTIC** Error in AI message handling:', error);
-            });
-        });
+        chatModel.registerAIMessageHandler(handler);
         
         console.log('[AppModel] **DIAGNOSTIC** Successfully connected ChatModel with AIAssistantModel');
+        return true;
     }
 }

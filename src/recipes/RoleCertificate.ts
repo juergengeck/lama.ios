@@ -4,11 +4,11 @@
  * Defines the recipe for role certificates used in role management.
  */
 
-import type { Person } from '@refinio/one.core/lib/recipes';
-import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes';
-import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
-import type { License } from '@refinio/one.models/lib/recipes/Certificates/License';
-import { registerLicense } from '@refinio/one.models/lib/misc/Certificates/LicenseRegistry';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { License } from '@refinio/one.models/lib/recipes/Certificates/License.js';
+import { registerLicense } from '@refinio/one.models/lib/misc/Certificates/LicenseRegistry.js';
 
 /**
  * License for assigning roles to users

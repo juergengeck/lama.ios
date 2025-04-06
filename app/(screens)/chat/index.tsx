@@ -1,11 +1,12 @@
 import React from 'react';
 import { View, StyleSheet, FlatList } from 'react-native';
-import { Text, FAB, useTheme, TouchableRipple, ActivityIndicator } from 'react-native-paper';
-import { useRouter } from 'expo-router';
+import { Text, FAB, useTheme, TouchableRipple, Button } from 'react-native-paper';
+import { useRouter, Stack } from 'expo-router';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTopics } from '@src/hooks/chat/topicHooks';
+import { LoadingSpinner } from '@src/components/LoadingSpinner';
 
 export default function ChatList() {
   const { instance, isAuthenticated } = useInstance();
@@ -36,7 +37,26 @@ export default function ChatList() {
   if (isLoading) {
     return (
       <View style={styles.container}>
-        <ActivityIndicator size="large" />
+        <Stack.Screen 
+          options={{
+            title: t('chat.title', { defaultValue: 'Chat' }),
+            headerLeft: () => (
+              <Button 
+                icon="arrow-left" 
+                onPress={() => router.push('/(tabs)')} 
+                mode="text" 
+                compact
+              >
+                Back
+              </Button>
+            ),
+          }}
+        />
+        <LoadingSpinner
+          message={t('chat.loading.title', { defaultValue: 'Loading Chat' })}
+          subtitle={t('chat.loading.topics', { defaultValue: 'Getting your conversations...' })}
+          size="large"
+        />
       </View>
     );
   }

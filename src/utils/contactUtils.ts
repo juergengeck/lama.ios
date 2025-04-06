@@ -517,70 +517,242 @@ export async function createTopic(
     throw new Error('Topic model not available');
   }
 
-  // Create the topic
-  const topic = await (model.topicModel as TopicModelWithCreateGroupTopic).createGroupTopic(sanitizedName, generatedId);
-  if (!topic) {
-    throw new Error('Failed to create topic');
-  }
+  try {
+    // First, check if the topic already exists
+    const existingTopic = await model.topicModel.topics.queryById(generatedId);
+    if (existingTopic) {
+      console.log(`[createTopic] Topic ${generatedId} already exists, skipping creation`);
+      return generatedId;
+    }
 
-  // Enter the topic room
-  const topicRoom = await model.topicModel.enterTopicRoom(generatedId);
-  if (!topicRoom) {
-    throw new Error('Failed to enter topic room');
-  }
+    // CRITICAL FIX: Explicitly create the channel first before creating the topic
+    // This ensures the channel exists before we try to enter the topic room
+    if (model.channelManager) {
+      console.log(`[createTopic] Explicitly creating channel with ID "${generatedId}"`);
+      try {
+        await model.channelManager.createChannel(generatedId);
+        // Add a small delay to ensure channel creation completes
+        await new Promise(resolve => setTimeout(resolve, 100));
+      } catch (error) {
+        console.log(`[createTopic] Channel may already exist: ${error}`);
+        // Continue - we'll try to create the topic anyway
+      }
+    }
 
-  // If this is a "Chat with" topic for an LLM and no settings provided, try to get them
-  if (!llmSettings && sanitizedName.startsWith('Chat with ') && generatedId.startsWith('chat-with-')) {
+    // Create the topic (creates channel with null head)
+    console.log(`[createTopic] Creating group topic with name "${sanitizedName}" and ID "${generatedId}"`);
+    const topic = await (model.topicModel as TopicModelWithCreateGroupTopic).createGroupTopic(sanitizedName, generatedId);
+    if (!topic) {
+      throw new Error('Failed to create topic');
+    }
+
+    // Add a small delay to ensure topic creation completes
+    await new Promise(resolve => setTimeout(resolve, 100));
+
+    // Enter the topic room - this will create the channel if it doesn't exist
+    console.log(`[createTopic] Entering topic room ${generatedId}`);
+    let topicRoom;
     try {
-      const modelName = sanitizedName.substring('Chat with '.length);
-      console.log(`[createTopic] Looking for LLM settings for model: ${modelName}`);
+      topicRoom = await model.topicModel.enterTopicRoom(generatedId);
+      if (!topicRoom) {
+        throw new Error('Failed to enter topic room');
+      }
+    } catch (error) {
+      console.warn(`[createTopic] First attempt to enter topic room failed: ${error}`);
+      // Try one more time after a brief delay
+      await new Promise(resolve => setTimeout(resolve, 200));
+      console.log(`[createTopic] Trying again to enter topic room ${generatedId}`);
+      topicRoom = await model.topicModel.enterTopicRoom(generatedId);
+      if (!topicRoom) {
+        throw new Error('Failed to enter topic room on second attempt');
+      }
+    }
+
+    // Send an initial welcome message to initialize the channel and trigger storage events
+    console.log(`[createTopic] Sending initial welcome message to initialize channel`);
+    await topicRoom.sendMessage("Topic created");
+
+    // CRITICAL: Wait for the storage event to complete
+    // This ensures the channel is properly initialized before we try to post anything else
+    console.log(`[createTopic] Waiting for channel initialization to complete`);
+    await new Promise<void>((resolve) => {
+      if (!model.channelManager) {
+        console.warn('[createTopic] No channelManager available, proceeding without waiting for event');
+        resolve();
+        return;
+      }
       
-      // Try to get the LLMManager
-      const llmManager = model.getModelManager?.();
-      if (llmManager) {
-        // Get all models and find the one with matching name
-        const models = await llmManager.listModels();
-        const llmModel = models.find(m => m.name === modelName);
+      // Define listener with proper type
+      let unsubscribe: { remove: () => void } | null = null;
+      
+      try {
+        // Use type assertion for the OEvent listener to handle different return types
+        const listenerResult = model.channelManager.onUpdated.listen(() => {
+          console.log(`[createTopic] Channel update event received for ${generatedId}, topic is now ready`);
+          if (unsubscribe && typeof unsubscribe.remove === 'function') {
+            unsubscribe.remove();
+          }
+          resolve();
+        });
+
+        // Handle different types of listener results
+        if (listenerResult && typeof listenerResult === 'object' && 'remove' in listenerResult) {
+          unsubscribe = listenerResult as { remove: () => void };
+        } else if (typeof listenerResult === 'function') {
+          // Convert function to object with remove method
+          unsubscribe = {
+            remove: listenerResult as () => void
+          };
+        }
+      } catch (error) {
+        console.warn(`[createTopic] Error setting up channel listener: ${error}`);
+        resolve(); // Continue even if listener setup fails
+        return;
+      }
+
+      // Set a safety timeout in case the event doesn't fire
+      setTimeout(() => {
+        console.warn(`[createTopic] Channel event timeout for ${generatedId}, proceeding anyway`);
+        if (unsubscribe && typeof unsubscribe.remove === 'function') {
+          unsubscribe.remove();
+        }
+        resolve();
+      }, 1000);
+    });
+
+    // Verify the topic channel exists after waiting
+    try {
+      console.log(`[createTopic] Verifying topic channel exists for ${generatedId}`);
+      const verifyTopicRoom = await model.topicModel.enterTopicRoom(generatedId);
+      if (!verifyTopicRoom) {
+        throw new Error('Topic room verification failed');
+      }
+    } catch (error) {
+      console.error(`[createTopic] Topic channel verification failed: ${error}`);
+      // Continue anyway - the topic was created, but posting might fail
+    }
+
+    // If this is a "Chat with" topic for an LLM and no settings provided, try to get them
+    let modelNameForSettings: string | null = null;
+    if (!llmSettings && sanitizedName.startsWith('Chat with ') && generatedId.startsWith('chat-with-')) {
+      try {
+        modelNameForSettings = sanitizedName.substring('Chat with '.length);
+        console.log(`[createTopic] Looking for LLM settings for model: ${modelNameForSettings}`);
         
-        if (llmModel) {
+        // Try to get the LLMManager using public methods only
+        let llmManager = null;
+        if (model.getModelManager && typeof model.getModelManager === 'function') {
+          llmManager = model.getModelManager();
+        }
+        
+        // If no LLM manager, try to find models directly
+        let models: any[] = [];
+        if (llmManager) {
+          // Get models from manager
+          try {
+            if (typeof llmManager.cachedListModels === 'function') {
+              models = await llmManager.cachedListModels() || [];
+            } else if (typeof llmManager.listModels === 'function') {
+              models = await llmManager.listModels() || [];
+            }
+          } catch (e) {
+            console.warn(`[createTopic] Error getting models from LLMManager: ${e}`);
+          }
+        }
+          
+        const llmModel = Array.isArray(models) ? 
+          models.find((m: any) => m && m.name === modelNameForSettings) : 
+          null;
+          
+        if (llmModel && llmManager) {
           // Try to use the topic name directly to get settings
           // Most LLMSettings now have the topic name as their name property
           const topicBasedSettingsKey = sanitizedName;
           
           // Use findKnownModel which is a public method
-          const settings = llmManager.findKnownModel?.(topicBasedSettingsKey) || 
-                           llmManager.findKnownModel?.(modelName);
+          let settings = null;
+          if (typeof llmManager.findKnownModel === 'function') {
+            settings = llmManager.findKnownModel(topicBasedSettingsKey) || 
+                       llmManager.findKnownModel(modelNameForSettings);
+          }
           
           if (settings) {
             llmSettings = settings;
             console.log(`[createTopic] Found LLM settings for topic: ${sanitizedName}`);
           }
         }
+      } catch (error) {
+        console.warn(`[createTopic] Error getting LLM settings for topic: ${error}`);
+        // Continue without settings if there was an error
+      }
+    }
+
+    // Separate function to post settings, with its own error handling
+    if (llmSettings) {
+      await postLLMSettingsToTopic(model, generatedId, llmSettings, modelNameForSettings);
+    }
+
+    // Add journal entry for topic creation
+    if (model.journalModel) {
+      try {
+        const entry = {
+          $type$: 'JournalEntry',
+          id: `topic-created-${generatedId}-${Date.now()}`,
+          timestamp: Date.now(),
+          type: 'topic_created',
+          data: {
+            topicId: generatedId,
+            topicName: sanitizedName,
+            event: 'created'
+          }
+        };
+        model.journalModel.onUpdated.emit({
+          type: 'topic_created',
+          entry
+        });
+      } catch (error) {
+        console.error('[createTopic] Failed to create journal entry:', error);
+        // Don't throw - topic creation was successful
+      }
+    }
+
+    console.log(`[createTopic] Successfully created topic: ${generatedId}`);
+    return generatedId;
+  } catch (error) {
+    console.error(`[createTopic] Error creating topic ${generatedId}:`, error);
+    throw error;
+  }
+}
+
+/**
+ * Post LLM settings to a topic as a formatted message
+ * Separated to improve error handling and avoid failures affecting topic creation
+ */
+async function postLLMSettingsToTopic(model: any, topicId: string, llmSettings: any, modelName?: string | null): Promise<void> {
+  try {
+    console.log(`[postLLMSettingsToTopic] Attempting to post settings to topic ${topicId}`);
+    
+    // Re-enter the topic room to ensure we have a fresh connection
+    const topicRoom = await model.topicModel.enterTopicRoom(topicId);
+    if (!topicRoom) {
+      throw new Error('Failed to enter topic room for posting settings');
+    }
+    
+    // Get the LLM object from its ID hash
+    let llmObj: any = null;
+    
+    try {
+      if (llmSettings.llm) {
+        const { getObjectByIdHash } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
+        llmObj = await getObjectByIdHash(llmSettings.llm);
       }
     } catch (error) {
-      console.warn(`[createTopic] Error getting LLM settings for topic: ${error}`);
-      // Continue without settings if there was an error
+      console.warn(`[postLLMSettingsToTopic] Error getting LLM from ID hash: ${error}`);
     }
-  }
-
-  // If we have LLM settings, format them for display and post as the welcome message
-  if (llmSettings) {
-    try {
-      // Get the LLM object from its ID hash
-      let llmObj: any = null;
-      
-      try {
-        if (llmSettings.llm) {
-          const { getObjectByIdHash } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
-          llmObj = await getObjectByIdHash(llmSettings.llm);
-        }
-      } catch (error) {
-        console.warn(`[createTopic] Error getting LLM from ID hash: ${error}`);
-      }
-      
-      if (llmObj) {
-        // Format the model settings for the welcome message
-        const settingsMsg = `Topic created with model: ${llmObj.name}
+    
+    if (llmObj) {
+      // Format the model settings for the welcome message
+      const settingsMsg = `Topic created with model: ${llmObj.name || modelName || 'Unknown'}
 Model version: ${llmObj.architecture || 'Unknown'} (${llmObj.quantization || 'Unknown'})
 Context size: ${llmObj.contextLength || 'Default'} tokens
 Parameters: 
@@ -588,50 +760,23 @@ Parameters:
 - Max tokens: ${llmObj.maxTokens || 'Default'}
 - Threads: ${llmObj.threads || 'Default'}
 Settings ID: ${llmSettings.name}
-Created: ${llmSettings.createdAt}
-Modified: ${new Date(llmSettings.modified).toISOString()}
+Created: ${llmSettings.createdAt || new Date().toISOString()}
+Modified: ${llmSettings.modified ? new Date(llmSettings.modified).toISOString() : new Date().toISOString()}
 `;
-        // Post the formatted message to the topic
-        await topicRoom.sendMessage(settingsMsg);
-      } else {
-        // Fall back to basic message if we couldn't get the LLM object
-        await topicRoom.sendMessage(`Topic created with model settings: ${llmSettings.name}`);
-      }
-    } catch (error) {
-      console.error('[createTopic] Error posting LLM settings:', error);
-      // Fall back to standard message if error occurs
-      await topicRoom.sendMessage("Topic created");
+      // Post the formatted message to the topic
+      console.log(`[postLLMSettingsToTopic] Posting LLM settings message`);
+      await topicRoom.sendMessage(settingsMsg);
+    } else {
+      // Fall back to basic message if we couldn't get the LLM object
+      console.log(`[postLLMSettingsToTopic] Posting basic LLM settings message (no LLM object found)`);
+      await topicRoom.sendMessage(`Topic created with model settings: ${llmSettings.name || modelName || 'Unknown'}`);
     }
-  } else {
-    // Initialize channel with default message if no settings provided
-    await topicRoom.sendMessage("Topic created");
+    
+    console.log(`[postLLMSettingsToTopic] Successfully posted settings to topic ${topicId}`);
+  } catch (error) {
+    console.error('[postLLMSettingsToTopic] Error posting LLM settings:', error);
+    // Don't throw, just log the error - this is not critical
   }
-
-  // Add journal entry for topic creation
-  if (model.journalModel) {
-    try {
-      const entry = {
-        $type$: 'JournalEntry',
-        id: `topic-created-${generatedId}-${Date.now()}`,
-        timestamp: Date.now(),
-        type: 'topic_created',
-        data: {
-          topicId: generatedId,
-          topicName: sanitizedName,
-          event: 'created'
-        }
-      };
-      model.journalModel.onUpdated.emit({
-        type: 'topic_created',
-        entry
-      });
-    } catch (error) {
-      console.error('[createTopic] Failed to create journal entry:', error);
-      // Don't throw - topic creation was successful
-    }
-  }
-
-  return generatedId;
 }
 
 // Remove redundant functions since we're handling everything in createTopic

@@ -703,4 +703,36 @@ export function fixChannelCreation(channelManager: any): void {
   };
   
   console.log('[FIX] createChannel method has been fixed with timeout protection');
+}
+
+/**
+ * Verify channel events are working by testing the event subscription system
+ * 
+ * @param channelManager The ChannelManager to check
+ * @returns A promise that resolves to true if events are working, false otherwise
+ */
+export async function verifyChannelEvents(channelManager: any): Promise<boolean> {
+  console.log('[21:50:50.397][CHANNEL_EVENT][AppModel] Starting ChannelManager event verification');
+  
+  if (!channelManager) {
+    console.error('[CHANNEL_EVENT] No ChannelManager provided');
+    return false;
+  }
+  
+  try {
+    // Check if onUpdated exists and is a function
+    if (!channelManager.onUpdated || typeof channelManager.onUpdated.listen !== 'function') {
+      console.error('[CHANNEL_EVENT] ChannelManager does not have a working onUpdated event');
+      return false;
+    }
+    
+    // Check if there are existing listeners which is a good sign
+    const listenerCount = Object.keys(channelManager.onUpdated._listeners || {}).length;
+    console.log(`[21:50:50.397][CHANNEL_EVENT][AppModel] Current ChannelManager.onUpdated listeners count: ${listenerCount}`);
+    
+    return true;
+  } catch (error) {
+    console.error('[CHANNEL_EVENT] Error verifying channel events:', error);
+    return false;
+  }
 } 

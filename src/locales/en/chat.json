@@ -6,6 +6,20 @@
   "participantCount": "{{count}} participants",
   "participantCount_one": "{{count}} participant",
   "loading": "Loading chats...",
+  "topics": {
+    "loading": "Loading topic...",
+    "error": "Error loading topic",
+    "loadingPhases": {
+      "entering": "Entering topic room...",
+      "loadingInfo": "Loading topic information...",
+      "initializingAI": "Initializing AI assistant...",
+      "loadingModel": "Loading language model...",
+      "calculatingHash": "Calculating model hash...",
+      "ensuringLoaded": "Ensuring model is loaded...",
+      "connecting": "Connecting to chat service...",
+      "finalizing": "Finalizing setup..."
+    }
+  },
   "error": {
     "failed": "Failed to load chats",
     "unauthorized": "Please log in to access chat",

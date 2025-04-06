@@ -16,6 +16,9 @@ import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authen
 import type PropertyTreeStore from '@refinio/one.models/lib/models/SettingsModel.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { LLMManager } from '../types/ai';
+import type AIAssistantModel from './AIAssistantModel';
+import { AppModel } from "./AppModel";
+import { ChatModel } from "./chat/ChatModel";
 
 export interface Model extends BaseModel {
     questionnaireModel: QuestionnaireModel;
@@ -27,7 +30,14 @@ export interface Model extends BaseModel {
     propertyTree: PropertyTreeStore;
     authState: StateMachine<AuthState, AuthEvent>;
     channelManager: ChannelManager;
+    aiAssistantModel: AIAssistantModel;
+    chatModel?: ChatModel;
+    app: AppModel;
     getModelManager(): LLMManager;
     init(): Promise<void>;
     shutdown(): Promise<void>;
+    
+    // System topics
+    everyoneTopic?: any;
+    glueTopic?: any;
 } 

@@ -7,7 +7,7 @@
 
 import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { IconButton, Menu } from 'react-native-paper';
+import { IconButton, Menu, useTheme } from 'react-native-paper';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 
@@ -26,6 +26,7 @@ export interface Props {
 export default function ChatFileSelector({ loading, onFileChange }: Props) {
   const [menuVisible, setMenuVisible] = useState(false);
   const [permission, requestPermission] = ImagePicker.useCameraPermissions();
+  const theme = useTheme();
 
   const openMenu = () => setMenuVisible(true);
   const closeMenu = () => setMenuVisible(false);
@@ -92,10 +93,12 @@ export default function ChatFileSelector({ loading, onFileChange }: Props) {
         onDismiss={closeMenu}
         anchor={
           <IconButton
-            icon="paperclip"
-            size={24}
+            icon="plus"
+            size={18}
             onPress={openMenu}
             disabled={loading}
+            style={styles.iconButton}
+            iconColor={theme.colors.onSurfaceVariant}
           />
         }
       >
@@ -121,6 +124,16 @@ export default function ChatFileSelector({ loading, onFileChange }: Props) {
 
 const styles = StyleSheet.create({
   container: {
-    marginHorizontal: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingRight: 4,
   },
+  iconButton: {
+    margin: 0,
+    padding: 0,
+    backgroundColor: 'transparent',
+    width: 24,
+    height: 24,
+    borderRadius: 0,
+  }
 }); 

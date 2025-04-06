@@ -7,7 +7,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, FlatList } from 'react-native';
-import { Searchbar, List, Text, useTheme } from 'react-native-paper';
+import { Searchbar, List, Text, useTheme, ActivityIndicator } from 'react-native-paper';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
@@ -15,6 +15,7 @@ import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
+import { useModel } from '@/hooks/model';
 
 interface TopicListProps {
   topicModel: TopicModel;
@@ -28,13 +29,50 @@ interface TopicListItem {
   lastMessage?: string;
   lastMessageTimestamp?: number;
   participantCount: number;
+  isAITopic?: boolean;
 }
 
 export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicListProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [topics, setTopics] = useState<TopicListItem[]>([]);
+  const [loadingTopics, setLoadingTopics] = useState<Set<string>>(new Set());
   const theme = useTheme();
+  const oneContext = useModel();
+  const appModel = oneContext?.model;
+
+  // Set up listeners for topic loading states
+  useEffect(() => {
+    if (!appModel?.aiAssistantModel) return;
+    
+    const aiModel = appModel.aiAssistantModel;
+    
+    // Initial loading states
+    const newLoadingTopics = new Set<string>();
+    
+    // Listen for loading state changes
+    const unsubscribe = aiModel.onTopicLoadingStateChanged.listen((topicId: string, isLoading: boolean) => {
+      if (isLoading) {
+        setLoadingTopics(prev => {
+          const newSet = new Set(prev);
+          newSet.add(topicId);
+          return newSet;
+        });
+      } else {
+        setLoadingTopics(prev => {
+          const newSet = new Set(prev);
+          newSet.delete(topicId);
+          return newSet;
+        });
+      }
+    });
+    
+    return () => {
+      if (unsubscribe && typeof unsubscribe.remove === 'function') {
+        unsubscribe.remove();
+      }
+    };
+  }, [appModel]);
 
   useEffect(() => {
     const loadTopics = async () => {
@@ -107,7 +145,8 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
                 name: topic.name || 'Untitled Topic',
                 lastMessage: messages[0]?.data?.text || '',
                 lastMessageTimestamp: messages[0]?.creationTime?.getTime() || 0,
-                participantCount
+                participantCount,
+                isAITopic: topic.id.startsWith('chat-with-')
               };
               
               console.log(`[TopicList] Processed topic: ${item.name} (${item.id})`);
@@ -162,6 +201,63 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
     return sortOrder === 'desc' ? timeB - timeA : timeA - timeB;
   });
 
+  // Check if a topic is currently loading
+  const isTopicLoading = (topicId: string): boolean => {
+    return loadingTopics.has(topicId);
+  };
+
+  const handleTopicSelect = async (topicId: string) => {
+    // If this is an AI topic that's not ready yet, try to create it first
+    if (topicId.startsWith('chat-with-') && appModel?.aiAssistantModel) {
+      const topic = topics.find(t => t.id === topicId);
+      if (topic && isTopicLoading(topicId)) {
+        console.log(`[TopicList] Topic ${topicId} is still loading, waiting before selection`);
+        // We'll still allow selection but log a warning
+      }
+      
+      // Try to ensure the topic exists (will create it if needed)
+      if (topic && appModel.aiAssistantModel.ensureTopicExists) {
+        const modelName = topic.name.replace('Chat with ', '');
+        try {
+          await appModel.aiAssistantModel.ensureTopicExists(topicId, modelName);
+        } catch (error) {
+          console.error(`[TopicList] Error creating topic ${topicId}:`, error);
+          // Continue with selection even if creation failed - the parent will handle errors
+        }
+      }
+    }
+    
+    // Call the parent's selection handler
+    onTopicSelect(topicId);
+  };
+
+  const renderItem = ({ item }: { item: TopicListItem }) => (
+    <List.Item
+      title={item.name}
+      description={
+        item.isAITopic && isTopicLoading(item.id)
+          ? "Preparing model..."
+          : item.lastMessage || "No messages yet"
+      }
+      onPress={() => handleTopicSelect(item.id)}
+      right={props => (
+        <View style={styles.rightContent}>
+          {item.isAITopic && isTopicLoading(item.id) && (
+            <ActivityIndicator 
+              animating={true} 
+              size="small" 
+              color={theme.colors.primary}
+              style={styles.loadingIndicator} 
+            />
+          )}
+          <Text style={styles.participantCount}>
+            {item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}
+          </Text>
+        </View>
+      )}
+    />
+  );
+
   return (
     <View style={styles.container}>
       <Searchbar
@@ -173,18 +269,7 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
       <FlatList
         data={sortedTopics}
         keyExtractor={item => item.id}
-        renderItem={({ item }) => (
-          <List.Item
-            title={item.name}
-            description={item.lastMessage}
-            onPress={() => onTopicSelect(item.id)}
-            right={() => (
-              <Text style={styles.participantCount}>
-                {item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}
-              </Text>
-            )}
-          />
-        )}
+        renderItem={renderItem}
       />
     </View>
   );
@@ -195,11 +280,20 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   searchBar: {
-    margin: 16,
+    marginHorizontal: 16,
+    marginVertical: 8,
   },
   participantCount: {
-    alignSelf: 'center',
-    marginRight: 16,
+    fontSize: 12,
     opacity: 0.6,
+    alignSelf: 'center',
+    marginRight: 8,
   },
+  rightContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  loadingIndicator: {
+    marginLeft: 4
+  }
 }); 
