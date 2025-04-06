@@ -190,6 +190,7 @@ export function useTopics(
         console.log('[useTopics] includeSystemTopics:', includeSystemTopics);
         
         const topicItems: TopicListItem[] = [];
+        const systemTopics: any[] = [];
         
         // Only process system topics if includeSystemTopics is true
         if (includeSystemTopics) {
@@ -208,13 +209,13 @@ export function useTopics(
             const everyoneTopicFromModel = await topicModel.topics.queryById('EveryoneTopic');
             if (everyoneTopicFromModel) {
               console.log('[useTopics] Found EveryoneTopic in topic store, adding to system topics');
-              topicItems.push(everyoneTopicFromModel);
+              systemTopics.push(everyoneTopicFromModel);
             } else {
               console.warn('[useTopics] EveryoneTopic exists in model but not found in topic store');
               // Try to use the model's version directly
               if (typeof model.everyoneTopic === 'object' && model.everyoneTopic !== null && 'id' in model.everyoneTopic) {
                 console.log('[useTopics] Using everyoneTopic directly from model');
-                topicItems.push(model.everyoneTopic);
+                systemTopics.push(model.everyoneTopic);
               }
             }
           } else {
@@ -222,7 +223,7 @@ export function useTopics(
             // Add it anyway if we found it directly
             if (everyoneTopic) {
               console.log('[useTopics] Using EveryoneTopic found directly in topic store');
-              topicItems.push(everyoneTopic);
+              systemTopics.push(everyoneTopic);
             }
           }
           
@@ -231,13 +232,13 @@ export function useTopics(
             const glueTopicFromModel = await topicModel.topics.queryById('GlueTopic');
             if (glueTopicFromModel) {
               console.log('[useTopics] Found GlueTopic in topic store, adding to system topics');
-              topicItems.push(glueTopicFromModel);
+              systemTopics.push(glueTopicFromModel);
             } else {
               console.warn('[useTopics] GlueTopic exists in model but not found in topic store');
               // Try to use the model's version directly
               if (typeof model.glueTopic === 'object' && model.glueTopic !== null && 'id' in model.glueTopic) {
                 console.log('[useTopics] Using glueTopic directly from model');
-                topicItems.push(model.glueTopic);
+                systemTopics.push(model.glueTopic);
               }
             }
           } else {
@@ -245,19 +246,19 @@ export function useTopics(
             // Add it anyway if we found it directly
             if (glueTopic) {
               console.log('[useTopics] Using GlueTopic found directly in topic store');
-              topicItems.push(glueTopic);
+              systemTopics.push(glueTopic);
             }
           }
 
           // Create hard-coded system topics as a fallback if none were found
-          if (topicItems.length === 0 && (everyoneTopic || glueTopic)) {
+          if (systemTopics.length === 0 && (everyoneTopic || glueTopic)) {
             console.log('[useTopics] Creating fallback system topics because none were found in model');
             
             if (everyoneTopic) {
-              topicItems.push(everyoneTopic);
+              systemTopics.push(everyoneTopic);
             } else {
               console.log('[useTopics] Creating fallback EveryoneTopic');
-              topicItems.push({ 
+              systemTopics.push({ 
                 id: 'EveryoneTopic', 
                 name: 'Everyone',
                 channel: 'EveryoneChannel' 
@@ -265,10 +266,10 @@ export function useTopics(
             }
             
             if (glueTopic) {
-              topicItems.push(glueTopic);
+              systemTopics.push(glueTopic);
             } else {
               console.log('[useTopics] Creating fallback GlueTopic');
-              topicItems.push({ 
+              systemTopics.push({ 
                 id: 'GlueTopic', 
                 name: 'Glue',
                 channel: 'GlueChannel' 
@@ -276,13 +277,13 @@ export function useTopics(
             }
           }
 
-          console.log('[useTopics] Found system topics:', topicItems.length);
+          console.log('[useTopics] Found system topics:', systemTopics.length);
         } else {
           console.log('[useTopics] Skipping system topics as includeSystemTopics is false');
         }
         
         // Convert the dictionary of rooms into an array and sort by last message time
-        const topicItems: TopicListItem[] = [];
+        // No need to redeclare topicItems, just reuse the existing array
         
         // Add normal topic rooms
         for (const room of Object.values(rooms)) {
@@ -340,7 +341,7 @@ export function useTopics(
         
         // Add system topics from model (if they weren't already included)
         console.log('[useTopics] Adding system topics to the list, count:', topicItems.length);
-        for (const systemTopic of topicItems) {
+        for (const systemTopic of systemTopics) {
           if (!systemTopic.id) {
             console.log('[useTopics] Skipping system topic without ID');
             continue;
