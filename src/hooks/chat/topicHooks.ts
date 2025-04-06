@@ -193,8 +193,8 @@ export function useTopics(
               
               // Check for EveryoneTopic
               try {
-                // queryById expects only a single channelID parameter based on definition in one.models
-                const everyoneTopic = await (topicModel.topics.queryById as any)('EveryoneTopic');
+                // Pass an empty object as the second argument to meet the expected parameter count
+                const everyoneTopic = await (topicModel.topics.queryById as any)('EveryoneTopic', {});
                 if (everyoneTopic) {
                   console.log('[useTopics] Found EveryoneTopic');
                   systemTopics.push(everyoneTopic);
@@ -205,8 +205,8 @@ export function useTopics(
               
               // Check for GlueTopic
               try {
-                // queryById expects only a single channelID parameter based on definition in one.models
-                const glueTopic = await (topicModel.topics.queryById as any)('GlueTopic');
+                // Pass an empty object as the second argument to meet the expected parameter count
+                const glueTopic = await (topicModel.topics.queryById as any)('GlueTopic', {});
                 if (glueTopic) {
                   console.log('[useTopics] Found GlueTopic');
                   systemTopics.push(glueTopic);
