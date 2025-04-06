@@ -162,6 +162,7 @@ export function useTopics(
   const isReady = useModelState().isReady;
 
   useEffect(() => {
+    // We don't require isReady flag, only valid objects to proceed
     if (!topicModel || !channelManager || !model) {
       console.log('[useTopics] Missing dependencies:', {
         hasTopicModel: !!topicModel,
@@ -172,262 +173,117 @@ export function useTopics(
       return;
     }
 
-    // Continue even if isReady is false but we have all required components
-    console.log('[useTopics] Loading topics with model and dependencies available (isReady:', isReady, ')');
+    console.log('[useTopics] Loading topics with model and dependencies available');
 
     const loadTopics = async () => {
       try {
-        // Get all topic rooms
-        console.log('[useTopics] Calling topicModel.getAllTopicRooms()');
-        
-        // Handle the case where getAllTopicRooms doesn't exist - use alternative methods
-        let rooms = {};
-        if (typeof topicModel.getAllTopicRooms === 'function') {
-          rooms = await topicModel.getAllTopicRooms() || {};
-        } else {
-          console.log('[useTopics] getAllTopicRooms not found, using alternative method');
-          // Alternative implementation: Query topics directly from the store
-          try {
-            // Get all topics from the topics collection
-            if (topicModel.topics && typeof topicModel.topics.getAll === 'function') {
-              const allTopics = await topicModel.topics.getAll();
-              console.log('[useTopics] Got topics from store, count:', Object.keys(allTopics || {}).length);
-              
-              // Convert topics to room-like objects
-              rooms = Object.values(allTopics || {}).reduce((acc, topic) => {
-                if (topic && topic.id) {
-                  acc[topic.id] = {
-                    id: topic.id,
-                    name: topic.name || topic.id,
-                    mainChannelId: topic.channel
-                  };
-                }
-                return acc;
-              }, {});
-            } else {
-              console.warn('[useTopics] Cannot access topics collection, using empty rooms list');
-            }
-          } catch (error) {
-            console.error('[useTopics] Error getting topics from store:', error);
-          }
-        }
-        
-        console.log('[useTopics] Topic rooms result:', rooms ? `Found ${Object.keys(rooms).length} rooms` : 'No rooms found');
-        if (!rooms || Object.keys(rooms).length === 0) {
-          console.log('[useTopics] No rooms found, will only check for system topics');
-        }
-
-        // Check for system topics specifically (EveryoneTopic and GlueTopic)
-        console.log('[useTopics] Checking for system topics in model');
-        console.log('[useTopics] model.everyoneTopic available:', !!model.everyoneTopic);
-        console.log('[useTopics] model.glueTopic available:', !!model.glueTopic);
-        console.log('[useTopics] includeSystemTopics:', includeSystemTopics);
-        
         const topicItems: TopicListItem[] = [];
         const systemTopics: any[] = [];
         
-        // Only process system topics if includeSystemTopics is true
-        if (includeSystemTopics) {
-          // Try loading system topics directly first
-          console.log('[useTopics] Checking for EveryoneTopic directly in topic store');
-          const everyoneTopic = await topicModel.topics.queryById('EveryoneTopic');
-          console.log('[useTopics] Result of direct EveryoneTopic query:', !!everyoneTopic);
-          
-          console.log('[useTopics] Checking for GlueTopic directly in topic store');
-          const glueTopic = await topicModel.topics.queryById('GlueTopic');
-          console.log('[useTopics] Result of direct GlueTopic query:', !!glueTopic);
-          
-          // Now check if they exist in the model properties
-          if (model.everyoneTopic) {
-            console.log('[useTopics] Model has everyoneTopic property');
-            const everyoneTopicFromModel = await topicModel.topics.queryById('EveryoneTopic');
-            if (everyoneTopicFromModel) {
-              console.log('[useTopics] Found EveryoneTopic in topic store, adding to system topics');
-              systemTopics.push(everyoneTopicFromModel);
-            } else {
-              console.warn('[useTopics] EveryoneTopic exists in model but not found in topic store');
-              // Try to use the model's version directly
-              if (typeof model.everyoneTopic === 'object' && model.everyoneTopic !== null && 'id' in model.everyoneTopic) {
-                console.log('[useTopics] Using everyoneTopic directly from model');
-                systemTopics.push(model.everyoneTopic);
-              }
-            }
-          } else {
-            console.log('[useTopics] Model does not have everyoneTopic property');
-            // Add it anyway if we found it directly
-            if (everyoneTopic) {
-              console.log('[useTopics] Using EveryoneTopic found directly in topic store');
-              systemTopics.push(everyoneTopic);
-            }
-          }
-          
-          if (model.glueTopic) {
-            console.log('[useTopics] Model has glueTopic property');
-            const glueTopicFromModel = await topicModel.topics.queryById('GlueTopic');
-            if (glueTopicFromModel) {
-              console.log('[useTopics] Found GlueTopic in topic store, adding to system topics');
-              systemTopics.push(glueTopicFromModel);
-            } else {
-              console.warn('[useTopics] GlueTopic exists in model but not found in topic store');
-              // Try to use the model's version directly
-              if (typeof model.glueTopic === 'object' && model.glueTopic !== null && 'id' in model.glueTopic) {
-                console.log('[useTopics] Using glueTopic directly from model');
-                systemTopics.push(model.glueTopic);
-              }
-            }
-          } else {
-            console.log('[useTopics] Model does not have glueTopic property');
-            // Add it anyway if we found it directly
-            if (glueTopic) {
-              console.log('[useTopics] Using GlueTopic found directly in topic store');
-              systemTopics.push(glueTopic);
-            }
-          }
-
-          // Create hard-coded system topics as a fallback if none were found
-          if (systemTopics.length === 0 && (everyoneTopic || glueTopic)) {
-            console.log('[useTopics] Creating fallback system topics because none were found in model');
+        // Get topics from the topic registry
+        console.log('[useTopics] Getting topics from registry');
+        try {
+          // Use registry query instead of getAllTopicRooms to be compatible with all TopicModel implementations
+          if (topicModel.topics) {
+            console.log('[useTopics] Topics registry available');
             
-            if (everyoneTopic) {
-              systemTopics.push(everyoneTopic);
-            } else {
-              console.log('[useTopics] Creating fallback EveryoneTopic');
-              systemTopics.push({ 
-                id: 'EveryoneTopic', 
-                name: 'Everyone',
-                channel: 'EveryoneChannel' 
-              });
-            }
-            
-            if (glueTopic) {
-              systemTopics.push(glueTopic);
-            } else {
-              console.log('[useTopics] Creating fallback GlueTopic');
-              systemTopics.push({ 
-                id: 'GlueTopic', 
-                name: 'Glue',
-                channel: 'GlueChannel' 
-              });
-            }
-          }
-
-          console.log('[useTopics] Found system topics:', systemTopics.length);
-        } else {
-          console.log('[useTopics] Skipping system topics as includeSystemTopics is false');
-        }
-        
-        // Convert the dictionary of rooms into an array and sort by last message time
-        // No need to redeclare topicItems, just reuse the existing array
-        
-        // Add normal topic rooms
-        for (const room of Object.values(rooms)) {
-          if (!room) continue;
-          const id = room.id as string;
-          const name = room.name as string;
-          
-          // Skip if no valid ID or name
-          if (!id || !name) continue;
-          
-          // Get last message and participant count
-          let lastMessage = '';
-          let lastMessageTimestamp = 0;
-          const participants: string[] = [];
-          
-          try {
-            const channelId = (room.mainChannelId as string) || '';
-            if (channelId) {
-              const entries = await channelManager.getEntries(channelId, {
-                limit: 1,
-                reverse: true,
-              });
+            // First check for system topics specifically
+            if (includeSystemTopics) {
+              console.log('[useTopics] Checking for system topics');
               
-              if (entries && entries.length > 0) {
-                const entry = entries[0];
-                if (entry && entry.data && entry.data.text) {
-                  lastMessage = entry.data.text;
-                  lastMessageTimestamp = entry.creationTime?.getTime() || Date.now();
+              // Check for EveryoneTopic
+              try {
+                // queryById expects only a single channelID parameter based on definition in one.models
+                const everyoneTopic = await (topicModel.topics.queryById as any)('EveryoneTopic');
+                if (everyoneTopic) {
+                  console.log('[useTopics] Found EveryoneTopic');
+                  systemTopics.push(everyoneTopic);
                 }
+              } catch (err) {
+                console.warn('[useTopics] Error querying EveryoneTopic:', err);
               }
               
-              // Get participants
-              const info = await channelManager.getChannelInfo(channelId);
-              if (info && info.members) {
-                for (const member of info.members) {
-                  if (member) {
-                    participants.push(member);
-                  }
+              // Check for GlueTopic
+              try {
+                // queryById expects only a single channelID parameter based on definition in one.models
+                const glueTopic = await (topicModel.topics.queryById as any)('GlueTopic');
+                if (glueTopic) {
+                  console.log('[useTopics] Found GlueTopic');
+                  systemTopics.push(glueTopic);
                 }
+              } catch (err) {
+                console.warn('[useTopics] Error querying GlueTopic:', err);
               }
             }
-          } catch (error) {
-            console.error(`Error getting info for topic ${id}:`, error);
           }
-          
-          topicItems.push({
-            id,
-            name,
-            lastMessage,
-            lastMessageTimestamp,
-            participants,
-            participantCount: participants.length,
-          });
+        } catch (error) {
+          console.error('[useTopics] Error accessing topics registry:', error);
         }
         
-        // Add system topics from model (if they weren't already included)
-        console.log('[useTopics] Adding system topics to the list, count:', topicItems.length);
+        // Add system topics to the list
         for (const systemTopic of systemTopics) {
-          if (!systemTopic.id) {
-            console.log('[useTopics] Skipping system topic without ID');
-            continue;
-          }
+          if (!systemTopic || !systemTopic.id) continue;
           
-          console.log(`[useTopics] Processing system topic: ${systemTopic.id}`);
-          
-          // Skip if already included in room list
-          if (topicItems.some(item => item.id === systemTopic.id)) {
-            console.log(`[useTopics] System topic ${systemTopic.id} already in room list, skipping`);
-            continue;
-          }
-          
-          // Get channel ID for system topic
-          let channelId = '';
-          if (systemTopic.id === 'EveryoneTopic' && 'channel' in systemTopic) {
-            channelId = systemTopic.channel;
-          } else if (systemTopic.id === 'GlueTopic' && 'channel' in systemTopic) {
-            channelId = systemTopic.channel;
-          }
-          
-          console.log(`[useTopics] System topic ${systemTopic.id} channel:`, channelId);
+          // Get basic topic info
+          const topicId = systemTopic.id;
+          const topicName = systemTopic.name || 
+                          (topicId === 'EveryoneTopic' ? 'Everyone' : 'Glue');
           
           // Get participants for system topic
           const participants: string[] = [];
+          const channelId = systemTopic.channel;
+          
           if (channelId) {
             try {
-              const info = await channelManager.getChannelInfo(channelId);
+              // Use a type assertion for getChannelInfo
+              const info = await (channelManager as any).getChannelInfo(channelId);
               if (info && info.members) {
                 for (const member of info.members) {
-                  if (member) {
-                    participants.push(member);
-                  }
+                  if (member) participants.push(member);
                 }
               }
-              console.log(`[useTopics] System topic ${systemTopic.id} participants:`, participants.length);
             } catch (error) {
-              console.error(`Error getting channel info for system topic ${systemTopic.id}:`, error);
+              console.warn(`[useTopics] Error getting channel info for system topic:`, error);
             }
           }
           
-          // Add system topic to the list
-          console.log(`[useTopics] Adding system topic to topic list: ${systemTopic.id}`);
+          // Add to results
           topicItems.push({
-            id: systemTopic.id,
-            name: systemTopic.name || (systemTopic.id === 'EveryoneTopic' ? 'Everyone' : 'Glue'),
+            id: topicId,
+            name: topicName,
             lastMessage: '',
             lastMessageTimestamp: Date.now() + 10000, // Set to future time to ensure they appear at top
             participants,
-            participantCount: participants.length || 1, // Default to 1 if no participants found
+            participantCount: participants.length || 1,
             isSystemTopic: true
           });
+        }
+        
+        // Try to get chat topics from the AI model if available
+        try {
+          if (model.aiAssistantModel && model.aiAssistantModel.getAITopicsInfo) {
+            const aiTopics = model.aiAssistantModel.getAITopicsInfo();
+            console.log('[useTopics] Found AI topics:', aiTopics?.length || 0);
+            
+            for (const aiTopic of (aiTopics || [])) {
+              // Skip topics we already have from system topics
+              if (topicItems.some(item => item.id === aiTopic.id)) continue;
+              
+              // Add AI topic
+              topicItems.push({
+                id: aiTopic.id,
+                name: aiTopic.name,
+                lastMessage: '',
+                lastMessageTimestamp: Date.now() + 5000, // High priority but below system topics
+                participants: [],
+                participantCount: 1,
+                isAITopic: true,
+                isLoading: aiTopic.isLoading
+              });
+            }
+          }
+        } catch (error) {
+          console.warn('[useTopics] Error getting AI topics:', error);
         }
         
         // Sort by timestamp (most recent first)
@@ -438,70 +294,86 @@ export function useTopics(
         });
         
         console.log(`[useTopics] Final topics list: ${topicItems.length} topics`);
-        console.log(`[useTopics] System topics in final list:`, topicItems.filter(t => t.isSystemTopic).map(t => t.id));
         
         setTopics(topicItems);
       } catch (error) {
         console.error('Error loading topics:', error);
-          setTopics([]);
+        setTopics([]);
       }
     };
     
     loadTopics();
     
-    // Set up listeners for topic changes
-    let unsubscribeAdded = { remove: () => {} };
-    let unsubscribeRemoved = { remove: () => {} };
-    let unsubscribeUpdated = { remove: () => {} };
+    // Array to store function references that need to be called for cleanup
+    const cleanupFunctions: (() => void)[] = [];
     
+    // Try to listen for topic and channel updates if the APIs are available
     try {
-      // Only set up listeners if they exist
-      if (topicModel.onTopicAdded && typeof topicModel.onTopicAdded.listen === 'function') {
-        unsubscribeAdded = topicModel.onTopicAdded.listen((topicId: string) => {
-          console.log(`[useTopics] Topic added event: ${topicId}`);
+      // Only set up topic added listener if available - using proper OEvent pattern
+      if ((topicModel as any).onTopicAdded && typeof (topicModel as any).onTopicAdded.listen === 'function') {
+        // OEvent.listen returns a function that must be called for cleanup
+        const unsubscribe = (topicModel as any).onTopicAdded.listen((topicId: string) => {
+          console.log(`[useTopics] Topic added event`);
           loadTopics();
         });
-      } else {
-        console.warn('[useTopics] onTopicAdded event listener not available');
+        
+        if (typeof unsubscribe === 'function') {
+          cleanupFunctions.push(unsubscribe);
+        }
       }
       
-      if (topicModel.onTopicRemoved && typeof topicModel.onTopicRemoved.listen === 'function') {
-        unsubscribeRemoved = topicModel.onTopicRemoved.listen((topicId: string) => {
-          console.log(`[useTopics] Topic removed event: ${topicId}`);
+      // Only set up topic removed listener if available - using proper OEvent pattern
+      if ((topicModel as any).onTopicRemoved && typeof (topicModel as any).onTopicRemoved.listen === 'function') {
+        // OEvent.listen returns a function that must be called for cleanup
+        const unsubscribe = (topicModel as any).onTopicRemoved.listen((topicId: string) => {
+          console.log(`[useTopics] Topic removed event`);
           loadTopics();
         });
-      } else {
-        console.warn('[useTopics] onTopicRemoved event listener not available');
+        
+        if (typeof unsubscribe === 'function') {
+          cleanupFunctions.push(unsubscribe);
+        }
       }
       
+      // Only set up channel updated listener if available - using proper OEvent pattern
       if (channelManager.onUpdated && typeof channelManager.onUpdated.listen === 'function') {
-        unsubscribeUpdated = channelManager.onUpdated.listen(() => {
-          console.log(`[useTopics] Channel updated event`);
-          loadTopics();
-        });
-      } else {
-        console.warn('[useTopics] channelManager.onUpdated event listener not available');
+        // OEvent.listen returns a function that must be called for cleanup
+        const unsubscribe = channelManager.onUpdated.listen(
+          // Use the correct parameter types from the OEvent interface in AppModel.ts
+          (
+            channelInfoIdHash: any, 
+            channelId: string,
+            channelOwner: any | null, 
+            timeOfEarliestChange: Date,
+            changedElements?: any[]
+          ) => {
+            console.log(`[useTopics] Channel updated event`);
+            loadTopics();
+          }
+        );
+        
+        if (typeof unsubscribe === 'function') {
+          cleanupFunctions.push(unsubscribe);
+        }
       }
     } catch (error) {
       console.error('[useTopics] Error setting up event listeners:', error);
     }
     
+    // Clean up all listeners on unmount
     return () => {
       try {
-        if (unsubscribeAdded && typeof unsubscribeAdded.remove === 'function') {
-          unsubscribeAdded.remove();
-        }
-        if (unsubscribeRemoved && typeof unsubscribeRemoved.remove === 'function') {
-          unsubscribeRemoved.remove();
-        }
-        if (unsubscribeUpdated && typeof unsubscribeUpdated.remove === 'function') {
-          unsubscribeUpdated.remove();
+        // Call all cleanup functions
+        for (const cleanup of cleanupFunctions) {
+          if (typeof cleanup === 'function') {
+            cleanup();
+          }
         }
       } catch (error) {
         console.error('[useTopics] Error removing event listeners:', error);
       }
     };
-  }, [topicModel, channelManager, isReady, model, includeSystemTopics]);
+  }, [topicModel, channelManager, model, includeSystemTopics]);
   
   return topics.slice(0, limit);
 }
