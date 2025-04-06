@@ -75,7 +75,15 @@ export function TopicsCard() {
     // Add all AI topics to the map
     aiTopics.forEach(topic => {
       if (!allValidTopics.has(topic.id)) {
-        allValidTopics.set(topic.id, topic);
+        // Add additional properties needed for display
+        allValidTopics.set(topic.id, {
+          ...topic,
+          lastMessageTimestamp: Date.now() + 5000, // High priority but below system topics
+          participants: [],
+          participantCount: 2, // User + AI
+          lastMessage: topic.isLoading ? "Loading..." : "",
+          isAITopic: true
+        });
       }
     });
     
@@ -185,39 +193,13 @@ export function TopicsCard() {
   }, [model, topicModel, mergedTopics.length]);
 
   const handleTopicPress = async (topicId: string) => {
-    // Skip navigation for non-existent or loading AI topics
+    // Skip navigation for loading AI topics
     const aiTopic = aiTopics.find(topic => topic.id === topicId);
     
-    // Check if this is an AI topic that doesn't exist yet
+    // Check if this is an AI topic that is in loading state
     if (topicId.startsWith('chat-with-')) {
-      // If the topic doesn't exist yet but is a valid AI topic, try to create it
-      if (aiTopic && !aiTopic.exists) {
-        if (!model?.aiAssistantModel) {
-          console.log(`[TopicsCard] AI assistant model not available, can't create topic`);
-          Alert.alert(
-            "Error",
-            "AI system not ready. Please try again later.",
-            [{ text: "OK" }]
-          );
-          return;
-        }
-        
-        // This will create the topic and update the loading state
-        const modelName = aiTopic.name.replace('Chat with ', '');
-        const created = await model.aiAssistantModel.ensureTopicExists(topicId, modelName);
-        
-        if (!created) {
-          console.log(`[TopicsCard] Failed to create topic ${topicId}`);
-          Alert.alert(
-            "Error",
-            "Could not create the AI chat topic. Please try again later.",
-            [{ text: "OK" }]
-          );
-          return;
-        }
-        
-        console.log(`[TopicsCard] Topic ${topicId} created successfully, navigating`);
-      } else if (aiTopic && aiTopic.isLoading) {
+      // If the topic is loading, show an alert
+      if (aiTopic && aiTopic.isLoading) {
         console.log(`[TopicsCard] Topic ${topicId} is loading, showing alert`);
         Alert.alert(
           "Model Loading",
