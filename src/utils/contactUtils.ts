@@ -810,64 +810,6 @@ function createTopicFallback(topicModel: any, topicName: string, topicId: string
 }
 
 /**
- * Get the latest Someone object for each Person ID
- * This ensures we use the most recent version of each Person
- * in the content-addressed storage model
- * 
- * @param contacts Array of Someone objects from leuteModel.others()
- * @returns Array keeping only the most recent Someone per Person
- */
-export async function deduplicateByPersonId(contacts: any[]): Promise<any[]> {
-  console.log(`[deduplicateByPersonId] Deduplicating ${contacts.length} Someone objects`);
-  
-  // Map to track which Someone to use for each Person ID (most recent one)
-  const personIdToSomeone = new Map<string, {someone: any, timestamp: number}>();
-  
-  // Process each contact to find Person ID
-  for (const contact of contacts) {
-    try {
-      // Get the Person ID for this contact
-      let personId;
-      
-      if (typeof contact.mainIdentity === 'function') {
-        personId = await contact.mainIdentity();
-      } else {
-        personId = contact.personId;
-      }
-      
-      if (personId) {
-        try {
-          // Ensure personId is a valid SHA256IdHash
-          const safePersonId = ensureIdHash(personId);
-          const personIdStr = safePersonId.toString();
-          const timestamp = contact.modified || contact.created || 0;
-          
-          // If this is a newer Someone for the same Person ID, use this one
-          if (!personIdToSomeone.has(personIdStr) || 
-              personIdToSomeone.get(personIdStr)!.timestamp < timestamp) {
-            personIdToSomeone.set(personIdStr, {
-              someone: contact,
-              timestamp
-            });
-          }
-        } catch (error) {
-          console.error(`[deduplicateByPersonId] Invalid Person ID hash:`, error);
-          // Skip this contact if the ID hash is invalid
-        }
-      }
-    } catch (error) {
-      console.error(`[deduplicateByPersonId] Error processing contact:`, error);
-    }
-  }
-  
-  // Extract the latest Someone objects
-  const latest = Array.from(personIdToSomeone.values()).map(entry => entry.someone);
-  
-  console.log(`[deduplicateByPersonId] Original: ${contacts.length}, Deduplicated: ${latest.length}`);
-  return latest;
-}
-
-/**
  * Options for getting a profile display name
  */
 export interface GetProfileDisplayNameOptions {

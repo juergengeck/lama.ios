@@ -21,7 +21,7 @@ import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type AIAssistantModel from '../../models/AIAssistantModel';
-import { getProfileDisplayName, deduplicateByPersonId } from '../../utils/contactUtils';
+import { getProfileDisplayName } from '../../utils/contactUtils';
 import { routes } from '../../../app/routes';
 import LamaIcon from '@src/assets/images/lama.one.svg';
 import { AppModel } from '../../models/AppModel';
@@ -306,14 +306,10 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
         }
       }
       
-      // Now load all other contacts
+      // Now load all contacts
       console.log('[ContactList] Loading contacts...');
       let contacts = await leuteModel.others();
-      console.log(`[ContactList] Found ${contacts.length} contacts before deduplication`);
-      
-      // Deduplicate contacts by Person ID
-      contacts = await deduplicateByPersonId(contacts);
-      console.log(`[ContactList] After deduplication: ${contacts.length} unique contacts`);
+      console.log(`[ContactList] Found ${contacts.length} contacts`);
       
       // Process each contact to create a preview
       const contactPreviews: ExtendedSomeonePreview[] = [];
