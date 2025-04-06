@@ -793,11 +793,12 @@ function createTopicFallback(topicModel: any, topicName: string, topicId: string
 }
 
 /**
- * Deduplicate Someone objects based on their Person ID
- * This ensures we only have one contact per unique Person
+ * Get the latest Someone object for each Person ID
+ * This ensures we use the most recent version of each Person
+ * in the content-addressed storage model
  * 
  * @param contacts Array of Someone objects from leuteModel.others()
- * @returns Deduplicated array keeping only the most recent Someone per Person
+ * @returns Array keeping only the most recent Someone per Person
  */
 export async function deduplicateByPersonId(contacts: any[]): Promise<any[]> {
   console.log(`[deduplicateByPersonId] Deduplicating ${contacts.length} Someone objects`);
@@ -835,11 +836,11 @@ export async function deduplicateByPersonId(contacts: any[]): Promise<any[]> {
     }
   }
   
-  // Extract the deduplicated Someone objects
-  const deduplicated = Array.from(personIdToSomeone.values()).map(entry => entry.someone);
+  // Extract the latest Someone objects
+  const latest = Array.from(personIdToSomeone.values()).map(entry => entry.someone);
   
-  console.log(`[deduplicateByPersonId] Original: ${contacts.length}, Deduplicated: ${deduplicated.length}`);
-  return deduplicated;
+  console.log(`[deduplicateByPersonId] Original: ${contacts.length}, Deduplicated: ${latest.length}`);
+  return latest;
 }
 
 /**
