@@ -423,7 +423,7 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
         data={messages}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
-        inverted={true}
+        inverted={false}
         
         onScroll={handleScroll}
         scrollEventThrottle={100} // More frequent updates for better detection

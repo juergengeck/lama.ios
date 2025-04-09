@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, ScrollView, Alert } from 'react-native';
 import { 
   TextInput, 
@@ -27,6 +27,7 @@ import { createTopic } from '@src/utils/contactUtils';
 import { debug } from '../../../src/utils/DebugService';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import { monitorChannelEvents, verifyChannelCreation } from '@src/utils/channelEventDiagnostics';
+import { slugifyModelName } from '../../../src/utils/contactUtils';
 
 // Define the TopicModelAPI interface here since we can't import it
 interface TopicModelAPI {
@@ -356,11 +357,8 @@ export default function NewTopicScreen() {
         if (isAIContact) {
           // Extract model name from the contact ID or use the display name
           const modelName = selectedContactName || (selectedContact || "ai-model").replace("ai-", "");
-          // Create a slugified version for the ID
-          const slugifiedName = modelName
-            .toLowerCase()
-            .replace(/\s+/g, '-')
-            .replace(/[^a-z0-9-]/g, '');
+          // Use the canonical slugification method
+          const slugifiedName = slugifyModelName(modelName);
           generatedTopicId = `chat-with-${slugifiedName}`;
           captureLog(`🤖 Generated AI topic ID: ${generatedTopicId}`);
         } else {

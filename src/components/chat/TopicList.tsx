@@ -98,6 +98,18 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
           
           console.log(`[TopicList] EveryoneTopic: ${hasEveryone ? 'Found' : 'Not found'}`);
           console.log(`[TopicList] GlueTopic/GlueOneTopic: ${hasGlue ? 'Found' : 'Not found'}`);
+          
+          // Log system topic information
+          const systemTopics = allTopics.filter(t => 
+            t.id === 'EveryoneTopic' || 
+            t.id === 'GlueTopic' || 
+            t.id === 'GlueOneTopic'
+          );
+          
+          console.log(`[TopicList] System topics: ${systemTopics.length}`);
+          systemTopics.forEach(topic => {
+            console.log(`[TopicList] System topic: ${topic.name} (ID: ${topic.id})`);
+          });
         } catch (error) {
           console.warn('[TopicList] Error checking for system topics:', error);
         }
@@ -133,8 +145,15 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
                 // System topics always have the owner as participant
                 participantCount = 1;
               } else if (topic.id.startsWith('chat-with-')) {
-                // AI chat topics always have the owner and the AI assistant
-                participantCount = 2;
+                // For LLM topics, get actual count from channelInfo
+                if (channelInfo?.sharedWith?.length) {
+                  participantCount = channelInfo.sharedWith.length + 1; // owner + shared participants
+                  console.log(`[TopicList] LLM topic ${topic.id} has ${participantCount} participants (${channelInfo.sharedWith.length} shared + owner)`);
+                } else {
+                  // Default to 2 for LLM topics (owner + LLM) if we can't get real count
+                  participantCount = 2;
+                  console.log(`[TopicList] LLM topic ${topic.id} defaulting to 2 participants (owner + LLM)`);
+                }
               } else {
                 // Normal topics have the owner plus any shared users
                 participantCount = (channelInfo?.sharedWith?.length || 0) + 1;
@@ -178,15 +197,54 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
 
     loadTopics();
     
-    // Subscribe to topic updates
-    const unsubscribe = topicModel.onUpdated(() => {
+    // Subscribe to multiple sources of updates
+    const unsubscribers = [];
+    
+    // 1. Subscribe to topic updates from the TopicModel
+    const topicUpdateUnsubscriber = topicModel.onUpdated(() => {
+      console.log('[TopicList] Topic model updated, refreshing topics');
       loadTopics();
     });
+    unsubscribers.push(topicUpdateUnsubscriber);
+
+    // 2. Subscribe to channel manager updates which will catch topic channel changes
+    if (channelManager && channelManager.onUpdated) {
+      const channelUpdateUnsubscriber = channelManager.onUpdated.listen((channelInfoIdHash, channelId, channelOwner, timeOfEarliestChange) => {
+        console.log(`[TopicList] Channel updated: ${channelId}, refreshing topics`);
+        loadTopics();
+      });
+      unsubscribers.push(channelUpdateUnsubscriber);
+    }
+
+    // 3. If available, subscribe to model updates from LLM manager
+    if (appModel?.llmManager?.onModelsUpdated) {
+      const modelUpdateUnsubscriber = appModel.llmManager.onModelsUpdated.listen(() => {
+        console.log('[TopicList] LLM models updated, refreshing topics');
+        loadTopics();
+      });
+      unsubscribers.push(modelUpdateUnsubscriber);
+    }
+
+    // 4. If available, subscribe to AI Assistant model topic changes
+    if (appModel?.aiAssistantModel?.onAITopicsChanged) {
+      const aiTopicsUnsubscriber = appModel.aiAssistantModel.onAITopicsChanged.listen(() => {
+        console.log('[TopicList] AI topics changed, refreshing topics');
+        loadTopics();
+      });
+      unsubscribers.push(aiTopicsUnsubscriber);
+    }
 
     return () => {
-      unsubscribe();
+      // Clean up all subscriptions
+      unsubscribers.forEach(unsubscribe => {
+        if (typeof unsubscribe === 'function') {
+          unsubscribe();
+        } else if (unsubscribe && typeof unsubscribe.remove === 'function') {
+          unsubscribe.remove();
+        }
+      });
     };
-  }, [topicModel, channelManager]);
+  }, [topicModel, channelManager, appModel]);
 
   // Filter topics based on search query
   const filteredTopics = topics.filter(topic => 
@@ -219,9 +277,9 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
       if (topic && appModel.aiAssistantModel.ensureTopicExists) {
         const modelName = topic.name.replace('Chat with ', '');
         try {
-          await appModel.aiAssistantModel.ensureTopicExists(topicId, modelName);
+          await appModel.aiAssistantModel.ensureTopicExists(modelName);
         } catch (error) {
-          console.error(`[TopicList] Error creating topic ${topicId}:`, error);
+          console.error(`[TopicList] Error creating topic for model ${modelName}:`, error);
           // Continue with selection even if creation failed - the parent will handle errors
         }
       }

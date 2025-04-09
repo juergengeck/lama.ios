@@ -40,7 +40,7 @@ export interface LLMSettings {
     llm: string;  // SHA256IdHash string referencing an LLM object
     
     // Model state
-    isLoaded: boolean;      // Runtime state not stored in LLM
+    isLoaded?: boolean;      // Runtime state not stored in LLM
     loadProgress?: number;  // Progress during model loading (0-1)
     
     // Optional configuration parameters
@@ -68,6 +68,9 @@ export interface LLMSettings {
     
     // Optional version hash for ONE versioning
     $versionHash$?: string;
+
+    modelType?: 'local' | 'remote' | string;
+    active?: boolean;
 }
 
 /**

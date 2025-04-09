@@ -157,8 +157,43 @@ export function useLLMSettings() {
     
     loadSettings();
     
+    // Set up listeners for model updates
+    const unsubscribers: Array<() => void> = [];
+    
+    // Handle LLM manager model updates
+    try {
+      const appModel = model as unknown as AppModel;
+      const llmManager = appModel.getModelManager();
+      
+      if (llmManager && llmManager.onModelsUpdated) {
+        console.log('[useLLMSettings] Setting up model update listener');
+        const unsubscribe = llmManager.onModelsUpdated.listen(() => {
+          console.log('[useLLMSettings] Models updated, reloading');
+          loadSettings();
+        });
+        unsubscribers.push(() => unsubscribe());
+      }
+      
+      // Listen to channel manager for LLM changes
+      if (appModel.channelManager && appModel.channelManager.onUpdated) {
+        console.log('[useLLMSettings] Setting up channel update listener');
+        const unsubscribe = appModel.channelManager.onUpdated.listen((channelInfoIdHash: string, channelId: string) => {
+          // Only refresh on LLM channel updates
+          if (channelId === 'llm') {
+            console.log('[useLLMSettings] LLM channel updated, reloading models');
+            loadSettings();
+          }
+        });
+        unsubscribers.push(() => unsubscribe());
+      }
+    } catch (error) {
+      console.warn('[useLLMSettings] Error setting up model update listeners:', error);
+    }
+    
     return () => {
       isMounted = false;
+      // Clean up all listeners
+      unsubscribers.forEach(unsubscribe => unsubscribe());
     };
   }, [model]);
   

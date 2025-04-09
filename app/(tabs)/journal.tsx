@@ -50,31 +50,37 @@ export default function JournalScreen() {
             
             // Convert to the expected format and update state
             const journalEntries = latestEvents.map(event => {
-                // Safely handle the timestamp
+                // Safely handle the timestamp using creationTime
                 let timestamp: number;
                 try {
-                    if ((event as any).timestamp) {
-                        const eventTimestamp = (event as any).timestamp;
-                        // Handle string or Date objects
-                        timestamp = typeof eventTimestamp === 'string' 
-                            ? new Date(eventTimestamp).getTime() 
-                            : eventTimestamp instanceof Date 
-                                ? eventTimestamp.getTime() 
-                                : Date.now();
+                    // Access the timestamp via event.data.creationTime
+                    const eventCreationTime = (event as any)?.data?.creationTime;
+                    
+                    if (eventCreationTime) {
+                        // Handle string or Date objects for creationTime
+                        timestamp = typeof eventCreationTime === 'string' 
+                            ? new Date(eventCreationTime).getTime() 
+                            : eventCreationTime instanceof Date 
+                                ? eventCreationTime.getTime() 
+                                : typeof eventCreationTime === 'number' // Also handle if it's already a number
+                                    ? eventCreationTime
+                                    : Date.now(); // Fallback if type is unexpected
                     } else {
+                        // Fallback if creationTime is missing
+                        console.warn('[JournalScreen] Missing creationTime in event data, using current time.');
                         timestamp = Date.now();
                     }
                 } catch (err) {
-                    console.warn('[JournalScreen] Error processing timestamp:', err);
-                    timestamp = Date.now();
+                    console.warn('[JournalScreen] Error processing creationTime:', err);
+                    timestamp = Date.now(); // Fallback on error
                 }
 
                 const entry: JournalEntry = {
                     id: (event as any).id || `entry-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-                    timestamp,
-                    data: (event as any).objectData || event,
+                    timestamp, // Keep the processed numeric timestamp
+                    data: (event as any).data || event, // Keep the original data object
                     $type$: 'JournalEntry',
-                    type: (event as any).eventType || 'unknown'
+                    type: (event as any).type || 'unknown' // Use the type from the event itself
                 };
                 return entry;
             });

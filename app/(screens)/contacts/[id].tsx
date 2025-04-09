@@ -689,6 +689,33 @@ export default function ContactDetailsScreen() {
         >
           {t('details.delete')}
         </Button>
+        
+        <Button
+          mode="outlined"
+          onPress={async () => {
+            addDebugLog("Running contact and topic diagnostic repair");
+            try {
+              // Check if AppModel is available
+              if (!instance) {
+                addDebugLog("Error: AppModel not available for repair");
+                return;
+              }
+              
+              // Run the repair function
+              const repaired = await instance.repairContactsAndTopics();
+              addDebugLog(`Repair completed: ${repaired} items repaired`);
+              
+              // Reload contact details
+              loadContact();
+            } catch (error) {
+              addDebugLog(`Error repairing contacts: ${error}`);
+            }
+          }}
+          style={styles.actionButton}
+          icon="tools"
+        >
+          Repair
+        </Button>
       </View>
       
       <Divider style={styles.divider} />

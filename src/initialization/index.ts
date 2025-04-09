@@ -48,7 +48,7 @@ import './preload';
 
 import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
-import { createMessageBus } from '@refinio/one.core/lib/message-bus';
+import { createMessageBus } from '@refinio/one.core/lib/message-bus.js';
 import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
 import { initializeQuicTransport } from '@src/models/network/setup';
 // Only import as a type
@@ -59,7 +59,7 @@ import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-ob
 import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
-import { createError } from '@refinio/one.core/lib/errors';
+import { createError } from '@refinio/one.core/lib/errors.js';
 import { APP_CONFIG, COMMSERVER_URL } from '@src/config/app';
 import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
 // Only import as a type
@@ -69,10 +69,11 @@ import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversione
 import { hasRecipe, addRecipeToRuntime } from '@refinio/one.core/lib/object-recipes';
 import { addEnabledRvMapType } from '@refinio/one.core/lib/reverse-map-updater';
 import { ALL_RECIPES } from '../recipes/index';
-import { getInstanceIdHash } from '@refinio/one.core/lib/instance';
+import { getInstanceIdHash } from '@refinio/one.core/lib/instance.js';
 import { createDeviceSettingsService } from '@src/services/createDeviceSettingsService';
 import { registerServices } from '@src/services/registerServices';
 import { ModelService } from '@src/services/ModelService';
+import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
@@ -109,6 +110,12 @@ import {
   getChannelManagerInstanceId,
   hasChannelManager
 } from './channelManagerSingleton';
+
+// Import storage functions from the specific platform implementation
+import { initStorage, closeStorage } from '@refinio/one.core/lib/system/expo/storage-base.js';
+
+// Import InitStorageOptions type
+import type { InitStorageOptions } from '@refinio/one.core/lib/storage-base-common.js';
 
 /**
  * Get the global authenticator instance
@@ -177,34 +184,77 @@ export async function createInstance(): Promise<MultiUser> {
     });
     
     // Set up login/logout handlers
-    authInstance.onLogin((instanceName, _secret) => {
+    authInstance.onLogin(async (instanceName, _secret) => {
       console.log(`[Initialization] Login successful for instance: ${instanceName}`);
       isLoggedIn = true;
       
-      // Initialize model after login
-      void initModel(authInstance).then((model) => {
+      // A. Initialize storage *after* login, *before* model initialization
+      try {
+        const instanceId = getInstanceIdHash(); // Get the instance ID hash after login
+        if (!instanceId) {
+          throw new Error('Instance ID hash not available after login');
+        }
+        console.log(`[Initialization] Initializing storage for instance: ${instanceId}`);
+        // Ensure all required options are provided, especially instanceIdHash
+        const storageOptions: InitStorageOptions = {
+           instanceIdHash: instanceId,
+           name: APP_CONFIG.name, // Use app name for directory
+           encryptStorage: false, // Example: disable encryption
+           secretForStorageKey: _secret // Pass the login secret
+           // Add other options like wipeStorage if needed, e.g., wipeStorage: false
+        };
+        await initStorage(storageOptions); // Pass the options object
+        console.log('[Initialization] Storage system initialized');
+      } catch (error) {
+        console.error('[Initialization] Failed to initialize storage:', error);
+        isLoggedIn = false; // Prevent further initialization if storage fails
+        return; // Stop execution here
+      }
+      
+      // B. Initialize model after storage is ready
+      try {
+        console.log('[Initialization] Initializing model after successful login and storage setup');
+        await initModel(authInstance);
         console.log('[Initialization] Model initialized successfully after login');
-      }).catch((error: Error) => {
+      } catch (error: any) { // Use any or unknown
         console.error('[Initialization] Failed to initialize model after login:', error);
         isLoggedIn = false;
-      });
+        // Consider closing storage if model init fails?
+        // await closeStorage(); 
+      }
     });
     
-    authInstance.onLogout(() => {
-      console.log('[Initialization] Logout detected, shutting down model');
+    authInstance.onLogout(async () => {
+      console.log('[Initialization] Logout detected');
+      const wasLoggedIn = isLoggedIn; // Store previous state
+      isLoggedIn = false; // Update state immediately
+      
+      // A. Shutdown the model first
       const model = ModelService.getModel();
       if (model) {
-        void model.shutdown().then(() => {
+        console.log('[Initialization] Shutting down model...');
+        try {
+          await model.shutdown();
           console.log('[Initialization] Model shutdown completed');
-          ModelService.clearModel();
-          isLoggedIn = false;
-        }).catch((error: Error) => {
+        } catch (error: any) { // Use any or unknown
           console.error('[Initialization] Error during model shutdown:', error);
-          ModelService.clearModel();
-          isLoggedIn = false;
-        });
+        } finally {
+          ModelService.clearModel(); // Clear model regardless of shutdown success
+        }
       }
-      isLoggedIn = false;
+      
+      // B. Close storage only if the user was actually logged in before
+      if (wasLoggedIn) {
+          console.log('[Initialization] Closing storage...');
+          try {
+              closeStorage(); // Call closeStorage
+              console.log('[Initialization] Storage closed successfully.');
+          } catch (error) {
+              console.error('[Initialization] Error closing storage:', error);
+          }
+      } else {
+          console.log('[Initialization] Skipping storage close as user was not logged in.');
+      }
     });
     
     console.log('[Initialization] Authenticator instance created');
@@ -242,7 +292,21 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
   console.log('[Initialization] Initializing model after successful login');
   
   try {
-    // Create new model instance with commserver URL
+    // 1. First make sure LeuteModel is created
+    const tempLeuteModel = new LeuteModel(COMMSERVER_URL);
+    console.log('[Initialization] Created temporary LeuteModel for ChannelManager initialization');
+    
+    // 2. Initialize the LeuteModel to ensure it has myMainIdentity
+    await tempLeuteModel.init();
+    console.log('[Initialization] Temporary LeuteModel initialized successfully');
+    
+    // 3. Create ChannelManager singleton BEFORE AppModel tries to use it
+    const { createChannelManager } = await import('./channelManagerSingleton');
+    const channelManager = createChannelManager(tempLeuteModel);
+    console.log('[Initialization] ChannelManager singleton created successfully');
+    
+    // 4. Create AppModel now that ChannelManager singleton is ready
+    console.log('[Initialization] Creating AppModel with pre-initialized ChannelManager');
     const model = new AppModel(COMMSERVER_URL);
     
     // Store in ModelService
@@ -329,40 +393,33 @@ export async function initializePlatform() {
       coreLogger.stopLogger();
       console.log('[Initialization] one.core logger disabled');
     } catch (error) {
-      console.warn('[Initialization] Unable to disable one.core logger:', error);
+      console.warn('[Initialization] Could not disable one.core logger:', error);
     }
 
-    // Initialize storage system first
-    try {
-      console.log('[Initialization] Initializing storage system');
-      const { init: initStorage } = await import('@refinio/one.core/lib/system/expo/storage-base.js');
-      await initStorage();
-      console.log('[Initialization] Storage system initialized');
-    } catch (error) {
-      console.error('[Initialization] Failed to initialize storage:', error);
-      throw error;
-    }
-
-    // Initialize QUIC transport as early as possible
+    // Initialize QUIC transport
     console.log('[Initialization] Initializing QUIC transport');
-    initializeQuicTransport();
+    await initializeQuicTransport(); // Ensure QUIC is set up early
     console.log('[Initialization] QUIC transport initialized');
     
-    // CRITICAL: Initialize objectEvents configuration as early as possible
-    // This must happen before any model initialization or login checks
+    // Configure objectEvents priorities (but don't initialize yet)
     console.log('[Initialization] Configuring objectEvents');
     await initializeObjectEvents();
     console.log('[Initialization] objectEvents configured successfully');
     
-    // Recipes are registered by MultiUser constructor, don't register them here
+    // *** Remove initStorage call from here ***
+    // console.log('[Initialization] Initializing storage system');
+    // await initStorage(); // This was moved to onLogin
+    // console.log('[Initialization] Storage system initialized');
     
     platformInitialized = true;
     console.log('[Initialization] Platform initialization complete');
-    
-    return true;
-  } catch (err) {
-    console.error('[Initialization] Failed to initialize platform:', err);
-    throw createError('Failed to initialize platform', { cause: err });
+  } catch (error) {
+    console.error('[Initialization] Failed to initialize platform:', error);
+    platformInitialized = false; // Ensure state reflects failure
+    throw createError('INIT-PLATFORM-FAIL', { 
+      message: 'Failed to initialize platform',
+      cause: error 
+    });
   }
 }
 

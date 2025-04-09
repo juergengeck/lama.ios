@@ -269,6 +269,15 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
           console.log(`[AIModelSettings] Found ${llmModels.length} models from LLMManager:`, 
             llmModels.map((m: LLM) => ({ name: m.name, personId: m.personId })));
           
+          // Add identity repair function to fix missing Person/Someone references
+          if (llmModels.length > 0) {
+            const missingIdentities = llmModels.filter(m => !m.personId);
+            if (missingIdentities.length > 0) {
+              console.log(`[AIModelSettings] Found ${missingIdentities.length} models without personId, repairing identities`);
+              await repairModelIdentities(missingIdentities, manager);
+            }
+          }
+          
           // Diagnostic logging for debugging LLM-Person-Someone relationships
           console.log("======= LLM DIAGNOSTIC LOG =======");
           for (const llm of llmModels) {
@@ -454,21 +463,34 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   useEffect(() => {
     console.log('[AIModelSettings] Setting up model update listeners');
     
+    // Track processed imports to prevent duplicate handling
+    const processedImports = new Set<string>();
+    
     try {
       const manager = appModel?.getModelManager();
       if (manager) {
         console.log('[AIModelSettings] Got model manager, setting up listeners');
         
         // Set up a single listener for the main model updates
-        manager.onModelsUpdated.listen(() => {
+        const modelUpdateUnsubscribe = manager.onModelsUpdated.listen(() => {
           console.log('[AIModelSettings] Received model update event, reloading models');
           loadModels();
         });
         console.log('[AIModelSettings] Set up model update listener');
 
         // Keep separate listener for imports to handle UI state specific to imports
-        manager.onModelImported.listen((model: LLM) => {
+        const modelImportUnsubscribe = manager.onModelImported.listen((model: LLM) => {
+          // Generate a unique import ID based on model name and timestamp
+          const importId = `${model.name}-${Date.now()}`;
+          
+          // Skip if we've already processed this import event in this session
+          if (processedImports.has(model.name)) {
+            console.log(`[AIModelSettings] Skipping duplicate import event for model: ${model.name}`);
+            return;
+          }
+          
           console.log('[AIModelSettings] Received model import event for model:', model.name);
+          processedImports.add(model.name);
           
           // Check if this is the model we're waiting for
           if (importing.active && importedModelRef.current === model.name) {
@@ -490,18 +512,52 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
             importedModelRef.current = null;
             
             console.log('[AIModelSettings] Import spinner cleared based on direct model import notification');
-            
-            // Reload models to show the new one - this will be the only loadModels call for imports
-            loadModels();
           }
+          
+          // Force a complete refresh from storage 
+          console.log('[AIModelSettings] Forcing refresh after import completed');
+          loadModels().then(() => {
+            console.log('[AIModelSettings] Models refreshed after import');
+          }).catch(error => {
+            console.error('[AIModelSettings] Error refreshing models after import:', error);
+          });
         });
         console.log('[AIModelSettings] Set up model import listener');
+        
+        // Also listen to channel manager updates for model changes
+        if (appModel?.channelManager?.onUpdated) {
+          const channelUpdateUnsubscribe = appModel.channelManager.onUpdated.listen((channelInfoIdHash, channelId) => {
+            // Only refresh on LLM channel updates
+            if (channelId === 'llm') {
+              console.log('[AIModelSettings] Received channel update for LLM channel, reloading models');
+              loadModels();
+            }
+          });
+          
+          // Clean up listeners on unmount
+          return () => {
+            modelUpdateUnsubscribe();
+            modelImportUnsubscribe();
+            channelUpdateUnsubscribe();
+            processedImports.clear();
+          };
+        } else {
+          // Clean up listeners on unmount if no channel manager
+          return () => {
+            modelUpdateUnsubscribe();
+            modelImportUnsubscribe();
+            processedImports.clear();
+          };
+        }
       } else {
         console.warn('[AIModelSettings] Model manager not available');
       }
     } catch (err) {
       console.error('[AIModelSettings] Error setting up model update listeners:', err);
     }
+    
+    // Return empty cleanup function if we couldn't set up listeners
+    return () => {};
   }, [appModel, importing.active, loadModels]);
 
   // Handle import timeout
@@ -1119,35 +1175,33 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
 
   /**
    * Create or find a topic for an AI model
+   * This function defers to AIAssistantModel for topic creation
+   * to ensure a single code path for topic creation
+   * 
    * @param modelName The name of the model to create a topic for
    */
   const createTopicForModel = async (modelName: string): Promise<string | undefined> => {
     console.log(`[AIModelSettings] Getting topic for model: ${modelName}`);
     try {
-      if (!appModel || !appModel.aiAssistantModel || !(appModel as any).topicModel) {
-        console.warn('[AIModelSettings] Cannot get topic - required models not available');
+      if (!appModel || !appModel.aiAssistantModel) {
+        console.warn('[AIModelSettings] Cannot get topic - AIAssistantModel not available');
         return undefined;
       }
       
-      // Generate the same deterministic topic ID that AIAssistantModel uses
-      const slugifiedName = modelName
-        .toLowerCase()
-        .replace(/\s+/g, '-')
-        .replace(/[^a-z0-9-]/g, '');
-      const topicId = `chat-with-${slugifiedName}`;
+      // Instead of checking and creating the topic ourselves,
+      // delegate to AIAssistantModel's ensureTopicExists method
+      // which centralizes topic creation and handles all event synchronization
+      console.log(`[AIModelSettings] Delegating topic creation to AIAssistantModel for model: ${modelName}`);
       
-      // Check if topic exists - AIAssistantModel will have created it
-      console.log(`[AIModelSettings] Checking if topic ${topicId} exists`);
-      const existingTopic = await (appModel as any).topicModel.topics.queryById(topicId);
+      const topicId = await appModel.aiAssistantModel.ensureTopicExists(modelName);
       
-      if (existingTopic) {
-        console.log(`[AIModelSettings] Found existing topic ${topicId}`);
+      if (topicId) {
+        console.log(`[AIModelSettings] AIAssistantModel created topic: ${topicId}`);
         return topicId;
+      } else {
+        console.log(`[AIModelSettings] AIAssistantModel could not create topic for model: ${modelName}`);
+        return undefined;
       }
-      
-      // If topic doesn't exist, let AIAssistantModel create it
-      console.log(`[AIModelSettings] Topic ${topicId} not found - AIAssistantModel will create it`);
-      return undefined;
     } catch (error) {
       console.error(`[AIModelSettings] Error getting topic:`, error);
       return undefined;
