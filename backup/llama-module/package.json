@@ -1,0 +1,24 @@
+{
+  "name": "@lama/llama-module",
+  "version": "1.0.0",
+  "description": "Modern LLM module for React Native",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "react-native",
+    "llm",
+    "llama",
+    "ai"
+  ],
+  "author": "REFINIO GmbH",
+  "license": "UNLICENSED",
+  "private": true,
+  "peerDependencies": {
+    "@refinio/one.core": "*",
+    "react": "*",
+    "react-native": "*"
+  }
+} 

@@ -4,10 +4,13 @@ import { Text, Menu, useTheme, IconButton, TouchableRipple, Chip, Badge, Surface
 import Markdown from 'react-native-markdown-display';
 import { ThinkingView } from './ThinkingView';
 import type { ChatMessageCard } from '@src/models/chat/types';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 
 interface MessageItemProps {
   item: ChatMessageCard;
+  myPersonId?: SHA256IdHash<Person>;
   index: number;
   onLongPress: (messageHash: string, event: any) => void;
   onLinkPress: (url: string) => boolean;
@@ -26,6 +29,7 @@ interface MessageItemProps {
  */
 export const ChatMessageItem = memo(({ 
   item, 
+  myPersonId,
   index, 
   onLongPress, 
   onLinkPress, 
@@ -42,6 +46,117 @@ export const ChatMessageItem = memo(({
   const [showHashInfo, setShowHashInfo] = useState(false);
   const messageRef = useRef<View>(null);
   const theme = useTheme();
+  
+  // Define styles inside the component to access theme
+  const styles = StyleSheet.create({
+    messageContainer: {
+      marginVertical: 3, 
+      flexDirection: 'row',
+      width: '100%', 
+      paddingHorizontal: 8, 
+    },
+    userMessage: {
+      justifyContent: 'flex-end',
+    },
+    aiMessage: {
+      justifyContent: 'flex-start',
+    },
+    systemMessage: {
+      justifyContent: 'center',
+      alignSelf: 'center', 
+      width: '100%',
+    },
+    messageBubble: {
+      borderRadius: 12,
+      overflow: 'hidden',
+      flexDirection: 'column',
+      paddingVertical: 4,
+      paddingHorizontal: 0,
+      marginVertical: 2,
+    },
+    messageContentContainer: {
+      paddingHorizontal: 8,
+      paddingBottom: 4,
+      paddingTop: 4,
+    },
+    systemMessageContent: { 
+      alignItems: 'center', 
+      paddingVertical: 4,
+    },
+    systemMessageText: { 
+      fontStyle: 'italic',
+      textAlign: 'center',
+      color: theme.colors.onSurfaceVariant,
+    },
+    headerRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      paddingHorizontal: 8,
+      paddingTop: 4,
+      paddingBottom: 2,
+      minHeight: 20, 
+    },
+    messageTypeChip: {
+      marginRight: 4,
+      height: 18,
+    },
+    hashBadge: {
+      marginLeft: 'auto', 
+      height: 18,
+    },
+    hashInfoContainer: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 4,
+    },
+    hashInfoText: {
+      marginRight: 4,
+    },
+    timestamp: {
+      textAlign: 'right',
+      marginTop: 1,
+      fontSize: 11,
+    },
+    actionButtons: {
+      flexDirection: 'row',
+      justifyContent: 'flex-end',
+      alignItems: 'center',
+      marginTop: 2, 
+    },
+    messageFooter: {
+      flexDirection: 'row',
+      justifyContent: 'space-between',
+      alignItems: 'center',
+      marginTop: 2, 
+    },
+    modalContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+      backgroundColor: 'rgba(0, 0, 0, 0.5)',
+      paddingHorizontal: 16,
+    },
+    menuContent: {
+      width: 200,
+    },
+    chainLink: {
+      position: 'absolute',
+      top: 0,
+      left: 0,
+      right: 0,
+      height: 20,
+      borderWidth: 1,
+    },
+    chainDot: {
+      position: 'absolute',
+      top: 10,
+      left: 0,
+      right: 0,
+      height: 10,
+      borderRadius: 5,
+      backgroundColor: 'transparent',
+    },
+  });
   
   // Only log the first few items for debugging
   if (index < 3) {
@@ -81,32 +196,33 @@ export const ChatMessageItem = memo(({
   // Improve the getMessageWidth function to better handle short messages
   const getMessageWidth = () => {
     const text = item.messageRef?.text || '';
-    const isShortMessage = text.length < 60;
-    const isMediumMessage = text.length >= 60 && text.length < 120;
     
-    if (isShortMessage) {
-      // For very short messages, use a percentage of the container width
-      return '40%'; // Much narrower for short messages
-    } else if (isMediumMessage) {
-      return '60%'; // Medium width for medium length messages
+    // For all messages, use a larger width to prevent excessive line wrapping
+    // Very short messages should be at least 150px wide
+    if (text.length < 20) {
+      return '45%'; // Very short messages
+    } else if (text.length < 60) {
+      return '60%'; // Short messages
+    } else if (text.length < 120) {
+      return '70%'; // Medium messages
     } else {
-      return '80%'; // Full width for longer messages
+      return '80%'; // Long messages
     }
   };
   
   // Get message style based on type
-  const getMessageStyle = () => {
-    if (item.isUser) {
+  const getMessageStyle = (isSystem: boolean, isUserButNotMe: boolean, isAI: boolean) => {
+    if (isUserButNotMe) {
       return {
         backgroundColor: theme.colors.primaryContainer,
         borderColor: theme.colors.primary,
       };
-    } else if (item.isAI) {
+    } else if (isAI) {
       return {
         backgroundColor: theme.colors.secondaryContainer,
         borderColor: theme.colors.secondary,
       };
-    } else if (item.isSystem) {
+    } else if (isSystem) {
       return {
         backgroundColor: theme.colors.surfaceVariant,
         borderColor: theme.colors.outline,
@@ -150,6 +266,35 @@ export const ChatMessageItem = memo(({
   // Check if this message is linked to the previous one
   const isLinkedToPrevious = previousMessage && previousMessage.hash;
   
+  // ---- Define message type flags ----
+  const isSystem = item.isSystem === true;
+  const isCurrentUser = !!myPersonId && item.messageRef?.sender?.toString() === myPersonId.toString();
+  const isUserButNotMe = item.isUser === true && !isCurrentUser;
+  const isAI = item.isAI === true;
+  const isOther = !isSystem && !isCurrentUser && !isUserButNotMe && !isAI; // Simplified catch-all
+  
+  // Determine alignment based on sender type
+  const alignmentStyle = isCurrentUser 
+    ? styles.userMessage 
+    : isAI 
+      ? styles.aiMessage 
+      : isSystem 
+        ? styles.systemMessage 
+        : styles.aiMessage; // Default to left for other users/types
+
+  // Determine bubble background/border style
+  const bubbleStyle = isCurrentUser
+    ? { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.primary }
+    : isAI
+      ? { backgroundColor: theme.colors.secondaryContainer, borderColor: theme.colors.secondary }
+      : isSystem
+        ? { backgroundColor: theme.colors.surfaceVariant, borderColor: theme.colors.outline, borderStyle: 'dashed' as 'dashed' }
+        : { backgroundColor: theme.colors.tertiaryContainer, borderColor: theme.colors.tertiary }; // Other participants
+
+  // Determine header chip label and background
+  const headerChipLabel = isCurrentUser ? 'You' : isAI ? 'AI' : isSystem ? 'SYS' : isUserButNotMe ? 'USER' : 'OTHER';
+  const headerChipBackground = isCurrentUser ? theme.colors.primary : isAI ? theme.colors.secondary : isSystem ? theme.colors.outline : theme.colors.tertiary;
+
   return (
     <React.Fragment>
       {/* Message chain connection indicator */}
@@ -159,55 +304,51 @@ export const ChatMessageItem = memo(({
         </View>
       )}
       
+      {/* Outer container controls alignment based on ACTUAL message type */}
       <View style={[
-        styles.messageContainer,
-        item.isUser ? styles.userMessage : item.isAI ? styles.aiMessage : styles.systemMessage,
+        styles.messageContainer, 
+        alignmentStyle // Apply calculated alignment
       ]}>
-        <Surface 
-          elevation={1}
-          style={[
-            styles.messageSurface,
-            getMessageStyle(),
-            {
-              width: getMessageWidth(),
-              maxWidth: getMessageWidth(),
-              minHeight: 40,
-              borderLeftWidth: 3,
-            }
-          ]}
-        >
-          {/* Message type indicator */}
-          <View style={styles.messageTypeContainer}>
-            <Chip 
-              mode="flat" 
-              compact
-              style={[
-                styles.messageTypeChip,
-                { 
-                  backgroundColor: item.isUser 
-                    ? theme.colors.primary 
-                    : item.isAI 
-                      ? theme.colors.secondary 
-                      : item.isSystem 
-                        ? theme.colors.outline
-                        : theme.colors.tertiary
-                }
-              ]}
-            >
-              <Text style={{ color: theme.colors.background, fontSize: 10 }}>
-                {item.isUser ? 'USER' : item.isAI ? 'AI' : item.isSystem ? 'SYS' : 'OTHER'}
-              </Text>
-            </Chip>
-            
-            {/* Hash badge - clickable to show more info */}
-            <TouchableOpacity onPress={() => setShowHashInfo(!showHashInfo)}>
-              <Badge style={styles.hashBadge} size={16}>
-                #
-              </Badge>
-            </TouchableOpacity>
-          </View>
+        {/* Message bubble contains the content */}
+        <View style={[
+          styles.messageBubble, 
+          bubbleStyle, // Apply calculated bubble style
+          { 
+            width: getMessageWidth(), 
+            maxWidth: getMessageWidth(),
+          }
+        ]}>
+          {/* Conditional Header Row - Show for non-system messages or if hash info is expanded */}
+          {(!isSystem || showHashInfo) && (
+            <View style={styles.headerRow}>
+              {/* Show type chip for all non-system messages */}
+              {!isSystem && (
+                <Chip 
+                  mode="flat" 
+                  compact
+                  style={[
+                    styles.messageTypeChip,
+                    { backgroundColor: headerChipBackground }
+                  ]}
+                >
+                  <Text style={{ color: theme.colors.background, fontSize: 10 }}>
+                    {headerChipLabel}
+                  </Text>
+                </Chip>
+              )}
+              
+              {/* Hash badge - Show for non-system messages */}
+              {!isSystem && (
+                <TouchableOpacity onPress={() => setShowHashInfo(!showHashInfo)} style={styles.hashBadge}>
+                  <Badge size={16}>
+                    #
+                  </Badge>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
           
-          {/* Hash info panel (shown when hash badge is clicked) */}
+          {/* Hash info panel (conditionally shown) */}
           {showHashInfo && (
             <View style={styles.hashInfoContainer}>
               <Text style={[styles.hashInfoText, { color: theme.colors.onSurface }]}>
@@ -223,24 +364,33 @@ export const ChatMessageItem = memo(({
               </TouchableOpacity>
             </View>
           )}
-
-          <TouchableRipple onLongPress={handleMessageLongPress} style={{ width: '100%' }}>
-            <View style={{ width: '100%' }} ref={messageRef}>
-              <View style={item.isSystem ? styles.systemMessageContent : null}>
-                {item.messageRef?.text && (
-                  <Markdown
-                    style={markdownStyles}
-                    onLinkPress={onLinkPress}
-                  >
-                    {shouldTruncate ? getDisplayText() : item.messageRef?.text || ''}
-                  </Markdown>
-                )}
-                
-                {/* Message footer with icons and timestamp */}
+          
+          {/* Message content */}
+          <TouchableRipple onLongPress={handleMessageLongPress}>
+            <View 
+              style={[
+                styles.messageContentContainer, 
+                isSystem ? styles.systemMessageContent : null,
+                // Adjust top padding based on whether header is potentially shown
+                { paddingTop: (!isSystem || showHashInfo) ? 2 : 8 }
+              ]}
+              ref={messageRef}
+            >
+              {item.messageRef?.text && (
+                <Markdown
+                  style={isSystem ? { ...markdownStyles, body: styles.systemMessageText } : markdownStyles}
+                  onLinkPress={onLinkPress}
+                >
+                  {shouldTruncate ? getDisplayText() : item.messageRef?.text || ''}
+                </Markdown>
+              )}
+              
+              {/* Message footer - Hide for system messages */}              
+              {!isSystem && (
                 <View style={styles.messageFooter}>
                   {/* Action buttons */}
                   <View style={styles.actionButtons}>
-                    {/* Show expand/collapse chevron for AI messages */}
+                    {/* Expand/collapse button */}
                     {item.isAI && item.messageRef?.text && item.messageRef.text.length > 150 && (
                       <IconButton
                         icon={isExpanded ? "chevron-up" : "chevron-down"}
@@ -250,7 +400,7 @@ export const ChatMessageItem = memo(({
                       />
                     )}
                     
-                    {/* Show thinking button for AI messages with attachments */}
+                    {/* Thinking button */}
                     {showThinkingButton && (
                       <IconButton
                         icon="thought-bubble"
@@ -267,21 +417,21 @@ export const ChatMessageItem = memo(({
                     style={[
                       styles.timestamp,
                       { 
-                        color: item.isUser 
+                        color: isCurrentUser 
                           ? theme.colors.onPrimaryContainer 
-                          : item.isAI
+                          : isAI
                             ? theme.colors.onSecondaryContainer
-                            : theme.colors.onSurfaceVariant 
+                            : theme.colors.onSurfaceVariant // Color for OTHER/USER_BUT_NOT_ME
                       }
                     ]}
                   >
-                    {new Date(item.creationTime?.getTime() || Date.now()).toLocaleTimeString()}
+                    {new Date(item.creationTime?.getTime() || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                   </Text>
                 </View>
-              </View>
+              )}
             </View>
           </TouchableRipple>
-        </Surface>
+        </View>
       </View>
       
       {/* Context menu */}
@@ -342,106 +492,10 @@ export const ChatMessageItem = memo(({
     </React.Fragment>
   );
 }, (prevProps, nextProps) => {
-  // Custom equality check to prevent unnecessary re-renders
-  // Only re-render if menu visibility changes for this item or if the item itself changes
+  // Update memo check to include myPersonId if it changes
   return (
     prevProps.item.hash.toString() === nextProps.item.hash.toString() &&
-    prevProps.menuVisible === nextProps.menuVisible
+    prevProps.menuVisible === nextProps.menuVisible &&
+    prevProps.myPersonId?.toString() === nextProps.myPersonId?.toString()
   );
-});
-
-const styles = StyleSheet.create({
-  messageContainer: {
-    marginVertical: 3, // Reduced vertical margin between messages
-    flexDirection: 'row',
-  },
-  userMessage: {
-    justifyContent: 'flex-end',
-    alignSelf: 'flex-end',
-  },
-  aiMessage: {
-    justifyContent: 'flex-start',
-    alignSelf: 'flex-start',
-  },
-  systemMessage: {
-    justifyContent: 'center',
-    alignSelf: 'center',
-  },
-  messageText: {
-    fontSize: 16,
-  },
-  systemMessageContent: {
-    alignItems: 'center',
-  },
-  systemMessageText: {
-    fontStyle: 'italic',
-    textAlign: 'center',
-  },
-  timestamp: {
-    textAlign: 'right',
-    marginTop: 2, // Reduced top margin
-    fontSize: 12,
-  },
-  actionButtons: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    alignItems: 'center',
-    marginTop: 2, // Reduced top margin
-  },
-  messageFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginTop: 3, // Reduced top margin
-  },
-  modalContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    paddingHorizontal: 16,
-  },
-  menuContent: {
-    width: 200,
-  },
-  messageTypeContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 4,
-  },
-  messageTypeChip: {
-    marginRight: 4,
-  },
-  hashBadge: {
-    marginLeft: 4,
-  },
-  hashInfoContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 4,
-  },
-  hashInfoText: {
-    marginRight: 4,
-  },
-  chainLink: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 20,
-    borderWidth: 1,
-  },
-  chainDot: {
-    position: 'absolute',
-    top: 10,
-    left: 0,
-    right: 0,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: 'transparent',
-  },
-  messageSurface: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
 }); 

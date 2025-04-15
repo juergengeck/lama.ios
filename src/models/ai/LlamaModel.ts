@@ -1,9 +1,38 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent, ModelInfo } from './types';
-import { initLlama, LlamaContext, loadLlamaModelInfo, type ContextParams, type TokenData, type CompletionParams, type CompletionResult } from 'llama.rn';
+import * as LlamaModule from '@refinio/one.core/lib/system/LlamaModule';
 import * as FileSystem from 'expo-file-system';
-import React from 'react';
-import * as llama from 'llama.rn';
+import * as React from 'react';
+import { Platform } from 'react-native';
+import type { 
+  ContextParams, 
+  TokenData, 
+  CompletionParams, 
+  CompletionResult, 
+  LlamaContext 
+} from 'llama-rn';
+
+/**
+ * Check if the llama.rn native module is properly initialized and available
+ * @returns An object containing module availability information
+ */
+export function checkLlamaRnModule(): { 
+  nativeAvailable: boolean;
+  platformSupported: boolean;
+} {
+  const isAvailable = typeof LlamaModule !== 'undefined' && 
+                     typeof LlamaModule.initLlama === 'function';
+  const platformSupported = Platform.OS === 'ios' || Platform.OS === 'android';
+  
+  console.log(`llama.rn native module is ${isAvailable ? 'available' : 'NOT available'}.`);
+  return { 
+    nativeAvailable: isAvailable,
+    platformSupported
+  };
+}
+
+// Run the module check immediately
+const moduleStatus = checkLlamaRnModule();
 
 // Runtime properties that might be present but not in TypeScript definition
 interface LlamaContextRuntime {
@@ -95,46 +124,44 @@ export class LlamaModel implements LlamaRNModel {
     console.log('[LlamaModel] Initializing LlamaModel');
     
     try {
-      // First verify that the model file exists and is accessible
-      console.log(`[LlamaModel] Checking if model file exists at: ${this.modelPath}`);
-      const fileInfo = await FileSystem.getInfoAsync(this.modelPath);
-      
-      if (!fileInfo.exists) {
-        console.error(`[LlamaModel] CRITICAL ERROR: Model file does not exist at path: ${this.modelPath}`);
-        throw new Error(`Model file does not exist at path: ${this.modelPath}`);
-      }
-      
-      console.log(`[LlamaModel] Model file exists. Size: ${fileInfo.size} bytes`);
-      
-      // Verify the file is actually readable by reading a small portion
-      try {
-        const testRead = await FileSystem.readAsStringAsync(this.modelPath, {
-          encoding: FileSystem.EncodingType.Base64,
-          length: 16, // Just read first 16 bytes to verify access
-          position: 0
-        });
-        console.log('[LlamaModel] File read test successful');
-      } catch (readError) {
-        console.error('[LlamaModel] ERROR: Cannot read model file:', readError);
-        throw new Error(`Cannot read model file: ${readError}`);
+      // Verify llama.rn module is properly loaded using our module check function
+      const moduleStatus = checkLlamaRnModule();
+      if (!moduleStatus.nativeAvailable) {
+        console.error('[LlamaModel] llama.rn module not properly initialized:', moduleStatus);
+        throw new Error(`LLM native module not properly initialized: ${moduleStatus.platformSupported ? 'platform not supported' : 'module not available'}`);
       }
       
       // Initialize llama bindings
-      console.log('[LlamaModel] Initializing llama.rn module');
+      console.log('[LlamaModel] Initializing llama.rn module with verified status');
       
-      // Verify the initLlama function exists and is callable
-      if (typeof llama.initLlama !== 'function') {
-        console.error('[LlamaModel] CRITICAL ERROR: llama.initLlama is not a function');
-        console.error('[LlamaModel] Available functions:', Object.keys(llama).join(', '));
-        throw new Error('llama.initLlama is not available');
+      // Verify file exists before attempting to load
+      try {
+        const fileInfo = await FileSystem.getInfoAsync(this.modelPath);
+        console.log(`[LlamaModel] File verification: exists=${fileInfo.exists}`);
+        
+        if (!fileInfo.exists) {
+          throw new Error(`Model file not found at path: ${this.modelPath}`);
+        }
+        
+        // Additional size check if available
+        if ('size' in fileInfo && typeof fileInfo.size === 'number') {
+          console.log(`[LlamaModel] File size: ${fileInfo.size} bytes`);
+          console.log(`[LlamaModel] Model file details: path=${this.modelPath.substring(0, 50)}...${this.modelPath.substring(this.modelPath.length - 20)}, size=${(fileInfo.size / (1024 * 1024)).toFixed(2)}MB`);
+          
+          if (fileInfo.size < 1024 * 1024) {
+            console.warn(`[LlamaModel] Warning: Model file is unusually small (${fileInfo.size} bytes)`);
+          }
+        } else {
+          console.log(`[LlamaModel] File size information not available`);
+        }
+      } catch (fileError) {
+        console.error(`[LlamaModel] Error verifying model file: ${fileError}`);
+        throw new Error(`Unable to verify model file: ${fileError instanceof Error ? fileError.message : String(fileError)}`);
       }
-      
-      // Call the initLlama function with proper parameters
-      console.log('[LlamaModel] Calling llama.initLlama() with model path:', this.modelPath);
       
       // Create parameters object with explicit values
       const initParams = {
-        model: this.modelPath,
+        model: this.modelPath.replace(/^file:\/\//, ''),  // Ensure no file:// prefix
         n_ctx: this.contextSize,
         n_threads: 4,
         n_batch: 512
@@ -143,41 +170,42 @@ export class LlamaModel implements LlamaRNModel {
       // Log exact parameter structure for debugging
       console.log('[LlamaModel] initLlama parameters:', JSON.stringify(initParams));
       
-      // Use explicit try/catch for the initLlama call
+      // Attempt model initialization with better error capture
       let llamaContext: LlamaContext;
       try {
-        llamaContext = await llama.initLlama(initParams);
+        // Trust llama.rn to handle file validation and initialization
+        llamaContext = await LlamaModule.initLlama(initParams);
+        
+        if (!llamaContext) {
+          throw new Error('initLlama returned null or undefined context');
+        }
       } catch (initError) {
-        console.error('[LlamaModel] Failed to initialize LlamaContext:', initError);
-        throw new Error(`Failed to initialize LlamaContext: ${initError}`);
-      }
-      
-      // Verify llamaContext is not undefined
-      if (!llamaContext) {
-        console.error('[LlamaModel] CRITICAL ERROR: initLlama returned undefined');
-        throw new Error('initLlama returned undefined');
+        const errorMessage = initError instanceof Error ? initError.message : String(initError);
+        console.error(`[LlamaModel] Detailed initialization error:`, initError);
+        
+        // Re-throw with more context
+        throw new Error(`Failed to initialize LLM engine: ${errorMessage}`);
       }
       
       // Store the LlamaContext
       this.model = llamaContext;
       
-      // Debug the LlamaContext properties
-      console.log('[LlamaModel] LlamaContext properties:', Object.keys(llamaContext));
-      
-      // Check for specific model properties
-      if (!llamaContext.completion || typeof llamaContext.completion !== 'function') {
-        console.error('[LlamaModel] LlamaContext missing completion method');
-        throw new Error('Invalid LlamaContext: missing completion method');
-      }
-      
       // Set GPU status and reason
       this.gpuEnabled = !!llamaContext.gpu;
       this.gpuReason = llamaContext.reasonNoGPU;
       
+      // Log important GPU information for diagnostics
+      console.log('[LlamaModel] GPU acceleration status:', {
+        enabled: this.gpuEnabled,
+        reason: this.gpuReason || 'Not specified'
+      });
+      
       console.log('[LlamaModel] LlamaContext created successfully:', {
         id: llamaContext.id,
         gpu: llamaContext.gpu,
-        model: llamaContext.model?.architecture || 'unknown'
+        model: llamaContext.model?.architecture || 'unknown',
+        hasCompletion: typeof llamaContext.completion === 'function',
+        hasRelease: typeof llamaContext.release === 'function'
       });
       
       this.modelLoaded = true;
@@ -186,14 +214,22 @@ export class LlamaModel implements LlamaRNModel {
       
       console.log('[LlamaModel] Initialization complete');
     } catch (error) {
-      console.error('[LlamaModel] Error during initialization:', error);
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error(`[LlamaModel] Error during initialization: ${errorMessage}`);
       
-      // Additional diagnostic information
-      console.error('[LlamaModel] Model Path:', this.modelPath);
-      console.error('[LlamaModel] llama.rn available functions:', Object.keys(llama).join(', '));
-      
+      // Store error information in state
       this.state = 'error';
-      throw new Error(`Failed to initialize LlamaModel: ${error instanceof Error ? error.message : String(error)}`);
+      
+      // Emit detailed error state
+      this.setState('error', errorMessage);
+      
+      // Make sure to update GPU reason if it's relevant
+      if (errorMessage.includes('GPU') || errorMessage.includes('CUDA') || 
+          errorMessage.includes('Metal') || errorMessage.includes('vulkan')) {
+        this.gpuReason = errorMessage;
+      }
+      
+      throw error;
     }
   }
 
@@ -250,7 +286,7 @@ export class LlamaModel implements LlamaRNModel {
       const cleanPath = this.modelPath.replace(/^file:\/\/|^file:/i, '');
       
       // Use the loadLlamaModelInfo function from llama.rn
-      const modelInfo = await loadLlamaModelInfo(cleanPath);
+      const modelInfo = await LlamaModule.loadLlamaModelInfo(cleanPath);
       
       // Extract filename from path
       const filename = this.modelPath.split('/').pop() || '';
@@ -442,6 +478,30 @@ export class LlamaModel implements LlamaRNModel {
 
   private setState(state: ModelState, error?: string): void {
     this.state = state;
-    this.onStateChange.emit({ state, error });
+    
+    // Create a detailed state event with diagnostics for error states
+    const stateEvent: ModelStateEvent = { state };
+    
+    if (error) {
+      stateEvent.error = error;
+    }
+    
+    // Add GPU information for better diagnostics
+    stateEvent.gpuInfo = {
+      enabled: this.gpuEnabled,
+      reason: this.gpuReason
+    };
+    
+    // Add device information for better diagnostics
+    const isSimulator = this.modelPath.includes('CoreSimulator') || 
+                       this.modelPath.includes('Simulator');
+    
+    stateEvent.deviceInfo = {
+      isSimulator,
+      deviceType: isSimulator ? 'Simulator' : 'Physical Device'
+    };
+    
+    // Emit the enhanced state event
+    this.onStateChange.emit(stateEvent);
   }
 } 

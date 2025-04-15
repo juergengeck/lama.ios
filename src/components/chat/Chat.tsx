@@ -12,7 +12,7 @@ import { View, StyleSheet, ImageBackground, KeyboardAvoidingView, Platform, Touc
 import { useLocalSearchParams, router } from 'expo-router';
 import { useTheme, Surface } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js';
 import { useTranslation } from 'react-i18next';
 import { MessageList, MessageListMethods } from './MessageList';
@@ -24,6 +24,7 @@ import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 import type { LLM } from '@src/types/llm';
 import { Namespaces } from '@src/i18n/namespaces';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 // Import the background image
 const darkBackgroundImage = require('@src/assets/images/new_organic_pattern_dark.png');
@@ -117,6 +118,8 @@ export function Chat({
   const dot2Scale = useRef(new Animated.Value(0.9)).current;
   const dot3Scale = useRef(new Animated.Value(0.9)).current;
   
+  const [myPersonId, setMyPersonId] = useState<SHA256IdHash<Person> | undefined>();
+  
   // Subscribe to message updates from ChatModel
   useEffect(() => {
     // Clear messages first to avoid duplicates during re-render
@@ -190,6 +193,36 @@ export function Chat({
       }
     }
   }, [chatModel, room]);
+
+  // Fetch myPersonId
+  useEffect(() => {
+    let isMounted = true;
+    const fetchMyPersonId = async () => {
+      try {
+        // Access LeuteModel through ChatModel (assuming it's available)
+        const leuteModel = chatModel.getLeuteModel?.(); 
+        if (leuteModel) {
+          const me = await leuteModel.me();
+          if (me) {
+            const personId = await me.mainIdentity();
+            if (isMounted) {
+              setMyPersonId(personId as SHA256IdHash<Person>);
+              console.log(`[Chat] Fetched myPersonId: ${personId}`);
+            }
+          } else {
+            console.warn('[Chat] Could not get self (me) from LeuteModel.');
+          }
+        } else {
+          console.warn('[Chat] LeuteModel not available via ChatModel.');
+        }
+      } catch (error) {
+        console.error('[Chat] Error fetching myPersonId:', error);
+      }
+    };
+
+    fetchMyPersonId();
+    return () => { isMounted = false; };
+  }, [chatModel]);
 
   // ------------------------------------
   // Scrolling behavior control
@@ -638,6 +671,7 @@ export function Chat({
           <MessageList
             ref={messageListRef}
             messages={messages || []}
+            myPersonId={myPersonId}
             onLoadMore={loadNextBatch}
             isGenerating={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
             emptyMessage={error || tMessages('empty')}

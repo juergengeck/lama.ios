@@ -199,31 +199,30 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 16,
     bottom: 16,
+    elevation: 4,
   },
   topicItem: {
-    paddingVertical: 8,
     paddingHorizontal: 16,
+    paddingVertical: 12,
   },
   topicContent: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
   },
   topicMainContent: {
     flex: 1,
-    marginRight: 16,
   },
   topicTitle: {
     fontSize: 16,
-    marginBottom: 4,
+    fontWeight: '500',
   },
   topicDescription: {
     fontSize: 14,
-    opacity: 0.6,
+    opacity: 0.7,
+    marginTop: 4,
   },
   rightContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    marginLeft: 8,
   },
   participantCount: {
     fontSize: 12,
@@ -231,12 +230,11 @@ const styles = StyleSheet.create({
   },
   qrContainer: {
     alignItems: 'center',
-    justifyContent: 'center',
-    padding: 16,
-    marginBottom: 16,
+    marginVertical: 20,
   },
   routeText: {
     marginTop: 8,
+    opacity: 0.7,
     fontSize: 12,
   },
 }); 

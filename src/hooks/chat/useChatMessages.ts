@@ -38,6 +38,34 @@ export function useChatMessages(
   const [hasNewMessages, setHasNewMessages] = useState(false);
   const [channelOwner, setChannelOwner] = useState<SHA256IdHash<Person>>();
   
+  // Get AIAssistantModel via AppModel instance if available
+  const getAIAssistantModel = () => {
+    try {
+      if (typeof (window as any).getAppModelInstance === 'function') {
+        const appModel = (window as any).getAppModelInstance();
+        if (appModel && appModel.getAIAssistantModel) {
+          return appModel.getAIAssistantModel();
+        }
+      }
+    } catch (e) {
+      console.warn('[useChatMessages] Could not get AIAssistantModel:', e);
+    }
+    return null;
+  };
+  
+  // Function to check if a sender is an AI
+  const isAISender = (senderId: SHA256IdHash<Person>): boolean => {
+    try {
+      const aiAssistantModel = getAIAssistantModel();
+      if (aiAssistantModel && typeof aiAssistantModel.isAIContact === 'function') {
+        return aiAssistantModel.isAIContact(senderId);
+      }
+    } catch (e) {
+      console.warn('[useChatMessages] Error checking AI sender:', e);
+    }
+    return false;
+  };
+
   useEffect(() => {
     if (!channelId) {
       return;
@@ -97,6 +125,9 @@ export function useChatMessages(
       const hasDifferentSender = myId && 
                                 msg.data.sender && 
                                 msg.data.sender.toString() !== myId.toString();
+      
+      // Check if the sender is an AI
+      const isAI = isAISender(msg.data.sender);
                                 
       // Create a ChatMessage from the channel data
       const chatMessage: ChatMessage = {
@@ -110,8 +141,8 @@ export function useChatMessages(
       return {
         message: createMessageCard(
           { ...chatMessage, idHash: msg.channelEntryHash },
-          !hasDifferentSender && !isSystemMessage,
-          hasDifferentSender && !isSystemMessage,
+          !hasDifferentSender && !isSystemMessage, // isUser
+          isAI, // isAI - use the explicit check
           isSystemMessage,
           msg.creationTime || new Date()
         ),
@@ -153,6 +184,9 @@ export function useChatMessages(
                                 msg.data.sender && 
                                 msg.data.sender.toString() !== myId.toString();
                                 
+      // Check if the sender is an AI
+      const isAI = isAISender(msg.data.sender);
+                                
       // Create a ChatMessage from the channel data
       const chatMessage: ChatMessage = {
         $type$: 'ChatMessage',
@@ -165,8 +199,8 @@ export function useChatMessages(
       return {
         message: createMessageCard(
           { ...chatMessage, idHash: msg.channelEntryHash },
-          !hasDifferentSender && !isSystemMessage,
-          hasDifferentSender && !isSystemMessage,
+          !hasDifferentSender && !isSystemMessage, // isUser
+          isAI, // isAI - use the explicit check
           isSystemMessage,
           msg.creationTime || new Date()
         ),

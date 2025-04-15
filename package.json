@@ -1,9 +1,8 @@
 {
-  "name": "lamaone",
-  "version": "1.0.0",
+  "name": "lama",
   "main": "index.js",
   "scripts": {
-    "start": "expo start --dev-client",
+    "start": "expo start",
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
@@ -14,7 +13,7 @@
     "clean:pods": "rm -rf ios/Pods && npm run pod-install",
     "pod-install": "cd ios && pod install && cd ..",
     "simulator": "npm run prebuild && npx expo run:ios --simulator 'iPhone 15'",
-    "test": "jest",
+    "test": "jest --watchAll",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
     "postinstall": "patch-package",
@@ -32,23 +31,26 @@
     "@react-native-community/netinfo": "11.4.1",
     "@react-native-community/slider": "4.5.5",
     "@react-native-picker/picker": "2.9.0",
+    "@react-navigation/native": "^7.0.14",
+    "@react-navigation/stack": "^7.2.10",
     "@refinio/one.core": "file:../one.core",
     "@refinio/one.models": "file:../one.models",
     "@rneui/base": "^4.0.0-rc.7",
     "@types/path-browserify": "^1.0.3",
     "date-fns": "^3.3.1",
     "entities": "2.1.0",
-    "expo": "~52.0.37",
+    "events": "^3.3.0",
+    "expo": "~52.0.46",
     "expo-asset": "~11.0.2",
     "expo-av": "~15.0.2",
-    "expo-background-fetch": "~13.0.4",
+    "expo-background-fetch": "~13.0.6",
     "expo-build-properties": "^0.13.2",
-    "expo-camera": "~16.0.17",
+    "expo-camera": "~16.0.18",
     "expo-clipboard": "~7.0.1",
-    "expo-constants": "~17.0.4",
+    "expo-constants": "~17.0.8",
     "expo-contacts": "~14.0.5",
     "expo-crypto": "~14.0.2",
-    "expo-dev-client": "~5.0.10",
+    "expo-dev-client": "~5.0.19",
     "expo-doctor": "^1.12.7",
     "expo-document-picker": "~13.0.2",
     "expo-file-system": "~18.0.7",
@@ -56,52 +58,52 @@
     "expo-image-manipulator": "~13.0.6",
     "expo-image-picker": "~16.0.4",
     "expo-linear-gradient": "~14.0.2",
-    "expo-linking": "~7.0.4",
+    "expo-linking": "~7.0.5",
     "expo-localization": "~16.0.1",
-    "expo-router": "~4.0.17",
+    "expo-router": "~4.0.20",
     "expo-screen-orientation": "~8.0.4",
     "expo-secure-store": "~14.0.1",
     "expo-sharing": "~13.0.1",
-    "expo-splash-screen": "^0.29.21",
+    "expo-splash-screen": "^0.29.24",
     "expo-status-bar": "~2.0.1",
-    "expo-system-ui": "~4.0.7",
+    "expo-system-ui": "~4.0.9",
     "i18next": "^23.7.16",
     "i18next-icu": "^2.3.0",
     "ics": "^3.5.0",
     "isomorphic-gecko": "^5.0.1",
-    "llama.rn": "^0.5.4",
-    "metro-react-native-babel-transformer": "^0.76.0",
+    "metro-react-native-babel-transformer": "^0.76.9",
     "path-browserify": "^1.0.1",
     "react": "18.3.1",
     "react-i18next": "^14.0.1",
-    "react-native": "~0.76.7",
+    "react-native": "0.76.9",
     "react-native-calendars": "^1.1300.0",
     "react-native-event-listeners": "^1.0.7",
     "react-native-fs": "^2.20.0",
-    "react-native-gesture-handler": "~2.20.0",
     "react-native-markdown-display": "^7.0.2",
     "react-native-paper": "^5.13.1",
     "react-native-qrcode-svg": "^6.3.12",
-    "react-native-reanimated": "~3.16.1",
-    "react-native-safe-area-context": "~4.12.0",
+    "react-native-safe-area-context": "4.12.0",
     "react-native-screens": "~4.4.0",
     "react-native-svg": "15.8.0",
-    "react-native-webview": "~13.12.5",
+    "react-native-webview": "13.12.5",
     "tweetnacl": "^1.0.3",
     "use-latest-callback": "^0.2.3",
     "uuid": "^11.1.0"
   },
+  "customModules": {
+    "llamaRn": "Using custom module from ios-custom-modules/llama.rn-cleaned and android-custom-modules/llama.rn instead of npm package"
+  },
   "devDependencies": {
-    "@babel/core": "^7.23.7",
+    "@babel/core": "^7.23.9",
     "@babel/plugin-transform-nullish-coalescing-operator": "^7.23.4",
     "@babel/plugin-transform-private-methods": "^7.25.9",
     "@babel/plugin-transform-private-property-in-object": "^7.25.9",
     "@react-native-async-storage/async-storage": "1.23.1",
     "@react-native-community/cli": "^12.3.5",
     "@types/debug": "^4.1.12",
-    "@types/jest": "^29.5.14",
+    "@types/jest": "^29.5.12",
     "@types/node": "^22.13.5",
-    "@types/react": "~18.3.12",
+    "@types/react": "^18.3.20",
     "@types/react-test-renderer": "^18.0.7",
     "@types/uuid": "^10.0.0",
     "babel-plugin-module-resolver": "^5.0.0",
@@ -110,9 +112,9 @@
     "metro-minify-terser": "^0.82.1",
     "patch-package": "^8.0.0",
     "postinstall-postinstall": "^2.1.0",
-    "react-test-renderer": "^18.2.0",
+    "react-test-renderer": "^18.3.1",
     "ts-node": "^10.9.2",
-    "typescript": "^5.7.3"
+    "typescript": "^5.3.0"
   },
   "private": true,
   "expo": {
@@ -121,24 +123,26 @@
         "expo-build-properties",
         {
           "ios": {
-            "newArchitectureEnabled": false
+            "newArchitectureEnabled": true
           },
           "android": {
-            "newArchitectureEnabled": false
+            "newArchitectureEnabled": true
           }
         }
       ]
     ],
-    "install": {
-      "exclude": [
-        "react-native@~0.77.0",
-        "metro-react-native-babel-transformer@^0.77.0",
-        "react-native-reanimated@~3.16.7",
-        "react-native-gesture-handler@~2.22.0",
-        "react-native-screens@~4.8.0",
-        "react-native-safe-area-context@~5.1.0",
-        "react-native-webview@~13.13.1"
-      ]
+    "doctor": {
+      "reactNativeDirectoryCheck": {
+        "exclude": [
+          "react-native-event-listeners",
+          "react-native-fs",
+          "i18next"
+        ],
+        "listUnknownPackages": false
+      }
     }
+  },
+  "jest": {
+    "preset": "jest-expo"
   }
 }

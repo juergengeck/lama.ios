@@ -29,6 +29,7 @@ export interface ChatModelEvents {
  */
 export interface ChatModelOptions {
   llmManager: LLMManager;
+  aiAssistantModel?: any;
 }
 
 /**
@@ -62,6 +63,8 @@ export class ChatModel {
   // Logging control to prevent excessive logs for the same sender check
   private loggedSenders = new Set<string>();
 
+  private aiAssistantModel: any;
+
   constructor(topicModel: TopicModel, channelManager: ChannelManager, leuteModel: LeuteModel, options: ChatModelOptions) {
     this.topicModel = topicModel;
     this.channelManager = channelManager;
@@ -72,6 +75,27 @@ export class ChatModel {
       throw new Error('[ChatModel] LLMManager is required');
     }
     this.llmManager = options.llmManager;
+    
+    // Try to get the AIAssistantModel if available from the app instance
+    try {
+      // First check if it's directly provided in options
+      if (options.aiAssistantModel) {
+        this.aiAssistantModel = options.aiAssistantModel;
+      } 
+      // Otherwise try to get it from the global app instance (if available)
+      else if (typeof (window as any).getAppModelInstance === 'function') {
+        const appModel = (window as any).getAppModelInstance();
+        if (appModel && appModel.getAIAssistantModel) {
+          this.aiAssistantModel = appModel.getAIAssistantModel();
+        }
+      }
+      
+      if (this.aiAssistantModel) {
+        console.log('[ChatModel] AIAssistantModel successfully connected');
+      }
+    } catch (e) {
+      console.warn('[ChatModel] Could not get AIAssistantModel:', e);
+    }
 
     // Subscribe to channel updates
     this.channelManager.onUpdated.listen((channelId, channelIdHash, channelOwner, timeOfEarliestChange) => {
@@ -80,6 +104,13 @@ export class ChatModel {
         this.refreshMessages();
       }
     });
+  }
+
+  /**
+   * Public getter for LeuteModel
+   */
+  public getLeuteModel(): LeuteModel {
+    return this.leuteModel;
   }
 
   /**
@@ -481,27 +512,46 @@ export class ChatModel {
     if (this.aiSenderCache.has(senderIdStr)) {
       return this.aiSenderCache.get(senderIdStr)!;
     }
+    
+    let isAI = false;
 
     try {
-      // Get models from LLMManager
-      const models = Array.from(this.llmManager['models'].values());
-      
-      // Only check if the sender matches a model's personId - nothing else
-      const matchingModel = models.find(model => 
-        model.personId && model.personId.toString() === senderIdStr
-      );
-      
-      if (matchingModel) {
-        console.log(`[ChatModel.isAISender] Found matching LLM personId: ${matchingModel.name}`);
-        this.aiSenderCache.set(senderIdStr, true);
-        return true;
+      // Check #1 - Our primary method using LLMManager
+      try {
+        const models = Array.from(this.llmManager['models'].values());
+        
+        // Only check if the sender matches a model's personId - nothing else
+        const matchingModel = models.find(model => 
+          model.personId && model.personId.toString() === senderIdStr
+        );
+        
+        if (matchingModel) {
+          console.log(`[ChatModel.isAISender] Found matching LLM personId: ${matchingModel.name}`);
+          isAI = true;
+        }
+      } catch (e) {
+        console.error('[ChatModel.isAISender] Error checking LLM models:', e);
       }
+      
+      // Check #2 - Use AIAssistantModel if available and primary check failed
+      if (!isAI && this.aiAssistantModel && typeof this.aiAssistantModel.isAIContact === 'function') {
+        try {
+          isAI = this.aiAssistantModel.isAIContact(senderId);
+          if (isAI) {
+            console.log(`[ChatModel.isAISender] AIAssistantModel identified sender as AI`);
+          }
+        } catch (e) {
+          console.error('[ChatModel.isAISender] Error checking with AIAssistantModel:', e);
+        }
+      }
+      
+      // Cache the result before returning
+      this.aiSenderCache.set(senderIdStr, isAI);
+      return isAI;
     } catch (e) {
-      console.error('[ChatModel.isAISender] Error checking LLM models:', e);
+      console.error('[ChatModel.isAISender] Uncaught error checking AI status:', e);
+      this.aiSenderCache.set(senderIdStr, false);
+      return false;
     }
-    
-    // Cache negative results too
-    this.aiSenderCache.set(senderIdStr, false);
-    return false;
   }
 } 

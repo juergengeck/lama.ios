@@ -17,6 +17,7 @@ module.exports = function (api) {
       ]
     ],
     plugins: [
+      '@babel/plugin-transform-export-namespace-from',
       '@babel/plugin-transform-nullish-coalescing-operator',
       [
         'module-resolver',
@@ -28,7 +29,8 @@ module.exports = function (api) {
             '@': './src',
             '@refinio/one.core': '../one.core',
             '@refinio/one.models': '../one.models',
-            '@refinio/one.leute': '../one.leute'
+            '@refinio/one.leute': '../one.leute',
+            'llama-rn': './llama-rn'
           },
           extensions: [
             '.ios.ts',
@@ -42,7 +44,8 @@ module.exports = function (api) {
             '.json'
           ]
         }
-      ]
+      ],
+      'react-native-reanimated/plugin'
     ],
     env: {
       production: {

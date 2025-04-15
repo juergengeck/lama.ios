@@ -3,10 +3,12 @@ import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform, Clipboar
 import { Text, Surface, useTheme, TouchableRipple, Menu, Button, IconButton } from 'react-native-paper';
 import Markdown from 'react-native-markdown-display';
 import type { ChatMessageCard } from '@src/models/chat/types';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { ThinkingView } from './ThinkingView';
 import { ChatMessageItem } from './ChatMessageItem';
 import { useTranslation } from 'react-i18next';
 import { Namespaces } from '@src/i18n/namespaces';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 export interface MessageListMethods {
   /**
@@ -26,6 +28,7 @@ export interface MessageListMethods {
 
 export interface MessageListProps {
   messages: ChatMessageCard[];
+  myPersonId?: SHA256IdHash<Person>;
   onLoadMore?: () => Promise<void>;
   contentContainerStyle?: any;
   isGenerating?: boolean;
@@ -37,6 +40,7 @@ export interface MessageListProps {
 
 export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({ 
   messages, 
+  myPersonId,
   onLoadMore, 
   contentContainerStyle, 
   isGenerating = false,
@@ -323,6 +327,7 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
   const renderItem = React.useCallback(({ item, index }: { item: ChatMessageCard, index: number }) => (
     <ChatMessageItem
       item={item}
+      myPersonId={myPersonId}
       index={index}
       onLongPress={handleLongPress}
       onLinkPress={handleLinkPress}
@@ -341,7 +346,8 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     handleCopyText, 
     markdownStyles,
     setMenuVisible,
-    menuPosition
+    menuPosition,
+    myPersonId
   ]);
 
   // Handle scroll events to detect if we're at the bottom

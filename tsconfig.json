@@ -6,6 +6,7 @@
     "jsx": "react-native",
     "downlevelIteration": true,
     "target": "es2015",
+    "module": "esnext",
     "paths": {
       "@app/*": [
         "app/*"
@@ -15,11 +16,11 @@
       ],
       "@/*": [
         "src/*"
-      ]
+      ],
+      "@lama/llama-module": ["llama-module/src"]
     },
     "resolveJsonModule": true,
     "esModuleInterop": true,
-    "module": "esnext",
     "moduleResolution": "node",
     "types": ["react", "react-native"],
     "typeRoots": ["./node_modules/@types"],
@@ -27,6 +28,7 @@
   },
   "include": [
     "**/*.ts",
-    "**/*.tsx"
+    "**/*.tsx",
+    "llama-module/src/*.d.ts"
   ]
 }

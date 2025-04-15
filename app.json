@@ -4,7 +4,7 @@
     "slug": "lamaone",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./src/assets/images/lama.one.png",
+    "icon": "./src/assets/images/lama.one.square.png",
     "userInterfaceStyle": "light",
     "jsEngine": "hermes",
     "assetBundlePatterns": [
@@ -15,7 +15,7 @@
       "bundleIdentifier": "one.refinio.lama",
       "buildNumber": "1",
       "newArchEnabled": false,
-      "icon": "./src/assets/images/lama.one.png",
+      "icon": "./src/assets/images/lama.one.square.png",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
         "NSMicrophoneUsageDescription": "lama.one uses microphone for voice interactions",
@@ -32,7 +32,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./src/assets/images/lama.one.png",
+        "foregroundImage": "./src/assets/images/lama.one.square.png",
         "backgroundColor": "#ffffff"
       },
       "package": "one.refinio.lama",
@@ -51,7 +51,7 @@
       ]
     },
     "web": {
-      "favicon": "./src/assets/images/lama.one.png"
+      "favicon": "./src/assets/images/lama.one.square.png"
     },
     "plugins": [
       "expo-router",
@@ -64,9 +64,9 @@
             "enableBitcode": false
           },
           "android": {
-            "compileSdkVersion": 33,
-            "targetSdkVersion": 33,
-            "buildToolsVersion": "33.0.0"
+            "compileSdkVersion": 34,
+            "targetSdkVersion": 34,
+            "buildToolsVersion": "34.0.0"
           }
         }
       ],
@@ -80,6 +80,7 @@
       ],
       "./udp-module-plugin.js",
       "./udp-direct-module-plugin.js",
+      "./llama-module-plugin.js",
       "expo-image-picker",
       "expo-document-picker",
       "expo-secure-store",
@@ -91,9 +92,7 @@
     },
     "runtimeVersion": "1.0.0",
     "developmentClient": {
-      "silentLaunch": false,
-      "enableEarlyDiagnostics": true,
-      "verboseLogging": true
+      "silentLaunch": false
     },
     "updates": {
       "enabled": false

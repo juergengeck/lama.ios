@@ -1,5 +1,6 @@
 const withUDPModule = require('./udp-module-plugin');
 const withUDPDirectModule = require('./udp-direct-module-plugin');
+const withLlamaRNModule = require('./llama-module-plugin');
 
 // Export a function that receives the config from Expo
 module.exports = function({ config }) {
@@ -8,6 +9,9 @@ module.exports = function({ config }) {
   
   // Then apply the UDPDirectModule plugin
   updatedConfig = withUDPDirectModule(updatedConfig);
+  
+  // Apply the LlamaRN plugin
+  updatedConfig = withLlamaRNModule(updatedConfig);
   
   // Add camera plugin
   if (!updatedConfig.plugins) {

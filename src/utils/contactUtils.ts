@@ -28,6 +28,7 @@ import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
 import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 import { LLMManager } from '../models/ai/LLMManager';
 import type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 
 // Temporarily remove problematic imports that cause circular references or path issues
 // In a production environment, these should be properly defined using the right paths
@@ -559,15 +560,16 @@ export async function createContact(
 /**
  * Retrieves or creates a Someone object representing the LLM.
  * Ensures the Person and Profile exist first.
- * @param llmName The name of the LLM model
+ * @param llmNameOrLLM The name of the LLM model or LLM object
  * @param appModel The initialized AppModel instance or an object with leuteModel and llmManager
  * @returns Promise resolving to the Someone object
  */
 export async function getOrCreateSomeoneForLLM(
-  llmName: string,
+  llmNameOrLLM: string | LLM,
   appModel: any
 ): Promise<any> {
-  console.log(`[getOrCreateSomeoneForLLM] Processing LLM ${llmName}`);
+  const modelName = typeof llmNameOrLLM === 'string' ? llmNameOrLLM : llmNameOrLLM.name;
+  console.log(`[getOrCreateSomeoneForLLM] Processing LLM ${modelName}`);
   
   // Fail fast if dependencies aren't available
   if (!appModel) {
@@ -587,9 +589,9 @@ export async function getOrCreateSomeoneForLLM(
   }
   
   // Get the model
-  const llm = await llmManager.getModelByName(llmName);
+  const llm = await llmManager.getModelByName(modelName);
   if (!llm) {
-    throw new Error(`[getOrCreateSomeoneForLLM] Model not found: ${llmName}`);
+    throw new Error(`[getOrCreateSomeoneForLLM] Model not found: ${modelName}`);
   }
   
   // Calculate ID hash directly
@@ -598,13 +600,13 @@ export async function getOrCreateSomeoneForLLM(
   // Create deterministic Person ID directly using the canonical method
   const personObject = {
     $type$: 'Person' as const,
-    email: normalizeModelNameToEmail(llmName) // Use the canonical email
+    email: normalizeModelNameToEmail(modelName) // Use the canonical email
   };
   const representativePersonId = await calculateIdHashOfObj(personObject) as SHA256IdHash<Person>; // Calculate inline
   
   // Validate the calculated Person ID
   if (!representativePersonId || !isValidSHA256IdHash<Person>(representativePersonId)) {
-    throw new Error(`[getOrCreateSomeoneForLLM] Failed to calculate a valid Person ID hash for ${llmName}`);
+    throw new Error(`[getOrCreateSomeoneForLLM] Failed to calculate a valid Person ID hash for ${modelName}`);
   }
   
   // Construct minimal AppModel if needed
@@ -702,12 +704,12 @@ export async function createContactForLLM(
  * @returns Promise resolving to the topic ID if created successfully
  */
 export async function createTopic(
-  llm: any,
-  llmIdHash: string, // Keep for potential future use or logging
-  modelContainer: { topicModel: TopicModelWithCreateGroupTopic, channelManager: IChannelManager }, // Require TopicModel and ChannelManager
-  llmManager: any, // Keep for now, might remove later
-  someoneIdHash: SHA256IdHash<Someone> // Add required Someone ID hash
-): Promise<string> { // Return string, throw on error
+  llm: LLM,
+  llmIdHash: string,
+  modelContainer: { topicModel: TopicModelWithCreateGroupTopic, channelManager: IChannelManager },
+  llmManager: any,
+  someoneIdHash: SHA256IdHash<Someone>
+): Promise<string> {
   console.log(`[createTopic] Creating topic for model ${llm.name} with participant ${someoneIdHash}`);
 
   // Ensure required models are present
@@ -752,10 +754,21 @@ export async function createTopic(
 
     // Enter the topic room to initialize it (send initial message)
     const topicRoom = await modelContainer.topicModel.enterTopicRoom(topic.id);
-    await topicRoom.sendMessage(`AI Topic Initialized: ${llm.name}`);
-    console.log(`[createTopic] Sent initial message to topic ${topic.id}`);
+    
+    // Create a proper system message object
+    const systemMessage: Partial<ChatMessage> & { isSystem?: boolean, $type$: 'ChatMessage', sender: any, text: string, timestamp: number } = {
+      $type$: 'ChatMessage',
+      text: `AI Topic Initialized: ${llm.name}`,
+      sender: instanceOwner, // Or a dedicated system sender ID if available
+      isSystem: true, // Mark as system message
+      timestamp: Date.now(),
+    };
+    
+    // Send the system message object - cast to any to bypass strict signature check
+    await topicRoom.sendMessage(systemMessage as any);
+    console.log(`[createTopic] Sent initial system message to topic ${topic.id}`);
 
-    // Return the topic ID directly - TopicModel's internal verification is sufficient
+    // Return the topic ID directly
     return topic.id;
   } catch (error) {
     console.error(`[createTopic] Error creating or initializing topic ${topicId}:`, error);
@@ -837,31 +850,28 @@ export async function getTopicForLLM(modelNameOrLLM: string | LLM, appModel: App
   // No existing topic found or couldn't enter room, create a new one
   console.log(`[getTopicForLLM] Creating new topic for ${modelName} with ID ${topicId}`);
   
+  let llmObjectForTopic: LLM;
+  let idHashForTopic: string;
+
+  if (typeof modelNameOrLLM === 'string') {
+    // Fetch the full LLM object if only name is provided
+    const fetchedLLM = await llmManager.getModelByName(modelName);
+    if (!fetchedLLM) {
+      throw new Error(`[getTopicForLLM] Could not find model ${modelName}`);
+    }
+    llmObjectForTopic = fetchedLLM;
+    // Safely get or calculate idHash
+    idHashForTopic = (llmObjectForTopic as any).idHash || (await llmManager.calculateHashes(llmObjectForTopic)).idHash;
+  } else {
+    // Use the provided LLM object
+    llmObjectForTopic = modelNameOrLLM;
+    // Safely get or calculate idHash
+    idHashForTopic = (llmObjectForTopic as any).idHash || (await llmManager.calculateHashes(llmObjectForTopic)).idHash;
+  }
+
   try {
-    // Create the topic with a deterministic ID
-    const displayName = `Chat with ${modelName}`;
-    const modelObj = typeof modelNameOrLLM === 'string' ? undefined : modelNameOrLLM;
-    if (!llmManager) throw new Error('LLMManager needed to calculate hash');
-    const modelForHash = modelObj ?? (await llmManager.findKnownModel(modelName));
-    if (!modelForHash) throw new Error (`Could not find model ${modelName} to calculate hash`);
-    
-    // Calculate hash directly
-    const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
-    const idHash = await calculateIdHashOfObj(modelForHash);
-    
-    // Create a basic LLM object if we only have a string name
-    const llmObject = modelObj ?? {
-      $type$: 'LLM',
-      name: modelName,
-      displayName: modelName,
-      created: new Date(),
-      modified: new Date(),
-      createdAt: new Date().toISOString(),
-      lastUsed: new Date().toISOString()
-    };
-    
-    // Pass all required args to createTopic, including the Someone ID hash
-    const newTopicId = await createTopic(llmObject, idHash, appModel, llmManager, someoneIdHash);
+    // Pass the correctly typed LLM object and ID hash
+    const newTopicId = await createTopic(llmObjectForTopic, idHashForTopic, appModel, llmManager, someoneIdHash);
     
     console.log(`[getTopicForLLM] Created new topic with ID: ${newTopicId}`);
     
@@ -888,47 +898,30 @@ export async function getTopicForLLM(modelNameOrLLM: string | LLM, appModel: App
 export async function getOrCreateTopicForLLM(
   modelNameOrLLM: LLM, // Expect LLM object now for consistency
   appModel: AppModel,
-  llmManager: LLMManager // Add llmManager parameter
+  llmManager: LLMManager 
 ): Promise<string> {
   const modelName = modelNameOrLLM.name;
+  const topicModel = appModel.topicModel;
+  const topicId = createDeterministicTopicId(modelName);
   
-  // Get idHash either directly or calculate it
-  let idHash = modelNameOrLLM.idHash;
-  if (!idHash && llmManager) {
-    try {
-      // First try to get it from the manager
-      idHash = await llmManager.getModelIdHash(modelName);
-      
-      // If that fails, calculate it
-      if (!idHash) {
-        const result = await llmManager.calculateHashes(modelNameOrLLM);
-        idHash = result.idHash;
-      }
-    } catch (err) {
-      console.error(`[getOrCreateTopicForLLM] Error getting model ID hash:`, err);
-    }
+  // Get Someone for the LLM
+  const someoneForLLM = await getOrCreateSomeoneForLLM(modelNameOrLLM, appModel);
+  if (!someoneForLLM || !someoneForLLM.idHash) { 
+    throw new Error(`[getOrCreateTopicForLLM] Could not get or create Someone for ${modelName}`);
+  }
+  const someoneIdHashForLLM = someoneForLLM.idHash as SHA256IdHash<Someone>;
+  
+  // Get LLM ID hash safely using type assertion and fallback calculation
+  let llmIdHash: string;
+  try {
+    llmIdHash = (modelNameOrLLM as any).idHash || (await llmManager.calculateHashes(modelNameOrLLM)).idHash;
+  } catch (hashError) {
+     console.error(`[getOrCreateTopicForLLM] Error getting idHash for ${modelName}:`, hashError);
+     // Provide a fallback or re-throw if critical
+     throw new Error(`Failed to determine idHash for ${modelName}`);
   }
   
-  const topicId = createDeterministicTopicId(modelName); // Pass modelName
-  const topicModel = appModel.topicModel as TopicModelWithCreateGroupTopic;
-
-  console.log(`[getOrCreateTopicForLLM] Processing topic for model ${modelName} with ID hash ${idHash || 'unknown'}`);
-
-  if (!topicModel || !llmManager) {
-    throw new Error('[getOrCreateTopicForLLM] Missing required models or LLMManager');
-  }
-
-  if (!idHash) {
-    console.warn('[getOrCreateTopicForLLM] No model ID hash available, will try to continue anyway');
-  }
-
-  // Get the Someone object first
-  const someone = await getOrCreateSomeoneForLLM(modelNameOrLLM, appModel);
-  if (!someone || !someone.idHash) {
-    throw new Error(`[getOrCreateTopicForLLM] Failed to get or create Someone for ${modelName}`);
-  }
-  const someoneIdHash = someone.idHash as SHA256IdHash<Someone>;
-  console.log(`[getOrCreateTopicForLLM] Using Someone with ID ${someoneIdHash} for model ${modelName}`);
+  console.log(`[getOrCreateTopicForLLM] Processing topic for model ${modelName} with ID hash ${llmIdHash || 'unknown'}`);
 
   try {
     // First check if the topic already exists
@@ -952,10 +945,10 @@ export async function getOrCreateTopicForLLM(
     // Pass all required args to createTopic, including the someoneIdHash
     const newTopicId = await createTopic(
       modelNameOrLLM, 
-      idHash || `topic-${modelName}-generated`, // Fallback if idHash is undefined
+      llmIdHash, // Use the determined llmIdHash 
       appModel, 
       llmManager, 
-      someoneIdHash
+      someoneIdHashForLLM // Use the determined someoneIdHashForLLM
     );
 
     // We trust that if createTopic didn't throw an exception, it succeeded

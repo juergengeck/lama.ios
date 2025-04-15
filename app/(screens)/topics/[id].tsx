@@ -113,13 +113,19 @@ export default function TopicScreen() {
       console.error("[TopicScreen] LLMManager not available from AppModel, cannot initialize ChatModel properly");
       return null;
     }
+
+    // Get AIAssistantModel if available
+    const aiAssistantModel = appModelInstance.getAIAssistantModel?.();
     
-    // Create ChatModel with all required dependencies including LLMManager
+    // Create ChatModel with all required dependencies including LLMManager and AIAssistantModel
     const newChatModel = new ChatModel(
       instance.topicModel,
       instance.channelManager,
       instance.leuteModel,
-      { llmManager }
+      { 
+        llmManager,
+        aiAssistantModel // Pass the AIAssistantModel directly
+      }
     );
     
     // Connect chat model with AI assistant if available
@@ -287,12 +293,19 @@ export default function TopicScreen() {
       return; // Early return if AI model isn't available
     }
     
+    // Check if AIModel has the needed methods
+    if (typeof (aiModel as any).isTopicLoading !== 'function' || 
+        !(aiModel as any).onTopicLoadingStateChanged) {
+      console.warn('[TopicScreen] AIModel does not have required methods for loading state tracking');
+      return;
+    }
+    
     // Check initial loading state
-    const initialLoading = aiModel.isTopicLoading(id);
+    const initialLoading = (aiModel as any).isTopicLoading(id);
     setIsAITopicLoading(initialLoading);
     
     // Listen for loading state changes
-    const unsubscribe = aiModel.onTopicLoadingStateChanged.listen((topicId, isLoading) => {
+    const unsubscribe = (aiModel as any).onTopicLoadingStateChanged.listen((topicId: string, isLoading: boolean) => {
       if (topicId === id) {
         setIsAITopicLoading(isLoading);
       }

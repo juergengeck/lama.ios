@@ -35,10 +35,11 @@ import { TypedEvent } from './events';
 import { createTopic, getOrCreateSomeoneForLLM, getPersonIdForLLM, slugifyModelName } from '../utils/contactUtils';
 
 // Direct import for external libraries
-import * as llama from 'llama.rn';
 import * as FileSystem from 'expo-file-system';
 import { debug } from '../utils/DebugService';
 import { ModelService } from '../services/ModelService';
+// Import llama from one.core instead of directly from llama.rn
+import * as llama from '@refinio/one.core/lib/system/react-native-llama.js';
 
 /**
  * AI Assistant Model
@@ -340,7 +341,7 @@ export default class AIAssistantModel {
     
     try {
       // Get all models using the correct method name
-      const models = await this.llmManager.cachedListModels();
+      const models = await this.llmManager.listModels();
       console.log(`[AIAssistantModel] Found ${models.length} models to initialize AI topics for`);
       
       // Process each model to ensure a topic exists
@@ -472,7 +473,7 @@ export default class AIAssistantModel {
     console.log('[AIAssistantModel] Starting background model preloading');
     try {
       const llmManager = this.getLLMManager();
-      const models = await llmManager.cachedListModels();
+      const models = await llmManager.listModels();
       
       if (!models || models.length === 0) {
         console.log('[AIAssistantModel] No models to preload');
@@ -487,7 +488,7 @@ export default class AIAssistantModel {
           if (!model.name) continue;
           
           console.log(`[AIAssistantModel] Preloading model: ${model.name}`);
-          const modelId = model.idHash || await llmManager.getModelIdHash(model.name);
+          const modelId = (model as any).idHash || await llmManager.getModelIdHash(model.name);
           
           if (!modelId) {
             console.warn(`[AIAssistantModel] Could not determine ID hash for model ${model.name}, skipping preload`);
@@ -524,7 +525,7 @@ export default class AIAssistantModel {
     console.log('[AIAssistantModel] Updating available LLM models');
     try {
       const llmManager = this.getLLMManager();
-      const models = await llmManager.cachedListModels();
+      const models = await llmManager.listModels();
       
       // Clear existing models
       this.availableLLMModels = [];
@@ -534,14 +535,14 @@ export default class AIAssistantModel {
         if (!model.name) continue;
         
         try {
-          const modelId = model.idHash || await llmManager.getModelIdHash(model.name);
+          const modelId = (model as any).idHash || await llmManager.getModelIdHash(model.name);
           // Pass only the model name to match the expected signature
           const personId = await getPersonIdForLLM(model.name);
           
           this.availableLLMModels.push({
             id: modelId,
             name: model.name,
-            displayName: model.displayName || model.name,
+            displayName: (model as any).displayName || model.name,
             personId: personId || modelId // Fallback to modelId if personId is undefined
           });
           
@@ -580,7 +581,7 @@ export default class AIAssistantModel {
       await this.updateAvailableLLMModels();
       
       // Get all models using the proper method
-      const models = await this.llmManager.cachedListModels();
+      const models = await this.llmManager.listModels();
       
       console.log(`[AIAssistantModel] Found ${models.length} models to refresh`);
       
@@ -714,7 +715,7 @@ export default class AIAssistantModel {
   private async getModelName(modelId: string): Promise<string | undefined> {
     try {
       const llmManager = this.getLLMManager();
-      const models = await llmManager.cachedListModels();
+      const models = await llmManager.listModels();
       
       // Find model by ID with proper type
       const model = models.find((m: any) => m.idHash === modelId || calculateIdHashOfObj(m).toString() === modelId);
@@ -1236,13 +1237,15 @@ export default class AIAssistantModel {
     }
     
     // Check if LLM manager has any models loaded
-      try {
-        const llmManager = this.getLLMManager();
+    try {
+      const llmManager = this.getLLMManager();
       llmManagerAvailable = true;
-        const models = llmManager.cachedListModels();
-        modelsLoaded = Array.isArray(models) && models.length > 0;
-      } catch (e) {
-        console.warn('[AIAssistantModel] Error checking models status:', e);
+      
+      // Use the public hasLoadedModels method to safely check model loading status
+      // This avoids calling async methods in a sync function
+      modelsLoaded = llmManager.hasLoadedModels();
+    } catch (e) {
+      console.warn('[AIAssistantModel] Error checking models status:', e);
       llmManagerAvailable = false;
       modelsLoaded = false;
     }
@@ -1437,7 +1440,7 @@ export default class AIAssistantModel {
 
     // Create a new context
     console.log(`[AIAssistantModel] Creating new context for model ${modelIdHash}`);
-    const llama = await import('llama.rn');
+    // Use the static import from the top of the file
     
     // Initialize with parameters from model settings if available
     const initParams = {
@@ -1761,7 +1764,7 @@ export default class AIAssistantModel {
       }
       
       // Get models from LLMManager
-      const models = await llmManager.cachedListModels();
+      const models = await llmManager.listModels();
       if (!models || models.length === 0) {
         console.log(`[AIAssistantModel] No models found to diagnose`);
         return 0;
@@ -1890,7 +1893,7 @@ export default class AIAssistantModel {
       await this.updateAvailableLLMModels();
       
       // Get models from LLMManager
-      const models = await llmManager.cachedListModels();
+      const models = await llmManager.listModels();
       if (!models || models.length === 0) {
         console.log(`[AIAssistantModel] No models found to create topics for`);
         return 0;
