@@ -1,5 +1,6 @@
 const withUDPModule = require('./udp-module-plugin');
 const withUDPDirectModule = require('./udp-direct-module-plugin');
+const withLlamaRn = require('./llama-rn-plugin');
 
 // Export a function that receives the config from Expo
 module.exports = ({ config }) => {
@@ -8,6 +9,9 @@ module.exports = ({ config }) => {
   
   // Then apply the UDPDirectModule plugin
   config = withUDPDirectModule(config);
+
+  // Apply llama.rn configuration
+  config = withLlamaRn(config);
 
   // Set up plugins array if it doesn't exist
   if (!config.plugins) {
@@ -24,6 +28,10 @@ module.exports = ({ config }) => {
     typeof plugin === 'string' && plugin === 'expo-camera')) {
     config.plugins.push('expo-camera');
   }
+
+  // Log the final configuration for debugging
+  console.log('Final Expo configuration:');
+  console.log('Plugins:', config.plugins.length);
   
   return config;
 }; 

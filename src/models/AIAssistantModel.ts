@@ -40,6 +40,8 @@ import { debug } from '../utils/DebugService';
 import { ModelService } from '../services/ModelService';
 // Remove direct LlamaModule import - we'll use LLMManager instead
 import * as RNFS from 'react-native-fs';
+// Import the loadLlamaModule function from LlamaModel
+import { loadLlamaModule } from './ai/LlamaModel';
 
 // Log that we're using LLMManager instead of direct LlamaModule imports
 console.log('[AIAssistantModel] Using LLMManager for all LLM operations');
@@ -279,6 +281,10 @@ export default class AIAssistantModel {
         console.warn('[AIAssistantModel] channelManager is undefined in appModel, some features may not work');
       }
       
+      // Preload the llama module to ensure it's available
+      console.log('[AIAssistantModel] Preloading llama.rn module during initialization');
+      await loadLlamaModule();
+      
       // Mark as initialized BEFORE setting up event listeners to prevent race conditions
       this.isInitialized = true;
       
@@ -503,6 +509,10 @@ export default class AIAssistantModel {
       
       console.log(`[AIAssistantModel] Preloading ${models.length} models in background`);
       
+      // First, preload the llama module itself to ensure it's available
+      console.log('[AIAssistantModel] Preloading llama.rn module');
+      await loadLlamaModule();
+      
       // Start loading models in sequence
       for (const model of models) {
         try {
@@ -523,9 +533,14 @@ export default class AIAssistantModel {
             continue;
           }
           
-          // Start loading the model - cast to any to avoid TS errors
-          await (llmManager as any).prepareModel(modelId);
-          console.log(`[AIAssistantModel] Successfully preloaded model: ${model.name}`);
+          // Start loading the model
+          try {
+            console.log(`[AIAssistantModel] Loading model ${model.name} (${modelId})`);
+            await llmManager.loadModel(modelId);
+            console.log(`[AIAssistantModel] Successfully preloaded model: ${model.name}`);
+          } catch (loadError) {
+            console.error(`[AIAssistantModel] Error loading model ${model.name}: ${loadError}`);
+          }
         } catch (modelError) {
           console.error(`[AIAssistantModel] Error preloading model ${model?.name || 'unknown'}:`, modelError);
           // Continue with next model
@@ -653,6 +668,12 @@ export default class AIAssistantModel {
       }
       
       console.log('[AIAssistantModel] Model refresh complete');
+      
+      // Start preloading models in the background
+      console.log('[AIAssistantModel] Starting model preloading after refresh');
+      this.preloadModelsInBackground().catch(err => {
+        console.error('[AIAssistantModel] Error in background model preloading:', err);
+      });
       
       // Notify listeners that topics may have changed
       if (this.onAITopicsChanged) {
@@ -1606,12 +1627,16 @@ export default class AIAssistantModel {
       const llmManager = this.getLLMManager();
       
       let modelContext;
+      
+      // First check if the llama module is loaded
+      await loadLlamaModule();
+      
       try {
         // First check if the model is ready
         const isModelLoaded = llmManager.isModelLoaded(modelId);
         if (!isModelLoaded) {
           console.log(`[AIAssistantModel] Model ${modelId} not loaded, loading it now`);
-          // Use loadModel instead of prepareModel
+          // Use loadModel
           await llmManager.loadModel(modelId);
         }
         

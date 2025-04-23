@@ -1,58 +1,149 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-import type { GenerateParams, GenerateResult, ModelState, ModelStateEvent, GenerationProgressEvent, ModelInfo } from './types';
+import type { GeneratePromptResponse, LlamaContextInfo, LlamaRequest, LlamaResponse, LlmRequest, LlmResponse } from '../../types';
 import { Platform } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 import * as React from 'react';
+import { initLlama } from 'llama.rn';
+import { prompt, release } from 'llama.rn';
+import ILLMService from '../interfaces/ILLMService';
+import { errorEvent, infoEvent } from '../common/events';
+import Llama from 'react-native/Libraries/Blob/File';
 
-// Import directly from llama.rn instead of the wrapper
+// Use dynamic import approach instead of static require
 let llama: any = null;
 let moduleAvailable = false;
+let moduleLoading = false;
 
-try {
-  // Only attempt to load on iOS
-  if (Platform.OS === 'ios') {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    llama = require('llama.rn');
-    
-    if (llama) {
-      console.log('[LlamaModel] Successfully loaded llama.rn module directly');
-      
-      // Log available methods for debugging
-      const methods = Object.keys(llama);
-      console.log('[LlamaModel] Available methods:', methods.join(', '));
-      
-      // Set module as available
-      moduleAvailable = true;
-    } else {
-      console.warn('[LlamaModel] llama.rn module loaded but is empty');
-    }
-  } else {
-    console.log('[LlamaModel] llama.rn not available on this platform');
-  }
-} catch (error) {
-  console.error('[LlamaModel] Failed to load llama.rn module:', error instanceof Error ? error.message : String(error));
+// Define missing types
+interface GenerationProgressEvent {
+  text: string;
+  token: string;
+  progress: number;
 }
 
-// Set global flag for module availability
-(globalThis as any).__LLAMA_MODULE_UNAVAILABLE__ = !moduleAvailable;
+interface ModelStateEvent {
+  state: ModelState;
+  error?: string;
+}
 
-// Extend the Llama type to include additional functions that might be available
-interface ExtendedLlama {
+type ModelState = 'loading' | 'ready' | 'generating' | 'error';
+
+interface ModelInfo {
+  name: string;
+  path: string;
+  size: number;
+  architecture: string;
+  contextLength: number;
+  parameters: number;
+  quantization: string;
+}
+
+interface GenerateParams {
+  input: string;
+  temperature?: number;
+  topP?: number;
+  maxTokens?: number;
+  stopTokens?: string[];
+}
+
+interface TimingInfo {
+  startTime: number;
+  endTime: number;
+  elapsedTime: number;
+  tokensPerSecond: number;
+}
+
+interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+interface GenerateResult {
+  text: string;
+  tokens: number;
+  finishReason: 'stop' | 'length' | 'error';
+  timing: TimingInfo;
+  usage: TokenUsage;
+}
+
+// Define the expected interface of the llama.rn module
+interface LlamaRNModule {
   isAvailable: () => boolean;
   isPlatformSupported: () => boolean;
-  initContext?: (contextId: number, config: any) => Promise<any>;
+  initLlama?: (contextId: number, config: any) => Promise<any>;
   modelInfo?: (path: string, skip?: boolean) => Promise<any>;
-  releaseContext?: (contextId: number) => Promise<void>;
-  completion?: (contextId: number, params: any) => Promise<any>;
+  releaseAllLlama?: () => Promise<void>;
+  LlamaContext?: {
+    complete: (contextId: number, params: any) => Promise<any>;
+  };
   getVersion?: () => string;
 }
 
-// Add utility methods to the module
-const llamaExtended = {
-  ...llama,
+// Module wrapper with utility methods
+let llamaModule: LlamaRNModule = {
   isAvailable: () => moduleAvailable,
   isPlatformSupported: () => Platform.OS === 'ios'
-} as ExtendedLlama;
+};
+
+/**
+ * Load the llama module dynamically
+ * This avoids the "Native module not available" errors when the module is imported
+ * but not yet fully initialized.
+ */
+export async function loadLlamaModule(): Promise<any> {
+  if (llama !== null) {
+    return llama;
+  }
+  
+  if (moduleLoading) {
+    // Wait for existing load operation to complete
+    while(moduleLoading) {
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    return llama;
+  }
+  
+  moduleLoading = true;
+  
+  try {
+    // Only attempt to load on iOS
+    if (Platform.OS === 'ios') {
+      console.log('[LlamaModel] Dynamically importing llama.rn module');
+      
+      // Use dynamic import instead of require
+      const importedModule = await import('llama.rn');
+      
+      if (importedModule && Object.keys(importedModule).length > 0) {
+        console.log('[LlamaModel] Successfully loaded llama.rn module dynamically');
+        
+        // Log available methods for debugging
+        const methods = Object.keys(importedModule);
+        console.log('[LlamaModel] Available methods:', methods.join(', '));
+        
+        // Set module as available
+        moduleAvailable = true;
+        llama = importedModule;
+        
+        // Update llamaModule with methods from the loaded module
+        Object.assign(llamaModule, importedModule);
+      } else {
+        console.warn('[LlamaModel] llama.rn module loaded but is empty');
+      }
+    } else {
+      console.log('[LlamaModel] llama.rn not available on this platform');
+    }
+  } catch (error) {
+    console.error('[LlamaModel] Failed to load llama.rn module:', error instanceof Error ? error.message : String(error));
+  } finally {
+    moduleLoading = false;
+  }
+  
+  // Set global flag for module availability
+  (globalThis as any).__LLAMA_MODULE_UNAVAILABLE__ = !moduleAvailable;
+  
+  return llama;
+}
 
 /**
  * Check if platform is supported for llama.rn
@@ -87,6 +178,7 @@ export class LlamaModel implements LlamaModel {
   private isInitialized: boolean = false;
   private modelLoaded: boolean = false;
   private contextSize: number = 2048;
+  private llamaContext: any = null;
 
   /**
    * Event emitted during text generation
@@ -141,61 +233,99 @@ export class LlamaModel implements LlamaModel {
    */
   async initialize(): Promise<void> {
     if (this.isInitialized) {
-      console.log('[LlamaModel] Already initialized, skipping');
+      console.log('[LlamaModel] Already initialized');
       return;
     }
     
-    console.log('[LlamaModel] Initializing LlamaModel');
-    
-    if (!llamaExtended.initContext) {
-      throw new Error('Native module initContext method not available');
+    if (!this.modelPath) {
+      throw new Error('Model path is undefined or empty');
     }
     
-    // Create parameters object with explicit values
-    const llamaConfig = {
-      model: this.modelPath.replace(/^file:\/\//, ''),  // Ensure no file:// prefix
-      n_ctx: 2048,
-      n_threads: 4,
-      n_batch: 512,
-      n_gpu_layers: 0, // Force CPU-only mode for stability
-      verbose: true // Enable detailed logging
-    };
+    // Strip file:// prefix if present
+    this.modelPath = this.modelPath.replace(/^file:\/\//, '');
     
-    console.log('[LlamaModel] Initializing with config:', JSON.stringify(llamaConfig));
+    console.log(`[LlamaModel] Initializing with model path: ${this.modelPath}`);
+    
+    try {
+      // Check if file exists and get file stats
+      try {
+        const RNFS = require('react-native-fs');
+        const fileStats = await RNFS.stat(this.modelPath);
+        console.log(`[LlamaModel] Model file exists: ${fileStats.isFile()}, Size: ${fileStats.size} bytes`);
+      } catch (fileError) {
+        console.error(`[LlamaModel] Error checking model file: ${fileError}`);
+      }
       
-    // Direct access to initContext
-    const contextId = Date.now();
-    console.log(`[LlamaModel] Calling initContext with contextId ${contextId}`);
-    
-    const result = await llamaExtended.initContext(contextId, llamaConfig);
-    
-    if (!result) {
-      throw new Error('Failed to initialize LLM context - null result');
+      // Detect simulator based on path patterns
+      const isSimulator = this.modelPath.includes('/CoreSimulator/') || 
+                          this.modelPath.includes('Simulator');
+      
+      // Set GPU layers to 0 on simulator to avoid GPU-related crashes
+      const gpuLayers = isSimulator ? 0 : 0; // Forcing 0 GPU layers to debug
+      
+      console.log(`[LlamaModel] Running on ${isSimulator ? 'simulator' : 'device'}, using n_gpu_layers=${gpuLayers}`);
+      
+      // Print debug info about llama.rn
+      try {
+        const llamaInfo = await this.getLlamaRNVersion();
+        console.log(`[LlamaModel] llama.rn version info: ${llamaInfo}`);
+      } catch (infoError) {
+        console.log(`[LlamaModel] Error getting llama.rn version info: ${infoError}`);
+      }
+      
+      // Initialize with explicit parameters for debugging
+      const initParams = {
+        model: this.modelPath,
+        n_ctx: 1024,      // Smaller context for debugging
+        n_threads: 4,     // Conservative thread count
+        n_batch: 256,     // Smaller batch size
+        n_gpu_layers: gpuLayers,
+        use_mlock: false,
+        use_mmap: true,
+        vocab_only: false
+      };
+      
+      console.log(`[LlamaModel] Init params: ${JSON.stringify(initParams)}`);
+      
+      this.llamaContext = await initLlama(initParams);
+      
+      console.log(`[LlamaModel] Llama context initialized successfully with ID: ${this.llamaContext.id}`);
+      
+      // Store model handle and state
+      this.modelHandle = {
+        handle: this.llamaContext.id.toString(),
+        gpu: this.llamaContext.gpu || false,
+        reasonNoGPU: this.llamaContext.reasonNoGPU
+      };
+      
+      console.log(`[LlamaModel] Model handle created: ${JSON.stringify(this.modelHandle)}`);
+      
+      this.isInitialized = true;
+      this.modelLoaded = true;
+      this.gpuEnabled = this.llamaContext.gpu || false;
+      this.gpuReason = this.llamaContext.reasonNoGPU;
+      
+      this.setState('ready');
+      console.log('[LlamaModel] Initialization complete');
+    } catch (error: unknown) {
+      console.error(`[LlamaModel] Initialization failed with error: ${error}`);
+      if (error instanceof Error) {
+        console.error(`[LlamaModel] Error stack: ${error.stack}`);
+      }
+      throw error;
     }
-    
-    // Store the context handle and other properties
-    this.modelHandle = {
-      handle: contextId.toString(),
-      gpu: result.gpu || false,
-      reasonNoGPU: result.reasonNoGPU
-    };
-    
-    // Update state
-    this.isInitialized = true;
-    this.modelLoaded = true;
-    this.gpuEnabled = result.gpu || false;
-    this.gpuReason = result.reasonNoGPU;
-    
-    // Log success
-    console.log(`[LlamaModel] Successfully initialized with result:`, 
-                JSON.stringify({
-                  gpu: this.gpuEnabled,
-                  reasonNoGPU: this.gpuReason,
-                  contextId
-                }));
-    
-    // Update state
-    this.setState('ready');
+  }
+  
+  /**
+   * Get the llama.rn version 
+   */
+  private async getLlamaRNVersion(): Promise<string> {
+    try {
+      const pkg = require('llama.rn/package.json');
+      return pkg.version || 'unknown';
+    } catch (error) {
+      return 'unavailable';
+    }
   }
 
   /**
@@ -223,15 +353,13 @@ export class LlamaModel implements LlamaModel {
       return;
     }
 
-    if (!llamaExtended.releaseContext) {
-      throw new Error('Native module releaseContext method not available');
-    }
-
     console.log(`[LlamaModel] Releasing context`);
     
-    if (this.modelHandle && this.modelHandle.handle) {
-      const contextId = parseInt(this.modelHandle.handle, 10);
-      await llamaExtended.releaseContext(contextId);
+    if (this.llamaContext) {
+      await this.llamaContext.release();
+      this.llamaContext = null;
+    } else {
+      console.warn('[LlamaModel] No llamaContext instance to release');
     }
     
     this.modelHandle = null;
@@ -258,7 +386,7 @@ export class LlamaModel implements LlamaModel {
       modelPath: this.modelPath,
       gpuEnabled: this.gpuEnabled,
       gpuReason: this.gpuReason,
-      nativeModuleAvailable: llamaExtended.isAvailable()
+      nativeModuleAvailable: !!this.llamaContext
     };
   }
 
@@ -266,27 +394,23 @@ export class LlamaModel implements LlamaModel {
    * Get model information
    */
   async getModelInfo(): Promise<ModelInfo> {
-    if (!llamaExtended.modelInfo) {
-      throw new Error('Native module modelInfo method not available');
+    if (!this.llamaContext || !this.llamaContext.model) {
+      throw new Error('LlamaContext not properly initialized');
     }
     
-    const modelInfoRaw = await llamaExtended.modelInfo(this.modelPath.replace(/^file:\/\//, ''), false);
-    
-    console.log('[LlamaModel] Model info loaded:', {
-      ...modelInfoRaw,
-      path: this.modelPath
-    });
+    const modelInfo = this.llamaContext.model;
+    console.log('[LlamaModel] Model info loaded:', modelInfo);
     
     const fileName = this.modelPath.split('/').pop() || 'unknown_model';
     
     return {
       name: fileName,
       path: this.modelPath,
-      size: modelInfoRaw.size || 0,
-      architecture: modelInfoRaw.architecture || 'unknown',
-      contextLength: modelInfoRaw.contextLength || this.contextSize,
-      parameters: modelInfoRaw.parameters || 0,
-      quantization: modelInfoRaw.quantization || 'unknown'
+      size: modelInfo.size || 0,
+      architecture: modelInfo.desc || 'unknown',
+      contextLength: modelInfo.contextLength || this.contextSize,
+      parameters: modelInfo.nParams || 0,
+      quantization: 'unknown'
     };
   }
 
@@ -294,46 +418,24 @@ export class LlamaModel implements LlamaModel {
    * Complete a prompt using the model
    */
   async complete(params: GenerateParams): Promise<GenerateResult> {
-    if (!this.isInitialized || !this.modelHandle) {
+    if (!this.isInitialized || !this.llamaContext) {
       throw new Error('Model not initialized');
-    }
-    
-    if (!llamaExtended.completion) {
-      throw new Error('Native module completion method not available');
     }
     
     console.log('[LlamaModel] Starting completion with params:', JSON.stringify(params));
     
     this.setState('generating');
     
-    // Default parameters
-    const defaultParams = {
-      temperature: 0.7,
-      top_p: 0.95,
-      n_predict: 512,
-      stop: []
-    };
-    
-    // Merge with provided parameters
-    const llamaParams = {
-      ...defaultParams,
-      temperature: params.temperature,
-      top_p: params.topP,
+    // Call the completion method of LlamaContext
+    const nativeResult = await this.llamaContext.completion({
+      temperature: params.temperature || 0.7,
+      top_p: params.topP || 0.95,
       n_predict: params.maxTokens || 512,
       prompt: params.input,
       stop: params.stopTokens || []
-    };
+    });
     
-    console.log('[LlamaModel] Calling completion method');
-    
-    // Call the native completion method
-    const contextId = typeof this.modelHandle.handle === 'string' 
-      ? parseInt(this.modelHandle.handle, 10) 
-      : 0;
-      
-    const nativeResult = await llamaExtended.completion(contextId, llamaParams);
-    
-    console.log('[LlamaModel] Generation completed:', nativeResult);
+    console.log('[LlamaModel] Generation completed');
     
     // Update state after generation
     this.setState('ready');
@@ -343,12 +445,12 @@ export class LlamaModel implements LlamaModel {
     const result: GenerateResult = {
       text: nativeResult.content || '',
       tokens: nativeResult.tokens_predicted || 0,
-      finishReason: nativeResult.stop_reason === 0 ? 'length' : 'stop',
+      finishReason: nativeResult.stopped_eos ? 'stop' : 'length',
       timing: {
-        startTime: now - 1000, // Approximate
+        startTime: now - (nativeResult.timings?.predicted_ms || 1000), 
         endTime: now,
-        elapsedTime: 1,
-        tokensPerSecond: nativeResult.tokens_predicted || 0
+        elapsedTime: (nativeResult.timings?.predicted_ms || 1000) / 1000,
+        tokensPerSecond: nativeResult.timings?.predicted_per_second || 0
       },
       usage: {
         promptTokens: nativeResult.tokens_evaluated || 0,

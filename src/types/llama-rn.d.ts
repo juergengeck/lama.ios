@@ -283,7 +283,7 @@ declare module 'llama-rn' {
   }
   
   export const llamaRnModule: LlamaRnInterface;
-}
+} 
 
 /**
  * Type definitions for llama.rn package

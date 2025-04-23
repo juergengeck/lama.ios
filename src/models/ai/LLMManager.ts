@@ -311,59 +311,41 @@ export class LLMManager {
   }
 
   /**
-   * Rebuild all model paths
-   * 
-   * Used when the app container directory changes (after reinstall, simulator reset, etc.)
-   * This ensures all model paths are reconstructed using the current app's document directory.
+   * Rebuild paths for all models based on the app's storage directory
+   * This ensures we're using the correct absolute paths for all models
    */
   public async rebuildAllModelPaths(): Promise<void> {
     console.log('[LLMManager] Rebuilding all model paths');
     
-    // Create models directory if it doesn't exist
-    await this.ensureModelsDirectoryExists();
-    
-    // Clear the current path cache
-    this.modelPaths.clear();
-    
     // Get all models
     const models = Array.from(this.models.values());
-    console.log(`[LLMManager] Rebuilding paths for ${models.length} models`);
     
-    // Process each model
+    // Ensure models directory exists
+    await this.ensureModelsDirectoryExists();
+    
+    // Rebuild path for each model
     for (const model of models) {
-      // Skip if model doesn't have a valid filename
-      if (!model.filename || model.filename.includes('/')) {
-        console.warn(`[LLMManager] Cannot rebuild path for model ${model.name}: invalid filename ${model.filename}`);
-        continue;
-      }
-      
-      try {
-        // Calculate ID hash for the model
-        const { idHash } = await this.calculateHashes(model);
-        
-        // Build the model path
-        const modelsDir = `${STORAGE.PRIVATE}/models`;
-        const modelPath = `${modelsDir}/${model.filename}`;
-        
-        // Store in paths map
-        this.modelPaths.set(idHash, modelPath);
-        
-        console.log(`[LLMManager] Rebuilt path for model ${model.name} (${idHash}): ${modelPath}`);
-      } catch (error) {
-        console.error(`[LLMManager] Error rebuilding path for model ${model.name}:`, error);
-      }
+      await this.rebuildModel(model);
     }
     
     console.log(`[LLMManager] Path rebuild completed for ${models.length} models`);
   }
 
   /**
-   * Ensure the models directory exists
+   * Ensure the models directory exists at the correct path
+   * Creates the directory if it doesn't exist
    */
   private async ensureModelsDirectoryExists(): Promise<string> {
     try {
+      const { getStorageDir, exists, makeDirectory } = await import('@refinio/one.core/lib/system/expo/storage-base');
+      
+      // Get the absolute path to private storage
       const privateDir = await getStorageDir(STORAGE.PRIVATE);
+      console.log(`[LLMManager] Private directory path: ${privateDir}`);
+      
+      // Build the path to models directory
       const modelsDir = `${privateDir}/models`;
+      console.log(`[LLMManager] Models directory path: ${modelsDir}`);
       
       // Check if directory exists
       const directoryExists = await exists(modelsDir);
@@ -372,6 +354,14 @@ export class LLMManager {
         console.log('[LLMManager] Creating models directory:', modelsDir);
         // Use makeDirectory from one.core
         await makeDirectory(modelsDir, { intermediates: true });
+        
+        // Verify directory was created
+        const directoryCreated = await exists(modelsDir);
+        if (!directoryCreated) {
+          throw new Error(`Failed to create models directory: ${modelsDir}`);
+        }
+        
+        console.log('[LLMManager] Successfully created models directory');
       } else {
         console.log('[LLMManager] Models directory already exists:', modelsDir);
       }
@@ -1435,93 +1425,40 @@ export class LLMManager {
   }
 
   /**
-   * Get the model path for a model by ID hash
-   * 
-   * @param modelIdHash The ID hash of the model
-   * @returns The full path to the model file
-   * @throws Error if model not found
+   * Get absolute path to a model file
    */
   public async getModelPath(modelIdHash: string): Promise<string> {
-    // Try to get the path from our path map first
+    // Check cache first
     if (this.modelPaths.has(modelIdHash)) {
-      const cachedPath = this.modelPaths.get(modelIdHash) as string;
-      
-      // Ensure the cached path is an absolute path
-      if (cachedPath.startsWith('/')) {
-        return cachedPath;
-      } else {
-        console.log(`[LLMManager] Cached path is not absolute, rebuilding: ${cachedPath}`);
-        // If not absolute, continue to rebuild it
-      }
+      const path = this.modelPaths.get(modelIdHash) as string;
+      return path.replace(/^file:\/\//, ''); // Ensure no file:// prefix
     }
-
-    // If not found in the map, try to get the model by ID and rebuild its path
+    
+    // Get model info
     const modelName = this.modelIdToNameMap.get(modelIdHash);
     if (!modelName) {
-      throw new Error(`[LLMManager] Model with ID '${modelIdHash}' not found in ID-to-name mapping`);
+      throw new Error(`Model with ID '${modelIdHash}' not found in ID map`);
     }
-
+    
     const model = this.models.get(modelName);
     if (!model) {
-      throw new Error(`[LLMManager] Model '${modelName}' not found in models collection`);
-    }
-
-    // Construct the path based on model filename
-    if (!model.filename) {
-      throw new Error(`[LLMManager] Model '${modelName}' doesn't have a filename`);
+      throw new Error(`Model '${modelName}' not found in models collection`);
     }
     
-    // Get the full path to the models directory using getStorageDir
+    if (!model.filename) {
+      throw new Error(`Model '${modelName}' has no filename`);
+    }
+    
+    // Build path
     const { getStorageDir } = await import('@refinio/one.core/lib/system/expo/storage-base');
     const privateDir = await getStorageDir(STORAGE.PRIVATE);
-    
-    // Ensure we're using the full absolute path, not a relative one that starts with 'private/'
     const modelsDir = `${privateDir}/models`;
     const modelPath = `${modelsDir}/${model.filename}`;
     
-    console.log(`[LLMManager.getModelPath] Full absolute path for model ${modelName}: ${modelPath}`);
-    
-    // Enhanced path validation logging
-    try {
-      const { exists, fileSize } = await import('@refinio/one.core/lib/system/expo/storage-base');
-      
-      // Check file existence
-      const fileExists = await exists(modelPath);
-      console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: Path exists check: ${fileExists}`);
-      
-      if (fileExists) {
-        // Get file size
-        const size = await fileSize(modelPath);
-        console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: File size: ${size} bytes (${(size / (1024 * 1024)).toFixed(2)} MB)`);
-        
-        // Check for any path normalization that might occur
-        const normalizedPath = modelPath.replace(/^file:\/\//, '');
-        console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: Raw path: "${modelPath}"`);
-        console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: Normalized path (no file://): "${normalizedPath}"`);
-        
-        // Check if path meets llama.rn requirements
-        const isAbsolutePath = modelPath.startsWith('/');
-        console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: Is absolute path: ${isAbsolutePath}`);
-      }
-    } catch (error) {
-      console.warn(`[LLMManager.getModelPath] EXACT PATH CHECK: Error validating path: ${error}`);
-    }
-    
-    // Validate that the path is absolute
-    if (!modelPath.startsWith('/')) {
-      console.error(`[LLMManager] Generated path is not absolute: ${modelPath}`);
-      throw new Error(`[LLMManager] Failed to generate absolute path for model ${modelName}`);
-    }
-    
-    // Cache the path for future use
-    this.modelPaths.set(modelIdHash, modelPath);
-    
-    // Also verify the model file exists and is valid
-    await this.verifyModelFile(modelPath, model.name).catch(error => {
-      console.warn(`[LLMManager] Model file verification warning for ${model.name}: ${error.message}`);
-    });
-    
-    return modelPath;
+    // Cache and return
+    const normalizedPath = modelPath.replace(/^file:\/\//, '');
+    this.modelPaths.set(modelIdHash, normalizedPath);
+    return normalizedPath;
   }
 
   /**
@@ -2245,55 +2182,55 @@ export class LLMManager {
   }
 
   /**
-   * Implementation of model loading
+   * Internal implementation of model loading
+   * This handles the actual loading of a model into memory
+   * 
    * @param modelIdHash The ID hash of the model to load
-   * @returns A promise that resolves to the model context
+   * @returns Promise resolving to a loaded model context
    * @private
    */
   private async _loadModelImpl(modelIdHash: string): Promise<any> {
-    const model = this.getModelById(modelIdHash);
+    console.log(`[LLMManager] Loading model ${modelIdHash}`);
     
+    // Get model by ID
+    const model = await this.getModelByIdHash(modelIdHash);
     if (!model) {
-      throw new Error(`Model with idHash ${modelIdHash} not found`);
+      throw new Error(`Model with ID '${modelIdHash}' not found`);
     }
     
+    // Get model path
+    const modelPath = await this.getModelPath(modelIdHash);
+    console.log(`[LLMManager] Using model path: ${modelPath}`);
+    
+    // Do a minimal check that the file exists
+    const { exists, fileSize } = await import('@refinio/one.core/lib/system/expo/storage-base');
+    if (!await exists(modelPath)) {
+      throw new Error(`Model file does not exist: ${modelPath}`);
+    }
+    
+    // Create and initialize LlamaModel
+    console.log(`[LLMManager] Creating LlamaModel instance for ${model.name}`);
+    const llamaModel = new LlamaModel(modelPath);
+    
     try {
-      // Ensure we have a model path
-      const modelPath = await this.getModelPath(modelIdHash);
-      if (!modelPath) {
-        throw new Error(`Model path not available for ${model.name}`);
-      }
+      await llamaModel.initialize();
       
-      debugLog(`[LLMManager] Creating LlamaModel instance for model ${modelIdHash} with path ${modelPath}`);
+      // Store the context and update state
+      this.modelContexts.set(modelIdHash, llamaModel);
+      this.modelLoadState.set(modelIdHash, true);
       
-      // DIRECT ACCESS APPROACH: Skip the registration check and directly try to use the native module
-      try {
-        // Always attempt to create the LlamaModel - the internal direct access checks in llamaRN.js
-        // will find the module even if it's not enumerable in NativeModules
-        debugLog(`[LLMManager] Bypassing standard availability check and directly creating LlamaModel`);
-        const llamaContext = new LlamaModel(modelPath);
-        
-        // Ensure the model is properly initialized before returning
-        await llamaContext.loadModel();
-        
-        // Store the context
-        this.modelContexts.set(modelIdHash, llamaContext);
-        this.modelLoadState.set(modelIdHash, true);
-        
-        // Notify listeners
-        if (this.onModelLoaded) {
-          this.onModelLoaded.emit(modelIdHash, llamaContext);
-        }
-        
-        return llamaContext;
-      } catch (innerError: unknown) {
-        debugError(`[LLMManager] Error creating LlamaModel:`, innerError);
-        const errorMessage = innerError instanceof Error ? innerError.message : String(innerError);
-        throw new Error(`Failed to create LlamaModel: ${errorMessage}`);
-      }
+      // Emit events
+      this.onModelLoaded.emit(modelIdHash, llamaModel);
+      
+      console.log(`[LLMManager] Successfully loaded model ${model.name}`);
+      return llamaModel;
     } catch (error) {
-      debugError(`[LLMManager] Error loading model ${modelIdHash}:`, error);
-      this.modelLoadState.set(modelIdHash, false);
+      console.error(`[LLMManager] Failed to load model ${model.name}:`, error);
+      
+      // Clean up partial state
+      this.modelContexts.delete(modelIdHash);
+      this.modelLoadState.delete(modelIdHash);
+      
       throw error;
     }
   }
@@ -2348,5 +2285,148 @@ export class LLMManager {
     };
     
     return model;
+  }
+
+  /**
+   * Prepare a model for use by preloading it
+   * @param modelIdHash The ID hash of the model to prepare
+   * @returns A promise that resolves when the model is ready to use
+   */
+  public async prepareModel(modelIdHash: string): Promise<boolean> {
+    try {
+      console.log(`[LLMManager] Preparing model ${modelIdHash} for use`);
+      
+      // Check if the model is already loaded
+      if (this.isModelLoaded(modelIdHash)) {
+        console.log(`[LLMManager] Model ${modelIdHash} is already loaded, no preparation needed`);
+        return true;
+      }
+      
+      // Load the model
+      await this.loadModel(modelIdHash);
+      console.log(`[LLMManager] Successfully prepared model ${modelIdHash}`);
+      return true;
+    } catch (error) {
+      console.error(`[LLMManager] Error preparing model ${modelIdHash}:`, error);
+      return false;
+    }
+  }
+
+  /**
+   * Prepare all models by preloading them in the background
+   * This is a non-blocking operation that initializes models
+   * @returns A promise that resolves when all models are prepared
+   */
+  public async prepareAllModels(): Promise<boolean[]> {
+    try {
+      console.log(`[LLMManager] Preparing all models for use`);
+      
+      // Get all models
+      const models = Array.from(this.models.values());
+      console.log(`[LLMManager] Preparing ${models.length} models`);
+      
+      // Try to prepare each model (but don't fail the entire operation if one fails)
+      const results = await Promise.all(
+        models.map(async (model) => {
+          try {
+            const { idHash } = await this.calculateHashes(model);
+            return await this.prepareModel(idHash);
+          } catch (error) {
+            console.error(`[LLMManager] Error preparing model ${model.name}:`, error);
+            return false;
+          }
+        })
+      );
+      
+      console.log(`[LLMManager] Finished preparing models with results:`, results);
+      return results;
+    } catch (error) {
+      console.error(`[LLMManager] Error preparing all models:`, error);
+      return [];
+    }
+  }
+
+  /**
+   * Rebuild paths for all models
+   * Called during initialization and after model imports
+   */
+  private async rebuildModel(model: LLM): Promise<void> {
+    try {
+      // Calculate ID hash for the model
+      const { idHash } = await this.calculateHashes(model);
+      
+      // Get the full absolute path via getStorageDir - not using direct string concatenation
+      const { getStorageDir } = await import('@refinio/one.core/lib/system/expo/storage-base');
+      const privateDir = await getStorageDir(STORAGE.PRIVATE);
+      const modelsDir = `${privateDir}/models`;
+      const modelPath = `${modelsDir}/${model.filename}`;
+      
+      // Store in paths map
+      this.modelPaths.set(idHash, modelPath);
+      
+      console.log(`[LLMManager] Rebuilt path for model ${model.name} (${idHash}): ${modelPath}`);
+    } catch (error) {
+      console.error(`[LLMManager] Error rebuilding path for model ${model.name}:`, error);
+    }
+  }
+
+  /**
+   * List actual model files in the models directory
+   * This is helpful for diagnosing issues with missing or corrupted model files
+   */
+  public async listModelFiles(): Promise<{path: string, size: number}[]> {
+    try {
+      const { getStorageDir, exists, makeDirectory, fileSize } = await import('@refinio/one.core/lib/system/expo/storage-base');
+      const FileSystem = await import('expo-file-system');
+      
+      // Get the app's private storage directory
+      const privateDir = await getStorageDir(STORAGE.PRIVATE);
+      const modelsDir = `${privateDir}/models`;
+      
+      // Check if directory exists, create it if needed
+      const dirExists = await exists(modelsDir);
+      if (!dirExists) {
+        console.log(`[LLMManager] Models directory doesn't exist, creating it: ${modelsDir}`);
+        await makeDirectory(modelsDir, { intermediates: true });
+        return []; // Empty directory, no models
+      }
+      
+      console.log(`[LLMManager] Scanning models directory: ${modelsDir}`);
+      
+      // List files in the directory
+      const files = await FileSystem.readDirectoryAsync(modelsDir);
+      console.log(`[LLMManager] Found ${files.length} files in models directory`);
+      
+      // Get file info for each file
+      const modelFiles = await Promise.all(
+        files.map(async (filename) => {
+          const path = `${modelsDir}/${filename}`;
+          try {
+            // Check if the file exists
+            const fileExists = await exists(path);
+            if (!fileExists) {
+              console.warn(`[LLMManager] File ${path} reported by readDirectoryAsync but doesn't exist`);
+              return { path, size: 0 };
+            }
+            
+            // Get file size
+            const size = await fileSize(path);
+            console.log(`[LLMManager] Model file: ${filename}, size: ${size} bytes (${(size / (1024 * 1024)).toFixed(2)} MB)`);
+            
+            return { path, size };
+          } catch (error) {
+            console.error(`[LLMManager] Error getting info for file ${path}:`, error);
+            return { path, size: 0 };
+          }
+        })
+      );
+      
+      // Return only files that are likely to be model files (GGUF format)
+      // Don't filter by size here, we want to see small files too in case of incomplete downloads
+      return modelFiles.filter(file => file.path.toLowerCase().endsWith('.gguf'));
+    } catch (error) {
+      console.error(`[LLMManager] Error listing model files:`, error);
+      return [];
+    }
   }
 }
