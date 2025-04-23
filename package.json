@@ -16,7 +16,6 @@
     "test": "jest --watchAll",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "postinstall": "patch-package",
     "prestart": "node init-dev.mjs"
   },
   "dependencies": {
@@ -71,6 +70,7 @@
     "i18next-icu": "^2.3.0",
     "ics": "^3.5.0",
     "isomorphic-gecko": "^5.0.1",
+    "llama.rn": "^0.5.8",
     "metro-react-native-babel-transformer": "^0.76.9",
     "path-browserify": "^1.0.1",
     "react": "18.3.1",
@@ -82,6 +82,7 @@
     "react-native-markdown-display": "^7.0.2",
     "react-native-paper": "^5.13.1",
     "react-native-qrcode-svg": "^6.3.12",
+    "react-native-reanimated": "~3.16.1",
     "react-native-safe-area-context": "4.12.0",
     "react-native-screens": "~4.4.0",
     "react-native-svg": "15.8.0",
@@ -89,9 +90,6 @@
     "tweetnacl": "^1.0.3",
     "use-latest-callback": "^0.2.3",
     "uuid": "^11.1.0"
-  },
-  "customModules": {
-    "llamaRn": "Using custom module from ios-custom-modules/llama.rn-cleaned and android-custom-modules/llama.rn instead of npm package"
   },
   "devDependencies": {
     "@babel/core": "^7.23.9",
@@ -110,8 +108,6 @@
     "eslint": "^9.24.0",
     "jest": "^29.7.0",
     "metro-minify-terser": "^0.82.1",
-    "patch-package": "^8.0.0",
-    "postinstall-postinstall": "^2.1.0",
     "react-test-renderer": "^18.3.1",
     "ts-node": "^10.9.2",
     "typescript": "^5.3.0"

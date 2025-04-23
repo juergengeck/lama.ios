@@ -176,9 +176,11 @@ export class ChatModel {
       }
 
       // Verify channel exists and is accessible
-      console.log(`[ChatModel] Verifying channel for topic: ${topicId}, channel: ${topic.channel}`);
+      // IMPORTANT: In the ONE system, the channel ID for a topic is the same as the topic ID itself
+      // The channel hash (topic.channel) is different from the channel ID we need to access
+      console.log(`[ChatModel] Verifying channel for topic: ${topicId}, channel hash: ${topic.channel}`);
       const channelInfo = await this.channelManager.getObjects({
-        channelInfoIdHash: topic.channel
+        channelId: topicId
       });
 
       console.log(`[ChatModel] Channel info result: ${channelInfo?.length || 0} objects found`);

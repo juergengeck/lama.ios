@@ -12,6 +12,16 @@ one.core/src/object-recipes.ts,
 
 especially the comments, and the README.md in one.core
 
+we 
+
+- maintain the llama.rn module here in expo
+- export it via ambient datatypes
+- re-export it from one.core to have a common hardware abstraction layer
+- consume it here in our expo app
+
+we have set this up and it works with metro and the build system
+
+
 make no changes until you know what you are doing.
 
 one.core is a fresh and beta quality port of one.core to expo. 

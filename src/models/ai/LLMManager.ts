@@ -1,4 +1,32 @@
 // Core imports - using proper package resolution
+/**
+ * @fileoverview LLMManager - Manages the lifecycle of Large Language Models
+ * 
+ * IMPORTANT ARCHITECTURAL NOTE:
+ * This implementation follows the ONE core architecture principles:
+ * 
+ * 1. LLM vs LLMSettings separation:
+ *    - LLM objects are versioned ONE objects defined by a recipe
+ *    - They should only contain stable, persistent properties defined in the recipe
+ *    - Runtime state like 'isLoaded' should NEVER be stored in LLM objects
+ *    - Runtime state belongs in LLMSettings objects
+ * 
+ * 2. Object Identity Preservation:
+ *    - ONE objects should have stable identity based on their id properties
+ *    - Properties defining object identity must not change
+ *    - Runtime properties must be stored separately from identity-defining objects
+ * 
+ * 3. Versioning:
+ *    - Versioned ONE objects (like LLM) are addressed by idHash
+ *    - Each version has its own fullHash
+ *    - Changing a versioned object creates a new version with the same idHash
+ * 
+ * For more details, see:
+ * - one.core/src/recipes.js
+ * - one.core/src/instance.js
+ * - one.core/src/util/object.js
+ * - one.core/src/object-recipes.js
+ */
 import { STORAGE } from '@refinio/one.core/lib/storage-base-common';
 import { getStorageDir, exists, fileSize, deleteFile, makeDirectory, copyFile } from '@refinio/one.core/lib/system/expo/storage-base';
 import { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl';
@@ -18,8 +46,6 @@ import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js'
 import type { LLM } from '../../@OneObjectInterfaces';
 import type { LLMSettings } from '../../types/ai';
 import { ModelService } from '../../services/ModelService';
-// Use only the LlamaModule singleton from one.core
-import * as LlamaModule from '@refinio/one.core/lib/system/LlamaModule';
 // Import LlamaModel here instead of dynamically
 import { LlamaModel } from './LlamaModel';
 
@@ -832,7 +858,7 @@ export class LLMManager {
     const { idHash, fullHash } = await this.calculateHashes(model);
     console.log(`[LLMManager.storeModel] Model ID hash: ${idHash}`);
     
-    // Ensure personId is set before storing
+    // Set up personId before storing - this is critical for model identity
     if (!model.personId) {
       console.log(`[LLMManager.storeModel] Model has no personId, setting it up`);
       const personId = await this.setupModelPersonIdReference(model);
@@ -993,7 +1019,6 @@ export class LLMManager {
       // Mark the model as deleted and update the channel
       model.deleted = true;
       model.active = false;
-      model.modelLoaded = false;
       
       // Post the updated model to the channel
       await this.channelManager.postToChannel(this._llmChannelId, model);
@@ -1042,8 +1067,8 @@ export class LLMManager {
    */
   public async ensureModelPersonId(llm: LLM): Promise<string | undefined> {
     try {
-      // First check if the model already has a personId
-      if (llm.personId && llm.personId.length === 64) {
+      // If model already has a personId, return it
+      if (llm.personId) {
         console.log(`[LLMManager] Model ${llm.name} already has a personId: ${llm.personId}`);
         return llm.personId;
       }
@@ -1289,6 +1314,8 @@ export class LLMManager {
       const modelFileSize = await fileSize(destPath);
       
       // 6. Create LLM object with RAW filename (no path)
+      // IMPORTANT: LLM is a versioned ONE object and should only contain properties defined in its recipe
+      // The isLoaded property is a runtime state and NOT part of the LLM recipe
       const newLLMBase = {
         $type$: 'LLM',
         name: modelName,
@@ -1305,22 +1332,35 @@ export class LLMManager {
         usageCount: 0,
         lastInitialized: 0,
         capabilities: ['chat', 'inference'],
-        ...modelFeatures,
-        ...metadata
+        ...modelFeatures
       };
       
-      // Use type assertion to handle runtime properties
-      const newLLM = newLLMBase as LLM;
-      // No runtime properties on the LLM object
+      // Filter out any properties that don't belong in the LLM recipe
+      // Runtime properties like 'isLoaded' should not be in the versioned object
+      const { isLoaded, loadProgress, ...filteredMetadata } = metadata as Partial<LLM> & { 
+        isLoaded?: boolean; 
+        loadProgress?: number; 
+      };
       
-      // 7. Calculate hash first, we'll need it for storage
+      // Merge filtered metadata
+      const newLLM = { ...newLLMBase, ...filteredMetadata } as LLM;
+      
+      // 7. Setup personId BEFORE anything else - it's part of the object identity
+      console.log(`[LLMManager.importFromFile] Setting up personId for model ${modelName}`);
+      const personId = await this.setupModelPersonIdReference(newLLM);
+      if (!personId) {
+        throw new Error(`[LLMManager.importFromFile] Failed to set up personId for model ${modelName}`);
+      }
+      newLLM.personId = personId;
+      console.log(`[LLMManager.importFromFile] Set personId ${personId} for model ${modelName}`);
+      
+      // 8. Calculate hash with personId already set
       const { idHash, fullHash } = await this.calculateHashes(newLLM);
       
-      // 8. First store the model - this will make it available in the system
-      // IMPORTANT: We need to store the model BEFORE trying to set up the personId
+      // 9. Store the model
       await storeVersionedObject(newLLM);
       
-      // 9. Post to channel for visibility to other components
+      // 10. Post to channel for visibility to other components
       let owner: SHA256IdHash<Person> | null = null;
       if (this.leuteModel) {
         try {
@@ -1333,25 +1373,27 @@ export class LLMManager {
       // Add to channel
       await this.channelManager.postToChannel(this._llmChannelId, newLLM, owner);
       
-      // 10. Add the model to our maps
+      // 11. Add the model to our maps
       this.models.set(newLLM.name, newLLM);
       this.modelIdToNameMap.set(newLLM.name, idHash);
       this.modelIdToNameMap.set(idHash, newLLM.name);
       
-      // 11. Now that the model is stored and in our maps, set up identity and relationships
-      // Use ensureModelPersonId instead of direct call to setupModelPersonIdReference
-      const personId = await this.ensureModelPersonId(newLLM);
-      if (!personId) {
-        throw new Error(`Failed to setup identity for model ${modelName}`);
+      // 12. Now create Someone/Profile/contacts if needed
+      if (this.leuteModel) {
+        try {
+          // Use getOrCreateSomeoneForLLM to ensure contact exists
+          const someone = await getOrCreateSomeoneForLLM(newLLM.name, {
+            leuteModel: this.leuteModel,
+            llmManager: this
+          } as any); // Use type assertion to bypass type checking here
+          
+          console.log(`[LLMManager.importFromFile] Created Someone for model ${modelName}: ${someone?.idHash || 'unknown'}`);
+        } catch (contactError) {
+          console.error(`[LLMManager.importFromFile] Error creating contact for model ${modelName}:`, contactError);
+        }
       }
       
-      // Update the model with the personId
-      newLLM.personId = personId;
-      
-      // 12. Store the updated model with personId
-      await this.storeModel(newLLM);
-      
-      // 13. Create default settings
+      // 13. Create default settings - this is where runtime state like isLoaded belongs
       const settings: LLMSettings = {
         $type$: 'LLMSettings',
         name: newLLM.name,
@@ -1361,6 +1403,8 @@ export class LLMManager {
         createdAt: new Date().toISOString(),
         lastUsed: new Date().toISOString(),
         llm: idHash as string,
+        isLoaded: false, // Runtime state - properly placed in LLMSettings
+        loadProgress: 0,  // Runtime state - properly placed in LLMSettings
         temperature: 0.7,
         maxTokens: 2048,
         threads: 4,
@@ -1436,6 +1480,32 @@ export class LLMManager {
     const modelPath = `${modelsDir}/${model.filename}`;
     
     console.log(`[LLMManager.getModelPath] Full absolute path for model ${modelName}: ${modelPath}`);
+    
+    // Enhanced path validation logging
+    try {
+      const { exists, fileSize } = await import('@refinio/one.core/lib/system/expo/storage-base');
+      
+      // Check file existence
+      const fileExists = await exists(modelPath);
+      console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: Path exists check: ${fileExists}`);
+      
+      if (fileExists) {
+        // Get file size
+        const size = await fileSize(modelPath);
+        console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: File size: ${size} bytes (${(size / (1024 * 1024)).toFixed(2)} MB)`);
+        
+        // Check for any path normalization that might occur
+        const normalizedPath = modelPath.replace(/^file:\/\//, '');
+        console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: Raw path: "${modelPath}"`);
+        console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: Normalized path (no file://): "${normalizedPath}"`);
+        
+        // Check if path meets llama.rn requirements
+        const isAbsolutePath = modelPath.startsWith('/');
+        console.log(`[LLMManager.getModelPath] EXACT PATH CHECK: Is absolute path: ${isAbsolutePath}`);
+      }
+    } catch (error) {
+      console.warn(`[LLMManager.getModelPath] EXACT PATH CHECK: Error validating path: ${error}`);
+    }
     
     // Validate that the path is absolute
     if (!modelPath.startsWith('/')) {
@@ -1740,55 +1810,43 @@ export class LLMManager {
    * This builds the bridge between LLMs and the assistant system
    */
   public async registerModelWithAssistant(model: LLM): Promise<void> {
+    console.log(`[LLMManager] Registering model ${model.name} with AI assistant`);
+    
     if (!this._aiAssistantModel) {
-      console.warn(`[LLMManager] AIAssistantModel not available, cannot register model ${model.name}`);
+      console.warn('[LLMManager] No AI assistant model available, skipping registration');
       return;
     }
     
     try {
-      // 1. Detect model capabilities
-      const capabilities = await this.detectModelCapabilities(model);
-      
-      // 2. Ensure model has a valid Person ID reference - use ensureModelPersonId consistently
-      const personId = await this.ensureModelPersonId(model);
-      if (!personId) {
-        throw new Error(`Failed to get or create Person ID for model ${model.name}`);
+      // First ensure the model has a personId - essential for contact creation
+      if (!model.personId) {
+        console.log(`[LLMManager] Model ${model.name} has no personId, setting it up`);
+        const personId = await this.setupModelPersonIdReference(model);
+        if (personId) {
+          model.personId = personId;
+        }
       }
       
-      // 3. Ensure Someone exists for model
-      // Use the imported getOrCreateSomeoneForLLM function
+      // Only proceed if we have a valid leuteModel
+      if (!this.leuteModel) {
+        console.warn('[LLMManager] No leuteModel available, cannot register model with contacts');
+        return;
+      }
+      
+      // Create minimal app model for contact creation
       const minimalAppModel = {
         leuteModel: this.leuteModel,
         llmManager: this
-      };
+      } as any; // Use type assertion to bypass strict type checking
+      
       const someone = await getOrCreateSomeoneForLLM(model.name, minimalAppModel);
       if (!someone) {
         throw new Error(`Failed to get or create Someone for model ${model.name}`);
       }
       
-      // 4. Create or get a topic for the model
-      const { getOrCreateTopicForLLM } = require('../../utils/contactUtils');
-      const appModel = this._aiAssistantModel.appModel;
-      if (!appModel) {
-        throw new Error(`AppModel not available via AIAssistantModel`);
-      }
-      
-      const topicId = await getOrCreateTopicForLLM(model, appModel, this);
-      
-      // 5. Calculate or get model ID hash
-      const calculatedHashes = await this.calculateHashes(model);
-      const modelIdHash = calculatedHashes.idHash;
-      
-      // 6. Register model capabilities with AIAssistantModel
-      await this._aiAssistantModel.registerModelCapabilities(
-        model.name,
-        modelIdHash,
-        someone.idHash,
-        topicId,
-        capabilities
-      );
+      console.log(`[LLMManager] Successfully registered model ${model.name} with AI assistant. Someone: ${someone.idHash}`);
     } catch (error) {
-      console.error(`[LLMManager] Error registering model with assistant: ${error}`);
+      console.error(`[LLMManager] Error registering model ${model.name} with AI assistant:`, error);
     }
   }
 
@@ -1948,7 +2006,27 @@ export class LLMManager {
    * @returns True if the model is loaded, false otherwise
    */
   public isModelLoaded(modelIdHash: string): boolean {
-    return this.modelContexts.has(modelIdHash);
+    // Check if the context exists
+    const contextExists = this.modelContexts.has(modelIdHash);
+    
+    // Also check if the model is marked as loaded in its settings
+    const modelName = this.modelIdToNameMap.get(modelIdHash);
+    const settings = modelName ? this.modelSettings.get(modelName) : undefined;
+    
+    // If we have settings, use the isLoaded flag from there
+    if (settings) {
+      // Update settings if necessary to match context state 
+      if (settings.isLoaded !== contextExists) {
+        settings.isLoaded = contextExists;
+        // We should persist this change, but doing so would require async operations
+        // which we can't do in a synchronous method. The settings will be updated
+        // on future operations.
+      }
+      return settings.isLoaded === true;
+    }
+    
+    // Fallback to just checking context existence
+    return contextExists;
   }
 
   /**
@@ -2002,26 +2080,66 @@ export class LLMManager {
       
       // Release all previous contexts to free up memory
       try {
-        // Use static import with proper type casting
-        const llamaAny = LlamaModule as any;
-        if (llamaAny.releaseAllLlama && typeof llamaAny.releaseAllLlama === 'function') {
-          console.log(`[LLMManager] Releasing all prior contexts before loading ${modelIdHash}`);
-          try {
-            await llamaAny.releaseAllLlama();
-          } catch (e) {
-            console.warn(`[LLMManager] Error releasing contexts, continuing anyway:`, e);
+        console.log(`[LLMManager] Releasing all prior contexts before loading ${modelIdHash}`);
+        // Iterate through loaded contexts and destroy each one
+        for (const [id, context] of this.modelContexts.entries()) {
+          if (id !== modelIdHash && context) {
+            try {
+              console.log(`[LLMManager] Releasing context for model ${id}`);
+              // Use the model's destroy method instead of directly accessing Llama.releaseContext
+              if (typeof context.destroy === 'function') {
+                await context.destroy();
+              } else if (typeof context.release === 'function') {
+                await context.release();
+              }
+            } catch (e) {
+              console.warn(`[LLMManager] Error releasing context for model ${id}:`, e);
+            }
           }
         }
       } catch (e) {
-        console.warn(`[LLMManager] Error accessing llama.rn for cleanup:`, e);
+        console.warn(`[LLMManager] Error during context cleanup:`, e);
       }
       
       // Create a new loading promise
       const loadingPromise = this._loadModelImpl(modelIdHash)
-        .then((context) => {
+        .then(async (context) => {
           this.modelContexts.set(modelIdHash, context);
           this.loadingModels.delete(modelIdHash);
-          this.onModelLoaded.emit(modelIdHash);
+          
+          // Get the model settings and update the isLoaded flag
+          const modelName = this.modelIdToNameMap.get(modelIdHash);
+          if (modelName) {
+            const settings = this.modelSettings.get(modelName);
+            if (settings) {
+              settings.isLoaded = true;
+              settings.loadProgress = 1.0;
+              settings.lastUsed = new Date().toISOString();
+              
+              // Persist the updated settings
+              try {
+                // Store the updated settings in the versioned objects store
+                await storeVersionedObject(settings);
+                
+                // Update the settings in the channel too
+                let owner: SHA256IdHash<Person> | null = null;
+                if (this.leuteModel) {
+                  try {
+                    owner = await this.leuteModel.myMainIdentity();
+                  } catch (e) {
+                    console.warn('[LLMManager.loadModel] Could not get owner ID:', e);
+                  }
+                }
+                
+                await this.channelManager.postToChannel(this._llmChannelId, settings, owner);
+                console.log(`[LLMManager] Updated settings for model ${modelName} to reflect loaded state`);
+              } catch (e) {
+                console.warn(`[LLMManager] Error persisting updated settings:`, e);
+              }
+            }
+          }
+          
+          this.onModelLoaded.emit(modelIdHash, context);
           return context;
         })
         .catch((error) => {
@@ -2070,6 +2188,37 @@ export class LLMManager {
       this.modelContexts.delete(modelIdHash);
       this.contextInUse.delete(modelIdHash);
       
+      // Get the model settings and update the isLoaded flag
+      const modelName = this.modelIdToNameMap.get(modelIdHash);
+      if (modelName) {
+        const settings = this.modelSettings.get(modelName);
+        if (settings) {
+          settings.isLoaded = false;
+          settings.loadProgress = 0;
+          
+          // Persist the updated settings
+          try {
+            // Store the updated settings in the versioned objects store
+            await storeVersionedObject(settings);
+            
+            // Update the settings in the channel too
+            let owner: SHA256IdHash<Person> | null = null;
+            if (this.leuteModel) {
+              try {
+                owner = await this.leuteModel.myMainIdentity();
+              } catch (e) {
+                console.warn('[LLMManager.unloadModel] Could not get owner ID:', e);
+              }
+            }
+            
+            await this.channelManager.postToChannel(this._llmChannelId, settings, owner);
+            console.log(`[LLMManager] Updated settings for model ${modelName} to reflect unloaded state`);
+          } catch (e) {
+            console.warn(`[LLMManager] Error persisting updated settings:`, e);
+          }
+        }
+      }
+      
       // Emit event
       this.onModelUnloaded.emit(modelIdHash);
       
@@ -2102,56 +2251,49 @@ export class LLMManager {
    * @private
    */
   private async _loadModelImpl(modelIdHash: string): Promise<any> {
+    const model = this.getModelById(modelIdHash);
+    
+    if (!model) {
+      throw new Error(`Model with idHash ${modelIdHash} not found`);
+    }
+    
     try {
-      // 1. Get the model path
+      // Ensure we have a model path
       const modelPath = await this.getModelPath(modelIdHash);
-      console.log(`[LLMManager] Using absolute path for model: ${modelPath}`);
+      if (!modelPath) {
+        throw new Error(`Model path not available for ${model.name}`);
+      }
       
-      // 2. Verify that the model file exists and is valid
-      await this.verifyModelFile(modelPath, this.modelIdToNameMap.get(modelIdHash) || 'unknown');
+      debugLog(`[LLMManager] Creating LlamaModel instance for model ${modelIdHash} with path ${modelPath}`);
       
-      // 3. Get model settings
-      const modelSettings = this.findKnownModel(modelIdHash);
-      console.log(`[LLMManager] Model settings:`, modelSettings ? {
-        name: modelSettings.name,
-        temperature: modelSettings.temperature,
-        maxTokens: modelSettings.maxTokens,
-        threads: modelSettings.threads
-      } : 'Not found, using defaults');
-      
-      // 4. Use the LlamaModel class which has been proven to work
-      console.log(`[LLMManager] Creating LlamaModel instance for model ${modelIdHash} with path ${modelPath}`);
-      
-      // Create a new instance with the absolute path (using static import instead of dynamic)
-      const llamaModel = new LlamaModel(modelPath);
-      
-      // Debug: Check if the model instance has expected methods before initialization
-      console.log(`[LLMManager] LlamaModel methods available:`, {
-        initialize: typeof llamaModel.initialize === 'function',
-        complete: typeof llamaModel.complete === 'function',
-        cleanup: typeof llamaModel.cleanup === 'function',
-        getStatus: typeof llamaModel.getStatus === 'function'
-      });
-      
-      // Initialize the model with the same parameters as before
-      console.log(`[LLMManager] Initializing LlamaModel for ${modelIdHash}`);
-      
-      // Initialize with parameters
-      await llamaModel.initialize();
-      
-      console.log(`[LLMManager] LlamaModel initialized successfully for ${modelIdHash}`);
-      
-      // Get the context from the model
-      const status = llamaModel.getStatus();
-      console.log(`[LLMManager] LlamaModel status: ${JSON.stringify(status)}`);
-      
-      console.log(`[LLMManager] Successfully created LlamaModel context for model ${modelIdHash}`);
-      
-      // Return the model object (which wraps the native context)
-      return llamaModel;
+      // DIRECT ACCESS APPROACH: Skip the registration check and directly try to use the native module
+      try {
+        // Always attempt to create the LlamaModel - the internal direct access checks in llamaRN.js
+        // will find the module even if it's not enumerable in NativeModules
+        debugLog(`[LLMManager] Bypassing standard availability check and directly creating LlamaModel`);
+        const llamaContext = new LlamaModel(modelPath);
+        
+        // Ensure the model is properly initialized before returning
+        await llamaContext.loadModel();
+        
+        // Store the context
+        this.modelContexts.set(modelIdHash, llamaContext);
+        this.modelLoadState.set(modelIdHash, true);
+        
+        // Notify listeners
+        if (this.onModelLoaded) {
+          this.onModelLoaded.emit(modelIdHash, llamaContext);
+        }
+        
+        return llamaContext;
+      } catch (innerError: unknown) {
+        debugError(`[LLMManager] Error creating LlamaModel:`, innerError);
+        const errorMessage = innerError instanceof Error ? innerError.message : String(innerError);
+        throw new Error(`Failed to create LlamaModel: ${errorMessage}`);
+      }
     } catch (error) {
-      console.error(`[LLMManager] Error creating LlamaModel context:`, error);
-      console.error(`[LLMManager] Stack trace:`, error instanceof Error ? error.stack : 'No stack trace available');
+      debugError(`[LLMManager] Error loading model ${modelIdHash}:`, error);
+      this.modelLoadState.set(modelIdHash, false);
       throw error;
     }
   }
@@ -2163,5 +2305,48 @@ export class LLMManager {
   public hasLoadedModels(): boolean {
     // Check both the flag and the actual model count as a backup
     return this._modelsLoaded || this.models.size > 0;
+  }
+
+  private async _createNewModelObject(options: {
+    name: string;
+    filename: string;
+    modelType?: 'local' | 'remote';
+    creator?: string;
+    size?: number;
+    architecture?: string;
+    contextLength?: number;
+    quantization?: string;
+    capabilities?: string[];
+    personId?: string;
+  }): Promise<LLM> {
+    const now = Date.now();
+    const createdAt = new Date(now).toISOString();
+    
+    // Generate a model object with all required fields
+    const model: LLM = {
+      $type$: 'LLM',
+      name: options.name,
+      filename: options.filename,
+      modelType: options.modelType || 'local',
+      active: true,
+      deleted: false,
+      creator: options.creator || 'system',
+      created: now,
+      modified: now,
+      createdAt: createdAt,
+      lastUsed: createdAt,
+      usageCount: 0,
+      lastInitialized: 0,
+      size: options.size || 0,
+      
+      // Include any optional properties if provided
+      ...(options.architecture ? { architecture: options.architecture } : {}),
+      ...(options.contextLength ? { contextLength: options.contextLength } : {}),
+      ...(options.quantization ? { quantization: options.quantization } : {}),
+      ...(options.capabilities ? { capabilities: options.capabilities } : { capabilities: ['chat', 'inference'] }),
+      ...(options.personId ? { personId: options.personId } : {}),
+    };
+    
+    return model;
   }
 }

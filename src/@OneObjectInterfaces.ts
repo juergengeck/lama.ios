@@ -24,5 +24,4 @@ export interface LLM {
   capabilities?: string[];
   personId?: string;
   modelPath?: string;
-  modelLoaded?: boolean;
 } 

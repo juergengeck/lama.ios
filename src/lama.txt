@@ -1,0 +1,17 @@
+# LLM Module Import Consolidation
+We've consolidated all llama.rn imports to directly use the native module instead of going through one.core:
+
+1. Removed import from one.core's LlamaModule in:
+   - AIAssistantModel.ts
+   - LLMManager.ts
+   - LlamaModel.ts
+
+2. All components now import from llama.rn directly
+   - AIAssistantModel delegates all LLM operations to LLMManager
+   - LLMManager orchestrates model loading and lifecycle
+   - LlamaModel handles the direct interaction with the llama.rn native module
+
+3. This ensures a single, consistent flow for LLM operations where:
+   - LLMManager is the central coordinator
+   - AIAssistantModel is the interface to the chat system
+   - LlamaModel is the direct bridge to native code 

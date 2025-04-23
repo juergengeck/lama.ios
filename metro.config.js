@@ -16,35 +16,22 @@ const workspaceRoot = path.resolve(__dirname, '..');
 const isomorphicGeckoWorkspacePath = path.resolve(workspaceRoot, 'isomorphic-gecko');
 const hasWorkspaceIsomorphicGecko = fs.existsSync(isomorphicGeckoWorkspacePath);
 
-// Find the paths for the target (built) modules, not the staging areas
+// Find the paths for the target (built) modules
 const iosLlamaPath = path.join(projectRoot, 'ios/llama.rn');
-const androidLlamaPath = path.join(projectRoot, 'android/app/src/main/java/com/rnllama');
-console.log('Metro config: iOS Llama path is', iosLlamaPath);
-console.log('Metro config: Android Llama path is', androidLlamaPath);
-
-const config = getDefaultConfig(projectRoot);
-
-// Log some debug info about the config
 console.log('Metro config: Project root is', projectRoot);
 
-// Create directories if they don't exist to prevent Metro errors
-const ensureDirectoryExists = (dirPath) => {
-  if (!fs.existsSync(dirPath)) {
-    fs.mkdirSync(dirPath, { recursive: true });
-    console.log(`Created directory: ${dirPath}`);
-  }
+// Helper to only include paths that actually exist
+const includeIfExists = (dirPath) => {
+  return fs.existsSync(dirPath) ? [dirPath] : [];
 };
 
-// Ensure needed directories exist
-// This prevents Metro from failing when it tries to watch non-existent directories
-[iosLlamaPath, path.join(projectRoot, 'ios/UDPModule'), path.join(projectRoot, 'ios/UDPDirectModule')].forEach(ensureDirectoryExists);
+const config = getDefaultConfig(projectRoot);
 
 // Adjust the Metro configuration to properly handle modules
 // This is necessary for proper ES modules support
 config.resolver.extraNodeModules = {
   // Symlink to the actual node_modules location
   ...config.resolver.extraNodeModules,
-  'llama-rn': iosLlamaPath, // Reference the built iOS module directory
   '@app': path.resolve(projectRoot, 'app'),
   '@src': path.resolve(projectRoot, 'src'),
   '@': path.resolve(projectRoot, 'src'),
@@ -60,17 +47,16 @@ config.resolver.extraNodeModules = {
   'events': path.resolve(projectRoot, 'node_modules/events')
 };
 
-// Add the paths for our sibling projects
+// Add the paths for our sibling projects - only include directories that exist
 config.watchFolders = [
   // This allows Metro to resolve modules from these directories
   ...config.watchFolders || [],
-  path.resolve(projectRoot, '..', 'one.core'),
-  path.resolve(projectRoot, '..', 'one.models'),
-  path.resolve(projectRoot, '..', 'one.leute'),
-  iosLlamaPath,
-  androidLlamaPath,
-  path.resolve(workspaceRoot, 'one.core'),
-  path.resolve(workspaceRoot, 'one.models'),
+  ...includeIfExists(path.resolve(projectRoot, '..', 'one.core')),
+  ...includeIfExists(path.resolve(projectRoot, '..', 'one.models')),
+  ...includeIfExists(path.resolve(projectRoot, '..', 'one.leute')),
+  ...includeIfExists(iosLlamaPath),
+  ...includeIfExists(path.resolve(workspaceRoot, 'one.core')),
+  ...includeIfExists(path.resolve(workspaceRoot, 'one.models')),
   ...(hasWorkspaceIsomorphicGecko ? [isomorphicGeckoWorkspacePath] : []),
   // Watch the platform target directories
   path.resolve(__dirname, 'ios'),
@@ -95,7 +81,10 @@ config.transformer.minifierConfig = {
   toplevel: true,
 };
 
-// Emit source maps for easier debugging
-config.transformer.sourceExts = ['jsx', 'js', 'ts', 'tsx', 'json']; 
+// Enable source extensions for all module types
+config.resolver.sourceExts = [...new Set([
+  ...config.resolver.sourceExts || [],
+  'jsx', 'js', 'ts', 'tsx', 'json',
+])];
 
 module.exports = config;

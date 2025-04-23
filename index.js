@@ -21,6 +21,8 @@ process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';
 process.env.MESSAGE_BUS_DEBUG = 'false';
 process.env.CHANNEL_MANAGER_DEBUG = 'true';
 process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
+// Enable llama debugging for troubleshooting
+process.env.LLAMA_RN_DEBUG = 'true';
 
 // Override console.log for [Storage] logs, but allow channel logs
 const originalConsoleLog = console.log;
@@ -40,14 +42,14 @@ console.log = function(...args) {
 // Import debug configuration first
 import './src/config/debug';
 
-// Import load-expo.js to initialize platform
+// Import load-expo.js to initialize platform - MUST come before any native module access
 import '@refinio/one.core/lib/system/load-expo';
 
 // Initialize platform-specific code
 import './src/platform';
 
+// Register the root component
 import { registerRootComponent } from 'expo';
 import App from './App';
 
-// Register the root component
 registerRootComponent(App);

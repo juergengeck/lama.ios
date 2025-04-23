@@ -362,3 +362,17 @@ Copyright © 2024 Refinio. All rights reserved.
 ## Acknowledgments
 
 Special thanks to the [fullmoon-ios](https://github.com/mainframecomputer/fullmoon-ios) project for pioneering local LLM integration on iOS with MLX. While we maintain our own implementation, their groundbreaking work in optimizing LLMs for Apple Silicon has been inspirational for our local-first AI approach.
+
+## Llama.rn Integration
+
+This project integrates llama.rn as a turbo module to make llama.cpp available in our Expo app.
+
+### Double Header Import Fix
+
+We've implemented a simple fix for the llama.rn double header imports issue. The fix consists of:
+
+1. A script to fix the XCFramework structure: `fix-llama.js`
+2. An Expo config plugin: `llama-module-plugin.js` 
+3. A minimal shell script: `ios-custom-modules/fix-llama-headers.sh`
+
+For more details, see [llama-rn-fix.md](./llama-rn-fix.md).

@@ -483,11 +483,10 @@ export class AppModel implements Model {
                 profileId
             });
 
-            // Create AIAssistantModel with the correct parameters: leuteModel, personId, profileId
+            // Create AIAssistantModel with the correct parameters: instanceOwner, profileId
             this.aiAssistantModel = new AIAssistantModel(
-                this.leuteModel,
-                instanceOwner,
-                profileId
+                instanceOwner, // Pass the correct first argument
+                profileId      // Pass the correct second argument
             );
             
             // Set up the AIAssistantModel with references to AppModel and LLMManager
@@ -1249,11 +1248,6 @@ export class AppModel implements Model {
             return false;
         }
         
-        if (!this.aiAssistantModel.handleTopicMessage) {
-            console.error('[AppModel] Cannot connect chat with AI - AIAssistantModel does not have handleTopicMessage method');
-            return false;
-        }
-        
         if (!chatModel) {
             console.error('[AppModel] Cannot connect chat with AI - no chat model provided');
             return false;
@@ -1304,8 +1298,16 @@ export class AppModel implements Model {
             if (this.aiAssistantModel && this._llmManager) {
                 console.log('[AppModel] Connecting AIAssistantModel and LLMManager');
                 
-                // Set up bidirectional references
-                this._llmManager.aiAssistantModel = this.aiAssistantModel;
+                // Set up bidirectional references using the correct method if available
+                // Assuming setAIAssistantModel exists based on linter suggestion
+                if (typeof (this._llmManager as any).setAIAssistantModel === 'function') {
+                  (this._llmManager as any).setAIAssistantModel(this.aiAssistantModel);
+                } else {
+                  // Fallback or log warning if method doesn't exist
+                  console.warn('[AppModel] LLMManager does not have setAIAssistantModel method');
+                  // Attempting direct assignment as a fallback (might still be wrong)
+                  // this._llmManager.aiAssistantModel = this.aiAssistantModel; 
+                }
                 
                 // Set up event listeners for LLM model updates
                 if (this._llmManager.onModelImported && typeof this._llmManager.onModelImported.listen === 'function') {

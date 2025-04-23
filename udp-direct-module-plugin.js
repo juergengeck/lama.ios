@@ -15,8 +15,6 @@ const withUDPDirectModule = (config) => {
       // Source and destination paths for iOS
       const iosSourceDir = path.join(projectRoot, 'ios-custom-modules', 'UDPDirectModule');
       const iosDestDir = path.join(projectRoot, 'ios', 'UDPDirectModule');
-      const podspecSource = path.join(projectRoot, 'ios-custom-modules', 'UDPDirectModule.podspec');
-      const podspecDest = path.join(projectRoot, 'ios', 'UDPDirectModule.podspec');
       
       // Create destination directory if it doesn't exist
       if (!fs.existsSync(iosDestDir)) {
@@ -28,11 +26,6 @@ const withUDPDirectModule = (config) => {
         copyDirectory(iosSourceDir, iosDestDir);
       }
       
-      // Copy podspec file
-      if (fs.existsSync(podspecSource)) {
-        fs.copyFileSync(podspecSource, podspecDest);
-      }
-      
       // Update Podfile to include UDPDirectModule
       const podfilePath = path.join(projectRoot, 'ios', 'Podfile');
       if (fs.existsSync(podfilePath)) {
@@ -42,7 +35,7 @@ const withUDPDirectModule = (config) => {
         if (!podfileContent.includes("pod 'UDPDirectModule'")) {
           podfileContent = podfileContent.replace(
             /use_react_native!\(/,
-            "  # Add the UDPDirectModule\n  pod 'UDPDirectModule', :path => './UDPDirectModule.podspec'\n\n  use_react_native!("
+            "  # Add the UDPDirectModule\n  pod 'UDPDirectModule', :path => './UDPDirectModule'\n\n  use_react_native!("
           );
           fs.writeFileSync(podfilePath, podfileContent);
         }
@@ -59,8 +52,8 @@ const withUDPDirectModule = (config) => {
       const projectRoot = config.modRequest.projectRoot;
       
       // Source and destination paths for Android
-      const androidSourceDir = path.join(projectRoot, 'android-custom-modules', 'src', 'main', 'java', 'one', 'refinio', 'lama', 'direct');
-      const androidDestDir = path.join(projectRoot, 'android', 'app', 'src', 'main', 'java', 'one', 'refinio', 'lama', 'direct');
+      const androidSourceDir = path.join(projectRoot, 'android-custom-modules', 'src', 'main', 'java', 'one', 'refinio', 'lama', 'udpdirect');
+      const androidDestDir = path.join(projectRoot, 'android', 'app', 'src', 'main', 'java', 'one', 'refinio', 'lama', 'udpdirect');
       
       // Source and destination paths for C++ files
       const cppSourceDir = path.join(projectRoot, 'android-custom-modules', 'src', 'main', 'cpp');
@@ -106,18 +99,18 @@ const withUDPDirectModule = (config) => {
         let mainAppContent = fs.readFileSync(mainAppPath, 'utf8');
         
         // Add import for UDPDirectModulePackage if it doesn't exist
-        if (!mainAppContent.includes('import one.refinio.lama.direct.UDPDirectModulePackage')) {
+        if (!mainAppContent.includes('import one.refinio.lama.udpdirect.UDPDirectModulePackage')) {
           mainAppContent = mainAppContent.replace(
             /import one\.refinio\.lama\.[^;]+;/,
-            '$&\nimport one.refinio.lama.direct.UDPDirectModulePackage;'
+            '$&\nimport one.refinio.lama.udpdirect.UDPDirectModulePackage;'
           );
         }
         
         // Add UDPDirectModulePackage if it doesn't exist
         if (!mainAppContent.includes('UDPDirectModulePackage()')) {
           mainAppContent = mainAppContent.replace(
-            /packages\.add\(new UDPModulePackage\(\)\);/,
-            '$&\n      packages.add(new UDPDirectModulePackage());'
+            /return packages;/,
+            'packages.add(new UDPDirectModulePackage());\n      return packages;'
           );
           fs.writeFileSync(mainAppPath, mainAppContent);
         }
@@ -155,5 +148,5 @@ function copyDirectory(source, destination) {
   }
 }
 
-// Export the function directly instead of an object
+// Export the function directly
 module.exports = withUDPDirectModule; 

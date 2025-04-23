@@ -1,5 +1,12 @@
 import type { Recipe } from '@refinio/one.core/lib/recipes.js'
 
+// Add interface declaration to register the type with one.core
+declare module '@OneObjectInterfaces' {
+    interface OneVersionedObjectInterfaces {
+        LLMSettings: any;
+    }
+}
+
 /**
  * Recipe for LLM Settings
  * 
@@ -47,6 +54,21 @@ export const LLMSettingsRecipe: Recipe = {
         {
             itemprop: 'isLoaded',
             itemtype: { type: 'boolean' }
+        },
+        // Active state
+        {
+            itemprop: 'active',
+            itemtype: { type: 'boolean' },
+            optional: true
+        },
+        // Model type
+        {
+            itemprop: 'modelType',
+            itemtype: { 
+                type: 'string',
+                regexp: /^(local|remote)$/
+            },
+            optional: true
         },
         // Model configuration
         {
@@ -114,7 +136,7 @@ export const LLMSettingsRecipe: Recipe = {
         },
         {
             itemprop: 'topicId',
-            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Topic']) },
+            itemtype: { type: 'referenceToId', allowedTypes: new Set(['Person']) },
             optional: true
         },
         // Summary configuration

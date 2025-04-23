@@ -12,7 +12,7 @@ Pod::Spec.new do |s|
   s.author         = { 'Refinio' => 'info@refinio.com' }
   s.homepage       = 'https://github.com/refinio/lama'
   s.license        = { :type => 'MIT', :file => File.join(File.dirname(__dir__), '..', 'LICENSE') }
-  s.platform       = :ios, '12.0'
+  s.platform       = :ios, '15.1'
   
   s.source         = { :git => 'https://github.com/refinio/lama.git', :tag => "v#{s.version}" }
   s.source_files   = ['UDPDirectModule.h', 

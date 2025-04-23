@@ -283,4 +283,79 @@ declare module 'llama-rn' {
   }
   
   export const llamaRnModule: LlamaRnInterface;
+}
+
+/**
+ * Type definitions for llama.rn package
+ */
+declare module 'llama.rn' {
+  export interface LoadModelOptions {
+    threads?: number;
+    contextSize?: number;
+    gpuLayers?: number;
+    batchSize?: number;
+    temperature?: number;
+    topP?: number;
+    topK?: number;
+    repeatPenalty?: number;
+    seed?: number;
+  }
+
+  export interface GenerateOptions {
+    temperature?: number;
+    topP?: number;
+    topK?: number;
+    repeatPenalty?: number;
+    maxTokens?: number;
+    stopPrompts?: string[];
+    seed?: number;
+  }
+
+  export interface ModelInfo {
+    size: number;
+    parameters: number;
+    contextSize: number;
+    embeddingSize: number;
+    vocabSize: number;
+  }
+
+  export interface Model {
+    id: string;
+    path: string;
+    contextSize: number;
+  }
+
+  export interface ContextParams {
+    model: string;
+    contextSize?: number;
+    threads?: number;
+    gpuLayers?: number;
+    batchSize?: number;
+  }
+
+  export interface LlamaContext {
+    completion(prompt: string, options?: any): Promise<string>;
+    tokenize(text: string): Promise<number[]>;
+    freeMemory(): Promise<void>;
+  }
+
+  export interface LlamaRN {
+    initLlama(config: ContextParams): Promise<LlamaContext>;
+    loadLlamaModelInfo(modelPath: string): Promise<ModelInfo>;
+    LlamaContext: typeof LlamaContext;
+  }
+
+  // Modern ESM interface (what we're implementing in our wrapper)
+  export function getModels(): Promise<ModelInfo[]>;
+  export function loadModel(path: string, options?: LoadModelOptions): Promise<Model>;
+  export function generate(model: Model, prompt: string, options?: GenerateOptions): Promise<string>;
+  export function generateTokens(model: Model, prompt: string, callback: (token: string) => void, options?: GenerateOptions): () => void;
+  export function releaseModel(model: Model): Promise<void>;
+
+  // Legacy functions
+  export function loadLlamaModelInfo(modelPath: string): Promise<ModelInfo>;
+  export function initLlama(config: ContextParams): Promise<LlamaContext>;
+
+  const llama: LlamaRN;
+  export default llama;
 } 

@@ -53,7 +53,6 @@ export interface LLM {
   quantization?: string;
   checksum?: string;
   provider?: string;
-  modelLoaded?: boolean;
   downloadUrl?: string;
   $versionHash$?: string;
 }

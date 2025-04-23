@@ -7,6 +7,15 @@
 
 import React from 'react';
 import { App as ExpoRouterApp } from 'expo-router/build/qualified-entry';
+import { LogBox } from 'react-native';
+
+// Suppress specific warning messages
+LogBox.ignoreLogs([
+  'Non-serializable values were found in the navigation state',
+  'Failed to get size for image',
+  'Sending `onAnimatedValueUpdate`',
+  '`new NativeEventEmitter()`' // Suppress NativeEventEmitter warnings
+]);
 
 export default function App() {
   return <ExpoRouterApp />;

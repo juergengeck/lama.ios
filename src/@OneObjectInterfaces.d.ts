@@ -73,7 +73,6 @@ declare module '@OneObjectInterfaces' {
         quantization?: string;
         checksum?: string;
         provider?: string;
-        modelLoaded?: boolean;
         $versionHash$?: string;
     }
 }

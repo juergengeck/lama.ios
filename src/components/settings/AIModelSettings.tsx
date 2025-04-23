@@ -269,12 +269,20 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
           console.log(`[AIModelSettings] Found ${llmModels.length} models from LLMManager:`, 
             llmModels.map((m: LLM) => ({ name: m.name, personId: m.personId })));
           
-          // Add identity repair function to fix missing Person/Someone references
+          // Replace missing repairModelIdentities with existing diagnoseAndRepairContacts
           if (llmModels.length > 0) {
             const missingIdentities = llmModels.filter(m => !m.personId);
             if (missingIdentities.length > 0) {
               console.log(`[AIModelSettings] Found ${missingIdentities.length} models without personId, repairing identities`);
-              await repairModelIdentities(missingIdentities, manager);
+              
+              // Use existing AIAssistantModel repair instead of the missing function
+              if (appModel.aiAssistantModel && typeof appModel.aiAssistantModel.diagnoseAndRepairContacts === 'function') {
+                console.log(`[AIModelSettings] Using AIAssistantModel.diagnoseAndRepairContacts to repair identities`);
+                const repaired = await appModel.aiAssistantModel.diagnoseAndRepairContacts();
+                console.log(`[AIModelSettings] Repaired ${repaired} model identities/contacts`);
+              } else {
+                console.warn(`[AIModelSettings] Cannot repair model identities - AIAssistantModel not available or missing diagnoseAndRepairContacts method`);
+              }
             }
           }
           
