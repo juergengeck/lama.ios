@@ -1,6 +1,6 @@
 const withUDPModule = require('./udp-module-plugin');
 const withUDPDirectModule = require('./udp-direct-module-plugin');
-const withLlamaRn = require('./llama-rn-plugin');
+const withLlamaRnFix = require('./llama-rn-plugin');
 
 // Export a function that receives the config from Expo
 module.exports = ({ config }) => {
@@ -11,7 +11,7 @@ module.exports = ({ config }) => {
   config = withUDPDirectModule(config);
 
   // Apply llama.rn configuration
-  config = withLlamaRn(config);
+  config = withLlamaRnFix(config);
 
   // Set up plugins array if it doesn't exist
   if (!config.plugins) {

@@ -200,7 +200,6 @@ export class AppModel implements Model {
     public readonly questionnaireModel!: QuestionnaireModel;
     public readonly connections!: ConnectionsModel;
     public aiAssistantModel?: AIAssistantModel;
-    private _llmManager!: LLMManager;
     
     // Person/Profile/Someone models are all accessed through LeuteModel
     // We keep only profileModel reference as a convenience but it's also available through LeuteModel
@@ -379,6 +378,24 @@ export class AppModel implements Model {
         await this.leuteModel.init();
         console.log('[AppModel] LeuteModel initialized successfully');
         
+        // Verify that LeuteModel is fully ready by checking if me() returns properly
+        try {
+            const me = await this.leuteModel.me();
+            if (!me) {
+                console.error('[AppModel] LeuteModel.me() returned null or undefined');
+                throw new Error('LeuteModel initialization incomplete - me() returned null');
+            }
+            const mainProfile = await me.mainProfile();
+            if (!mainProfile) {
+                console.error('[AppModel] LeuteModel.me().mainProfile() returned null or undefined');
+                throw new Error('LeuteModel initialization incomplete - mainProfile() returned null');
+            }
+            console.log('[AppModel] LeuteModel fully verified with access to user profile');
+        } catch (error) {
+            console.error('[AppModel] LeuteModel verification failed:', error);
+            throw new Error(`LeuteModel verification failed: ${error instanceof Error ? error.message : String(error)}`);
+        }
+        
         // 4. NOW initialize ChannelManager - following one.leute's sequence exactly
         console.log('[AppModel] Initializing ChannelManager');
         
@@ -406,7 +423,18 @@ export class AppModel implements Model {
         // 8. Initialize settings
         await this.initSettings();
         
-        // 9. Transition to initialized state
+        // 9. NOW initialize AIAssistantModel after all other initialization is complete
+        // This ensures LeuteModel and ChannelManager are fully initialized and verified
+        try {
+            console.log('[AppModel] Initializing AIAssistantModel');
+            await this.initializeAIAssistantModel();
+            console.log('[AppModel] AIAssistantModel initialized successfully');
+        } catch (error) {
+            console.error('[AppModel] Error initializing AIAssistantModel:', error);
+            // Continue despite AIAssistantModel initialization failure
+        }
+        
+        // 10. Transition to initialized state
         this.state.triggerEvent('init');
         this.isInitialized = true;
         console.log('[AppModel] Successfully initialized, state is now Initialised');
@@ -414,46 +442,65 @@ export class AppModel implements Model {
         // Notify any listeners that we're ready
         this.onReady.emit();
         
-        // Connect AIAssistantModel and LLMManager for proper contact creation
-        this.connectAIComponents();
-        
         return true;
     }
     
     /**
-     * Initialize LLMManager
+     * Initialize models with the ChannelManager that's now available
      */
-    private async initLLMManager(): Promise<LLMManager> {
-        if (!this._channelManager) {
-            throw new Error('AppModel.initLLMManager: ChannelManager is undefined');
+    private async _initializeModels(): Promise<void> {
+        try {
+            console.log('[AppModel] Initializing dependent models');
+            
+            // Initialize TopicModel
+            if (this.topicModel) {
+                console.log('[AppModel] Initializing TopicModel');
+                await this.topicModel.init();
+                console.log('[AppModel] TopicModel initialized successfully');
+            } else {
+                throw new Error('[AppModel] TopicModel is not available for initialization');
+            }
+            
+            // Initialize QuestionnaireModel
+            if (this.questionnaireModel) {
+                console.log('[AppModel] Initializing QuestionnaireModel');
+                await this.questionnaireModel.init();
+                console.log('[AppModel] QuestionnaireModel initialized successfully');
+            } else {
+                throw new Error('[AppModel] QuestionnaireModel is not available for initialization');
+            }
+            
+            // Initialize JournalModel
+            if (this.journalModel) {
+                console.log('[AppModel] Initializing JournalModel');
+                try {
+                    await this.journalModel.init();
+                    console.log('[AppModel] JournalModel initialized successfully');
+                } catch (error) {
+                    console.error('[AppModel] Error initializing JournalModel:', error);
+                    throw new Error(`JournalModel initialization failed: ${error instanceof Error ? error.message : String(error)}`);
+                }
+            } else {
+                throw new Error('[AppModel] JournalModel is not available for initialization');
+            }
+            
+            // REMOVED: AIAssistantModel initialization - now moved to later in the init() method
+            
+            console.log('[AppModel] All models initialized successfully');
+        } catch (error) {
+            console.error('[AppModel] Error in _initializeModels:', error);
+            throw error;
         }
-        
-        if (!this.leuteModel) {
-            throw new Error('AppModel.initLLMManager: LeuteModel is undefined');
-        }
-        
-        // It's critical to pass the leuteModel to the LLMManager
-        // so it can correctly identify AI contacts
-        const manager = await LLMManager.getInstance({
-            channelManager: this._channelManager,
-            fs: { // Minimal required fs implementation
-                createReadStream: () => ({}),
-                createWriteStream: () => ({})
-            } as any,
-            leuteModel: this.leuteModel
-        });
-        
-        return manager;
     }
-    
+
     /**
      * Initialize AIAssistantModel
-     * This must be called after LLMManager is initialized
+     * This creates a new AIAssistantModel after user login
      * 
      * Initialization follows this sequence:
      * 1. This method is called to create a new AIAssistantModel after user login
-     * 2. LLMManager must be initialized first
-     * 3. We create AIAssistantModel with proper dependencies 
+     * 2. We create AIAssistantModel with proper dependencies 
+     * 3. AIAssistantModel will create its own LLMManager internally
      * 4. No placeholder values are used - real user data only
      */
     private async initializeAIAssistantModel(): Promise<void> {
@@ -489,13 +536,9 @@ export class AppModel implements Model {
                 profileId      // Pass the correct second argument
             );
             
-            // Set up the AIAssistantModel with references to AppModel and LLMManager
+            // Set up the AIAssistantModel with reference to AppModel
             if (typeof this.aiAssistantModel.setAppModel === 'function') {
                 this.aiAssistantModel.setAppModel(this as any);
-            }
-            
-            if (typeof this.aiAssistantModel.setLLMManager === 'function') {
-                this.aiAssistantModel.setLLMManager(this._llmManager);
             }
 
             // Initialize the AIAssistantModel
@@ -636,14 +679,36 @@ export class AppModel implements Model {
      * Check if LLMManager is ready for use
      */
     public isModelManagerReady(): boolean {
-        return this._isModelManagerReady;
+        // Get the LLMManager through the AIAssistantModel
+        const llmManager = this.getModelManager();
+        if (!llmManager) {
+            return false;
+        }
+        
+        // Check if the AIAssistantModel is ready
+        if (this.aiAssistantModel && typeof this.aiAssistantModel.isReady === 'function') {
+            return this.aiAssistantModel.isReady();
+        }
+        
+        return false;
     }
 
     /**
-     * Get the LLMManager instance
+     * Get the LLMManager instance by accessing it through AIAssistantModel
      */
     getModelManager(): LLMManager | undefined {
-        return this._llmManager;
+        if (!this.aiAssistantModel) {
+            console.warn('[AppModel] AIAssistantModel not initialized, cannot get LLMManager');
+            return undefined;
+        }
+        
+        // Use the new getLLMManager method to access LLMManager
+        if (typeof this.aiAssistantModel.getLLMManager === 'function') {
+            return this.aiAssistantModel.getLLMManager();
+        }
+        
+        console.warn('[AppModel] AIAssistantModel does not expose getLLMManager method');
+        return undefined;
     }
 
     /**
@@ -668,15 +733,6 @@ export class AppModel implements Model {
         }
         
         return this.aiAssistantModel;
-    }
-
-    /**
-     * Set the LLMManager instance
-     */
-    setModelManager(manager: LLMManager) {
-        this._llmManager = manager;
-        this._isModelManagerReady = true;
-        this.onModelManagerReady.emit();
     }
 
     /**
@@ -1155,249 +1211,6 @@ export class AppModel implements Model {
     }
 
     /**
-     * Initialize models with the ChannelManager that's now available
-     */
-    private async _initializeModels(): Promise<void> {
-        try {
-            console.log('[AppModel] Initializing dependent models');
-            
-            // Initialize TopicModel
-            if (this.topicModel) {
-                console.log('[AppModel] Initializing TopicModel');
-                await this.topicModel.init();
-                console.log('[AppModel] TopicModel initialized successfully');
-            } else {
-                throw new Error('[AppModel] TopicModel is not available for initialization');
-            }
-            
-            // Initialize QuestionnaireModel
-            if (this.questionnaireModel) {
-                console.log('[AppModel] Initializing QuestionnaireModel');
-                await this.questionnaireModel.init();
-                console.log('[AppModel] QuestionnaireModel initialized successfully');
-            } else {
-                throw new Error('[AppModel] QuestionnaireModel is not available for initialization');
-            }
-            
-            // Initialize JournalModel
-            if (this.journalModel) {
-                console.log('[AppModel] Initializing JournalModel');
-                try {
-                    await this.journalModel.init();
-                    console.log('[AppModel] JournalModel initialized successfully');
-                } catch (error) {
-                    console.error('[AppModel] Error initializing JournalModel:', error);
-                    throw new Error(`JournalModel initialization failed: ${error instanceof Error ? error.message : String(error)}`);
-                }
-            } else {
-                throw new Error('[AppModel] JournalModel is not available for initialization');
-            }
-            
-            // Initialize LLMManager with clear error boundaries 
-            try {
-                console.log('[AppModel] Initializing LLMManager');
-                this._llmManager = await this.initLLMManager();
-                
-                if (!this._llmManager) {
-                    throw new Error('LLMManager initialization returned null or undefined');
-                }
-                
-                this._isModelManagerReady = true;
-                this.onModelManagerReady.emit();
-                console.log('[AppModel] LLMManager initialized successfully');
-            } catch (error) {
-                console.error('[AppModel] Error initializing LLMManager:', error);
-                // Continue to avoid blocking full initialization on LLMManager failure
-                // but make sure to set state correctly
-                this._isModelManagerReady = false;
-            }
-            
-            // Initialize AIAssistantModel - must be after LLMManager
-            // Only proceed if LLMManager was initialized
-            if (this._isModelManagerReady && this._llmManager) {
-                try {
-                    console.log('[AppModel] Initializing AIAssistantModel');
-                    await this.initializeAIAssistantModel();
-                    console.log('[AppModel] AIAssistantModel initialized successfully');
-                } catch (error) {
-                    console.error('[AppModel] Error initializing AIAssistantModel:', error);
-                    // Continue to avoid blocking full initialization
-                }
-            } else {
-                console.warn('[AppModel] Skipping AIAssistantModel initialization - LLMManager not ready');
-            }
-            
-            console.log('[AppModel] All models initialized successfully');
-        } catch (error) {
-            console.error('[AppModel] Error in _initializeModels:', error);
-            throw error;
-        }
-    }
-
-    /**
-     * Connect a ChatModel instance with the AI Assistant for automatic responses
-     * 
-     * @param chatModel ChatModel instance to connect
-     * @returns true if connection was successful
-     */
-    connectChatWithAI(chatModel: any): boolean {
-        console.log('[AppModel] Connecting ChatModel with AIAssistantModel');
-        
-        if (!this.aiAssistantModel) {
-            console.error('[AppModel] Cannot connect chat with AI - AIAssistantModel not initialized');
-            return false;
-        }
-        
-        if (!chatModel) {
-            console.error('[AppModel] Cannot connect chat with AI - no chat model provided');
-            return false;
-        }
-        
-        // Check if aiAssistantModel is ready
-        const isReady = typeof this.aiAssistantModel.isReady === 'function' 
-            ? this.aiAssistantModel.isReady() 
-            : false;
-        
-        if (!isReady) {
-            console.warn('[AppModel] AIAssistantModel not ready, connection may not work');
-        }
-        
-        // Register the AI message handler on the chat model
-        const handler = this.aiAssistantModel.handleTopicMessage.bind(this.aiAssistantModel);
-        chatModel.registerAIMessageHandler(handler);
-        
-        console.log('[AppModel] Successfully connected ChatModel with AIAssistantModel');
-        return true;
-    }
-
-    private _cleanupModels() {
-        console.log(`[AppModel] Cleaning up models`);
-        try {
-            // iterate over all models and call shutdown if available
-            Object.entries(this).forEach(([key, model]) => {
-                if (typeof model === 'object' && model !== null) {
-                    // Check if the model has a shutdown method before trying to call it
-                    if (model && typeof (model as any).shutdown === 'function') {
-                        (model as any).shutdown();
-                        console.log(`[AppModel] Shut down ${key}`);
-                    }
-                }
-            });
-        } catch (error) {
-            console.error(`[AppModel] Error cleaning up models:`, error);
-        }
-    }
-
-    /**
-     * Make sure AIAssistantModel and LLMManager are properly connected 
-     * This ensures contact creation works properly
-     */
-    private connectAIComponents(): void {
-        try {
-            // Connect AIAssistantModel and LLMManager for proper contact creation
-            if (this.aiAssistantModel && this._llmManager) {
-                console.log('[AppModel] Connecting AIAssistantModel and LLMManager');
-                
-                // Set up bidirectional references using the correct method if available
-                // Assuming setAIAssistantModel exists based on linter suggestion
-                if (typeof (this._llmManager as any).setAIAssistantModel === 'function') {
-                  (this._llmManager as any).setAIAssistantModel(this.aiAssistantModel);
-                } else {
-                  // Fallback or log warning if method doesn't exist
-                  console.warn('[AppModel] LLMManager does not have setAIAssistantModel method');
-                  // Attempting direct assignment as a fallback (might still be wrong)
-                  // this._llmManager.aiAssistantModel = this.aiAssistantModel; 
-                }
-                
-                // Set up event listeners for LLM model updates
-                if (this._llmManager.onModelImported && typeof this._llmManager.onModelImported.listen === 'function') {
-                    try {
-                        const modelImportListener = this._llmManager.onModelImported.listen(async (model: any) => {
-                            console.log(`[AppModel] Model import detected: ${model?.name || 'unknown'}`);
-                            
-                            // Wait a moment for the import to fully complete
-                            setTimeout(() => {
-                                // Force topic creation after import to ensure topics exist
-                                this.forceTopicCreation().then(created => {
-                                    console.log(`[AppModel] Post-import topic creation: ${created} topics created`);
-                                }).catch(err => {
-                                    console.error('[AppModel] Error creating topics after import:', err);
-                                });
-                            }, 1000);
-                        });
-                        
-                        // Store the listener for cleanup - handle different return types
-                        if (typeof modelImportListener === 'function') {
-                            this.disconnectFunctions.push(modelImportListener);
-                        } else if (modelImportListener && typeof (modelImportListener as any).remove === 'function') {
-                            this.disconnectFunctions.push(() => (modelImportListener as any).remove());
-                        }
-                    } catch (error) {
-                        console.error('[AppModel] Error setting up model import listener:', error);
-                    }
-                }
-                
-                // Listen for channel updates that might contain new models
-                try {
-                    // Check if LLMManager has onChannelUpdated event
-                    const llmManagerAny = this._llmManager as any;
-                    if (llmManagerAny.onChannelUpdated && typeof llmManagerAny.onChannelUpdated.listen === 'function') {
-                        const channelUpdateListener = llmManagerAny.onChannelUpdated.listen(async (channelId: string) => {
-                            if (channelId === 'llm') {
-                                console.log('[AppModel] LLM channel update detected');
-                                
-                                // Force topic creation after channel update
-                                setTimeout(() => {
-                                    this.forceTopicCreation().catch(err => {
-                                        console.error('[AppModel] Error creating topics after channel update:', err);
-                                    });
-                                }, 1000);
-                            }
-                        });
-                        
-                        // Store the listener for cleanup - handle different return types
-                        if (typeof channelUpdateListener === 'function') {
-                            this.disconnectFunctions.push(channelUpdateListener);
-                        } else if (channelUpdateListener && typeof (channelUpdateListener as any).remove === 'function') {
-                            this.disconnectFunctions.push(() => (channelUpdateListener as any).remove());
-                        }
-                    }
-                } catch (error) {
-                    console.error('[AppModel] Error setting up channel update listener:', error);
-                }
-                
-                // Schedule contacts creation to happen after initialization
-                setTimeout(() => {
-                    console.log('[AppModel] Ensuring AI contacts exist');
-                    this._llmManager?.ensureContactsForModels().catch(err => {
-                        console.error('[AppModel] Error ensuring AI contacts:', err);
-                    });
-                    
-                    // Also run the repair functionality to ensure contacts and topics are correctly set up
-                    console.log('[AppModel] Running diagnostic repair for contacts and topics');
-                    this.repairContactsAndTopics().then(repaired => {
-                        console.log(`[AppModel] Repair completed: ${repaired} items repaired`);
-                        
-                        // After repair, force topic creation to catch any models that still don't have topics
-                        console.log('[AppModel] Force creating topics for all models');
-                        this.forceTopicCreation().then(created => {
-                            console.log(`[AppModel] Topic creation completed: ${created} topics created`);
-                        }).catch(err => {
-                            console.error('[AppModel] Error forcing topic creation:', err);
-                        });
-                    }).catch(err => {
-                        console.error('[AppModel] Error running contact repair:', err);
-                    });
-                }, 2000);
-            } else {
-                console.warn('[AppModel] Cannot connect AI components - missing AIAssistantModel or LLMManager');
-            }
-        } catch (error) {
-            console.error('[AppModel] Error connecting AI components:', error);
-        }
-    }
-
-    /**
      * Diagnose and repair contacts and topics for AI models
      * This method will check for missing contacts and topics and repair them if needed
      * @returns Promise resolving to the number of repaired items
@@ -1459,5 +1272,41 @@ export class AppModel implements Model {
             console.error('[AppModel] Error forcing topic creation:', error);
             return 0;
         }
+    }
+
+    /**
+     * Connect a ChatModel instance with the AI Assistant for automatic responses
+     * 
+     * @param chatModel ChatModel instance to connect
+     * @returns true if connection was successful
+     */
+    connectChatWithAI(chatModel: any): boolean {
+        console.log('[AppModel] Connecting ChatModel with AIAssistantModel');
+        
+        if (!this.aiAssistantModel) {
+            console.error('[AppModel] Cannot connect chat with AI - AIAssistantModel not initialized');
+            return false;
+        }
+        
+        if (!chatModel) {
+            console.error('[AppModel] Cannot connect chat with AI - no chat model provided');
+            return false;
+        }
+        
+        // Check if aiAssistantModel is ready
+        const isReady = typeof this.aiAssistantModel.isReady === 'function' 
+            ? this.aiAssistantModel.isReady() 
+            : false;
+        
+        if (!isReady) {
+            console.warn('[AppModel] AIAssistantModel not ready, connection may not work');
+        }
+        
+        // Register the AI message handler on the chat model
+        const handler = this.aiAssistantModel.handleTopicMessage.bind(this.aiAssistantModel);
+        chatModel.registerAIMessageHandler(handler);
+        
+        console.log('[AppModel] Successfully connected ChatModel with AIAssistantModel');
+        return true;
     }
 }

@@ -1,8 +1,8 @@
 /**
- * Setup script for custom LlamaRNModule
+ * Setup script for llama.rn npm package
  * 
- * This script ensures our custom LlamaRNModule is properly set up
- * without depending on the actual llama.rn package
+ * This script checks for the existence of the llama.rn npm package and applies necessary patches
+ * to make it work with our project. It handles both iOS and Android platform configurations.
  */
 
 const fs = require('fs');
@@ -10,11 +10,12 @@ const path = require('path');
 const { execSync } = require('child_process');
 
 const ROOT_DIR = path.resolve(__dirname, '..');
-const CUSTOM_MODULE_DIR = path.join(ROOT_DIR, 'ios-custom-modules');
+const LLAMA_RN_DIR = path.join(ROOT_DIR, 'node_modules', 'llama.rn');
 const IOS_DIR = path.join(ROOT_DIR, 'ios');
-const MODULE_NAME = 'LlamaRNModule';
+const ANDROID_DIR = path.join(ROOT_DIR, 'android');
+const SCRIPTS_DIR = path.join(ROOT_DIR, 'scripts');
 
-// Ensure directory exists
+// Create directory if it doesn't exist
 const createDirectory = (dir) => {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
@@ -22,123 +23,187 @@ const createDirectory = (dir) => {
   }
 };
 
-// Copy a directory recursively
-const copyDirSync = (src, dest) => {
-  createDirectory(dest);
-  const entries = fs.readdirSync(src, { withFileTypes: true });
-
-  for (let entry of entries) {
-    const srcPath = path.join(src, entry.name);
-    const destPath = path.join(dest, entry.name);
-
-    if (entry.isDirectory()) {
-      copyDirSync(srcPath, destPath);
-    } else {
-      fs.copyFileSync(srcPath, destPath);
-    }
-  }
-};
-
-// Ensure a podspec file exists for the module
-const ensurePodspecExists = (modulePath, moduleName) => {
-  const podspecPath = path.join(modulePath, `${moduleName}.podspec`);
-  
-  if (!fs.existsSync(podspecPath)) {
-    console.warn(`Warning: No podspec found for ${moduleName} at ${podspecPath}`);
-    
-    // Look for a podspec in the source directory
-    const srcPodspecPath = path.join(CUSTOM_MODULE_DIR, moduleName, `${moduleName}.podspec`);
-    if (fs.existsSync(srcPodspecPath)) {
-      console.log(`Found podspec in source directory, copying to ${podspecPath}`);
-      fs.copyFileSync(srcPodspecPath, podspecPath);
-    } else {
-      console.error(`Error: No podspec found for ${moduleName} in source directory either!`);
-    }
-  } else {
-    console.log(`Found podspec for ${moduleName}`);
-  }
-};
-
-// Main script
+// Main setup function
 const main = () => {
   try {
-    console.log('Setting up custom LlamaRNModule...');
+    console.log('Setting up llama.rn package...');
     
-    // Check if our custom module exists
-    const srcModulePath = path.join(CUSTOM_MODULE_DIR, MODULE_NAME);
-    if (!fs.existsSync(srcModulePath)) {
-      console.warn(`Warning: ${MODULE_NAME} not found in ${CUSTOM_MODULE_DIR}`);
-      console.warn(`Please make sure it exists at: ${srcModulePath}`);
+    // Check if llama.rn package exists
+    if (!fs.existsSync(LLAMA_RN_DIR)) {
+      console.error(`Error: llama.rn package not found at ${LLAMA_RN_DIR}`);
+      console.log('Make sure you have installed the llama.rn npm package');
       return false;
     }
     
-    console.log(`Found ${MODULE_NAME} at ${srcModulePath}`);
+    console.log('Found llama.rn package');
 
-    // Copy module to ios directory if it exists
+    // iOS Setup
     if (fs.existsSync(IOS_DIR)) {
-      console.log('iOS directory exists, copying LlamaRNModule...');
-      
-      const destModulePath = path.join(IOS_DIR, MODULE_NAME);
-      
-      if (fs.existsSync(destModulePath)) {
-        console.log(`Removing existing ${MODULE_NAME} in ios directory`);
-        try {
-          execSync(`rm -rf "${destModulePath}"`);
-        } catch (err) {
-          console.warn(`Failed to remove ${destModulePath}: ${err.message}`);
-        }
-      }
-      
-      console.log(`Copying ${MODULE_NAME} to ios directory`);
-      copyDirSync(srcModulePath, destModulePath);
-      
-      // Ensure podspec exists
-      ensurePodspecExists(destModulePath, MODULE_NAME);
-      
-      console.log(`${MODULE_NAME} copied to ios directory successfully`);
+      console.log('Setting up llama.rn for iOS...');
+      setupIOS();
     } else {
-      console.log('iOS directory does not exist yet, module will be copied after prebuild');
+      console.log('iOS directory does not exist yet, iOS setup will happen after prebuild');
+    }
+
+    // Android Setup
+    if (fs.existsSync(ANDROID_DIR)) {
+      console.log('Setting up llama.rn for Android...');
+      setupAndroid();
+    } else {
+      console.log('Android directory does not exist yet, Android setup will happen after prebuild');
+      
+      // Ensure Android directory exists for Metro bundler
+      createDirectory(ANDROID_DIR);
     }
     
-    // Make sure our custom module plugin is in place
-    const pluginPath = path.join(ROOT_DIR, 'llama-module-disable-plugin.js');
-    if (!fs.existsSync(pluginPath)) {
-      console.warn('Warning: llama-module-disable-plugin.js not found!');
-    } else {
-      console.log('Found custom plugin at: ' + pluginPath);
-    }
-    
-    // Clean up any node_modules/llama.rn references in package.json
-    const fixPackageJson = () => {
-      const packageJsonPath = path.join(ROOT_DIR, 'package.json');
-      if (fs.existsSync(packageJsonPath)) {
-        let packageJson = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
-        
-        // Remove llama.rn from dependencies and devDependencies
-        if (packageJson.dependencies && packageJson.dependencies['llama.rn']) {
-          delete packageJson.dependencies['llama.rn'];
-          console.log('Removed llama.rn from dependencies');
-        }
-        
-        if (packageJson.devDependencies && packageJson.devDependencies['llama.rn']) {
-          delete packageJson.devDependencies['llama.rn'];
-          console.log('Removed llama.rn from devDependencies');
-        }
-        
-        // Save the modified package.json
-        fs.writeFileSync(packageJsonPath, JSON.stringify(packageJson, null, 2));
-      }
-    };
-    
-    // Try to fix package.json
-    fixPackageJson();
-    
-    console.log('LlamaRNModule setup completed successfully!');
+    console.log('llama.rn setup completed successfully');
     return true;
   } catch (error) {
-    console.error('Error setting up LlamaRNModule:', error);
+    console.error('Error setting up llama.rn:', error);
     return false;
   }
+};
+
+// iOS-specific setup
+const setupIOS = () => {
+  // Check if Podspec exists - Use llama-rn.podspec (with hyphen) instead of llama.rn.podspec
+  const podspecPath = path.join(LLAMA_RN_DIR, 'llama-rn.podspec');
+  if (!fs.existsSync(podspecPath)) {
+    console.error(`Error: llama-rn.podspec not found at ${podspecPath}`);
+    return false;
+  }
+  
+  console.log('Found llama-rn.podspec');
+  
+  // Read the podspec
+  let podspecContent = fs.readFileSync(podspecPath, 'utf8');
+  
+  // Check if podspec already patched
+  if (!podspecContent.includes('# BEGIN Lama App patch') && !podspecContent.includes('# END Lama App patch')) {
+    console.log('Patching llama-rn.podspec to avoid duplicate header files issues...');
+    
+    // Patch to avoid duplicate header files
+    podspecContent = podspecContent.replace(
+      /'react-native-safe-area-context'/g,
+      "'React-RCTAppDelegate', 'React-debug', 'react-native-safe-area-context'"
+    );
+    
+    // Add a marker to indicate we've patched this file
+    podspecContent = podspecContent.replace(
+      /Pod::Spec.new do \|s\|/,
+      "Pod::Spec.new do |s|\n  # BEGIN Lama App patch - Don't modify this section\n  # Patched to avoid duplicate header files\n  # END Lama App patch"
+    );
+    
+    // Write back the patched podspec
+    fs.writeFileSync(podspecPath, podspecContent);
+    console.log('Patched llama-rn.podspec');
+  } else {
+    console.log('llama-rn.podspec already patched');
+  }
+  
+  // Create a bash script to fix any remaining header reference issues
+  const fixHeadersScriptPath = path.join(SCRIPTS_DIR, 'fix-llama-rn-headers.sh');
+  if (!fs.existsSync(fixHeadersScriptPath)) {
+    console.log('Creating fix-llama-rn-headers.sh script...');
+    
+    const fixHeadersScript = `#!/bin/bash
+
+# Script to fix header references for llama-rn if issues remain
+# Gets called from the post_install hook in the patched Podfile
+
+PODS_DIR="$PODS_ROOT"
+if [ -z "$PODS_ROOT" ]; then
+  PODS_DIR="./ios/Pods"
+fi
+
+echo "Ensuring React debug headers are available for llama-rn..."
+
+REACT_DEBUG_HEADERS="$PODS_DIR/Headers/Public/React-debug/react/debug"
+REACT_NATIVE_SRC="$PODS_ROOT/../../node_modules/react-native/ReactCommon/react/debug"
+
+# Create the directory structure if it doesn't exist
+mkdir -p "$REACT_DEBUG_HEADERS"
+
+# Copy React Native debug headers to the Pods directory
+if [ -d "$REACT_NATIVE_SRC" ]; then
+  echo "Copying React debug headers to $REACT_DEBUG_HEADERS"
+  cp -f "$REACT_NATIVE_SRC/react_native_assert.h" "$REACT_DEBUG_HEADERS/" 2>/dev/null || true
+  cp -f "$REACT_NATIVE_SRC/react_native_expect.h" "$REACT_DEBUG_HEADERS/" 2>/dev/null || true
+  cp -f "$REACT_NATIVE_SRC/flags.h" "$REACT_DEBUG_HEADERS/" 2>/dev/null || true
+fi
+
+# Success message
+echo "llama-rn header setup completed"
+exit 0
+`;
+    
+    // Write the fix headers script
+    fs.writeFileSync(fixHeadersScriptPath, fixHeadersScript);
+    
+    // Make the script executable
+    execSync(`chmod +x "${fixHeadersScriptPath}"`);
+    console.log('Created fix-llama-rn-headers.sh script');
+  } else {
+    console.log('fix-llama-rn-headers.sh script already exists');
+  }
+  
+  return true;
+};
+
+// Android-specific setup
+const setupAndroid = () => {
+  console.log('Checking Android configuration for llama.rn...');
+  
+  // Make sure required Android directories exist
+  const srcMainDir = path.join(ANDROID_DIR, 'app', 'src', 'main');
+  const javaDir = path.join(srcMainDir, 'java');
+  const cppDir = path.join(srcMainDir, 'cpp');
+  
+  createDirectory(srcMainDir);
+  createDirectory(javaDir);
+  createDirectory(cppDir);
+  
+  // Update .watchmanconfig to ignore llama.rn directories that cause issues
+  const watchmanConfigPath = path.join(ROOT_DIR, '.watchmanconfig');
+  if (fs.existsSync(watchmanConfigPath)) {
+    console.log('Updating .watchmanconfig to ignore llama.rn build directories...');
+    
+    let watchmanConfig = {};
+    try {
+      watchmanConfig = JSON.parse(fs.readFileSync(watchmanConfigPath, 'utf8'));
+    } catch (e) {
+      console.warn('Failed to parse .watchmanconfig, creating a new one');
+      watchmanConfig = {};
+    }
+    
+    if (!watchmanConfig.ignore_dirs) {
+      watchmanConfig.ignore_dirs = [];
+    }
+    
+    // Add llama.rn directories to ignore list if not already present
+    const dirsToIgnore = [
+      'node_modules/llama.rn/ios',
+      'node_modules/llama.rn/cpp',
+      'node_modules/llama.rn/android/build'
+    ];
+    
+    let updated = false;
+    for (const dir of dirsToIgnore) {
+      if (!watchmanConfig.ignore_dirs.includes(dir)) {
+        watchmanConfig.ignore_dirs.push(dir);
+        updated = true;
+      }
+    }
+    
+    if (updated) {
+      fs.writeFileSync(watchmanConfigPath, JSON.stringify(watchmanConfig, null, 2));
+      console.log('Updated .watchmanconfig');
+    } else {
+      console.log('.watchmanconfig already configured for llama.rn');
+    }
+  }
+  
+  return true;
 };
 
 // Run the main function

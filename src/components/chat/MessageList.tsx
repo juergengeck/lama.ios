@@ -324,21 +324,42 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
   }, []);
 
   // Use memoized render item function with our new optimized component
-  const renderItem = React.useCallback(({ item, index }: { item: ChatMessageCard, index: number }) => (
-    <ChatMessageItem
-      item={item}
-      myPersonId={myPersonId}
-      index={index}
-      onLongPress={handleLongPress}
-      onLinkPress={handleLinkPress}
-      menuVisible={menuVisible}
-      handleShowSignatures={handleShowSignatures}
-      handleCopyText={handleCopyText}
-      markdownStyles={markdownStyles}
-      setMenuVisible={setMenuVisible}
-      menuPosition={menuPosition}
-    />
-  ), [
+  const renderItem = React.useCallback(({ item, index }: { item: ChatMessageCard, index: number }) => {
+    // Check if this is an error message
+    if (item.isError) {
+      return (
+        <Surface 
+          style={[
+            styles.messageItem, 
+            styles.errorMessage,
+            { backgroundColor: theme.colors.errorContainer }
+          ]}
+          elevation={1}
+        >
+          <Text style={{ color: theme.colors.onErrorContainer, fontWeight: 'bold' }}>
+            {item.messageRef?.text || 'An error occurred'}
+          </Text>
+        </Surface>
+      );
+    }
+    
+    // Regular message rendering
+    return (
+      <ChatMessageItem
+        item={item}
+        myPersonId={myPersonId}
+        index={index}
+        onLongPress={handleLongPress}
+        onLinkPress={handleLinkPress}
+        menuVisible={menuVisible}
+        handleShowSignatures={handleShowSignatures}
+        handleCopyText={handleCopyText}
+        markdownStyles={markdownStyles}
+        setMenuVisible={setMenuVisible}
+        menuPosition={menuPosition}
+      />
+    );
+  }, [
     handleLongPress, 
     handleLinkPress, 
     menuVisible, 
@@ -347,7 +368,8 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     markdownStyles,
     setMenuVisible,
     menuPosition,
-    myPersonId
+    myPersonId,
+    theme.colors
   ]);
 
   // Handle scroll events to detect if we're at the bottom
@@ -509,27 +531,19 @@ const styles = StyleSheet.create({
   list: {
     flexGrow: 1,
     padding: 10,
-    paddingBottom: 180,
   },
   centerContainer: {
     flex: 1,
-    padding: 20,
     justifyContent: 'center',
     alignItems: 'center',
-  },
-  generatingContainer: {
-    padding: 16,
-    alignItems: 'flex-start',
-    width: '100%',
+    padding: 20,
   },
   typingIndicator: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 16,
+    marginTop: 8,
+    marginBottom: 8,
+    marginLeft: 16,
     flexDirection: 'row',
     alignItems: 'center',
-    maxWidth: '70%',
-    marginLeft: 16,
   },
   typingDots: {
     flexDirection: 'row',
@@ -539,10 +553,25 @@ const styles = StyleSheet.create({
     width: 8,
     height: 8,
     borderRadius: 4,
+    backgroundColor: '#666',
     marginHorizontal: 2,
   },
-  loadingText: {
+  typingText: {
     fontSize: 14,
     opacity: 0.7,
+  },
+  messageItem: {
+    padding: 12,
+    borderRadius: 8,
+    marginVertical: 4,
+    maxWidth: '90%',
+  },
+  errorMessage: {
+    backgroundColor: '#ffdddd',
+    alignSelf: 'center',
+    margin: 8,
+    width: '90%',
+    borderWidth: 1,
+    borderColor: '#ff0000',
   },
 }); 

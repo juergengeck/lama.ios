@@ -25,6 +25,9 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 
+// Import StorageStreams type - the implementation will be dynamically imported
+import type { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl';
+
 // Local imports
 import type { LLM } from '../@OneObjectInterfaces';
 import type { Model } from '../models/chat/types';
@@ -38,10 +41,8 @@ import { createTopic, getOrCreateSomeoneForLLM, getPersonIdForLLM, slugifyModelN
 import * as FileSystem from 'expo-file-system';
 import { debug } from '../utils/DebugService';
 import { ModelService } from '../services/ModelService';
-// Remove direct LlamaModule import - we'll use LLMManager instead
+// Remove direct Llama module import - rely only on LLMManager
 import * as RNFS from 'react-native-fs';
-// Import the loadLlamaModule function from LlamaModel
-import { loadLlamaModule } from './ai/LlamaModel';
 
 // Log that we're using LLMManager instead of direct LlamaModule imports
 console.log('[AIAssistantModel] Using LLMManager for all LLM operations');
@@ -203,6 +204,9 @@ export default class AIAssistantModel {
   // Cache of known AI contact IDs
   private _aiContacts: Set<string> = new Set();
   
+  // Add missing modelMappings property
+  private modelMappings = new Map<string, { idHash: string, model: LLM, personId: string }>();
+  
   /**
    * Constructor for AIAssistantModel
    */
@@ -219,12 +223,78 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Sets the LLM Manager instance.
-   * Called by AppModel before init.
+   * Creates and initializes the LLMManager instance
+   * This gives AIAssistantModel full ownership of the LLMManager lifecycle
+   * @private
    */
-  setLLMManager(manager: LLMManager) {
-    console.log('[AIAssistantModel] Setting LLM manager');
-    this.llmManager = manager;
+  private async createLLMManager(): Promise<void> {
+    try {
+      console.log('[AIAssistantModel] Creating LLMManager instance');
+      
+      // First ensure we have the required dependencies
+      if (!this.channelManager) {
+        throw new Error('[AIAssistantModel] Cannot create LLMManager: channelManager not available');
+      }
+      
+      // Note: We don't need to verify LeuteModel here as it's already verified in init()
+      // LeuteModel will be null only if init() didn't run or failed
+      if (!this.leuteModel) {
+        throw new Error('[AIAssistantModel] Cannot create LLMManager: leuteModel not available');
+      }
+      
+      // Import the LLMManager class dynamically to avoid circular dependencies
+      const { LLMManager } = await import('./ai/LLMManager');
+      
+      // Try to get a StorageStreams implementation
+      let fs: any = null;
+      
+      // Import directly just to check available exports
+      try {
+        const storageModule = await import('@refinio/one.core/lib/system/expo/storage-streams-impl');
+        console.log('[AIAssistantModel] Storage module exports:', Object.keys(storageModule));
+        
+        // Try to use the default export first
+        if (storageModule.default) {
+          fs = storageModule.default;
+        }
+      } catch (err) {
+        console.error('[AIAssistantModel] Error importing storage module:', err);
+      }
+      
+      // Create a minimal implementation if nothing else works
+      if (!fs) {
+        console.log('[AIAssistantModel] Creating minimal fs implementation');
+        // Minimal implementation to satisfy interface requirements
+        fs = {
+          createReadStream: () => { throw new Error('Not implemented'); },
+          createWriteStream: () => { throw new Error('Not implemented'); },
+          readFile: async () => { throw new Error('Not implemented'); },
+          writeFile: async () => { throw new Error('Not implemented'); },
+          exists: async () => false,
+          unlink: async () => {},
+          mkdir: async () => {},
+          readdir: async () => [],
+          stat: async () => ({ size: 0, mtime: new Date() })
+        };
+      }
+      
+      console.log('[AIAssistantModel] Using fs implementation:', fs ? 'Valid instance' : 'Null');
+      
+      // Create the LLMManager instance with required dependencies
+      this.llmManager = await LLMManager.getInstance({
+        channelManager: this.channelManager,
+        fs, // Pass the fs instance
+        leuteModel: this.leuteModel
+      });
+      
+      // Register ourselves with the LLMManager
+      this.llmManager.setAIAssistantModel(this);
+      
+      console.log('[AIAssistantModel] LLMManager created and initialized successfully');
+    } catch (error) {
+      console.error('[AIAssistantModel] Error creating LLMManager:', error);
+      throw error;
+    }
   }
 
   /**
@@ -245,114 +315,107 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Initialize the AI Assistant model
-   * Now relies on setAppModel and setLLMManager having been called.
-   * 
-   * @returns {Promise<void>} A promise that resolves when initialization is complete.
-   * @throws {Error} If initialization fails.
+   * Initialize the AIAssistantModel
+   * This method properly sets up the model and its dependencies
+   * @private
    */
-  public async init(): Promise<void> {
-    console.log('[AIAssistantModel] Initializing...');
-    
-    if (this.isInitialized) {
-        console.warn('[AIAssistantModel] Already initialized.');
-        return;
-    }
-
+  private async _init(): Promise<void> {
     try {
-      // Ensure dependencies are set - fail fast with clear errors
-      if (!this.appModel) {
-        throw new Error('[AIAssistantModel] Initialization failed: appModel not set via setAppModel()');
-      }
-
-      if (!this.llmManager) {
-        throw new Error('[AIAssistantModel] Initialization failed: llmManager not set via setLLMManager()');
-      }
+      console.log('[AIAssistantModel] Initializing...');
       
-      // Critical: Set topicModel reference from appModel
-      this.topicModel = this.appModel.topicModel;
-      if (!this.topicModel) {
-        throw new Error('[AIAssistantModel] Initialization failed: topicModel is undefined in appModel');
-      }
-      
-      // Set channel manager if available
-      this.channelManager = (this.appModel as any)._channelManager;
-      if (!this.channelManager) {
-        console.warn('[AIAssistantModel] channelManager is undefined in appModel, some features may not work');
-      }
-      
-      // Preload the llama module to ensure it's available
-      console.log('[AIAssistantModel] Preloading llama.rn module during initialization');
-      await loadLlamaModule();
-      
-      // Mark as initialized BEFORE setting up event listeners to prevent race conditions
-      this.isInitialized = true;
-      
-      // Setup event listeners - now they can safely call refreshModels() if triggered
-      this.setupEventListeners();
+      // Initialize LLM manager first - it's critical for model access
+      if (this.llmManager) {
+        console.log('[AIAssistantModel] Initializing LLM manager');
         
-      // Initialize AI topics
-      await this.initializeAiTopics();
+        // Preload the Llama module but don't wait for it
+        this.llmManager.preloadModule().catch((error: Error) => {
+          console.error('[AIAssistantModel] Error preloading Llama module:', error);
+        });
+        
+        console.log('[AIAssistantModel] LLM manager initialized');
+      } else {
+        console.warn('[AIAssistantModel] No LLM manager available');
+      }
       
-      // Refresh models - now this will succeed because isInitialized is true
+      // Set up event listeners for model changes and other events
+      this.setupEventListeners();
+      
+      // Initialize AI topics - do this after setting up event listeners
+      await this.initializeAITopics();
+      
+      // Refresh models - this will populate the initial model list
       await this.refreshModels();
+      
+      // Start preloading models in the background
+      console.log('[AIAssistantModel] Starting model preloading after initialization');
+      // Use fire-and-forget pattern to avoid blocking initialization
+      this.preloadModels().catch((error: Error) => {
+        console.error('[AIAssistantModel] Error in background model preloading:', error);
+      });
       
       console.log('[AIAssistantModel] Initialization complete');
     } catch (error) {
-        console.error('[AIAssistantModel] Initialization failed:', error);
-      this.isInitialized = false;
+      console.error('[AIAssistantModel] Error during initialization:', error);
       throw error;
     }
   }
-  
+
   /**
-   * Sets up event listeners for model imports and channel updates
+   * Set up event listeners for model changes and other events
    */
   private setupEventListeners(): void {
+    try {
       console.log('[AIAssistantModel] Setting up event listeners...');
       
-      try {
-        // Listen for model imports to ensure contacts are created
-        if (this.llmManager.onModelImported) {
-          console.log('[AIAssistantModel] Setting up model import listener');
-          const importSubscription = this.llmManager.onModelImported.listen(async (model: any) => {
-            console.log(`[AIAssistantModel] Model import detected: ${model?.name || 'unknown'}`);
-            
-            // Refresh models to ensure contacts and topics are created
-            await this.refreshModels();
-          });
-          
-          // Store subscription for cleanup
-          this.subscriptions.push(importSubscription);
-        } else {
-          console.warn('[AIAssistantModel] LLMManager does not have onModelImported event');
-        }
+      if (this.llmManager) {
+        // Set up model import listener
+        console.log('[AIAssistantModel] Setting up model import listener');
         
-        // Listen for channel updates that might contain new models
-        if (this.llmManager.onChannelUpdated) {
-          console.log('[AIAssistantModel] Setting up channel update listener');
-          const channelSubscription = this.llmManager.onChannelUpdated.listen(async (channelId: string) => {
-            if (channelId === 'llm') {
-              console.log('[AIAssistantModel] LLM channel update detected');
-              
-              // Refresh models to ensure contacts and topics are created
-              await this.refreshModels();
-            }
+        // Listen for model imported event
+        this.llmManager.onModelImported.listen((model: LLM, idHash: string) => {
+          console.log(`[AIAssistantModel] Model imported: ${model.name}`);
+          // Update model mappings
+          this.modelMappings.set(model.name, { 
+            idHash, 
+            model,
+            personId: model.personId || '' 
           });
-          
-          // Store subscription for cleanup
-          this.subscriptions.push(channelSubscription);
-        }
-      } catch (error) {
-        console.error('[AIAssistantModel] Error setting up event listeners:', error);
+          // Create a topic for the new model
+          this.createTopicForModel(model).catch((error: Error) => {
+            console.error(`[AIAssistantModel] Error creating AI topic for imported model ${model.name}:`, error);
+          });
+        });
+        
+        // Listen for model updated event
+        this.llmManager.onModelUpdated.listen((model: LLM) => {
+          console.log(`[AIAssistantModel] Model updated: ${model.name}`);
+          this.refreshModels().catch((error: Error) => {
+            console.error('[AIAssistantModel] Error refreshing models after update:', error);
+          });
+        });
+        
+        // Listen for model removed event 
+        this.llmManager.onModelRemoved.listen((modelId: string) => {
+          console.log(`[AIAssistantModel] Model removed: ${modelId}`);
+          this.refreshModels().catch((error: Error) => {
+            console.error('[AIAssistantModel] Error refreshing models after removal:', error);
+          });
+        });
+      } else {
+        console.warn('[AIAssistantModel] Cannot set up LLM event listeners - LLMManager not available');
       }
+      
+      console.log('[AIAssistantModel] Event listeners set up successfully');
+    } catch (error) {
+      console.error('[AIAssistantModel] Error setting up event listeners:', error);
+    }
   }
-  
+
   /**
    * Initialize AI topics by creating contacts and topics for available LLMs.
    * Uses this.appModel internally.
    */
-  private async initializeAiTopics(): Promise<void> {
+  private async initializeAITopics(): Promise<void> {
     console.log('[AIAssistantModel] Initializing AI topics');
     
     try {
@@ -389,8 +452,8 @@ export default class AIAssistantModel {
           
           if (!modelId) {
             console.error(`[AIAssistantModel] Could not determine ID hash for model ${model.name}, skipping`);
-          continue;
-        }
+            continue;
+          }
         
         // Generate a standard topic ID based on model name
           const cleanName = slugifyModelName(model.name);
@@ -493,66 +556,27 @@ export default class AIAssistantModel {
   }
   
   /**
-   * Preloads models in the background to speed up initial usage
-   * This is a non-blocking operation that initializes models
+   * Delegate model preloading to LLMManager
+   * AIAssistantModel is not concerned with model loading details
    */
-  private async preloadModelsInBackground(): Promise<void> {
-    console.log('[AIAssistantModel] Starting background model preloading');
+  public async preloadModels(): Promise<void> {
     try {
-      const llmManager = this.getLLMManager();
-      const models = await llmManager.listModels();
+      console.log('[AIAssistantModel] Delegating model preloading to LLMManager');
       
-      if (!models || models.length === 0) {
-        console.log('[AIAssistantModel] No models to preload');
+      if (!this.llmManager) {
+        console.error('[AIAssistantModel] Cannot preload models - LLMManager not available');
         return;
       }
       
-      console.log(`[AIAssistantModel] Preloading ${models.length} models in background`);
+      // Simply delegate to LLMManager to prepare all models
+      await this.llmManager.prepareAllModels();
       
-      // First, preload the llama module itself to ensure it's available
-      console.log('[AIAssistantModel] Preloading llama.rn module');
-      await loadLlamaModule();
-      
-      // Start loading models in sequence
-      for (const model of models) {
-        try {
-          if (!model.name) continue;
-          
-          console.log(`[AIAssistantModel] Preloading model: ${model.name}`);
-          const modelId = (model as any).idHash || await llmManager.getModelIdHash(model.name);
-          
-          if (!modelId) {
-            console.warn(`[AIAssistantModel] Could not determine ID hash for model ${model.name}, skipping preload`);
-            continue;
-          }
-          
-          // Check if model is already loaded
-          const isLoaded = await llmManager.isModelLoaded(modelId);
-          if (isLoaded) {
-            console.log(`[AIAssistantModel] Model ${model.name} already loaded, skipping preload`);
-            continue;
-          }
-          
-          // Start loading the model
-          try {
-            console.log(`[AIAssistantModel] Loading model ${model.name} (${modelId})`);
-            await llmManager.loadModel(modelId);
-            console.log(`[AIAssistantModel] Successfully preloaded model: ${model.name}`);
-          } catch (loadError) {
-            console.error(`[AIAssistantModel] Error loading model ${model.name}: ${loadError}`);
-          }
-        } catch (modelError) {
-          console.error(`[AIAssistantModel] Error preloading model ${model?.name || 'unknown'}:`, modelError);
-          // Continue with next model
-        }
-      }
-      
-      console.log('[AIAssistantModel] Background model preloading complete');
+      console.log('[AIAssistantModel] Model preloading delegation complete');
     } catch (error) {
-      console.error('[AIAssistantModel] Error during background model preloading:', error);
+      console.error('[AIAssistantModel] Error delegating model preloading:', error);
     }
   }
-  
+
   /**
    * Updates available LLM models list for use throughout the component
    * @returns Promise<LLM[]> The list of models for reuse
@@ -671,7 +695,7 @@ export default class AIAssistantModel {
       
       // Start preloading models in the background
       console.log('[AIAssistantModel] Starting model preloading after refresh');
-      this.preloadModelsInBackground().catch(err => {
+      this.preloadModels().catch(err => {
         console.error('[AIAssistantModel] Error in background model preloading:', err);
       });
       
@@ -685,29 +709,26 @@ export default class AIAssistantModel {
   }
   
   /**
-   * Gets or creates a Someone object for a model
-   * @param modelName Name of the model to create a Someone for
-   * @returns Promise resolving to a Someone object or undefined if creation failed
+   * Get or create a Someone object for a model
+   * @param modelNameOrObject The name of the model or model object
+   * @returns Promise resolving to Someone object or undefined
    */
-  private async getOrCreateSomeoneForModel(modelName: string): Promise<Someone | undefined> {
+  private async getOrCreateSomeoneForModel(modelNameOrObject: string | LLM): Promise<Someone | undefined> {
     try {
+      // Extract model name from either string or object
+      const modelName = typeof modelNameOrObject === 'string' ? 
+        modelNameOrObject : modelNameOrObject.name;
+      
       console.log(`[AIAssistantModel] Getting or creating Someone for model ${modelName}`);
       
-      // Check if the model actually exists in the LLMManager before proceeding
-      try {
-        const model = await this.llmManager.getModelByName(modelName);
-        if (!model) {
-          console.log(`[AIAssistantModel] Model ${modelName} not found in LLMManager yet, will try again later`);
-          // Don't treat this as an error - the model may still be importing
-          return undefined;
-        }
-      } catch (err) {
-        // Model not fully imported yet, we'll catch it on a later refresh
-        console.log(`[AIAssistantModel] Model ${modelName} not fully imported yet: ${err}`);
+      // Check if model exists in LLMManager
+      const model = await this.llmManager.getModelByName(modelName);
+      if (!model) {
+        console.log(`[AIAssistantModel] Model ${modelName} not found in LLMManager yet`);
         return undefined;
       }
       
-      // Use the utility function from contactUtils
+      // Use utility function from contactUtils
       const someone = await getOrCreateSomeoneForLLM(modelName, {
         leuteModel: this.leuteModel,
         llmManager: this.llmManager
@@ -721,7 +742,7 @@ export default class AIAssistantModel {
       
       return someone;
     } catch (error) {
-      console.error(`[AIAssistantModel] Error getting/creating Someone for model ${modelName}:`, error);
+      console.error(`[AIAssistantModel] Error getting/creating Someone for model:`, error);
       return undefined;
     }
   }
@@ -910,31 +931,39 @@ export default class AIAssistantModel {
         
         // Create a new topic
         try {
-          // Generate a display name for the model - handle either string case
-          const displayName = this.generateTopicDisplayName(modelName || modelId);
+          // Set loading state
+          this.setTopicLoadingState(topicId, true);
           
-          // Create the topic
-          console.log(`[AIAssistantModel] Creating topic ${topicId} with name ${displayName}`);
-          
-          // Access the topic model via any to avoid TypeScript errors
-          // The LeuteModel definition might be missing this property in the type definitions
-          const topicModel = (this.leuteModel as any).topicModel as TopicModelWithCreateGroupTopic;
-          
-          if (!topicModel) {
-            console.error(`[AIAssistantModel] Cannot create topic - topicModel not available`);
+          // Get the model object
+          const model = await this.llmManager.getModelById(modelId);
+          if (!model) {
+            console.error(`[AIAssistantModel] Cannot find model with ID ${modelId}`);
             continue;
           }
           
-          await topicModel.createGroupTopic(displayName, topicId);
+          // Get or create someone for the model
+          const someone = await this.getOrCreateSomeoneForModel(model.name);
+          if (!someone) {
+            console.error(`[AIAssistantModel] Failed to get or create Someone for model ${model.name}`);
+            continue;
+          }
           
-          // Store display name for future reference
-          this.topicDisplayNames[topicId] = displayName;
+          // Use our improved createTopic method
+          const result = await this.createTopic(topicId, model.name, someone);
           
-          // Send initial system message
-          await this.sendInitialSystemMessage(topicId);
-          
-          // Mark this topic as created
-          createdTopicIds.push(topicId);
+          if (result) {
+            console.log(`[AIAssistantModel] Successfully created topic ${topicId} for model ${model.name}`);
+            // Store display name for future reference
+            this.topicDisplayNames[topicId] = this.generateTopicDisplayName(model.name);
+            
+            // Send initial system message
+            await this.sendInitialSystemMessage(topicId);
+            
+            // Mark this topic as created
+            createdTopicIds.push(topicId);
+          } else {
+            console.error(`[AIAssistantModel] Failed to create topic ${topicId} for model ${model.name}`);
+          }
         } catch (topicErr) {
           console.error(`[AIAssistantModel] Error creating topic ${topicId}:`, topicErr);
         } finally {
@@ -1034,15 +1063,10 @@ export default class AIAssistantModel {
           }
           
           // Create a topic for the model - fix parameter types
-          topic = await createTopic(
-            model,
-            await this.llmManager.getModelIdHash(model.name),
-            { 
-              topicModel: this.topicModel as any, 
-              channelManager: this.channelManager 
-            },
-            this.llmManager,
-            (someone as any).idHash
+          topic = await this.createTopic(
+            expectedTopicId,
+            model.name,
+            someone
           );
           
           if (topic) {
@@ -1067,7 +1091,7 @@ export default class AIAssistantModel {
       
       // Return the topic ID
       return expectedTopicId;
-        } catch (error) {
+    } catch (error) {
       console.error(`[AIAssistantModel] Error in ensureTopicForModel:`, error);
       return `chat-with-${slugifyModelName(model.name)}`;
     }
@@ -1292,6 +1316,7 @@ export default class AIAssistantModel {
    * Processes the message and generates an AI response if appropriate
    * @param topicId The ID of the topic where the message was received
    * @param message The message content (can be a string or an object)
+   * @throws Error if message processing fails
    */
   public async handleTopicMessage(topicId: string, message: any): Promise<void> {
     // Simple logging of the incoming message
@@ -1333,36 +1358,36 @@ export default class AIAssistantModel {
     // Enhanced logging of message details
     console.log(`[AIAssistantModel] Message details - topicId: ${topicId}, text: "${messageText.substring(0, 50)}${messageText.length > 50 ? '...' : ''}", sender: ${messageSender}, messageId: ${messageId}`);
     
-    // Skip processing messages from the AI itself - this is the only check we need
+    // Skip processing messages from the AI itself
     if (messageSender === 'ai' || messageSender === 'assistant' || 
         (this.personId && messageSender === this.personId.toString())) {
       console.log('[AIAssistantModel] Skipping message from AI to prevent loops');
-        return;
-      }
+      return;
+    }
       
-      // Initialize the queue for this topic if it doesn't exist
-      if (!this.messageQueues.has(topicId)) {
-        this.messageQueues.set(topicId, {
-          isProcessing: false,
-          queue: []
-        });
-      }
+    // Initialize the queue for this topic if it doesn't exist
+    if (!this.messageQueues.has(topicId)) {
+      this.messageQueues.set(topicId, {
+        isProcessing: false,
+        queue: []
+      });
+    }
       
-      const queueInfo = this.messageQueues.get(topicId)!;
+    const queueInfo = this.messageQueues.get(topicId)!;
       
     // Check if queue is full - maintain reasonable queue size
-      if (queueInfo.queue.length >= this.MAX_QUEUE_SIZE_PER_TOPIC) {
-        console.log(`[AIAssistantModel] Queue for topic ${topicId} is full (${queueInfo.queue.length}), dropping oldest message`);
-        queueInfo.queue.shift(); // Remove oldest message
-      }
+    if (queueInfo.queue.length >= this.MAX_QUEUE_SIZE_PER_TOPIC) {
+      console.log(`[AIAssistantModel] Queue for topic ${topicId} is full (${queueInfo.queue.length}), dropping oldest message`);
+      queueInfo.queue.shift(); // Remove oldest message
+    }
       
-      // Add this message to the queue
+    // Add this message to the queue
     queueInfo.queue.push({ messageId, message, text: messageText });
-      console.log(`[AIAssistantModel] Added message to queue for topic ${topicId}, queue size: ${queueInfo.queue.length}`);
+    console.log(`[AIAssistantModel] Added message to queue for topic ${topicId}, queue size: ${queueInfo.queue.length}`);
       
-    // Process the queue if not already processing
-      if (!queueInfo.isProcessing) {
-        await this.processMessageQueue(topicId);
+    // Process the queue if not already processing - let errors propagate
+    if (!queueInfo.isProcessing) {
+      await this.processMessageQueue(topicId);
     }
   }
   
@@ -1395,33 +1420,27 @@ export default class AIAssistantModel {
           continue;
         }
         
+        // Set topic loading state
+        this.setTopicLoadingState(topicId, true);
+        
         try {
-          // Set topic loading state
-          this.setTopicLoadingState(topicId, true);
-          
           // Get model for this topic
           const modelId = this.topicModelMap.get(topicId);
           if (!modelId) {
-            console.log(`[AIAssistantModel] No model mapped for topic ${topicId}, skipping message`);
-            queueInfo.queue.shift(); // Remove from queue
-            continue;
+            throw new Error(`No model mapped for topic ${topicId}`);
           }
           
-          // Generate response using the model
+          // Generate response using the model - let errors propagate
           const response = await this.generateResponse(modelId, text, topicId);
           
           // Send the response back to the topic
-          if (response) {
-            await this.sendResponseToTopic(topicId, response);
-          }
-        } catch (error) {
-          console.error(`[AIAssistantModel] Error processing message for topic ${topicId}:`, error);
+          await this.sendResponseToTopic(topicId, response);
+          
+          // Remove the processed message from the queue
+          queueInfo.queue.shift();
         } finally {
           // Always clear loading state when done
           this.setTopicLoadingState(topicId, false);
-        
-        // Remove the processed message from the queue
-        queueInfo.queue.shift();
         }
       }
     } finally {
@@ -1440,13 +1459,12 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Gets the LLM manager, with safety checks
-   * @returns The LLM manager
-   * @throws Error if LLM manager is not available
+   * Get the LLMManager instance managed by this AIAssistantModel
+   * @returns The LLMManager instance
    */
-  private getLLMManager(): LLMManager {
+  public getLLMManager(): LLMManager {
     if (!this.llmManager) {
-      throw new Error('[AIAssistantModel] LLMManager not available - initialization sequence error');
+      throw new Error('[AIAssistantModel] LLMManager not available - call init() first');
     }
     return this.llmManager;
   }
@@ -1613,117 +1631,390 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Generate response using the specified model
+   * Generate a response using the specified model
+   * 
    * @param modelId The ID of the model to use
-   * @param text The input text to generate a response for
-   * @param topicId The ID of the topic for context tracking
-   * @returns Promise resolving to the generated response text
+   * @param text The text to generate a response for
+   * @param topicId The ID of the topic
+   * @returns The generated response
+   * @throws Error if model unavailable, loading fails, or generation fails
    */
   private async generateResponse(modelId: string, text: string, topicId: string): Promise<string> {
+    console.log(`[AIAssistantModel] Generating response with model: ${modelId} for topic: ${topicId}`);
+    
+    // Check if LLMManager is available
+    if (!this.llmManager) {
+      console.error("[AIAssistantModel] LLMManager not available for response generation");
+      throw new Error("LLMManager not available");
+    }
+    
+    // Remove validation and always use text as is
+    console.log(`[AIAssistantModel] Using prompt without validation: length=${text ? text.length : 0}`);
+    
+    // Set loading state immediately
+    this.setTopicLoadingState(topicId, true);
+    
     try {
-      console.log(`[AIAssistantModel] Generating response for topic ${topicId} using model ${modelId}`);
+      // Load model - this will throw if loading fails
+      console.log(`[AIAssistantModel] Loading model ${modelId}`);
+      const modelContext = await this.llmManager.loadModel(modelId);
       
-      // Get the LLM manager
-      const llmManager = this.getLLMManager();
-      
-      let modelContext;
-      
-      // First check if the llama module is loaded
-      await loadLlamaModule();
-      
-      try {
-        // First check if the model is ready
-        const isModelLoaded = llmManager.isModelLoaded(modelId);
-        if (!isModelLoaded) {
-          console.log(`[AIAssistantModel] Model ${modelId} not loaded, loading it now`);
-          // Use loadModel
-          await llmManager.loadModel(modelId);
-        }
-        
-        // Get the model context that contains the LlamaModel instance
-        modelContext = llmManager.getModelContext(modelId);
-        if (!modelContext) {
-          throw new Error(`[AIAssistantModel] Could not get model context for ${modelId} after loading`);
-        }
-      } catch (loadError) {
-        console.error(`[AIAssistantModel] Failed to load model: ${loadError}`);
-        // Continue with fallback response instead of rethrowing
-        return this.getFallbackResponse(text, "model_load_error");
+      if (!modelContext) {
+        throw new Error(`Failed to get context for model: ${modelId}`);
       }
       
+      // Mark model as in use
+      this.llmManager.setContextInUse(modelId, true);
+      
       try {
-        // Generate the response using the model's complete method
-        const generationOptions = {
-          input: text,
+        // Generate response with the model, using validated prompt
+        console.log(`[AIAssistantModel] Generating response with model ${modelId}`);
+        
+        // Pass explicit options for better control
+        const completionOptions = {
           maxTokens: 500,
           temperature: 0.7,
-          stopTokens: ['\n\n'],
-          topP: 1.0
+          topP: 0.9,
+          stopTokens: ["\n\n"]
         };
         
-        console.log(`[AIAssistantModel] Calling model.complete to generate response with options:`, generationOptions);
+        const response = await this.llmManager.completeWithModel(modelId, text, completionOptions);
         
-        // The modelContext should be a LlamaModel instance that has a complete method
-        const response = await modelContext.complete(generationOptions);
-        
-        // Extract the text from the response
-        let responseText: string;
-        if (typeof response === 'string') {
-          responseText = response;
-        } else if (response && typeof response === 'object') {
-          // Check for text or content property based on the implementation
-          if ('text' in response) {
-            responseText = response.text as string;
-          } else if ('content' in response) {
-            responseText = response.content as string;
-          } else {
-            console.error(`[AIAssistantModel] Unexpected response format:`, response);
-            return this.getFallbackResponse(text, "unexpected_format");
-          }
-        } else {
-          console.error(`[AIAssistantModel] Unexpected response format:`, response);
-          return this.getFallbackResponse(text, "unexpected_format");
+        // Validate response - throw instead of fallback
+        if (!response || response.trim() === "") {
+          throw new Error(`Empty response from model: ${modelId}`);
         }
         
-        console.log(`[AIAssistantModel] Generated response for topic ${topicId} (${responseText.length} chars)`);
-        return responseText;
-      } catch (generationError) {
-        console.error(`[AIAssistantModel] Error during text generation:`, generationError);
-        return this.getFallbackResponse(text, "generation_error");
+        console.log(`[AIAssistantModel] Response generated successfully: ${response.substring(0, 50)}...`);
+        return response;
+      } finally {
+        // Always mark context as no longer in use
+        this.llmManager.setContextInUse(modelId, false);
       }
     } catch (error) {
+      // Log error and propagate it
       console.error(`[AIAssistantModel] Error generating response:`, error);
-      return this.getFallbackResponse(text, "general_error");
+      
+      // Propagate the exact error without transforming it
+      throw error;
+    } finally {
+      // Always clear loading state
+      this.setTopicLoadingState(topicId, false);
     }
   }
-  
+
   /**
-   * Get a fallback response when model generation fails
-   * @param userInput The original user input
-   * @param errorType The type of error that occurred
-   * @returns A helpful fallback response
+   * Initialize the AI Assistant model
+   * This is a public method called by AppModel
+   * 
+   * @returns {Promise<void>} A promise that resolves when initialization is complete
+   * @throws {Error} If initialization fails
    */
-  private getFallbackResponse(userInput: string, errorType: string): string {
-    // Basic language detection to provide more localized responses
-    const isGermanInput = /guten|morgen|wie geht|danke|bitte|hallo/i.test(userInput.toLowerCase());
-    const isSpanishInput = /hola|buenos|gracias|como estas|por favor/i.test(userInput.toLowerCase());
+  public async init(): Promise<void> {
+    console.log('[AIAssistantModel] Initializing');
     
-    if (isGermanInput) {
-      return "Es tut mir leid, aber ich konnte keine Antwort generieren. Es gibt ein technisches Problem mit dem lokalen KI-Modell. Bitte versuchen Sie es später noch einmal.";
-    } else if (isSpanishInput) {
-      return "Lo siento, pero no pude generar una respuesta. Hay un problema técnico con el modelo de IA local. Por favor, inténtelo de nuevo más tarde.";
-    } else {
-      // Default English response with more detail based on error type
-      switch (errorType) {
-        case "model_load_error":
-          return "I apologize, but I cannot respond at the moment because the AI model couldn't be loaded. This might be due to memory constraints or resource limitations. Please try again later or contact support if the issue persists.";
-        case "generation_error":
-          return "I apologize, but I encountered an error while generating a response to your message. The AI model may be having difficulty processing your request. Please try a different question or try again later.";
-        case "unexpected_format":
-          return "I apologize, but I received an unexpected response format from the AI model. This is likely a temporary technical issue. Please try again later.";
-        default:
-          return "I apologize, but I encountered an unexpected error while processing your request. Please try again later or contact support if the issue persists.";
-      }
+    if (this.isInitialized) {
+      console.warn('[AIAssistantModel] Already initialized.');
+      return;
     }
+    
+    // Ensure dependencies are set - fail fast with clear errors
+    if (!this.appModel) {
+      throw new Error('[AIAssistantModel] Initialization failed: appModel not set via setAppModel()');
+    }
+    
+    // Explicitly verify that LeuteModel is ready and available first
+    if (!this.leuteModel) {
+      throw new Error('[AIAssistantModel] Initialization failed: leuteModel is unavailable');
+    }
+    
+    // Verify LeuteModel is fully initialized by checking for critical functionality
+    try {
+      const me = await this.leuteModel.me();
+      if (!me) {
+        throw new Error('[AIAssistantModel] LeuteModel.me() returned null or undefined');
+      }
+      
+      const mainIdentity = await this.leuteModel.myMainIdentity();
+      if (!mainIdentity) {
+        throw new Error('[AIAssistantModel] LeuteModel.myMainIdentity() returned null or undefined');
+      }
+      
+      console.log(`[AIAssistantModel] LeuteModel verified with identity: ${mainIdentity}`);
+    } catch (error) {
+      console.error('[AIAssistantModel] LeuteModel verification failed:', error);
+      throw new Error(`[AIAssistantModel] LeuteModel not fully initialized: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    
+    // Critical: Set topicModel reference from appModel
+    this.topicModel = this.appModel.topicModel;
+    if (!this.topicModel) {
+      throw new Error('[AIAssistantModel] Initialization failed: topicModel is undefined in appModel');
+    }
+    
+    // Set channel manager if available
+    this.channelManager = (this.appModel as any)._channelManager;
+    if (!this.channelManager) {
+      console.warn('[AIAssistantModel] channelManager is undefined in appModel, some features may not work');
+    }
+    
+    // Create our own LLMManager instead of expecting it to be passed in
+    await this.createLLMManager();
+    if (!this.llmManager) {
+      throw new Error('[AIAssistantModel] Initialization failed: could not create LLMManager');
+    }
+    
+    // Call the private initialization method
+    await this._init();
+    
+    // Mark as initialized
+    this.isInitialized = true;
+    
+    console.log('[AIAssistantModel] Initialization complete');
+  }
+
+  /**
+   * Create a topic for a specific AI model
+   * @param model The LLM model to create a topic for
+   */
+  private async createTopicForModel(model: LLM): Promise<void> {
+    try {
+      console.log(`[AIAssistantModel] Creating AI topic for model: ${model.name}`);
+      
+      // Get model person ID
+      const personId = model.personId;
+      if (!personId) {
+        console.error(`[AIAssistantModel] Cannot create topic for model ${model.name} - no personId`);
+        return;
+      }
+      
+      // Create deterministic topic ID based on model name
+      const topicId = this.getTopicIdForModel(model.name);
+      
+      // Create or get Someone for the model
+      const someone = await this.getOrCreateSomeoneForModel(model.name);
+      if (!someone) {
+        console.error(`[AIAssistantModel] Could not get or create Someone for model ${model.name}`);
+        return;
+      }
+      
+      // Create topic with model as participant
+      await this.createTopic(topicId, model.name, someone);
+      
+      console.log(`[AIAssistantModel] Successfully created topic for model ${model.name}`);
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error creating topic for model ${model.name}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get a deterministic topic ID for a model name
+   * @param modelName The name of the model
+   * @returns A topic ID based on the model name
+   */
+  private getTopicIdForModel(modelName: string): string {
+    // Generate a clean slug from the model name
+    const cleanName = slugifyModelName(modelName);
+    return `chat-with-${cleanName}`;
+  }
+
+  /**
+   * Create a topic for an AI model
+   * @param topicId The ID for the topic
+   * @param modelName The name of the model for display
+   * @param someone The Someone object representing the AI
+   * @returns Promise resolving to the created topic
+   */
+  private async createTopic(topicId: string, modelName: string, someone: Someone): Promise<any> {
+    try {
+      console.log(`[AIAssistantModel] Creating topic ${topicId} for ${modelName}`);
+      
+      // Check if topic already exists
+      const existingTopic = await this.topicModel.topics.queryById(topicId);
+      if (existingTopic) {
+        console.log(`[AIAssistantModel] Topic ${topicId} already exists`);
+        
+        // Check if we can access the channel
+        try {
+          const channelId = existingTopic.id;
+          console.log(`[AIAssistantModel] Checking channel accessibility for ${channelId}`);
+          
+          // Try to get objects from the channel to verify accessibility
+          const existingObjects = await this.channelManager.getObjects({ channelId });
+          console.log(`[AIAssistantModel] Channel ${channelId} has ${existingObjects.length} objects`);
+          
+          // If the channel is empty, add an initial system message and wait for storage event
+          if (existingObjects.length === 0) {
+            console.log(`[AIAssistantModel] Channel ${channelId} is empty, adding initial system message`);
+            const initialMessage = {
+              $type$: 'ChatMessage',
+              text: `[SYSTEM] Welcome to your conversation with ${modelName}.`,
+              sender: (someone as any).idHash,
+              attachments: []
+            };
+            
+            await this.channelManager.postToChannel(
+              channelId,
+              initialMessage,
+              undefined, // channelOwner
+              undefined, // metadata
+              (someone as any).idHash // author
+            );
+            
+            // Wait for storage event to complete
+            await this.waitForStorageEvent();
+            console.log(`[AIAssistantModel] Added initial system message to channel ${channelId} and storage event completed`);
+          }
+          
+          return existingTopic;
+        } catch (error) {
+          // If we can't access the channel, try to recreate it
+          console.log(`[AIAssistantModel] Channel ${topicId} not accessible, recreating`);
+          try {
+            const channelInfoHash = await this.channelManager.createChannel(topicId);
+            console.log(`[AIAssistantModel] Recreated channel ${topicId}, info hash: ${channelInfoHash}`);
+            
+            // Add an initial system message to the recreated channel
+            const initialMessage = {
+              $type$: 'ChatMessage',
+              text: `[SYSTEM] Welcome to your conversation with ${modelName}.`,
+              sender: (someone as any).idHash,
+              attachments: []
+            };
+            
+            await this.channelManager.postToChannel(
+              topicId,
+              initialMessage,
+              undefined, // channelOwner
+              undefined, // metadata
+              (someone as any).idHash // author
+            );
+            
+            // Wait for storage event to complete
+            await this.waitForStorageEvent();
+            console.log(`[AIAssistantModel] Added initial system message to recreated channel ${topicId} and storage event completed`);
+            
+            return existingTopic;
+          } catch (recreateError) {
+            console.error(`[AIAssistantModel] Failed to recreate channel ${topicId}:`, recreateError);
+            throw recreateError;
+          }
+        }
+      }
+      
+      // Generate display name
+      const displayName = this.generateTopicDisplayName(modelName);
+      
+      // Ensure we have required models
+      if (!this.topicModel) {
+        throw new Error('TopicModel not available');
+      }
+      
+      if (!this.channelManager) {
+        throw new Error('ChannelManager not available');
+      }
+      
+      // Create channel explicitly before topic creation
+      console.log(`[AIAssistantModel] Creating channel with ID ${topicId}`);
+      let channelInfoHash;
+      try {
+        // Step 1: Create the channel first
+        channelInfoHash = await this.channelManager.createChannel(
+          topicId,
+          (someone as any).idHash // Use someone's ID as the channel owner
+        );
+        console.log(`[AIAssistantModel] Created channel for topic ${topicId}, info hash: ${channelInfoHash}`);
+        
+        // Wait for channel creation storage event
+        await this.waitForStorageEvent();
+        
+        // Step 2: Create the topic object after channel creation is confirmed
+        console.log(`[AIAssistantModel] Creating group topic with name ${displayName} and ID ${topicId}`);
+        await this.topicModel.createGroupTopic(displayName, topicId, (someone as any).idHash);
+        
+        // Wait for topic creation storage event
+        await this.waitForStorageEvent();
+        
+        // Step 3: Add an initial system message to ensure the channel is fully initialized
+        const initialMessage = {
+          $type$: 'ChatMessage',
+          text: `[SYSTEM] Welcome to your conversation with ${modelName}.`,
+          sender: (someone as any).idHash,
+          attachments: []
+        };
+        
+        await this.channelManager.postToChannel(
+          topicId, 
+          initialMessage,
+          (someone as any).idHash, // channelOwner - explicitly provide the owner ID
+          undefined, // metadata
+          (someone as any).idHash // author
+        );
+        
+        // Wait for message storage event
+        await this.waitForStorageEvent();
+        console.log(`[AIAssistantModel] Added initial system message to new channel ${topicId} and storage event completed`);
+        
+        // Step 4: Verify the channel has objects
+        const objects = await this.channelManager.getObjects({ channelId: topicId });
+        console.log(`[AIAssistantModel] Verified channel ${topicId} has ${objects.length} objects after initialization`);
+        
+        if (objects.length === 0) {
+          console.warn(`[AIAssistantModel] Channel ${topicId} still has no objects after initialization, attempting one more message`);
+          // Try one more time with a different message
+          const secondMessage = {
+            $type$: 'ChatMessage',
+            text: `You can start chatting with ${modelName} now.`,
+            sender: (someone as any).idHash,
+            attachments: []
+          };
+          
+          await this.channelManager.postToChannel(
+            topicId, 
+            secondMessage,
+            (someone as any).idHash, // channelOwner
+            undefined, // metadata
+            (someone as any).idHash // author
+          );
+          
+          // Wait for message storage event
+          await this.waitForStorageEvent();
+        }
+        
+      } catch (error) {
+        console.error(`[AIAssistantModel] Error creating topic ${topicId}:`, error);
+        throw error;
+      }
+      
+      // Return the topic
+      return await this.topicModel.topics.queryById(topicId);
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error in createTopic for ${topicId}:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Waits for a storage event from the channel manager to complete
+   * This ensures that channel initialization is complete before proceeding
+   */
+  private async waitForStorageEvent(): Promise<void> {
+    return new Promise<void>((resolve) => {
+      // Create a one-time event listener for storage events
+      const unsubscribe = this.channelManager.onUpdated.listen(() => {
+        // Cleanup listener after first storage event
+        unsubscribe();
+        resolve();
+      });
+      
+      // Set a safety timeout to resolve in case no event arrives
+      // This should never happen in normal operation, but prevents hanging
+      setTimeout(() => {
+        console.warn('[AIAssistantModel] Storage event wait timed out');
+        unsubscribe();
+        resolve();
+      }, 5000);
+    });
   }
 }

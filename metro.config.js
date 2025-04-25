@@ -16,8 +16,8 @@ const workspaceRoot = path.resolve(__dirname, '..');
 const isomorphicGeckoWorkspacePath = path.resolve(workspaceRoot, 'isomorphic-gecko');
 const hasWorkspaceIsomorphicGecko = fs.existsSync(isomorphicGeckoWorkspacePath);
 
-// Find the paths for the target (built) modules
-const iosLlamaPath = path.join(projectRoot, 'ios/llama.rn');
+// Path to npm package llama.rn
+const llamaRNPath = path.join(projectRoot, 'node_modules/llama.rn');
 console.log('Metro config: Project root is', projectRoot);
 
 // Helper to only include paths that actually exist
@@ -42,8 +42,8 @@ config.resolver.extraNodeModules = {
     ? isomorphicGeckoWorkspacePath 
     : path.resolve(projectRoot, 'node_modules/isomorphic-gecko'),
   'entities/lib/maps/entities.json': path.resolve(__dirname, 'node_modules/entities/lib/maps/entities.json'),
-  // Use the iOS path for llama-module reference
-  '@lama/llama-module': iosLlamaPath,
+  // Ensure llama.rn resolves to the npm package
+  'llama.rn': llamaRNPath,
   'events': path.resolve(projectRoot, 'node_modules/events')
 };
 
@@ -54,7 +54,7 @@ config.watchFolders = [
   ...includeIfExists(path.resolve(projectRoot, '..', 'one.core')),
   ...includeIfExists(path.resolve(projectRoot, '..', 'one.models')),
   ...includeIfExists(path.resolve(projectRoot, '..', 'one.leute')),
-  ...includeIfExists(iosLlamaPath),
+  ...includeIfExists(llamaRNPath),
   ...includeIfExists(path.resolve(workspaceRoot, 'one.core')),
   ...includeIfExists(path.resolve(workspaceRoot, 'one.models')),
   ...(hasWorkspaceIsomorphicGecko ? [isomorphicGeckoWorkspacePath] : []),

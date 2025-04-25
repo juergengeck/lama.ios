@@ -8,7 +8,7 @@
 - Uses microdata format for object serialization (`<div itemscope itemtype="//refin.io/TYPE">`)
 - Implements cryptographic security with hashing and encryption
 - Deliberately avoids cyclic dependencies through careful module design
-- Uses virtual attributes to differentiate ID objects from regular objects
+- Uses virtual attributes to differentiate ID objects from regular objects (`data-id-object="true"`)
 - Content-addressed storage where object IDs are derived from content hash
 - Maintains separation between object identity (ID hash) and current state (object hash)
 
@@ -24,6 +24,7 @@
 - Type-safe references using generics (`SHA256IdHash<T>`)
 - Recipe-based type validation during object serialization
 - Strict property type checking against recipe definitions
+- Rule inheritance allows composition and reuse in recipe definitions
 
 ### Instance Management
 - Single instance per JavaScript runtime environment (architectural constraint)

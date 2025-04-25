@@ -4,13 +4,10 @@ import { Platform } from 'react-native';
 export interface LlamaRNModule {
   isAvailable: () => boolean;
   isPlatformSupported: () => boolean;
-  initLlama?: (contextId: number, config: any) => Promise<any>;
-  modelInfo?: (path: string, skip?: boolean) => Promise<any>;
-  releaseAllLlama?: () => Promise<void>;
-  LlamaContext?: {
-    complete: (contextId: number, params: any) => Promise<any>;
-  };
-  getVersion?: () => string;
+  initLlama?: (params: any) => Promise<any>;
+  predict?: (contextId: string, prompt: string, params: any) => Promise<any>;
+  releaseContext?: (contextId: string) => Promise<void>;
+  getVersion?: () => Promise<string>;
   [key: string]: any; // Add index signature to allow dynamic property access
 }
 
@@ -62,7 +59,10 @@ export async function loadLlamaModule(): Promise<LlamaRNModule> {
         
         // Set module as available
         moduleAvailable = true;
-        llama = importedModule;
+        
+        // Cast to any to avoid TypeScript errors
+        const moduleDefault = importedModule.default as any || importedModule;
+        llama = moduleDefault;
         
         // Update llamaModule with methods from the loaded module
         for (const key of methods) {
@@ -70,6 +70,16 @@ export async function loadLlamaModule(): Promise<LlamaRNModule> {
           if (typeof value === 'function' || typeof value === 'object') {
             llamaModule[key] = value;
           }
+        }
+        
+        // Copy methods from default export if it exists
+        if (moduleDefault && typeof moduleDefault === 'object') {
+          Object.keys(moduleDefault).forEach(key => {
+            const value = moduleDefault[key];
+            if (typeof value === 'function' || typeof value === 'object') {
+              llamaModule[key] = value;
+            }
+          });
         }
         
         // Add additional diagnostics for the initLlama function

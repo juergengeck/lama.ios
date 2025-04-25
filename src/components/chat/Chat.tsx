@@ -393,7 +393,6 @@ export function Chat({
       setMessages(prevMessages => [...prevMessages, userMessage]);
       
       // Set BOTH processing states to show loading indicator
-      // This ensures the indicator appears immediately
       setIsProcessing(true);
       setIsGenerating(true);
       
@@ -402,7 +401,7 @@ export function Chat({
         scrollToBottom();
       }, 50);
       
-      // Call the callback
+      // Call the callback - fail fast on errors
       console.log('[Chat] Calling provided onSendMessage handler');
       onSendMessage(content)
         .then(() => {
@@ -410,9 +409,31 @@ export function Chat({
           // Don't reset states here - they'll be reset when a new AI message arrives
         })
         .catch(error => {
+          // Log the error but don't hide it
           console.error('[Chat] Error in onSendMessage handler:', error);
+          
+          // Reset processing states to indicate the error
           setIsProcessing(false);
           setIsGenerating(false);
+          
+          // Add error message to the chat - make the error visible
+          const errorMessage = {
+            hash: `error-${Date.now()}`,
+            isError: true,
+            creationTime: new Date(),
+            messageRef: {
+              text: `Error: ${error.message || 'Failed to generate response'}`,
+              sender: 'system'
+            }
+          };
+          
+          // Show the error in the UI
+          setMessages(prevMessages => [...prevMessages, errorMessage]);
+          
+          // Scroll to show the error
+          setTimeout(() => {
+            scrollToBottom();
+          }, 50);
         });
     } else {
       console.warn('[Chat] No onSendMessage handler provided');

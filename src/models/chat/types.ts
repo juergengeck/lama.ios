@@ -22,6 +22,7 @@ export interface ChatMessageCard {
   isUser?: boolean;
   isSystem?: boolean;
   isAI?: boolean;    // Is message from an AI assistant
+  isError?: boolean; // Is this an error message
   creationTime?: Date;  // Message creation timestamp
 }
 

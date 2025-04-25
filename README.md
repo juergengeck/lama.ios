@@ -365,14 +365,19 @@ Special thanks to the [fullmoon-ios](https://github.com/mainframecomputer/fullmo
 
 ## Llama.rn Integration
 
-This project integrates llama.rn as a turbo module to make llama.cpp available in our Expo app.
+We use the official `llama.rn` npm package for local LLM capabilities. Setup happens during the build process:
 
-### Double Header Import Fix
+1. `npm run setup-llama` - Patches the llama.rn podspec to avoid duplicate header issues
+2. `npm run prebuild:clean` - Standard iOS/Android setup including the llama.rn module
 
-We've implemented a simple fix for the llama.rn double header imports issue. The fix consists of:
+If you encounter build issues with llama.rn:
 
-1. A script to fix the XCFramework structure: `fix-llama.js`
-2. An Expo config plugin: `llama-module-plugin.js` 
-3. A minimal shell script: `ios-custom-modules/fix-llama-headers.sh`
+```bash
+# Try the emergency fix for build issues
+npm run fix-llama-pod
 
-For more details, see [llama-rn-fix.md](./llama-rn-fix.md).
+# Build with the emergency fix applied
+npm run build:ios:with-fix
+```
+
+See [docs/llama-rn-usage.md](docs/llama-rn-usage.md) for detailed integration documentation.
