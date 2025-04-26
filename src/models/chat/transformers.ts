@@ -21,7 +21,7 @@ interface UIMessage {
 
 /**
  * Transform a message from the ONE channel format to the UI format
- * This function handles message classification (user, AI, system)
+ * This function accepts classification parameters rather than determining them internally
  * 
  * @param messageCard - The message card to transform
  * @param myPersonId - The current user's person ID
@@ -39,60 +39,68 @@ export function transformToUIMessage(
   
   const message = messageCard.messageRef;
   
-  // Various checks for message type
+  // Get message text
   const messageText = message.text || "";
-  const isSystemMessage = messageText.startsWith("[SYSTEM]") || messageText.startsWith("System:") || messageText.startsWith("/");
   
   // Log the sender ID for debugging
-  const senderIdStr = message.sender.toString();
+  const senderIdStr = message.sender ? message.sender.toString() : 'undefined';
   const senderMatchesUser = myPersonId ? message.sender.toString() === myPersonId.toString() : false;
   
-  // Determine if the message is from a different sender 
-  const hasDifferentSender = myPersonId ? message.sender.toString() !== myPersonId.toString() : false;
+  // Use the already determined properties from the messageCard
+  // This ensures classification happens at the data layer, not the transformation layer
+  const isUser = messageCard.isUser === true;
+  const isAI = messageCard.isAI === true;
+  const isSystem = messageCard.isSystem === true;
   
-  // Determine if this is a user message
-  const isUser = senderMatchesUser && !isSystemMessage;
-  
-  // Determine if this is an AI message by checking if the sender is an AI
-  // Use the provided isAISender function if available
-  const isAI = isAISender ? isAISender(message.sender) : false;
-  
-  // IMPORTANT: Log detailed information for all AI messages to debug display issues
+  // IMPORTANT: Log detailed information for AI messages to debug display issues
   if (isAI) {
     console.log(`[transformToUIMessage] AI message detected: ${messageText.substring(0, 30)}...`);
     console.log(`[transformToUIMessage] AI message hash: ${messageCard.hash.toString().substring(0, 10)}...`);
     console.log(`[transformToUIMessage] AI message classification markers:`, { 
       isAI,
-      hasDifferentSender, 
-      isSystemMessage, 
+      isUser,
+      isSystem, 
       sender: senderIdStr.substring(0, 15) + '...'
     });
   }
   
-  // For debugging
-  const debugStr = `Message ${messageCard.hash.toString().substring(0, 10)}...: 
+  // Log message classification for debugging
+  console.log(`[transformToUIMessage] Message ${messageCard.hash.toString().substring(0, 10)}...: 
     isAI: ${isAI === true}, 
-    isSystemMessage: ${isSystemMessage === true}, 
-    isExplicitlyAI: ${isAI === true}, 
-    hasDifferentSender: ${hasDifferentSender === true},
+    isUser: ${isUser === true},
+    isSystem: ${isSystem === true},
     senderIdStr: ${senderIdStr.substring(0, 10) + '...'},
     myPersonId: ${myPersonId ? myPersonId.toString().substring(0, 10) + '...' : 'undefined'}
-  `;
+  `);
   
-  // Log message classification for debugging
-  console.log(`[transformToUIMessage] ${debugStr}`);
-  
-  // Return the UI message
-  return {
+  // Create the base UI message
+  const uiMessage: UIMessage = {
     authorIdHash: message.sender,
     timestamp: messageCard.creationTime?.getTime() || Date.now(),
     text: messageText,
     isUser,
     isAI,
-    isSystem: isSystemMessage,
+    isSystem,
     attachments: message.attachments || [],
     messageId: messageCard.hash.toString()
   };
+  
+  // Add presentation metadata for AI messages
+  // This is added only to the UI representation, not stored in the message
+  if (isAI) {
+    uiMessage.aiParts = [{
+      id: uuidv4(),
+      type: 'response',
+      content: messageText,
+      metadata: {
+        timestamp: uiMessage.timestamp,
+        visible: true,
+        isAIMessage: true
+      }
+    }];
+  }
+  
+  return uiMessage;
 }
 
 // Helper function to escape regex special characters
@@ -104,18 +112,24 @@ function escapeRegExp(string: string) {
  * Create a ChatMessageCard from a ONE ChatMessage
  */
 export function createMessageCard(
-  message: ChatMessage & { idHash: SHA256Hash }, 
-  isUser?: boolean, 
-  isAI?: boolean,
-  isSystem?: boolean,
-  creationTime?: Date
+  message: ChatMessage & { idHash?: SHA256Hash, metadata?: any },
+  isUser: boolean,
+  isAI: boolean,
+  isSystem: boolean,
+  creationTime: Date
 ): ChatMessageCard {
+  // Fail explicitly if we don't have a valid hash
+  if (!message.idHash) {
+    console.error('[transformers] Missing required idHash in message', message);
+    throw new Error('Cannot create ChatMessageCard: message is missing required idHash');
+  }
+  
   return {
-    hash: message.idHash,
     messageRef: message,
+    hash: message.idHash,
     isUser,
-    isSystem,
     isAI,
+    isSystem,
     creationTime
   };
 }

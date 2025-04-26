@@ -14,6 +14,10 @@ import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { UIMessage } from './transformers';
 import type { ChatState } from './types';
+import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import { hasSystemCertificate, hasUserCertificate, MessageCertificateTypes, createUserMessageWithCertificate, hasAICertificate } from '../../utils/messageUtils';
+import type { AppModel } from '../AppModel';
+import { calculateHashOfObj } from '@refinio/one.core/lib/util/object';
 
 /**
  * Events emitted by the ChatModel
@@ -30,6 +34,19 @@ export interface ChatModelEvents {
 export interface ChatModelOptions {
   llmManager: LLMManager;
   aiAssistantModel?: any;
+  appModel?: AppModel;
+}
+
+/**
+ * Processed message with classification information
+ */
+interface ProcessedMessage {
+  messageRef: ChatMessage;
+  hash: SHA256Hash;
+  isUser: boolean;
+  isAI: boolean;
+  isSystem: boolean;
+  isDelivered: boolean;
 }
 
 /**
@@ -37,7 +54,18 @@ export interface ChatModelOptions {
  */
 export class ChatModel {
   private currentTopicRoom: TopicRoom | null = null;
-  private messages = new Map<string, ChatMessageCard[]>();
+  private currentTopicId: string | null = null;
+  
+  // Messages and message loading state
+  private _messages: ChatMessageCard[] = [];
+  private _isLoading: boolean = false;
+  private _hasMoreMessages: boolean = true;
+  
+  // Events
+  public readonly onMessagesChanged = new OEvent<() => void>();
+  public readonly onLoadingStateChanged = new OEvent<(isLoading: boolean) => void>();
+  
+  private messagesCache = new Map<string, ChatMessageCard[]>();
   private topicModel: TopicModel;
   private channelManager: ChannelManager;
   private leuteModel: LeuteModel;
@@ -56,6 +84,7 @@ export class ChatModel {
   private pendingAIRequests: {topicId: string, content: string}[] = [];
 
   private llmManager: LLMManager;
+  private appModel?: AppModel;
 
   // Cache for AI sender checks - optimize by using string keys
   private aiSenderCache = new Map<string, boolean>();
@@ -69,6 +98,7 @@ export class ChatModel {
     this.topicModel = topicModel;
     this.channelManager = channelManager;
     this.leuteModel = leuteModel;
+    this.appModel = options.appModel;
 
     // LLMManager must be provided - fail fast if it's not
     if (!options.llmManager) {
@@ -76,34 +106,79 @@ export class ChatModel {
     }
     this.llmManager = options.llmManager;
     
-    // Try to get the AIAssistantModel if available from the app instance
-    try {
-      // First check if it's directly provided in options
-      if (options.aiAssistantModel) {
-        this.aiAssistantModel = options.aiAssistantModel;
-      } 
-      // Otherwise try to get it from the global app instance (if available)
-      else if (typeof (window as any).getAppModelInstance === 'function') {
-        const appModel = (window as any).getAppModelInstance();
-        if (appModel && appModel.getAIAssistantModel) {
-          this.aiAssistantModel = appModel.getAIAssistantModel();
+    // AIAssistantModel is required for proper LLM message identification
+    if (options.aiAssistantModel) {
+      this.aiAssistantModel = options.aiAssistantModel;
+      console.log('[ChatModel] AIAssistantModel set from constructor options');
+    } else {
+      // Try to get it from the global app instance (if available)
+      try {
+        if (typeof (window as any).getAppModelInstance === 'function') {
+          const appModel = (window as any).getAppModelInstance();
+          if (appModel && appModel.getAIAssistantModel) {
+            this.aiAssistantModel = appModel.getAIAssistantModel();
+            console.log('[ChatModel] AIAssistantModel set from global app instance');
+          }
         }
+      } catch (e) {
+        console.error('[ChatModel] Error getting AIAssistantModel from global app instance:', e);
       }
-      
-      if (this.aiAssistantModel) {
-        console.log('[ChatModel] AIAssistantModel successfully connected');
-      }
-    } catch (e) {
-      console.warn('[ChatModel] Could not get AIAssistantModel:', e);
+    }
+    
+    // Verify AIAssistantModel is properly set and has the isAIContact method
+    if (!this.aiAssistantModel) {
+      console.error('[ChatModel] WARNING: AIAssistantModel not available - AI message identification will fail');
+    } else if (typeof this.aiAssistantModel.isAIContact !== 'function') {
+      console.error('[ChatModel] WARNING: AIAssistantModel does not have isAIContact method - AI message identification will fail');
+    } else {
+      console.log('[ChatModel] AIAssistantModel successfully connected with isAIContact method');
     }
 
     // Subscribe to channel updates
     this.channelManager.onUpdated.listen((channelId, channelIdHash, channelOwner, timeOfEarliestChange) => {
-      // Only refresh if we have an active topic and it matches the updated channel
-      if (this.currentTopicRoom && this.currentTopicRoom.topic.channel === channelId) {
+      // For any channel update, if we have a current topic, just refresh
+      // This is the simplest and most reliable approach
+      if (this.currentTopicId) {
+        console.log(`[ChatModel] Refreshing messages for current topic ${this.currentTopicId} after channel update`);
         this.refreshMessages();
       }
     });
+  }
+
+  /**
+   * Get the current topic ID
+   */
+  get currentTopic(): string | null {
+    return this.currentTopicId;
+  }
+  
+  /**
+   * Get loading state
+   */
+  get isLoading(): boolean {
+    return this._isLoading;
+  }
+  
+  /**
+   * Get whether more messages are available
+   */
+  get hasMoreMessages(): boolean {
+    return this._hasMoreMessages;
+  }
+
+  /**
+   * Get messages
+   */
+  get messages(): ChatMessageCard[] {
+    return this._messages;
+  }
+
+  /**
+   * Get messages - method form to maintain compatibility with Chat component
+   */
+  public getMessages(): ChatMessageCard[] {
+    console.log(`[ChatModel] getMessages called, returning ${this._messages.length} messages`);
+    return this._messages;
   }
 
   /**
@@ -175,29 +250,16 @@ export class ChatModel {
         throw new Error(`Topic ${topicId} data not found`);
       }
 
-      // Verify channel exists and is accessible
-      // IMPORTANT: In the ONE system, the channel ID for a topic is the same as the topic ID itself
-      // The channel hash (topic.channel) is different from the channel ID we need to access
-      console.log(`[ChatModel] Verifying channel for topic: ${topicId}, channel hash: ${topic.channel}`);
-      const channelInfo = await this.channelManager.getObjects({
-        channelId: topicId
-      });
-
-      console.log(`[ChatModel] Channel info result: ${channelInfo?.length || 0} objects found`);
-      
-      if (!channelInfo || channelInfo.length === 0) {
-        throw new Error(`Channel for topic ${topicId} not found or not accessible`);
-      }
-
       // Enter the room using the verified topic
       console.log(`[ChatModel] Calling topicModel.enterTopicRoom for: ${topicId}`);
       const room = await this.topicModel.enterTopicRoom(topicId);
       console.log(`[ChatModel] Successfully entered room for topic: ${topicId}`);
       
-      // Store the current topic room
+      // Store the current topic room and ID
       this.currentTopicRoom = room;
+      this.currentTopicId = topicId;
       
-      // Refresh messages for the newly entered room
+      // Load messages
       await this.refreshMessages();
       
       return room;
@@ -215,196 +277,172 @@ export class ChatModel {
   }
 
   /**
-   * Get messages for the current topic room
+   * Set current topic and load messages
    */
-  getMessages(): ChatMessageCard[] {
-    if (!this.currentTopicRoom) return [];
+  async setTopic(topicId: string) {
+    if (this.currentTopicId === topicId) {
+      return;
+    }
     
-    // Get messages from the map without deduplication
-    const messages = this.messages.get(this.currentTopicRoom.topic.id) || [];
-    console.log(`[ChatModel.getMessages] Returning ${messages.length} messages without deduplication`);
+    console.log(`[ChatModel] Setting topic to ${topicId}`);
     
-    return messages;
+    try {
+      // Clear current state
+      this._messages = [];
+      this.currentTopicId = topicId;
+      
+      // Enter the topic room
+      this.currentTopicRoom = await this.topicModel.enterTopicRoom(topicId);
+      console.log(`[ChatModel] Successfully opened topic room for ${topicId}`);
+      
+      // Load messages
+      await this.refreshMessages();
+    } catch (error) {
+      console.error(`[ChatModel] Error setting topic ${topicId}:`, error);
+      throw error;
+    }
   }
 
   /**
-   * Update the messages array from the channel
-   * Triggered internally after channel updates
+   * Load more messages for the current topic
+   * This is now a wrapper around refreshMessages for backward compatibility
    */
-  private async refreshMessages() {
-    if (!this.currentTopicRoom) {
-      console.log('[ChatModel.refreshMessages] No active topic room, skipping refresh');
+  async loadMoreMessages() {
+    // This method is kept for backward compatibility
+    // but now just calls refreshMessages
+    await this.refreshMessages();
+  }
+  
+  /**
+   * Refresh the messages from the server
+   */
+  async refreshMessages() {
+    // Skip if no topic is selected
+    if (!this.currentTopicId) {
+      console.log('[ChatModel] Cannot refresh messages: No current topic ID');
       return;
     }
 
+    console.log(`[ChatModel] Refreshing messages for topic: ${this.currentTopicId}`);
+    
     try {
-      if (this.isRefreshing) {
-        console.log('[ChatModel.refreshMessages] Already refreshing, skipping duplicate refresh');
-        return;
-      }
+      // Set loading state
+      this._isLoading = true;
+      this.onLoadingStateChanged.emit(true);
       
-      this.isRefreshing = true;
-      
-      // Get raw messages from the channel
-      const channelMessages = await this.channelManager.getObjectsWithType('ChatMessage', {
-        channelId: this.currentTopicRoom.topic.id,
-        orderBy: Order.Ascending // Get oldest first for normal display
-      });
-      
-      console.log(`[ChatModel.refreshMessages] Retrieved ${channelMessages.length} messages from channel`);
-      
-      // Get the current user ID for message classification
       const myId = await this.leuteModel.myMainIdentity();
-      console.log(`[ChatModel.refreshMessages] Current user ID: ${myId ? myId.toString() : 'unknown'}`);
       
-      // Log some messages for debugging (just the first 5)
-      if (channelMessages.length > 0) {
-        channelMessages.slice(0, 5).forEach((msg, idx) => {
-          if (msg.channelEntryHash && msg.data?.text) {
-            const hashStr = msg.channelEntryHash.toString();
-            const textPreview = msg.data.text.substring(0, 20) + (msg.data.text.length > 20 ? '...' : '');
-            const senderStr = msg.data.sender?.toString() || '';
-            console.log(`[ChatModel.refreshMessages] Message #${idx}: hash=${hashStr.substring(0, 10)}..., text=${textPreview}, sender=${senderStr.substring(0, 10)}...`);
+      // Get all messages for the current topic/channel
+      const messageObjects = await this.channelManager.getObjectsWithType('ChatMessage' as any, {
+        channelId: this.currentTopicId,
+        orderBy: Order.Descending,
+        limit: 50  // Get a reasonable batch size
+      } as any);
+      
+      console.log(`[ChatModel] Retrieved ${messageObjects.length} messages for topic ${this.currentTopicId}`);
+      
+      // Debug log message hash IDs to help diagnose issues
+      if (messageObjects.length > 0) {
+        console.log('[ChatModel] Message IDs in channel:');
+        messageObjects.forEach((msg, idx) => {
+          if (msg.dataHash) {
+            console.log(`[ChatModel] Message #${idx}: ${msg.dataHash.substring(0, 8)}, time: ${msg.creationTime}`);
           }
         });
       }
       
-      // First collect basic message info
-      const topicId = this.currentTopicRoom.topic.id;
-      const existingMessagesCount = this.messages.get(topicId)?.length || 0;
-      const isInitialLoad = existingMessagesCount === 0;
+      // Process messages
+      const newMessages = [];
       
-      // Define interface for user message tracking
-      interface UserMessage {
-        hash: string;
-        content: string;
-      }
-      
-      // Only process the MOST RECENT user message for AI response
-      let mostRecentUserMessage: UserMessage | null = null;
-      
-      // Pre-cache sender information to reduce isAISender calls
-      const senderCache = new Map<string, boolean>();
-      
-      // Pre-compute message cards for all messages
-      const messageCards = channelMessages.map(msg => {
-        // Skip messages without proper data
-        if (!msg.channelEntryHash || !msg.data || !msg.data.text) {
-          return null;
-        }
+      for (const msg of messageObjects) {
+        if (!msg || !msg.data || !msg.dataHash) continue;
         
-        const hashStr = msg.channelEntryHash.toString();
-        const content = msg.data.text || '';
-        const senderId = msg.data.sender;
-        const senderStr = senderId?.toString() || '';
-        const isFromCurrentUser = myId && senderStr === myId.toString();
+        const msgData = msg.data as any;
+        const sender = msgData.sender;
         
         // Determine message type
-        const isSystemMessage = content.startsWith('[SYSTEM]') || content.startsWith('System:');
-        const isUserMessage = isFromCurrentUser && !isSystemMessage;
+        const isUser = myId && sender ? sender.toString() === myId.toString() : false;
+        const chatMessage = { ...msgData, idHash: msg.dataHash } as ChatMessage & { idHash: SHA256Hash };
+        const isAI = this.isAIMessage(chatMessage);
+        const isSystem = this.isSystemMessage(chatMessage);
         
-        // Check if this is an AI message (cache checks for better performance)
-        let isAIMessage = false;
-        if (senderId) {
-          const senderIdStr = senderId.toString();
-          if (senderCache.has(senderIdStr)) {
-            isAIMessage = senderCache.get(senderIdStr)!;
-          } else {
-            isAIMessage = this.isAISender(senderId);
-            senderCache.set(senderIdStr, isAIMessage);
-          }
-        }
-        
-        // Track the most recent user message that's not from the AI
-        if (isUserMessage && !isAIMessage && !this.processedUserMessages.has(hashStr) && !isSystemMessage) {
-          mostRecentUserMessage = {
-            hash: hashStr,
-            content: content
-          } as UserMessage;
-        }
-        
-        // Create and return the message card using the shared function
-        return createMessageCard(
-          { ...msg.data, idHash: ensureHash(msg.channelEntryHash) },
-          isUserMessage,
-          isAIMessage,
-          isSystemMessage,
+        // Create message card
+        const card = createMessageCard(
+          chatMessage,
+          isUser,
+          isAI,
+          isSystem,
           msg.creationTime || new Date()
         );
-      }).filter(Boolean) as ChatMessageCard[];
-      
-      // Update messages map
-      this.messages.set(topicId, messageCards);
-      
-      // Process only the most recent user message for AI response
-      if (mostRecentUserMessage && this.onAIMessage && !isInitialLoad) {
-        // Add to processed set to avoid duplicate AI triggers
-        this.processedUserMessages.add(mostRecentUserMessage.hash);
         
-        // Create the request object
-        const request = {
-          topicId: this.currentTopicRoom.topic.id,
-          content: mostRecentUserMessage.content
-        };
-        
-        // Add to queue and process
-        this.enqueueAIRequest(request);
+        newMessages.push(card);
       }
       
-      // Notify subscribers of update
-      this.onMessagesUpdate.emit();
-    } catch (error) {
-      console.error('[ChatModel.refreshMessages] Error refreshing messages:', error);
-    } finally {
-      this.isRefreshing = false;
-    }
-  }
+      // Sort messages by creation time (newest first for the internal data structure)
+      newMessages.sort((a, b) => {
+        const timeA = a.creationTime instanceof Date ? a.creationTime.getTime() : 0;
+        const timeB = b.creationTime instanceof Date ? b.creationTime.getTime() : 0;
+        return timeB - timeA;
+      });
+      
+      // Log message count before and after refresh
+      console.log(`[ChatModel] Messages before refresh: ${this._messages.length}, after refresh: ${newMessages.length}`);
+      
+      // Log system message positions to help diagnose display issues
+      const systemMsgIdxBefore = this._messages.findIndex(m => m.isSystem);
+      const systemMsgIdxAfter = newMessages.findIndex(m => m.isSystem);
+      console.log(`[ChatModel] System message position: before=${systemMsgIdxBefore}, after=${systemMsgIdxAfter}`);
 
-  /**
-   * Enqueue an AI request for processing
-   * @param request The request to enqueue
-   */
-  private enqueueAIRequest(request: {topicId: string, content: string}): void {
-    // For the same topic, only keep the most recent request
-    this.pendingAIRequests = this.pendingAIRequests.filter(req => req.topicId !== request.topicId);
-    
-    // Add the new request to the end of the queue
-    this.pendingAIRequests.push(request);
-    console.log(`[ChatModel] Enqueued AI request for topic ${request.topicId}, queue length: ${this.pendingAIRequests.length}`);
-    
-    // Start processing the queue if not already processing
-    if (!this.isProcessingAIRequest) {
-      this.processNextAIRequest();
-    }
-  }
-  
-  /**
-   * Process the next AI request in the queue
-   */
-  private async processNextAIRequest(): Promise<void> {
-    // If no handler or no requests, exit
-    if (!this.onAIMessage || this.pendingAIRequests.length === 0) {
-      this.isProcessingAIRequest = false;
-      return;
-    }
-    
-    this.isProcessingAIRequest = true;
-    
-    // Get the next request
-    const request = this.pendingAIRequests.shift()!;
-    
-    try {
-      console.log(`[ChatModel] Processing AI request for topic ${request.topicId}: "${request.content.substring(0, 20)}..."`);
-      await this.onAIMessage(request.topicId, request.content);
-    } catch (error) {
-      console.error('[ChatModel] Error processing AI request:', error);
-    } finally {
-      // Process the next request
-      if (this.pendingAIRequests.length > 0) {
-        this.processNextAIRequest();
-      } else {
-        this.isProcessingAIRequest = false;
+      // Display the newest and oldest messages for debugging
+      if (newMessages.length > 0) {
+        console.log(`[ChatModel] Newest message: ${newMessages[0].hash.toString().substring(0, 8)}, text="${newMessages[0].messageRef?.text?.substring(0, 50)}..."`);
+        console.log(`[ChatModel] Oldest message: ${newMessages[newMessages.length-1].hash.toString().substring(0, 8)}, text="${newMessages[newMessages.length-1].messageRef?.text?.substring(0, 50)}..."`);
       }
+      
+      // Update the messages
+      this._messages = newMessages;
+      
+      // Force UI updates with both events
+      this.onMessagesChanged.emit();
+      this.onMessagesUpdate.emit();
+      
+      console.log(`[ChatModel] Message refresh complete, loaded ${this._messages.length} messages`);
+      
+      // Debug log the most recent messages to verify
+      if (this._messages.length > 0) {
+        const recentMessages = this._messages.slice(0, Math.min(3, this._messages.length));
+        recentMessages.forEach((msg, idx) => {
+          console.log(`[ChatModel] Recent message #${idx}: ${msg.hash.toString().substring(0, 8)}, isAI=${!!msg.isAI}, text="${msg.messageRef?.text?.substring(0, 30)}..."`);
+        });
+      }
+      
+      // SAFETY CHECK: Verify message ordering after refresh
+      // Ensure messages are sorted properly (newest first)
+      if (this._messages.length >= 2) {
+        const newest = this._messages[0];
+        const second = this._messages[1];
+        if (newest?.creationTime && second?.creationTime && 
+            newest.creationTime < second.creationTime) {
+          console.error('[ChatModel] MESSAGE ORDER ERROR: Messages are not properly sorted after refresh!');
+          // Force a re-sort to fix the issue
+          this._messages.sort((a, b) => {
+            const timeA = a.creationTime instanceof Date ? a.creationTime.getTime() : 0;
+            const timeB = b.creationTime instanceof Date ? b.creationTime.getTime() : 0;
+            return timeB - timeA;
+          });
+          console.log('[ChatModel] Applied emergency sort to fix message order');
+          
+          // Re-emit events after fixing the sort
+          this.onMessagesChanged.emit();
+          this.onMessagesUpdate.emit();
+        }
+      }
+    } catch (error) {
+      console.error('[ChatModel] Error refreshing messages:', error);
+    } finally {
+      // Reset loading state
+      this._isLoading = false;
+      this.onLoadingStateChanged.emit(false);
     }
   }
 
@@ -427,25 +465,56 @@ export class ChatModel {
         throw new Error('No user identity available');
       }
 
-      // Create message object
-      const message: ChatMessage = {
-        $type$: 'ChatMessage',
-        text,
-        sender: myId,
-        attachments: []
-      };
+      // Get the topic and channel ID
+      const topicId = this.currentTopicRoom.topic.id;
+      console.log(`[ChatModel.sendMessage] Sending message to topic ${topicId}`);
+
+      // Check if channel exists and create it if it doesn't
+      try {
+        console.log(`[ChatModel.sendMessage] Verifying channel exists for topic ${topicId}`);
+        const channelExists = await this.channelManager.hasChannel(topicId, myId);
+        
+        if (!channelExists) {
+          console.log(`[ChatModel.sendMessage] Channel ${topicId} does not exist, creating it`);
+          await this.channelManager.createChannel(topicId, myId);
+          console.log(`[ChatModel.sendMessage] Channel ${topicId} created successfully`);
+        } else {
+          console.log(`[ChatModel.sendMessage] Channel ${topicId} exists`);
+        }
+      } catch (channelError) {
+        console.error(`[ChatModel.sendMessage] Error checking/creating channel:`, channelError);
+        // Continue anyway - the postToChannel call will fail if the channel really doesn't exist
+      }
+
+      // Create message object with certificate using the helper function
+      const message = await createUserMessageWithCertificate(text, myId);
 
       // Send to channel
       await this.channelManager.postToChannel(
-        this.currentTopicRoom.topic.id,
+        topicId,
         message,
-        undefined, // channelOwner
+        myId, // Add the channelOwner explicitly
         undefined, // metadata
         myId // author
       );
 
       // Refresh messages to include the new one
       await this.refreshMessages();
+      
+      // Important: Directly notify the AI handler about the new message
+      // This ensures the AI can respond even if channel update events don't trigger
+      if (this.onAIMessage) {
+        console.log(`[ChatModel.sendMessage] Directly notifying AI handler about new message`);
+        try {
+          // Pass both the topic ID and the message text
+          await this.onAIMessage(topicId, text);
+        } catch (aiError) {
+          console.error(`[ChatModel.sendMessage] Error notifying AI handler:`, aiError);
+          // Don't propagate this error to the UI since the message was already sent
+        }
+      } else {
+        console.warn(`[ChatModel.sendMessage] No AI message handler registered - AI responses won't be generated`);
+      }
 
     } catch (error) {
       console.error('[ChatModel.sendMessage] Error sending message:', error);
@@ -461,10 +530,6 @@ export class ChatModel {
       throw new Error('No active topic room');
     }
 
-    if (!text) {
-      throw new Error('Message text is required');
-    }
-
     try {
       // Get current user ID
       const myId = await this.leuteModel.myMainIdentity();
@@ -472,19 +537,35 @@ export class ChatModel {
         throw new Error('No user identity available');
       }
 
-      // Create message object
-      const message: ChatMessage = {
-        $type$: 'ChatMessage',
-        text,
-        sender: myId,
-        attachments: attachmentHashes
-      };
+      // Get the topic and channel ID
+      const topicId = this.currentTopicRoom.topic.id;
+      console.log(`[ChatModel.sendMessageWithAttachments] Sending message to topic ${topicId}`);
+
+      // Check if channel exists and create it if it doesn't
+      try {
+        console.log(`[ChatModel.sendMessageWithAttachments] Verifying channel exists for topic ${topicId}`);
+        const channelExists = await this.channelManager.hasChannel(topicId, myId);
+        
+        if (!channelExists) {
+          console.log(`[ChatModel.sendMessageWithAttachments] Channel ${topicId} does not exist, creating it`);
+          await this.channelManager.createChannel(topicId, myId);
+          console.log(`[ChatModel.sendMessageWithAttachments] Channel ${topicId} created successfully`);
+        } else {
+          console.log(`[ChatModel.sendMessageWithAttachments] Channel ${topicId} exists`);
+        }
+      } catch (channelError) {
+        console.error(`[ChatModel.sendMessageWithAttachments] Error checking/creating channel:`, channelError);
+        // Continue anyway - the postToChannel call will fail if the channel really doesn't exist
+      }
+
+      // Create message object with certificate using the helper function
+      const message = await createUserMessageWithCertificate(text || '', myId, attachmentHashes || []);
 
       // Send to channel
       await this.channelManager.postToChannel(
-        this.currentTopicRoom.topic.id,
+        topicId,
         message,
-        undefined, // channelOwner
+        myId, // Add the channelOwner explicitly
         undefined, // metadata
         myId // author
       );
@@ -499,9 +580,9 @@ export class ChatModel {
   }
 
   /**
-   * Check if a sender is an AI model
+   * Check if a sender is an AI model by using AIAssistantModel
    * @param senderId - The ID of the sender to check
-   * @returns true if the sender is an AI model
+   * @returns true if the sender is an AI model (LLM)
    */
   public isAISender(senderId: SHA256IdHash<Person>): boolean {
     if (!senderId) {
@@ -518,42 +599,195 @@ export class ChatModel {
     let isAI = false;
 
     try {
-      // Check #1 - Our primary method using LLMManager
-      try {
-        const models = Array.from(this.llmManager['models'].values());
-        
-        // Only check if the sender matches a model's personId - nothing else
-        const matchingModel = models.find(model => 
-          model.personId && model.personId.toString() === senderIdStr
-        );
-        
-        if (matchingModel) {
-          console.log(`[ChatModel.isAISender] Found matching LLM personId: ${matchingModel.name}`);
-          isAI = true;
-        }
-      } catch (e) {
-        console.error('[ChatModel.isAISender] Error checking LLM models:', e);
-      }
-      
-      // Check #2 - Use AIAssistantModel if available and primary check failed
-      if (!isAI && this.aiAssistantModel && typeof this.aiAssistantModel.isAIContact === 'function') {
+      // The only definitive source of truth is AIAssistantModel.isAIContact
+      if (this.aiAssistantModel && typeof this.aiAssistantModel.isAIContact === 'function') {
         try {
+          console.log(`[ChatModel.isAISender] Checking sender ${senderIdStr.substring(0,10)}... via AIAssistantModel`);
           isAI = this.aiAssistantModel.isAIContact(senderId);
           if (isAI) {
-            console.log(`[ChatModel.isAISender] AIAssistantModel identified sender as AI`);
+            console.log(`[ChatModel.isAISender] AIAssistantModel identified sender ${senderIdStr.substring(0,10)}... as AI`);
+          } else {
+            console.log(`[ChatModel.isAISender] AIAssistantModel did NOT identify sender ${senderIdStr.substring(0,10)}... as AI`);
           }
         } catch (e) {
-          console.error('[ChatModel.isAISender] Error checking with AIAssistantModel:', e);
+          console.error(`[ChatModel.isAISender] Error checking with AIAssistantModel for sender ${senderIdStr}:`, e);
         }
+      } else {
+        console.warn(`[ChatModel.isAISender] AIAssistantModel not available or isAIContact is not a function. Cannot determine if sender ${senderIdStr.substring(0,10)}... is AI.`);
       }
       
       // Cache the result before returning
       this.aiSenderCache.set(senderIdStr, isAI);
       return isAI;
     } catch (e) {
-      console.error('[ChatModel.isAISender] Uncaught error checking AI status:', e);
+      console.error(`[ChatModel.isAISender] Uncaught error checking AI status for sender ${senderIdStr}:`, e);
+      // Cache false on unexpected errors to prevent repeated failures
       this.aiSenderCache.set(senderIdStr, false);
       return false;
     }
   }
-} 
+
+  /**
+   * Check if a message is an AI message
+   * @param message The message to check
+   * @returns True if the message is from an AI
+   * @throws Error if message missing required properties for validation
+   */
+  private isAIMessage(message: ChatMessage): boolean {
+    if (!message) {
+      throw new Error('[ChatModel] Cannot validate AI message: message is null or undefined');
+    }
+
+    const senderId = message.sender;
+    if (!senderId) {
+      throw new Error('[ChatModel] Cannot validate AI message: sender is missing');
+    }
+
+    // Check for AI certificate in attachments - highest priority
+    if (message.attachments) {
+      if (hasAICertificate(message.attachments)) {
+        return true;
+      }
+    } else {
+      console.warn(`[ChatModel] Message missing attachments property for AI validation`);
+    }
+
+    // Check for explicit isAI property
+    if ((message as any).isAI === true) {
+      return true;
+    }
+
+    // Check sender through AIAssistantModel if available
+    try {
+      // First get the AIAssistantModel from appModel
+      if (this.appModel?.aiAssistantModel) {
+        return this.appModel.aiAssistantModel.isAIContact(senderId);
+      }
+      
+      // Try getting it from the instance provided directly
+      if (this.aiAssistantModel) {
+        return this.aiAssistantModel.isAIContact(senderId);
+      }
+    } catch (error) {
+      console.error(`[ChatModel] Error checking if sender ${senderId} is AI:`, error);
+    }
+
+    // All validations failed
+    return false;
+  }
+
+  /**
+   * Check if a message is a system message
+   * @param message The message to check
+   * @returns True if the message is a system message
+   * @throws Error if message missing required properties for validation
+   */
+  private isSystemMessage(message: ChatMessage): boolean {
+    if (!message) {
+      throw new Error('[ChatModel] Cannot validate system message: message is null or undefined');
+    }
+
+    // Check for direct isSystem property using type assertion
+    if ((message as any).isSystem === true) {
+      return true;
+    }
+    
+    // Check for system certificate in attachments
+    if (message.attachments) {
+      if (hasSystemCertificate(message.attachments)) {
+        return true;
+      }
+    } else {
+      console.warn(`[ChatModel] Message missing attachments property for system message validation`);
+    }
+    
+    // Text-based heuristic for system messages (fallback if no certificate)
+    const text = message.text || '';
+    if (text.startsWith('[SYSTEM]') || text.startsWith('System:')) {
+      return true;
+    }
+    
+    // All validations failed
+    return false;
+  }
+
+  /**
+   * Check if a message is from the current user
+   * @param message The message to check
+   * @returns True if the message is from the current user
+   */
+  private async isUserMessage(message: ChatMessage): Promise<boolean> {
+    try {
+      if (!message || !message.sender) return false;
+      
+      // Get current user ID
+      const myId = await this.leuteModel.myMainIdentity();
+      if (!myId) return false;
+      
+      // Check if sender matches current user
+      return message.sender.toString() === myId.toString();
+    } catch (error) {
+      console.error('[ChatModel] Error checking if message is from user:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Process a message before adding it to the messages list
+   * @param message The message to process
+   * @returns The processed message
+   * @throws Error if message doesn't meet required validation criteria
+   */
+  private async processMessage(message: ChatMessage): Promise<ProcessedMessage> {
+    // Validate the message has required properties
+    if (!message) {
+      throw new Error('[ChatModel] Cannot process null or undefined message');
+    }
+    
+    const senderId = message.sender;
+    if (!senderId) {
+      throw new Error('[ChatModel] Message is missing required sender property');
+    }
+    
+    // Check message type classifications with strict validation
+    const isUser = await this.isUserMessage(message);
+    
+    // These methods now throw if validation fails
+    let isAI = false;
+    let isSystem = false;
+    
+    try {
+      isSystem = this.isSystemMessage(message);
+    } catch (error: any) {
+      console.error('[ChatModel] Error validating system message:', error);
+      throw new Error(`[ChatModel] System message validation failed: ${error.message}`);
+    }
+    
+    // Don't check for AI if already identified as system
+    if (!isSystem) {
+      try {
+        isAI = this.isAIMessage(message);
+      } catch (error: any) {
+        console.error('[ChatModel] Error validating AI message:', error);
+        throw new Error(`[ChatModel] AI message validation failed: ${error.message}`);
+      }
+    }
+    
+    const isDelivered = true; // For now, assume all messages are delivered
+    
+    // Get hash for the message (for identification)
+    // Need to await the hash calculation
+    const hash = await calculateHashOfObj(message);
+    
+    console.log(`[ChatModel] Processing message: hash=${hash.substring(0, 8)}, sender=${senderId ? senderId.substring(0, 8) : 'unknown'}, isUser=${isUser}, isAI=${isAI}, isSystem=${isSystem}`);
+    
+    return {
+      messageRef: message,
+      hash,
+      isUser,
+      isAI,
+      isSystem,
+      isDelivered
+    };
+  }
+}

@@ -10,20 +10,13 @@ import { useTranslation } from 'react-i18next';
 import { Namespaces } from '@src/i18n/namespaces';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 
+// Define simpler methods interface
 export interface MessageListMethods {
   /**
    * Scroll to the bottom of the message list
    * @param animated Whether to animate the scroll
    */
   scrollToBottom: (animated?: boolean) => void;
-  
-  /**
-   * Scroll to bottom with specific offset for the input container
-   * @param inputTopPosition The top Y position of the input container
-   * @param margin Additional margin to add between the last message and input
-   * @param keyboardVisible Whether the keyboard is currently visible
-   */
-  scrollToBottomWithOffset: (inputTopPosition: number, margin: number, keyboardVisible: boolean) => void;
 }
 
 export interface MessageListProps {
@@ -36,26 +29,30 @@ export interface MessageListProps {
   loadingMessage: string;
   onShowSignatures?: (messageHash: string) => void;
   onScrollPositionChange?: (isAtBottom: boolean) => void;
+  // New prop to give parent direct control over whether to auto-scroll
+  autoScrollToBottom?: boolean;
+  inputHeight?: number;
 }
 
 export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({ 
   messages, 
   myPersonId,
-  onLoadMore, 
+  onLoadMore,
   contentContainerStyle, 
   isGenerating = false,
   emptyMessage,
   loadingMessage,
   onShowSignatures,
-  onScrollPositionChange
+  onScrollPositionChange,
+  autoScrollToBottom = false,
+  inputHeight = 60
 }, ref) => {
   const theme = useTheme();
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [menuVisible, setMenuVisible] = React.useState<string | null>(null);
   const [menuPosition, setMenuPosition] = React.useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const flatListRef = React.useRef<FlatList>(null);
-  const lastScrollHeight = React.useRef<number>(0);
-  const [isAtBottom, setIsAtBottom] = useState(true);
+  const userScrolledRef = useRef(false);
   
   // Animation values for typing indicator dots
   const dot1Opacity = useRef(new Animated.Value(0.4)).current;
@@ -206,48 +203,52 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
   React.useEffect(() => {
     console.log(`[MessageList] Rendering ${messages?.length || 0} messages directly (no deduplication)`);
     
-    // Add more verbose logging for debugging message display issues
+    // Debug message types
     if (messages && messages.length > 0) {
-      messages.forEach((msg, i) => {
-        if (i < 5) { // Log details for the first 5 messages
-          const text = msg.messageRef?.text || "";
-          const preview = text.length > 30 ? text.substring(0, 27) + "..." : text;
-          console.log(`[MessageList] Message #${i}: hash=${msg.hash.toString().substring(0, 10)}, isUser=${!!msg.isUser}, isAI=${!!msg.isAI}, isSystem=${!!msg.isSystem}, text="${preview}"`);
-        }
+      const aiCount = messages.filter(m => m.isAI).length;
+      const userCount = messages.filter(m => m.isUser).length;
+      const systemCount = messages.filter(m => m.isSystem).length;
+      console.log(`[MessageList] Message types - AI: ${aiCount}, User: ${userCount}, System: ${systemCount}, Total: ${messages.length}`);
+      
+      // Log a few messages for debugging
+      messages.slice(-3).forEach((msg, idx) => {
+        const idx2 = messages.length - 3 + idx;
+        console.log(`[MessageList] Recent message #${idx2}: hash=${msg.hash.toString().substring(0, 8)}, isAI=${!!msg.isAI}, isUser=${!!msg.isUser}, text="${msg.messageRef?.text?.substring(0, 20) || ''}..."`);
       });
     }
   }, [messages]);
 
-  // Clear documentation of what this component does
-  console.log('[MessageList] Render with messages length:', messages?.length || 0);
-
-  // Implement scrolling methods that can be called by the parent component
-  useImperativeHandle(ref, () => ({
-    // With inverted list, scrollToBottom actually goes to the top of the list
-    scrollToBottom: (animated = true) => {
-      if (flatListRef.current && messages.length > 0) {
-        console.log('[MessageList] Executing scrollToBottom (which scrolls to top for inverted list)');
-        try {
-          // For inverted lists, scrollToOffset(0) is like scrolling to bottom
-          flatListRef.current.scrollToOffset({ offset: 0, animated });
-        } catch (error) {
-          console.warn('[MessageList] Error in scrollToBottom:', error);
-        }
-      }
-    },
-    // Legacy method maintained for compatibility
-    scrollToBottomWithOffset: (inputTopPosition, margin, keyboardVisible) => {
-      if (!flatListRef.current || messages.length === 0) return;
-      console.log('[MessageList] Executing scrollToBottomWithOffset');
-      try {
-        // For inverted lists, scrollToOffset(0) is like scrolling to bottom
-        flatListRef.current.scrollToOffset({ offset: 0, animated: true });
-      } catch (error) {
-        console.warn('[MessageList] Error in scrollToBottomWithOffset:', error);
-      }
+  // Updated scroll to bottom function for a non-inverted list
+  const scrollToBottom = useCallback((animated = true) => {
+    if (flatListRef.current && messages.length > 0) {
+      console.log(`[MessageList] Scrolling to bottom of ${messages.length} messages, accounting for input height`);
+      
+      // For properly scrolling to the "bottom" (meaning the last message is visible above the input):
+      // 1. Get the last message's actual position
+      // 2. Ensure it's fully visible above the input area
+      
+      // Simple approach - just scroll to end and let the contentContainerStyle padding handle the spacing
+      flatListRef.current.scrollToOffset({ 
+        offset: 999999, // A very large number to ensure we scroll all the way
+        animated 
+      });
     }
+  }, [messages.length]);
+  
+  // Auto-scroll to bottom when instructed by parent
+  useEffect(() => {
+    if (autoScrollToBottom && messages.length > 0) {
+      console.log(`[MessageList] Auto-scrolling due to parent instruction, messages: ${messages.length}`);
+      scrollToBottom(true);
+    }
+  }, [autoScrollToBottom, messages.length, scrollToBottom]);
+  
+  // Expose scrollToBottom method
+  useImperativeHandle(ref, () => ({
+    scrollToBottom
   }));
 
+  // Handle refresh pull (for loading older messages)
   const handleRefresh = React.useCallback(async () => {
     if (!onLoadMore) return;
     setIsRefreshing(true);
@@ -325,6 +326,9 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
 
   // Use memoized render item function with our new optimized component
   const renderItem = React.useCallback(({ item, index }: { item: ChatMessageCard, index: number }) => {
+    // Get previous message for a non-inverted list
+    const previousMessage = index > 0 ? messages[index - 1] : undefined;
+
     // Check if this is an error message
     if (item.isError) {
       return (
@@ -357,6 +361,7 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
         markdownStyles={markdownStyles}
         setMenuVisible={setMenuVisible}
         menuPosition={menuPosition}
+        previousMessage={previousMessage}
       />
     );
   }, [
@@ -369,80 +374,29 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     setMenuVisible,
     menuPosition,
     myPersonId,
-    theme.colors
+    theme.colors,
+    messages
   ]);
 
-  // Handle scroll events to detect if we're at the bottom
+  // Improved handleScroll that detects user scrolling and tracks position
   const handleScroll = useCallback((event: any) => {
+    // Mark that user has scrolled manually, so auto-scroll doesn't override
+    userScrolledRef.current = true;
+    
     const { layoutMeasurement, contentOffset, contentSize } = event.nativeEvent;
     
-    // For inverted lists:
-    // - When at the most recent messages (visually bottom), contentOffset.y is near 0
-    // - When scrolled up to older messages, contentOffset.y becomes increasingly negative
-    const isScrolledToBottom = contentOffset.y > -10; // Small threshold for "at bottom" detection
+    // For a non-inverted list, we're at the bottom when we've scrolled most of the way down
+    // We use a more generous threshold (100px from the max scroll position) to consider "at bottom"
+    // This makes it easier for users to trigger the "at bottom" state
+    const maxScroll = contentSize.height - layoutMeasurement.height;
+    const currentScroll = contentOffset.y;
+    const isAtBottom = maxScroll - currentScroll < 100;
     
-    // Only update if the value changed to avoid unnecessary renders
-    if (isScrolledToBottom !== isAtBottom) {
-      setIsAtBottom(isScrolledToBottom);
-      
-      // Notify parent if callback is provided
-      if (onScrollPositionChange) {
-        onScrollPositionChange(isScrolledToBottom);
-      }
+    // Always notify parent about position
+    if (onScrollPositionChange) {
+      onScrollPositionChange(isAtBottom);
     }
-  }, [isAtBottom, onScrollPositionChange]);
-
-  // Handle scroll errors that can happen with scrollToIndex when layout isn't ready
-  const handleScrollToIndexFailed = (info: { index: number; highestMeasuredFrameIndex: number; averageItemLength: number; }) => {
-    console.warn('[MessageList] Failed to scroll to index', info);
-    // Wait a bit and try again with the offset approach as fallback
-    setTimeout(() => {
-      if (flatListRef.current) {
-        flatListRef.current.scrollToEnd({ animated: true });
-      }
-    }, 100);
-  };
-
-  // Estimate item heights for better scrolling
-  const getItemLayout = useCallback((data: any, index: number) => {
-    const estimatedHeight = 80; // Average height estimation for messages
-    return {
-      length: estimatedHeight,
-      offset: estimatedHeight * index,
-      index,
-    };
-  }, []);
-
-  // Add an effect to scroll to the start (which is the bottom for inverted lists) when messages load
-  useEffect(() => {
-    if (messages.length > 0 && flatListRef.current) {
-      console.log('[MessageList] Initial messages loaded, scrolling to start/bottom');
-      // Short delay to ensure the list has rendered
-      setTimeout(() => {
-        if (flatListRef.current) {
-          // For inverted lists, scrollToOffset(0) scrolls to the most recent messages
-          flatListRef.current.scrollToOffset({ offset: 0, animated: false });
-          // Make sure we update the bottom state
-          setIsAtBottom(true);
-          // Notify parent about being at bottom
-          if (onScrollPositionChange) {
-            onScrollPositionChange(true);
-          }
-        }
-      }, 100); // Short delay for initial render
-    }
-  }, [messages.length, onScrollPositionChange]);
-
-  // Component instance ID for tracking (stable across renders)
-  const instanceId = useRef(`messagelist-${Math.random().toString(36).substring(2, 10)}`);
-  
-  // Log creation only once on mount
-  useEffect(() => {
-    console.log(`[MessageList] Component instance ${instanceId.current} mounted`);
-    return () => {
-      console.log(`[MessageList] Component instance ${instanceId.current} unmounted`);
-    };
-  }, []);
+  }, [onScrollPositionChange]);
 
   return (
     <View style={styles.container}>
@@ -451,51 +405,22 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
         data={messages}
         keyExtractor={keyExtractor}
         renderItem={renderItem}
-        inverted={false}
-        
+        inverted={false}  // Changed to false to have newest messages at the bottom
         onScroll={handleScroll}
-        scrollEventThrottle={100} // More frequent updates for better detection
-        
-        removeClippedSubviews={false}
-        maxToRenderPerBatch={10}
-        windowSize={10}
-        initialNumToRender={20}
-        onScrollToIndexFailed={handleScrollToIndexFailed}
-        getItemLayout={getItemLayout}
-        
-        // Performance optimizations for large chat history
-        updateCellsBatchingPeriod={50}
-        
-        // Add key to force re-render when messages change
-        key={`messages-${messages.length}`}
-        
-        onLayout={() => {
-          // When layout happens, attempt scroll to bottom
-          if (isAtBottom && flatListRef.current) {
-            flatListRef.current.scrollToOffset({ offset: 0, animated: false });
-          }
-          console.log('[MessageList] Layout changed');
-        }}
-        
+        scrollEventThrottle={500} // Increase throttle to reduce scroll events
+        removeClippedSubviews={true} // Enable this optimization for better performance
+        maxToRenderPerBatch={6} // Reduce batch size to improve rendering performance
+        initialNumToRender={10}
+        windowSize={10} // Reduce window size to render fewer items at once
+        updateCellsBatchingPeriod={100} // Increase batching period for better performance
+        ItemSeparatorComponent={null} // Remove separators
+        ListHeaderComponent={null} // Hide "Load More" button but keep pagination infrastructure
+        ListFooterComponent={null}
         onContentSizeChange={(width, height) => {
-          // Track content size changes and notify parent, but don't auto-scroll
-          if (height !== lastScrollHeight.current) {
-            console.log('[MessageList] Content size changed:', height);
-            lastScrollHeight.current = height;
-            
-            // If we're already at the bottom, stay at the bottom when content changes
-            if (isAtBottom && flatListRef.current) {
-              console.log('[MessageList] Already at bottom, scrolling to new content');
-              flatListRef.current.scrollToOffset({ offset: 0, animated: false });
-            }
-            
-            // Notify parent about content size changes
-            if (onScrollPositionChange) {
-              onScrollPositionChange(isAtBottom);
-            }
+          if (autoScrollToBottom && messages.length > 0) {
+            scrollToBottom(true);
           }
         }}
-        
         ListEmptyComponent={
           <View style={styles.centerContainer}>
             <Text style={{ color: theme.colors.onSurface }}>
@@ -505,19 +430,8 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
         }
         contentContainerStyle={[
           styles.list,
-          contentContainerStyle,
-          { justifyContent: 'flex-end' }
+          contentContainerStyle
         ]}
-        refreshControl={
-          onLoadMore ? (
-            <RefreshControl
-              refreshing={isRefreshing}
-              onRefresh={handleRefresh}
-              colors={[theme.colors.primary]}
-              tintColor={theme.colors.onSurface}
-            />
-          ) : undefined
-        }
         style={{ flex: 1 }}
       />
     </View>
@@ -527,16 +441,20 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: 'transparent',
   },
   list: {
     flexGrow: 1,
-    padding: 10,
+    padding: 10, 
+    paddingBottom: 120,
+    backgroundColor: 'transparent',
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
+    backgroundColor: 'transparent',
   },
   typingIndicator: {
     marginTop: 8,
@@ -548,6 +466,9 @@ const styles = StyleSheet.create({
   typingDots: {
     flexDirection: 'row',
     marginRight: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 8,
   },
   dot: {
     width: 8,
@@ -565,6 +486,7 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     marginVertical: 4,
     maxWidth: '90%',
+    backgroundColor: 'transparent',
   },
   errorMessage: {
     backgroundColor: '#ffdddd',
@@ -574,4 +496,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#ff0000',
   },
+  thinkingView: {
+    marginTop: 10,
+    marginBottom: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 10,
+  },
+  header: {
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 10,
+  }
 }); 

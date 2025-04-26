@@ -13,7 +13,8 @@ export const DEFAULT_LLM_SETTINGS = {
   batchSize: 512,
   contextSize: 2048,
   enableAutoSummary: false,
-  enableAutoResponse: false
+  enableAutoResponse: false,
+  defaultPrompt: "You are a helpful and friendly AI assistant. You provide thoughtful, concise, and accurate responses. You acknowledge when you don't know something instead of making up information. You're conversational but focused on being genuinely helpful."
 };
 
 /**
@@ -29,6 +30,7 @@ export interface GlobalLLMSettings {
   maxTokens: number;
   enableAutoSummary: boolean;
   enableAutoResponse: boolean;
+  defaultPrompt: string; // Default system prompt to use for conversations
 }
 
 /**
@@ -68,7 +70,8 @@ export class LLMSettingsManager {
       temperature: DEFAULT_LLM_SETTINGS.temperature,
       maxTokens: DEFAULT_LLM_SETTINGS.maxTokens,
       enableAutoSummary: DEFAULT_LLM_SETTINGS.enableAutoSummary,
-      enableAutoResponse: DEFAULT_LLM_SETTINGS.enableAutoResponse
+      enableAutoResponse: DEFAULT_LLM_SETTINGS.enableAutoResponse,
+      defaultPrompt: DEFAULT_LLM_SETTINGS.defaultPrompt
     };
   }
   

@@ -80,10 +80,7 @@ export function Chat({
   
   // Log component creation only once
   React.useEffect(() => {
-    console.log(`[Chat] Component instance ${instanceId.current} mounted`, { 
-      hasOnSendMessageHandler: !!onSendMessage, 
-      time: new Date().toISOString()
-    });
+    console.log(`[Chat] Component instance ${instanceId.current} mounted`);
     return () => {
       console.log(`[Chat] Component instance ${instanceId.current} unmounted`);
     };
@@ -102,9 +99,9 @@ export function Chat({
   const [showTopicName, setShowTopicName] = useState(true);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [isAtBottom, setIsAtBottom] = useState(true);
+  const [shouldAutoScroll, setShouldAutoScroll] = useState(false);
   const inputContainerRef = useRef(null);
   const inputMeasurements = useRef({ y: 0, height: 0 });
-  const scrollTimeoutRef = useRef<number | null>(null);
   
   // Add animation for loading indicator
   const loadingOpacity = useRef(new Animated.Value(0)).current;
@@ -120,81 +117,27 @@ export function Chat({
   
   const [myPersonId, setMyPersonId] = useState<SHA256IdHash<Person> | undefined>();
   
-  // Subscribe to message updates from ChatModel
-  useEffect(() => {
-    // Clear messages first to avoid duplicates during re-render
-    setMessages([]);
-    
-    // Get initial messages
-    const initialMessages = chatModel.getMessages();
-    console.log(`[Chat] Loaded ${initialMessages.length} initial messages`);
-    
-    // Set messages directly without deduplication
-    setMessages(initialMessages);
-    
-    // Store in ref for comparison
-    messagesRef.current = initialMessages;
-    
-    // Mark initial load as complete if we have messages
-    if (initialMessages.length > 0) {
-      setIsInitialLoadComplete(true);
+  // Memoize the ChatModel reference to prevent unnecessary re-renders
+  const chatModelRef = useRef(chatModel);
+  
+  // Simple scrollToBottom function that uses MessageList's native implementation
+  const scrollToBottom = useCallback(() => {
+    if (messageListRef.current) {
+      console.log(`[Chat] Manual scroll to bottom triggered for ${messages.length} messages`);
+      // Pass the animated parameter as true for smooth scrolling
+      messageListRef.current.scrollToBottom(true);
+      
+      // Update state after scrolling
+      setIsAtBottom(true);
     }
-    
-    // Subscribe to updates
-    const listener = () => {
-      console.log('[Chat] Messages updated, loading new messages');
-      
-      // Get fresh messages directly without deduplication
-      const updatedMessages = chatModel.getMessages();
-      console.log(`[Chat] Setting ${updatedMessages.length} messages`);
-      
-      // Check if any new messages were added since last update
-      if (updatedMessages.length > messagesRef.current.length) {
-        // New messages were added, check if any is from AI
-        const newMessages = updatedMessages.slice(messagesRef.current.length);
-        const hasNewAIMessage = newMessages.some(msg => msg.isAI);
-        
-        // If there's a new AI message, reset the generating state
-        if (hasNewAIMessage) {
-          console.log('[Chat] New AI message received, stopping generating state');
-          setIsGenerating(false);
-          setIsProcessing(false);
-        }
-      }
-      
-      // Set the messages directly
-      messagesRef.current = updatedMessages;
-      setMessages(updatedMessages);
-      
-      // Mark initial load as complete once we receive messages
-      if (updatedMessages.length > 0) {
-        setIsInitialLoadComplete(true);
-      }
-    };
-    
-    console.log('[Chat] Setting up subscription to onMessagesUpdate');
-    const unsubscribe = chatModel.onMessagesUpdate.listen(listener);
-    
-    // Return cleanup function
-    return () => {
-      console.log('[Chat] Cleaning up message update subscription');
-      unsubscribe();
-    };
+  }, [messages.length]);
+  
+  // Update the ref if the chat model changes
+  useEffect(() => {
+    chatModelRef.current = chatModel;
   }, [chatModel]);
   
-  // Enter topic room on initialization (already handled by TopicScreen)
-  useEffect(() => {
-    if (!room) {
-      const currentRoom = chatModel.getCurrentTopicRoom();
-      if (currentRoom) {
-        console.log('[Chat] Using already initialized room');
-      } else {
-        console.log('[Chat] No room initialized yet');
-      }
-    }
-  }, [chatModel, room]);
-
-  // Fetch myPersonId
+  // Fetch myPersonId - needed for message ownership
   useEffect(() => {
     let isMounted = true;
     const fetchMyPersonId = async () => {
@@ -223,124 +166,133 @@ export function Chat({
     fetchMyPersonId();
     return () => { isMounted = false; };
   }, [chatModel]);
-
-  // ------------------------------------
-  // Scrolling behavior control
-  // ------------------------------------
   
-  // Measure input container position - consolidated implementation
-  const measureInputContainer = useCallback(() => {
-    if (inputContainerRef.current) {
-      const nodeHandle = findNodeHandle(inputContainerRef.current);
-      if (nodeHandle !== null) {
-        if (Platform.OS === 'ios') {
-          UIManager.measure(
-            nodeHandle,
-            (x, y, width, height, pageX, pageY) => {
-              inputMeasurements.current = { y: pageY, height };
-              console.log('[Chat] Input container measured:', inputMeasurements.current);
-            }
-          );
-        } else {
-          // Android requires different approach
-          UIManager.measureInWindow(
-            nodeHandle,
-            (x, y, width, height) => {
-              inputMeasurements.current = { y, height };
-              console.log('[Chat] Input container measured (Android):', inputMeasurements.current);
-            }
-          );
-        }
-      }
-    }
-  }, []);
-  
-  // Track when we should scroll to new messages
-  const [shouldScrollToNew, setShouldScrollToNew] = useState(false);
-  
-  // Primary scroll function - scrolls to bottom with proper positioning
-  const scrollToBottom = useCallback(() => {
-    if (messageListRef.current && messages.length > 0) {
-      console.log('[Chat] Executing scrollToBottom - inverted list scrolls to top');
-      try {
-        if (messageListRef.current) {
-          // For inverted lists, scrollToBottom() scrolls to the most recent messages
-          messageListRef.current.scrollToBottom(true);
-        }
-      } catch (error) {
-        console.warn('[Chat] Error scrolling:', error);
-      }
-      // Update state to reflect we're at the bottom now
-      setIsAtBottom(true);
-    }
-  }, [messages.length]);
-  
-  // Handle general content changes that might require scrolling
-  const handleContentChange = useCallback(() => {
-    // With inverted list, we're always at the bottom
-    console.log('[Chat] Content changed - no need to scroll with inverted list');
-  }, []);
-
-  // Updates scroll position state based on FlatList scroll events
-  const handleScrollPositionChange = useCallback((atBottom: boolean) => {
-    console.log('[Chat] Scroll position changed, atBottom:', atBottom);
+  // Get messages from the model and ensure they're in the correct order for display
+  // Reverse the order to show newest messages at the bottom
+  const getOrderedMessages = useCallback(() => {
+    if (!chatModelRef.current) return [];
     
-    // Always update the state to ensure visibility changes are applied
-    setIsAtBottom(atBottom);
-  }, []);
-
-  // Scroll when new messages arrive, if we're at the bottom
-  useEffect(() => {
-    if (messages.length > 0 && shouldScrollToNew && isAtBottom) {
-      console.log('[Chat] New message while at bottom, scrolling');
-      scrollToBottom();
-      
-      // Reset the flag after handling new message
-      if (shouldScrollToNew) {
-        setShouldScrollToNew(false);
-      }
+    // Get messages from the ChatModel
+    const modelMessages = chatModelRef.current.getMessages();
+    
+    // The messages from ChatModel are sorted newest first (index 0 is newest)
+    // For display in the UI, we need oldest first (index 0 is oldest)
+    // So we reverse the array
+    const displayMessages = [...modelMessages].reverse();
+    
+    // Log the reversed messages to verify order
+    if (displayMessages.length > 0) {
+      console.log(`[Chat] Display order validation - first (oldest): ${displayMessages[0]?.hash?.toString()?.substring(0, 8)}, last (newest): ${displayMessages[displayMessages.length-1]?.hash?.toString()?.substring(0, 8)}`);
     }
-  }, [messages, shouldScrollToNew, isAtBottom, scrollToBottom]);
+    
+    return displayMessages;
+  }, []);
   
-  // Initial loading - scroll to bottom once messages are loaded
+  // Replace the relevant useEffect with the new ordering logic
   useEffect(() => {
-    if (messages.length > 0) {
-      console.log('[Chat] Messages loaded - scrolling to most recent messages');
-      // Force scroll to bottom on initial load
+    console.log(`[Chat] Setting up message subscription for instance ${instanceId.current}`);
+    
+    // Clear messages first to avoid duplicates during re-render
+    setMessages([]);
+    setIsInitialLoadComplete(false);
+    
+    // Verify the ChatModel reference
+    console.log(`[Chat] ChatModel available: ${!!chatModelRef.current}, has getMessages: ${!!chatModelRef.current?.getMessages}`);
+    if (chatModelRef.current) {
+      console.log(`[Chat] ChatModel currentTopic: ${chatModelRef.current.currentTopic}, has currentTopicRoom: ${!!chatModelRef.current["currentTopicRoom"]}`);
+    }
+    
+    // Get initial messages
+    const initialMessages = getOrderedMessages();
+    console.log(`[Chat] Loaded ${initialMessages.length} initial messages`);
+    
+    // Debug log all initial messages
+    if (initialMessages.length > 0) {
+      initialMessages.forEach((msg, idx) => {
+        console.log(`[Chat] Initial message #${idx}: hash=${msg.hash.toString().substring(0, 8)}, isAI=${!!msg.isAI}, isUser=${!!msg.isUser}, text="${msg.messageRef?.text?.substring(0, 20) || ''}..."`);
+      });
+    } else {
+      console.log(`[Chat] No initial messages to display - FORCING REFRESH OF MESSAGES`);
+      // Force a refresh of messages as a last resort
       setTimeout(() => {
-        scrollToBottom();
-        setIsAtBottom(true);
-      }, 100);
+        if (chatModelRef.current && typeof chatModelRef.current.refreshMessages === 'function') {
+          console.log(`[Chat] Forcing message refresh via refreshMessages()`);
+          chatModelRef.current.refreshMessages().catch(e => {
+            console.error(`[Chat] Error forcing message refresh:`, e);
+          });
+        }
+      }, 500);
     }
-  }, [messages.length, scrollToBottom]);
-  
-  // Measure on important layout changes
-  useEffect(() => {
-    // Measure after initial layout
-    const initialTimer = setTimeout(measureInputContainer, 500);
     
-    // Cleanup
-    return () => clearTimeout(initialTimer);
-  }, [measureInputContainer]);
-  
-  // Measure when keyboard visibility changes
-  useEffect(() => {
-    const timer = setTimeout(measureInputContainer, 300);
-    return () => clearTimeout(timer);
-  }, [keyboardVisible, measureInputContainer]);
-  
-  // Listen to keyboard events
+    // Set messages directly 
+    setMessages(initialMessages);
+    
+    // Store in ref for comparison
+    messagesRef.current = initialMessages;
+    
+    // Mark initial load as complete if we have messages
+    if (initialMessages.length > 0) {
+      setIsInitialLoadComplete(true);
+      // Signal to scroll to bottom on initial load
+      console.log(`[Chat] Setting shouldAutoScroll=true for initial ${initialMessages.length} messages`);
+      setShouldAutoScroll(true);
+    }
+    
+    // Subscribe to updates using the ref to prevent dependency changes
+    const listener = () => {
+      console.log('[Chat] Messages updated, loading new messages');
+      
+      // Get fresh messages in the correct order
+      const updatedMessages = getOrderedMessages();
+      console.log(`[Chat] Setting ${updatedMessages.length} messages (was ${messagesRef.current.length})`);
+      
+      // Debug log added messages
+      if (updatedMessages.length > messagesRef.current.length) {
+        const newMessages = updatedMessages.slice(-(updatedMessages.length - messagesRef.current.length));
+        console.log(`[Chat] ${newMessages.length} new messages:`);
+        newMessages.forEach((msg, idx) => {
+          console.log(`[Chat] New message #${idx}: hash=${msg.hash.toString().substring(0, 8)}, isAI=${!!msg.isAI}, isUser=${!!msg.isUser}, text="${msg.messageRef?.text?.substring(0, 20) || ''}..."`);
+        });
+      } else if (updatedMessages.length < messagesRef.current.length) {
+        console.log(`[Chat] Message count decreased from ${messagesRef.current.length} to ${updatedMessages.length}!`);
+      }
+      
+      // Check if any new messages were added since last update
+      const hadNewMessages = updatedMessages.length > messagesRef.current.length;
+      
+      // Update the messages
+      setMessages(updatedMessages);
+      messagesRef.current = updatedMessages;
+      
+      // Auto-scroll if we receive new messages while already at the bottom
+      if (hadNewMessages && isAtBottom) {
+        console.log(`[Chat] New messages while at bottom (${updatedMessages.length} total) - triggering auto-scroll`);
+        setShouldAutoScroll(true);
+      }
+    };
+    
+    // Setup subscription to updates
+    console.log(`[Chat] Setting up subscription to onMessagesUpdate`);
+    let unsubscribeFromMessagesUpdate = () => {};
+    if (chatModelRef.current) {
+      unsubscribeFromMessagesUpdate = chatModelRef.current.onMessagesUpdate.listen(listener);
+    }
+    
+    // Return cleanup function
+    return () => {
+      unsubscribeFromMessagesUpdate();
+    };
+  }, [chatModel, getOrderedMessages]);
+
+  // Handle keyboard showing - only auto-scroll if at bottom
   useEffect(() => {
     const keyboardDidShowListener = Keyboard.addListener(
       'keyboardDidShow',
       () => {
         setKeyboardVisible(true);
-        // When keyboard appears, explicitly scroll to bottom to ensure latest messages are visible
-        if (messageListRef.current && messages.length > 0) {
-          setTimeout(() => {
-            messageListRef.current?.scrollToBottom(false);
-            setIsAtBottom(true);
-          }, 100);
+        // Only auto-scroll if already at bottom
+        if (isAtBottom) {
+          setShouldAutoScroll(true);
         }
       }
     );
@@ -354,11 +306,31 @@ export function Chat({
       keyboardDidShowListener.remove();
       keyboardDidHideListener.remove();
     };
-  }, [messages.length]);
+  }, [isAtBottom]);
+
+  // Handle scroll position changes
+  const handleScrollPositionChange = useCallback((atBottom: boolean) => {
+    if (atBottom !== isAtBottom) {
+      console.log(`[Chat] Scroll position changed to ${atBottom ? 'bottom' : 'not bottom'}, messages: ${messages.length}`);
+      setIsAtBottom(atBottom);
+    }
+  }, [isAtBottom, messages.length]);
+
+  // Reset auto-scroll flag after a short delay to prevent continuous scrolling
+  useEffect(() => {
+    if (shouldAutoScroll) {
+      const timer = setTimeout(() => {
+        console.log(`[Chat] Resetting shouldAutoScroll flag, messages: ${messages.length}`);
+        setShouldAutoScroll(false);
+      }, 100);
+      
+      return () => clearTimeout(timer);
+    }
+  }, [shouldAutoScroll, messages.length]);
 
   // Handle sending a message
   const handleSendMessage = useCallback((content: string) => {
-    console.log(`[Chat] handleSendMessage called on instance ${instanceId.current} with content: ${content}`);
+    console.log(`[Chat] handleSendMessage called with content: ${content}`);
     
     // Validate the content
     if (!content || content.trim() === '') {
@@ -392,14 +364,12 @@ export function Chat({
       // Update UI with the temporary message
       setMessages(prevMessages => [...prevMessages, userMessage]);
       
-      // Set BOTH processing states to show loading indicator
+      // Set processing states
       setIsProcessing(true);
       setIsGenerating(true);
       
-      // Scroll to bottom immediately to show the new message
-      setTimeout(() => {
-        scrollToBottom();
-      }, 50);
+      // Always scroll to show new user message
+      setShouldAutoScroll(true);
       
       // Call the callback - fail fast on errors
       console.log('[Chat] Calling provided onSendMessage handler');
@@ -431,14 +401,12 @@ export function Chat({
           setMessages(prevMessages => [...prevMessages, errorMessage]);
           
           // Scroll to show the error
-          setTimeout(() => {
-            scrollToBottom();
-          }, 50);
+          setShouldAutoScroll(true);
         });
     } else {
       console.warn('[Chat] No onSendMessage handler provided');
     }
-  }, [onSendMessage, instanceId, scrollToBottom]);
+  }, [onSendMessage]);
 
   // Reference to the last message we sent to avoid duplicates
   const lastSentMessageRef = useRef<string | null>(null);
@@ -493,9 +461,11 @@ export function Chat({
     }
   };
 
+  // Function to load more messages for pagination
   const loadNextBatch = async () => {
     // For now, we'll just log this as the ChatModel doesn't support pagination yet
     console.log('[Chat] Load next batch requested, but not implemented');
+    // In the future, this would call the ChatModel's method to load the next batch of messages
   };
 
   // Handle showing signatures
@@ -503,11 +473,22 @@ export function Chat({
     router.push(`/(screens)/messages/signatures/${messageHash}`);
   };
 
-  // When messages change, we don't need special handling with inverted list
+  // When messages change, we don't need special handling
   useEffect(() => {
     // Just update the reference
     messagesRef.current = messages;
   }, [messages]);
+
+  // Ensure we don't have duplicate loading states
+  useEffect(() => {
+    // If we detect both loading indicators active at once (duplicate state)
+    if (isProcessing && isGenerating) {
+      // Log the issue
+      console.log('[Chat] Detected duplicate loading states, resetting isProcessing');
+      // Reset one of the states to avoid duplicate indicators
+      setIsProcessing(false);
+    }
+  }, [isProcessing, isGenerating]);
 
   // Add a function to calculate proper scroll button position
   const getScrollButtonPosition = () => {
@@ -699,20 +680,19 @@ export function Chat({
             loadingMessage={isGenerating ? tMessages('generating') : tMessages('loading')}
             contentContainerStyle={{ 
               paddingTop: insets.top + (showTopicName ? 60 : 10),
-              paddingBottom: Math.max(180, insets.bottom + 120),
+              paddingBottom: insets.bottom + 80, // Return to the original padding value
             }}
             onShowSignatures={handleShowSignatures}
             onScrollPositionChange={handleScrollPositionChange}
+            autoScrollToBottom={shouldAutoScroll}
+            inputHeight={inputMeasurements.current.height || 60}
           />
         </View>
         
         {/* Scroll to bottom button - only shows when not at bottom */}
         {!isAtBottom && (
           <TouchableOpacity 
-            style={[
-              styles.scrollButton,
-              { bottom: getScrollButtonPosition() }
-            ]} 
+            style={styles.scrollButton} 
             onPress={scrollToBottom}
             activeOpacity={0.7}
           >
@@ -771,11 +751,18 @@ export function Chat({
           </Animated.View>
         )}
         
-        {/* Input toolbar with ref for measurements */}
+        {/* Input toolbar */}
         <View 
           ref={inputContainerRef}
           style={styles.inputWrapper}
-          onLayout={measureInputContainer}
+          onLayout={(event) => {
+            const { height } = event.nativeEvent.layout;
+            inputMeasurements.current = { 
+              ...inputMeasurements.current, 
+              height,
+              y: event.nativeEvent.layout.y
+            };
+          }}
         >
           <InputToolbar
             isProcessing={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
@@ -842,6 +829,7 @@ const styles = StyleSheet.create({
   scrollButton: {
     position: 'absolute',
     right: 16,
+    bottom: 80,
     zIndex: 100,
     width: 40,
     height: 40,
@@ -856,24 +844,6 @@ const styles = StyleSheet.create({
     elevation: 5,
     borderWidth: 1,
     borderColor: 'rgba(0, 0, 0, 0.1)',
-  },
-  scrollToBottomButton: {
-    position: 'absolute',
-    right: 16,
-    zIndex: 10,
-  },
-  scrollToBottomButtonTouchable: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    elevation: 5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 3,
   },
   loadingIndicatorContainer: {
     position: 'absolute',

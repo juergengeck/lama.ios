@@ -47,18 +47,19 @@
   - IntegerValue (with optional min/max)
   - NumberValue (with optional min/max)
   - BooleanValue
+  - StringifiableValue (for complex values that serialize to strings)
 - Reference Types:
-  - ReferenceToObj (with type constraints)
+  - ReferenceToObj (with type constraints via allowedTypes Set)
   - ReferenceToId (with versioned type constraints)
   - ReferenceToClob (UTF-8 content)
   - ReferenceToBlob (binary content)
 - Collection Types:
   - MapValue (with key/value type constraints)
-  - BagValue (multiset implementation)
+  - BagValue (multiset implementation allowing duplicates)
   - ArrayValue (ordered collection)
   - SetValue (unique items)
 - Nested Object Type:
-  - ObjectValue (for complex nested structures)
+  - ObjectValue (for complex nested structures with rules array)
 
 ### Object Serialization
 - Objects are converted to microdata format for storage
@@ -82,22 +83,26 @@
   - Browser
   - React Native
   - Expo
+  - Expo-Mock (Node.js-based implementation that mimics Expo)
 - Platform-specific implementations in system/ directory
 - Build process adapts to target platform
 - Platform-specific storage and encryption implementations
+- Platform detection at runtime in system/platform.ts
+- QUIC transport implementation for supported platforms
 
 ## Key Features
 
 ### Storage
 - Flexible storage backend
 - Optional encryption for file names and contents
-- Supports hierarchical storage with configurable subdirectory depth
+- Supports hierarchical storage with configurable subdirectory depth (nHashCharsForSubDirs)
 - Platform-specific storage implementations
 - Handles storage initialization timeouts (especially for browsers)
 - Content-addressed system where object IDs are SHA256 hashes of content
-- Versioned object storage with version tracking
+- Versioned object storage with version tracking through VersionNode objects
 - Support for ID objects and reference integrity
 - Cache mechanisms for efficient ID hash lookup
+- Supports BLOB and CLOB storage for binary and text content
 
 ### Security
 - Cryptographic hashing for object identification
@@ -110,15 +115,16 @@
 
 ### Object Management
 - Recipe-based object definition
-- Version control for objects
-- ID object support with virtual attributes
-- Reverse map functionality
-- Microdata conversion utilities
-- Immutable object tracking support
+- Version control for objects through VersionHead, VersionNodeChange, and VersionNodeMerge objects
+- ID object support with virtual attributes (`data-id-object="true"`)
+- Reverse map functionality with configurable types and properties
+- Microdata conversion utilities (object-to-microdata and microdata-to-object)
+- Immutable object tracking support through createReadonlyTrackingObj
 - Object creation validation against recipes
-- Type-safe reference handling
+- Type-safe reference handling with SHA256Hash and SHA256IdHash
 - Support for versioned and unversioned objects
 - CRDT support with merging capabilities
+- Rule inheritance for recipe composition
 
 ### Relationship Management
 - Object relationships are maintained through independent but related entities:

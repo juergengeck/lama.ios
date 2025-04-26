@@ -48,6 +48,8 @@ import type { LLMSettings } from '../../types/ai';
 import { ModelService } from '../../services/ModelService';
 // Import LlamaModel here instead of dynamically
 import { LlamaModel } from './LlamaModel';
+// Remove the problematic import
+// import type { toggleNativeLog, addNativeLogListener } from 'llama.rn';
 
 // Debug imports
 import { startLogger } from '@refinio/one.core/lib/logger.js';
@@ -135,6 +137,12 @@ interface IChannelManager {
   getObjects(options: any): Promise<any[]>;
 }
 
+// Interface for llama.rn module
+interface LlamaRN {
+  toggleNativeLog?(enabled: boolean): Promise<void>;
+  addNativeLogListener?(callback: (level: string, text: string) => void): { remove: () => void };
+}
+
 /**
  * Helper function to get filename from URI
  * @deprecated Use the normalizeFilename function from one.core instead
@@ -212,7 +220,6 @@ export class LLMManager {
   private models = new Map<string, LLM>();
   private modelSettings = new Map<string, LLMSettings>();
   private objectHashes = new Map<string, { hash: string, idHash: string }>();
-  private modelLoadState = new Map<string, boolean>();
   private _modelsLoaded = false;
   private _llmModelChangedEvent = new OEvent<(model: LLM) => void>();
   // Cache to store personId mappings for quick lookup
@@ -1015,7 +1022,6 @@ export class LLMManager {
       
       // Remove from memory cache
       this.models.delete(modelId);
-      this.modelLoadState.delete(modelId);
       this.modelPaths.delete(modelId);
       
       // Emit model removed event
@@ -1951,15 +1957,16 @@ export class LLMManager {
       
       // If the context has a getState method, check if it's in 'ready' state
       if (context && typeof context.getState === 'function') {
-        const state = context.getState();
+        // FIX: Explicitly check state against ready/generating values
+        const state = context.getActiveState();
         
         // Only consider 'ready' contexts as truly loaded
-        if (state === 'ready') {
-          return true;
+        if (state === 'ready' || state === 'generating') {
+          return true; 
+        } else {
+          // Log the actual state for debugging if not ready/generating
+          console.log(`[LLMManager] isModelLoaded check: Model ${modelIdHash} context exists but state is ${state}`);
         }
-        
-        // Log the actual state for debugging
-        console.log(`[LLMManager] Model ${modelIdHash} context exists but state is ${state}`);
         return false;
       }
     }
@@ -1993,32 +2000,32 @@ export class LLMManager {
    */
   public async hasValidContext(modelIdHash: string): Promise<boolean> {
     try {
+      // Get the LlamaModel singleton
+      const llamaModel = LlamaModel.getInstance();
+      
       // First check if the model is loaded at all
       if (!this.isModelLoaded(modelIdHash)) {
         console.log(`[LLMManager] Model ${modelIdHash} is not loaded`);
         return false;
       }
       
-      const modelContext = this.modelContexts.get(modelIdHash);
-      if (!modelContext) {
-        console.log(`[LLMManager] Model ${modelIdHash} context not found`);
-        return false;
+      // Check if the LlamaModel is in a ready state
+      if (typeof llamaModel.isReady === 'function') {
+        const isReady = llamaModel.isReady();
+        console.log(`[LLMManager] Model ${modelIdHash} context check: isReady = ${isReady}`);
+        return isReady;
       }
       
-      // Check if the context has essential methods
-      if (typeof modelContext.complete !== 'function') {
-        console.error(`[LLMManager] Model ${modelIdHash} context missing complete method`);
-        return false;
+      // If isReady doesn't exist, fallback to checking model state
+      if (typeof llamaModel.getActiveState === 'function') {
+        const state = llamaModel.getActiveState();
+        const isValid = state === 'ready';
+        console.log(`[LLMManager] Model ${modelIdHash} context validation via state: ${state} (valid: ${isValid})`);
+      return isValid;
       }
       
-      // If the model context has a validateContext method (like LlamaModel), use it
-      if (typeof modelContext.validateContext === 'function') {
-        const isValid = await modelContext.validateContext();
-        console.log(`[LLMManager] Model ${modelIdHash} context validation: ${isValid}`);
-        return isValid;
-      }
-      
-      // If we don't have a specific validation method, assume it's valid if loaded
+      // If we can't validate, assume it's valid if it's loaded
+      console.log(`[LLMManager] Cannot validate model ${modelIdHash} context, assuming valid`);
       return true;
     } catch (error) {
       console.error(`[LLMManager] Error validating context for model ${modelIdHash}:`, error);
@@ -2041,25 +2048,8 @@ export class LLMManager {
    * @param inUse Whether the context is in use
    */
   public setContextInUse(modelIdHash: string, inUse: boolean): void {
-    const currentLoadState = this.modelLoadState.get(modelIdHash);
-    if (!currentLoadState) {
-      console.warn(`[LLMManager] Attempted to set usage state for non-existent model ${modelIdHash}`);
-      return;
-    }
-    
-    const newState = inUse ? 'in_use' : 'ready';
-    console.log(`[LLMManager] Model ${modelIdHash} state: ${currentLoadState} → ${newState}`);
-    
-    if (inUse) {
-      this.modelLoadState.set(modelIdHash, 'in_use');
-    } else {
-      // Only set back to ready if it was in_use (not if it was in another state like failed)
-      if (currentLoadState === 'in_use') {
-        this.modelLoadState.set(modelIdHash, 'ready');
-      }
-    }
-    
-    // Maintain backward compatibility with the previous implementation
+    // Only manage the contextInUse map
+    console.log(`[LLMManager] Setting contextInUse for ${modelIdHash} to: ${inUse}`);
     this.contextInUse.set(modelIdHash, inUse);
   }
 
@@ -2087,17 +2077,21 @@ export class LLMManager {
       const existingContext = this.modelContexts.get(modelIdHash);
       
       // Additional validation for LlamaModel to check model state
-      if (existingContext && typeof existingContext.getState === 'function') {
-        const state = existingContext.getState();
+      // FIX: Check for getActiveState instead of getState
+      // FIX: Cast existingContext to LlamaModel for type safety
+      const llamaContext = existingContext as LlamaModel; 
+      if (llamaContext && typeof llamaContext.getActiveState === 'function') { 
+        const state = llamaContext.getActiveState(); // Call on casted type
         
         // If the model is in a ready or loading state, we can use it
-        if (state === 'ready' || state === 'loading') {
+        if (state === 'ready' || state === 'initializing' || state === 'generating') { 
           console.log(`[LLMManager] Model ${modelIdHash} already loaded (state: ${state}), returning existing context`);
           return existingContext;
         } 
         // If the model is in error state, we need to reload it
-        else if (state === 'error') {
-          console.log(`[LLMManager] Model ${modelIdHash} is in error state, will reload it`);
+        // FIX: Check against 'failed' state
+        else if (state === 'failed') { 
+          console.log(`[LLMManager] Model ${modelIdHash} is in failed state, will reload it`);
           // Continue with loading - will fall through to loading logic below
         } 
         else {
@@ -2123,7 +2117,6 @@ export class LLMManager {
         // On successful loading, store the context in our map
         console.log(`[LLMManager] Model ${modelIdHash} loaded successfully`);
         this.loadingModels.delete(modelIdHash);
-        this.modelLoadState.set(modelIdHash, true);
         // Store the context for future reuse
         this.modelContexts.set(modelIdHash, context);
         this.onModelLoaded.emit(modelIdHash, context);
@@ -2133,7 +2126,6 @@ export class LLMManager {
         // On failed loading
         console.error(`[LLMManager] Error loading model ${modelIdHash}:`, error);
         this.loadingModels.delete(modelIdHash);
-        this.modelLoadState.set(modelIdHash, false);
         // Clean up any partial context
         this.modelContexts.delete(modelIdHash);
         // Emit event to notify listeners of failure
@@ -2339,15 +2331,12 @@ export class LLMManager {
         console.error(error.message);
         
         // Log model state for diagnostics
-        const modelState = llamaModel.getState();
+        const modelState = llamaModel.getActiveState();
         const modelInfo = llamaModel.getModelInfo();
         console.error(`[LLMManager] Model state: ${modelState}`, modelInfo);
         
         throw error;
       }
-      
-      // Update model load state
-      this.modelLoadState.set(modelIdHash, true);
       
       // Emit events
       this.onModelLoaded.emit(modelIdHash, llamaModel);
@@ -2358,8 +2347,12 @@ export class LLMManager {
       console.error(`[LLMManager] Failed to load model ${model.name}:`, error);
       
       // Clean up partial state
-      this.modelLoadState.delete(modelIdHash);
-      
+      this.modelContexts.delete(modelIdHash); // Ensure context is cleared on error
+      this.models.delete(modelIdHash);
+
+      // Emit an event to notify of model unload due to error
+      this.onModelUnloaded.emit(modelIdHash);
+
       throw error;
     }
   }
@@ -2567,6 +2560,7 @@ export class LLMManager {
   public async preloadModule(): Promise<void> {
     try {
       console.log('[LLMManager] Preloading Llama module');
+      
       // Get the LlamaModel singleton to ensure it's initialized
       const llamaModel = LlamaModel.getInstance();
       console.log('[LLMManager] LlamaModel singleton accessed');
@@ -2609,12 +2603,11 @@ export class LLMManager {
     console.log(`[LLMManager] Using prompt without validation`);
     
     try {
+      // Get the LlamaModel singleton instance
+      const llamaModel = LlamaModel.getInstance();
+      
       // First ensure the model is loaded
-      const modelContext = await this.loadModel(modelIdHash);
-      if (!modelContext) {
-        console.error(`[LLMManager] Failed to load model ${modelIdHash}`);
-        throw new Error(`Failed to load model ${modelIdHash}`);
-      }
+      await this.loadModel(modelIdHash);
       
       // Verify we have a valid context before using it
       const isValid = await this.hasValidContext(modelIdHash);
@@ -2623,13 +2616,9 @@ export class LLMManager {
         
         // Clear the context and try to reload it
         this.modelContexts.delete(modelIdHash);
-        this.modelLoadState.delete(modelIdHash); 
         
         // Reload the model
-        const reloadedContext = await this.loadModel(modelIdHash);
-        if (!reloadedContext) {
-          throw new Error(`Failed to reload model ${modelIdHash}`);
-        }
+        await this.loadModel(modelIdHash);
         
         // Verify the reloaded context is valid
         const reloadedIsValid = await this.hasValidContext(modelIdHash);
@@ -2642,15 +2631,19 @@ export class LLMManager {
       this.setContextInUse(modelIdHash, true);
       
       try {
-        // Generate completion using the model
+        // Generate completion using LlamaModel directly
         console.log(`[LLMManager] Generating completion`);
         
-        const completion = await modelContext.complete(prompt, {
-          maxTokens: options.maxTokens || 500,
+        // Set completion options on the LlamaModel instance
+        llamaModel.completionOptions = {
+          maxTokens: options.maxTokens || 256,
           temperature: options.temperature || 0.7,
           topP: options.topP || 0.9,
-          stopTokens: options.stopTokens || ['\n\n']
-        });
+          stopSequences: options.stopTokens || ['\n\n']
+        };
+        
+        // Use LlamaModel's complete method directly
+        const completion = await llamaModel.complete(prompt);
         
         if (!completion) {
           console.error(`[LLMManager] Received empty completion from model ${modelIdHash}`);
@@ -2671,7 +2664,6 @@ export class LLMManager {
           (error.message.includes('context') || error.message.includes('Context'))) {
         console.log(`[LLMManager] Detected context error, clearing cached context for ${modelIdHash}`);
         this.modelContexts.delete(modelIdHash);
-        this.modelLoadState.delete(modelIdHash);
         
         // Emit an event to notify of model unload due to error
         this.onModelUnloaded.emit(modelIdHash);
@@ -2680,4 +2672,18 @@ export class LLMManager {
       throw error;
     }
   }
+}
+
+/**
+ * Completion parameters that can be passed to completeWithModel
+ */
+export interface CompletionOptions {
+  maxTokens?: number;
+  temperature?: number; 
+  topP?: number;
+  topK?: number;
+  presencePenalty?: number;
+  frequencyPenalty?: number;
+  stopTokens?: string[];
+  systemPrompt?: string; // Add support for system prompt
 }

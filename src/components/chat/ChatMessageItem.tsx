@@ -81,12 +81,16 @@ export const ChatMessageItem = memo(({
     },
     systemMessageContent: { 
       alignItems: 'center', 
-      paddingVertical: 4,
+      justifyContent: 'center',
+      paddingVertical: 8,
+      paddingHorizontal: 16,
+      width: '100%',
     },
     systemMessageText: { 
       fontStyle: 'italic',
       textAlign: 'center',
       color: theme.colors.onSurfaceVariant,
+      fontSize: 13,
     },
     headerRow: {
       flexDirection: 'row',
@@ -138,23 +142,6 @@ export const ChatMessageItem = memo(({
     },
     menuContent: {
       width: 200,
-    },
-    chainLink: {
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      right: 0,
-      height: 20,
-      borderWidth: 1,
-    },
-    chainDot: {
-      position: 'absolute',
-      top: 10,
-      left: 0,
-      right: 0,
-      height: 10,
-      borderRadius: 5,
-      backgroundColor: 'transparent',
     },
   });
   
@@ -268,54 +255,48 @@ export const ChatMessageItem = memo(({
   
   // ---- Define message type flags ----
   const isSystem = item.isSystem === true;
-  const isCurrentUser = !!myPersonId && item.messageRef?.sender?.toString() === myPersonId.toString();
-  const isUserButNotMe = item.isUser === true && !isCurrentUser;
-  const isAI = item.isAI === true;
-  const isOther = !isSystem && !isCurrentUser && !isUserButNotMe && !isAI; // Simplified catch-all
+  const isUser = item.isUser === true; // Trust the item.isUser flag directly
+  const isAI = item.isAI === true; // Trust the item.isAI flag directly
   
-  // Determine alignment based on sender type
-  const alignmentStyle = isCurrentUser 
-    ? styles.userMessage 
-    : isAI 
-      ? styles.aiMessage 
-      : isSystem 
-        ? styles.systemMessage 
-        : styles.aiMessage; // Default to left for other users/types
+  // Determine alignment based on message type
+  const alignmentStyle = isUser
+    ? styles.userMessage         // User messages right-aligned
+    : isSystem
+      ? styles.systemMessage     // System messages centered
+      : styles.aiMessage;        // AI and other messages left-aligned
 
-  // Determine bubble background/border style
-  const bubbleStyle = isCurrentUser
+  // Determine bubble style based on message type
+  const bubbleStyle = isUser
     ? { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.primary }
-    : isAI
-      ? { backgroundColor: theme.colors.secondaryContainer, borderColor: theme.colors.secondary }
-      : isSystem
-        ? { backgroundColor: theme.colors.surfaceVariant, borderColor: theme.colors.outline, borderStyle: 'dashed' as 'dashed' }
+    : isSystem
+      ? { backgroundColor: theme.colors.surfaceVariant, borderColor: theme.colors.outline, borderStyle: 'dashed' as 'dashed' }
+      : isAI
+        ? { backgroundColor: theme.colors.secondaryContainer, borderColor: theme.colors.secondary }
         : { backgroundColor: theme.colors.tertiaryContainer, borderColor: theme.colors.tertiary }; // Other participants
 
+  // For system messages, adjust the width to be appropriate for centered display
+  const messageWidth = isSystem 
+    ? '70%'  // System messages get a fixed, narrower width
+    : getMessageWidth();
+
   // Determine header chip label and background
-  const headerChipLabel = isCurrentUser ? 'You' : isAI ? 'AI' : isSystem ? 'SYS' : isUserButNotMe ? 'USER' : 'OTHER';
-  const headerChipBackground = isCurrentUser ? theme.colors.primary : isAI ? theme.colors.secondary : isSystem ? theme.colors.outline : theme.colors.tertiary;
+  const headerChipLabel = isUser ? 'You' : isAI ? 'AI' : isSystem ? 'SYS' : 'OTHER';
+  const headerChipBackground = isUser ? theme.colors.primary : isAI ? theme.colors.secondary : isSystem ? theme.colors.outline : theme.colors.tertiary;
 
   return (
     <React.Fragment>
-      {/* Message chain connection indicator */}
-      {isLinkedToPrevious && (
-        <View style={[styles.chainLink, { borderColor: theme.colors.outline }]}>
-          <View style={[styles.chainDot, { backgroundColor: theme.colors.outline }]} />
-        </View>
-      )}
-      
-      {/* Outer container controls alignment based on ACTUAL message type */}
+      {/* Outer container controls alignment based on message type */}
       <View style={[
         styles.messageContainer, 
-        alignmentStyle // Apply calculated alignment
+        alignmentStyle // Apply calculated alignment (left/right/center)
       ]}>
         {/* Message bubble contains the content */}
         <View style={[
           styles.messageBubble, 
           bubbleStyle, // Apply calculated bubble style
           { 
-            width: getMessageWidth(), 
-            maxWidth: getMessageWidth(),
+            width: messageWidth, 
+            maxWidth: messageWidth,
           }
         ]}>
           {/* Conditional Header Row - Show for non-system messages or if hash info is expanded */}
@@ -417,11 +398,11 @@ export const ChatMessageItem = memo(({
                     style={[
                       styles.timestamp,
                       { 
-                        color: isCurrentUser 
+                        color: isUser 
                           ? theme.colors.onPrimaryContainer 
                           : isAI
                             ? theme.colors.onSecondaryContainer
-                            : theme.colors.onSurfaceVariant // Color for OTHER/USER_BUT_NOT_ME
+                            : theme.colors.onSurfaceVariant // Color for OTHER
                       }
                     ]}
                   >

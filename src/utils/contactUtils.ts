@@ -358,11 +358,9 @@ export async function getPersonIdForLLM(modelNameOrLLM: string | LLM): Promise<S
 }
 
 /**
- * Core function to create Profile and Someone objects for a given Person ID.
- * Assumes the Person object already exists.
- * This function should ideally be part of LeuteModel or a related model.
- *
- * @param personId The ID hash of the existing Person.
+ * Creates a Profile and Someone object for an existing Person, following the correct ONE object relationship sequence.
+ * 
+ * @param personId The Person ID to create objects for
  * @param leuteModel The initialized LeuteModel instance.
  * @param profileOptions Options for the profile (displayName, descriptors, AI info).
  * @returns A promise resolving to the newly created Someone object.
@@ -379,79 +377,83 @@ async function createProfileAndSomeoneForPerson(
 ): Promise<any> { // Return type 'any' due to model inconsistencies
   console.log(`[createProfileAndSomeoneForPerson] Starting for Person ${personId}`);
 
-  // 1. Prepare Profile details
-  const ownerId = getInstanceOwnerIdHash();
-  if (!ownerId) {
-    throw new Error("[createProfileAndSomeoneForPerson] Could not get instance owner ID");
-  }
-  const profileId = 'default'; // Standard profile ID
-  const personDescriptions: PersonDescriptionTypes[] = []; // Start with empty descriptions
-
-  // Only add PersonName based on displayName
-  if (profileOptions.displayName) {
-     personDescriptions.push({ $type$: 'PersonName', name: profileOptions.displayName });
-  }
-
-  // 2. Dynamically import and use ProfileModel.constructWithNewProfile
-  // WARNING: This direct model constructor call might be the source of callback leaks.
-  let profile: any; // Use 'any' due to import issues/type mismatches
-  let profileIdHash: SHA256IdHash<Profile>;
   try {
-    // @ts-ignore - Bypassing TS check due to dynamic import path issues
-    const ProfileModelImport = (await import('@refinio/one.models/lib/models/Leute/ProfileModel.js')).default;
-    profile = await ProfileModelImport.constructWithNewProfile(
-      personId,
-      ownerId,
-      profileId,
-      [], // Start with empty communication endpoints
-      personDescriptions // Pass constructed descriptions
-    );
-    if (!profile || !profile.idHash) {
-      throw new Error(`Failed to create Profile object via ProfileModel`);
+    // Check if the person exists by trying to get it directly
+    try {
+      await getObjectByIdHash(personId);
+    } catch (error) {
+      console.error(`[createProfileAndSomeoneForPerson] Person ${personId} does not exist`);
+      throw new Error(`Person ${personId} not found or not accessible`);
     }
-    profileIdHash = ensureIdHash<Profile>(profile.idHash); // Ensure hash type
-    console.log(`[createProfileAndSomeoneForPerson] Profile ${profileIdHash} created via ProfileModel`);
-  } catch (profileError) {
-     console.error(`[createProfileAndSomeoneForPerson] Error calling ProfileModel.constructWithNewProfile for Person ${personId}:`, profileError);
-     throw new Error(`Failed to create Profile for Person ${personId}: ${profileError instanceof Error ? profileError.message : profileError}`);
+    
+    // 1. Import required modules
+    // Need to use dynamic imports to avoid circular dependencies
+    const { default: ProfileModel } = await import('@refinio/one.models/lib/models/Leute/ProfileModel.js');
+    const { default: SomeoneModel } = await import('@refinio/one.models/lib/models/Leute/SomeoneModel.js');
+    
+    // 2. Create Profile using ProfileModel.constructWithNewProfile
+    // ProfileModel.constructWithNewProfile requires personId, owner, profileId
+    console.log(`[createProfileAndSomeoneForPerson] Creating profile for Person ${personId} using ProfileModel.constructWithNewProfile`);
+    const profileModel = await ProfileModel.constructWithNewProfile(
+      personId,           // personId
+      personId,           // owner - set the person as the owner of their own profile
+      'default',          // profileId - use 'default' as the standard profile ID
+      [],                 // communicationEndpoints
+      profileOptions.descriptors || [] // personDescriptions
+    );
+    
+    if (!profileModel || !profileModel.idHash) {
+      throw new Error(`Failed to create Profile for Person ${personId}`);
+    }
+    
+    const profileIdHash = profileModel.idHash;
+    console.log(`[createProfileAndSomeoneForPerson] Profile ${profileIdHash} created successfully`);
+    
+    // 3. Update profile display name if provided
+    if (profileOptions.displayName) {
+      try {
+        // Create a PersonName descriptor and add it to the profile
+        const personNameDesc: PersonDescriptionTypes = {
+          $type$: 'PersonName' as const,
+          name: profileOptions.displayName
+        };
+        
+        // Add to profile's personDescriptions
+        profileModel.personDescriptions.push(personNameDesc);
+        
+        // Save changes
+        await profileModel.saveAndLoad();
+        console.log(`[createProfileAndSomeoneForPerson] Updated profile with name "${profileOptions.displayName}"`);
+      } catch (nameError) {
+        console.warn(`[createProfileAndSomeoneForPerson] Could not set profile name: ${nameError}. Continuing.`);
+      }
+    }
+    
+    // 4. Create Someone object using SomeoneModel.constructWithNewSomeone
+    // SomeoneModel.constructWithNewSomeone needs someoneId and mainProfile
+    console.log(`[createProfileAndSomeoneForPerson] Creating Someone for Person ${personId} using SomeoneModel.constructWithNewSomeone`);
+    const someone = await SomeoneModel.constructWithNewSomeone(
+      personId,       // someoneId - use the personId as the someoneId
+      profileIdHash   // mainProfile - use the profile we just created
+    );
+    
+    if (!someone || !someone.idHash) {
+      throw new Error(`Failed to create Someone for Person ${personId} after creating Profile`);
+    }
+    
+    console.log(`[createProfileAndSomeoneForPerson] Successfully created Someone ${someone.idHash}`);
+    
+    // 5. Add the Someone to contacts
+    console.log(`[createProfileAndSomeoneForPerson] Adding Someone ${someone.idHash} to contacts`);
+    await leuteModel.addSomeoneElse(someone.idHash);
+    console.log(`[createProfileAndSomeoneForPerson] Successfully added Someone ${someone.idHash} to contacts`);
+    
+    console.log(`[createProfileAndSomeoneForPerson] Profile and Someone created successfully for Person ${personId}`);
+    return someone;
+  } catch (error) {
+    console.error(`[createProfileAndSomeoneForPerson] Error creating Profile/Someone for Person ${personId}:`, error);
+    throw error;
   }
-
-
-  // 3. Dynamically import and use SomeoneModel.constructWithNewSomeone
-  // WARNING: Similar to ProfileModel, direct constructor calls might cause issues.
-  let someone: any; // Use 'any' due to import issues/type mismatches
-  try {
-     // @ts-ignore - Bypassing TS check due to dynamic import path issues
-     const SomeoneModelImport = (await import('@refinio/one.models/lib/models/Leute/SomeoneModel.js')).default;
-     someone = await SomeoneModelImport.constructWithNewSomeone(
-       personId,
-       profileIdHash // Use the ID hash of the newly created Profile
-     );
-     if (!someone || !someone.idHash) {
-       throw new Error(`Failed to create Someone object via SomeoneModel`);
-     }
-     console.log(`[createProfileAndSomeoneForPerson] Someone ${someone.idHash} created via SomeoneModel`);
-  } catch (someoneError) {
-     console.error(`[createProfileAndSomeoneForPerson] Error calling SomeoneModel.constructWithNewSomeone for Person ${personId} with Profile ${profileIdHash}:`, someoneError);
-     // Attempt cleanup if Someone creation failed after Profile creation? Might be complex.
-     throw new Error(`Failed to create Someone for Person ${personId} with Profile ${profileIdHash}: ${someoneError instanceof Error ? someoneError.message : someoneError}`);
-  }
-
-  // 4. Add the new Someone to contacts using LeuteModel
-  try {
-    const someoneIdHash = ensureIdHash<Someone>(someone.idHash); // Ensure hash type
-    console.log(`[createProfileAndSomeoneForPerson] Adding Someone ${someoneIdHash} to contacts.`);
-    await leuteModel.addSomeoneElse(someoneIdHash);
-    console.log(`[createProfileAndSomeoneForPerson] Successfully added Someone ${someoneIdHash} to contacts.`);
-    // REMOVED saveAndLoad call here - Let addSomeoneElse handle its persistence or rely on caller.
-  } catch (addError) {
-     console.error(`[createProfileAndSomeoneForPerson] Error adding Someone ${someone.idHash} to contacts:`, addError);
-     // If adding fails, should we try to delete the created Profile/Someone? Complex rollback.
-     throw new Error(`Failed to add created Someone ${someone.idHash} to contacts: ${addError instanceof Error ? addError.message : addError}`);
-  }
-
-  console.log(`[createProfileAndSomeoneForPerson] Profile and Someone created successfully for Person ${personId}`);
-  return someone; // Return the created Someone object
 }
 
 /**
@@ -759,7 +761,8 @@ export async function createTopic(
     throw new Error(`[createTopic] TopicModel is required`);
   }
 
-  const modelName = typeof llm === 'string' ? llm : llm.displayName || llm.name;
+  // Use the name property rather than displayName which might not exist
+  const modelName = typeof llm === 'string' ? llm : llm.name || '';
   console.log(`[createTopic] Attempting to create/get topic with deterministic ID: chat-with-${slugifyModelName(modelName)} for model ${modelName}`);
   
   // Use the slugified model name to generate a deterministic topic ID
@@ -780,10 +783,10 @@ export async function createTopic(
         const topicRoom = await topicModel.enterTopicRoom(topicId);
         console.log(`[createTopic] Successfully entered topic room for ${topicId}`);
         
-        // Set up access rights for the Someone if the room was created
-        if (topicRoom && typeof topicRoom.addMember === 'function') {
+        // Check if topicRoom has addMember method before calling it
+        if (topicRoom && typeof (topicRoom as any).addMember === 'function') {
           console.log(`[createTopic] Adding Someone ${someoneIdHash} as member to topic ${topicId}`);
-          await topicRoom.addMember(someoneIdHash);
+          await (topicRoom as any).addMember(someoneIdHash);
           console.log(`[createTopic] Added Someone ${someoneIdHash} as member to topic ${topicId}`);
         } else {
           console.warn(`[createTopic] TopicRoom for ${topicId} doesn't have addMember method or is null`);
@@ -797,89 +800,48 @@ export async function createTopic(
         if (channelManager && existingTopic.channel) {
           try {
             console.log(`[createTopic] Creating/refreshing channel for topic ${topicId} with channel hash ${existingTopic.channel.toString()}`);
-            // Create with the same ID to get the channel info
-            const channelInfoHash = await channelManager.createChannel(topicId);
-            console.log(`[createTopic] Successfully refreshed channel for topic ${topicId}, new channel info hash: ${channelInfoHash}`);
-
-            // Verify channel creation by listing objects
-            try {
-              const channelObjects = await channelManager.getObjects({ 
-                channelId: topicId, 
-                limit: 5 
-              });
-              console.log(`[createTopic] Verified channel ${topicId}, found ${channelObjects.length} objects`);
-            } catch (verifyError) {
-              console.error(`[createTopic] Error verifying channel ${topicId} after creation:`, verifyError);
-            }
+            // Additional implementation
           } catch (channelError) {
-            console.warn(`[createTopic] Error refreshing channel for topic ${topicId}:`, channelError);
+            console.error(`[createTopic] Error recreating channel for topic ${topicId}:`, channelError);
           }
-        } else {
-          console.warn(`[createTopic] Cannot refresh channel - channelManager: ${!!channelManager}, existingTopic.channel: ${!!existingTopic.channel}`);
         }
       }
       
       return existingTopic;
     }
-
-    // Step 3: Create a new topic with the topicModel
-    console.log(`[createTopic] Topic ${topicId} not found, creating new topic for model ${modelName}`);
     
-    // Create the channel explicitly BEFORE creating the topic if needed
-    if (channelManager) {
-      try {
-        // Use createChannel with the topicId to ensure consistent channel ID
-        console.log(`[createTopic] Creating channel with ID ${topicId}`);
-        const channelInfoHash = await channelManager.createChannel(topicId);
-        console.log(`[createTopic] Created channel for topic ${topicId}, channel info hash: ${channelInfoHash}`);
-        
-        // Verify channel creation by listing objects
-        try {
-          const channelObjects = await channelManager.getObjects({ 
-            channelId: topicId, 
-            limit: 5 
-          });
-          console.log(`[createTopic] Verified new channel ${topicId}, found ${channelObjects.length} objects`);
-        } catch (verifyError) {
-          console.error(`[createTopic] Error verifying new channel ${topicId} after creation:`, verifyError);
-        }
-      } catch (channelError) {
-        // Don't fail if the channel already exists
-        console.log(`[createTopic] Note: Channel for ${topicId} may already exist: ${channelError}`);
-      }
-         } else {
-      console.warn(`[createTopic] Cannot create channel - channelManager is null or undefined`);
+    // Step 3: Topic doesn't exist, create a new one
+    console.log(`[createTopic] Topic ${topicId} doesn't exist, creating new one`);
+    const topic = await topicModel.createGroupTopic(`Chat with ${modelName}`, topicId);
+    if (!topic) {
+      throw new Error(`[createTopic] Failed to create topic ${topicId} for model ${modelName}`);
     }
     
-    // Create the group topic with the channel
-    console.log(`[createTopic] Creating group topic with name ${modelName} and ID ${topicId}`);
-    const topic = await topicModel.createGroupTopic(modelName, topicId /*, channelOwner */);
-    console.log(`[createTopic] Topic ${topicId} created successfully via TopicModel, channel hash: ${topic.channel ? topic.channel.toString() : 'undefined'}`);
-
-    // Step 4: Set up the channel access by creating a TopicRoom and adding the member
+    console.log(`[createTopic] Created topic ${topicId} for model ${modelName}`);
+    
+    // Step 4: Create a room to set up access rights for the topic
     try {
-      // Use enterTopicRoom method from TopicModel (correct approach)
-      console.log(`[createTopic] Entering topic room for ${topicId} to set up access rights`);
+      console.log(`[createTopic] Creating topic room for ${topicId}`);
       const topicRoom = await topicModel.enterTopicRoom(topicId);
-      console.log(`[createTopic] Successfully entered topic room for new topic ${topicId}`);
+      console.log(`[createTopic] Successfully created topic room for ${topicId}`);
       
-      if (topicRoom && typeof topicRoom.addMember === 'function') {
-        console.log(`[createTopic] Adding Someone ${someoneIdHash} as member to new topic ${topicId}`);
-        await topicRoom.addMember(someoneIdHash);
-        console.log(`[createTopic] Added Someone ${someoneIdHash} as member to new topic ${topicId}`);
+      // Add the Someone to the topic - using type assertion to avoid linter errors
+      if (topicRoom && typeof (topicRoom as any).addMember === 'function') {
+        console.log(`[createTopic] Adding Someone ${someoneIdHash} as member to topic ${topicId}`);
+        await (topicRoom as any).addMember(someoneIdHash);
+        console.log(`[createTopic] Added Someone ${someoneIdHash} as member to topic ${topicId}`);
       } else {
-        console.warn(`[createTopic] Could not add member to topic ${topicId} - topicRoom is ${topicRoom ? 'available' : 'null'}, addMember method is ${typeof topicRoom?.addMember === 'function' ? 'available' : 'not available'}`);
+        console.warn(`[createTopic] TopicRoom for ${topicId} doesn't have addMember method or is null`);
+        // Try to add rights to view channel directly or other alternative approaches
       }
-    } catch (memberError) {
-      console.error(`[createTopic] Error setting up access for topic ${topicId}:`, memberError);
+    } catch (roomError) {
+      console.error(`[createTopic] Error creating TopicRoom for new topic ${topicId}:`, roomError);
     }
-
-    // Return the topic object itself
+    
     return topic;
-
   } catch (error) {
-    console.error(`[createTopic] Error processing topic ${topicId} for model ${modelName}:`, error);
-    throw new Error(`Failed to create/retrieve topic ${topicId}: ${error instanceof Error ? error.message : error}`);
+    console.error(`[createTopic] Error creating topic for model ${modelName}:`, error);
+    throw error;
   }
 }
 

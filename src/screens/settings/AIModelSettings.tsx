@@ -1,68 +1,70 @@
 import React, { useState } from 'react';
-import { View, Text, Button } from 'react-native';
-import { ModelService } from '../../services/ModelService';
+import { View, Text, Button, StyleSheet, Alert, ActivityIndicator } from 'react-native';
+import { getAppModelInstance } from '../../models/AppModel';
+import { useTheme } from '@react-navigation/native';
 
 const AIModelSettings = () => {
-  const [debug, setDebug] = useState(false);
-  const [debugMessage, setDebugMessage] = useState('');
-
-  // Add a debug button to force topic creation
-  const handleForceTopicCreation = async () => {
+  const [isProcessing, setIsProcessing] = useState(false);
+  const appModel = getAppModelInstance();
+  
+  const handleEnsureTopics = async () => {
+    if (!appModel) return;
+    
+    setIsProcessing(true);
     try {
-      setDebugMessage('Forcing topic creation...');
-      const appModel = ModelService.getAppModel();
-      if (!appModel) {
-        setDebugMessage('Error: AppModel not available');
-        return;
-      }
-      
-      const created = await appModel.forceTopicCreation();
-      setDebugMessage(`Successfully created ${created} topics`);
+      const ensured = await appModel.forceTopicCreation();
+      Alert.alert(
+        'Topics Ensured',
+        `Successfully ensured ${ensured} topics for AI models.`,
+        [{ text: 'OK' }]
+      );
     } catch (error) {
-      console.error('[AIModelSettings] Error forcing topic creation:', error);
-      setDebugMessage(`Error: ${error instanceof Error ? error.message : String(error)}`);
+      Alert.alert(
+        'Error',
+        `Failed to ensure topics: ${error instanceof Error ? error.message : String(error)}`,
+        [{ text: 'OK' }]
+      );
+    } finally {
+      setIsProcessing(false);
     }
   };
-
+  
+  const theme = useTheme();
+  
   return (
-    <View>
-      {/* Debug functions section */}
-      {debug && (
-        <View style={styles.debugSection}>
-          <Text style={styles.debugSectionTitle}>Debug Functions</Text>
-          
-          {/* Force topic creation button */}
-          <Button 
-            title="Force Topic Creation" 
-            onPress={handleForceTopicCreation}
-            containerStyle={styles.debugButton}
-          />
-          
-          {/* Other debug buttons */}
-          {/* ... existing debug buttons ... */}
-          
-          {debugMessage ? (
-            <Text style={styles.debugMessage}>{debugMessage}</Text>
-          ) : null}
-        </View>
-      )}
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <Text style={[styles.title, { color: theme.colors.text }]}>AI Model Settings</Text>
+      
+      <View style={styles.buttonContainer}>
+        <Button 
+          title={isProcessing ? "Processing..." : "Ensure Topics for All Models"} 
+          onPress={handleEnsureTopics}
+          disabled={isProcessing}
+        />
+        {isProcessing && <ActivityIndicator style={styles.spinner} />}
+      </View>
     </View>
   );
 };
 
-const styles = {
-  debugSection: {
-    // Add appropriate styles for the debug section
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    padding: 16,
   },
-  debugSectionTitle: {
-    // Add appropriate styles for the debug section title
+  title: {
+    fontSize: 20,
+    fontWeight: 'bold',
+    marginBottom: 20,
   },
-  debugButton: {
-    // Add appropriate styles for the debug button
+  buttonContainer: {
+    marginTop: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
-  debugMessage: {
-    // Add appropriate styles for the debug message
-  },
-};
+  spinner: {
+    marginLeft: 10,
+  }
+});
 
 export default AIModelSettings; 

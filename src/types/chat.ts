@@ -66,6 +66,7 @@ export interface ChatMessage {
   edited?: boolean;
   editTimestamp?: number;
   replyTo?: string;
+  isSystem?: boolean;
 }
 
 /**

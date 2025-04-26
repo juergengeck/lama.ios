@@ -122,6 +122,102 @@ function getNameWithoutExtension(filename: string): string {
   return dotIndex === -1 ? filename : filename.substring(0, dotIndex);
 }
 
+// Add this new component to handle the prompt editor
+function PromptEditor({ 
+  prompt, 
+  onSave, 
+  loading 
+}: { 
+  prompt: string; 
+  onSave: (prompt: string) => Promise<void>; 
+  loading: boolean 
+}) {
+  const { t } = useTranslation('settings');
+  const { theme } = useTheme();
+  const [editedPrompt, setEditedPrompt] = useState(prompt);
+  const [isEditing, setIsEditing] = useState(false);
+  
+  const handleSave = async () => {
+    try {
+      await onSave(editedPrompt);
+      setIsEditing(false);
+    } catch (error) {
+      console.error('Error saving prompt:', error);
+    }
+  };
+  
+  if (isEditing) {
+    return (
+      <View style={{ padding: 16 }}>
+        <Text variant="bodyMedium" style={{ marginBottom: 8 }}>
+          {t('settings.ai.defaultPrompt.description')}
+        </Text>
+        <TextInput
+          mode="outlined"
+          value={editedPrompt}
+          onChangeText={setEditedPrompt}
+          multiline
+          numberOfLines={6}
+          style={{ marginBottom: 16 }}
+          disabled={loading}
+        />
+        <View style={{ flexDirection: 'row', justifyContent: 'flex-end' }}>
+          <Button 
+            mode="outlined" 
+            onPress={() => setIsEditing(false)} 
+            style={{ marginRight: 8 }}
+            disabled={loading}
+          >
+            {t('common.cancel')}
+          </Button>
+          <Button 
+            mode="contained" 
+            onPress={handleSave}
+            disabled={loading || editedPrompt === prompt}
+            loading={loading}
+          >
+            {t('common.save')}
+          </Button>
+        </View>
+      </View>
+    );
+  }
+  
+  return (
+    <List.Item
+      title={t('settings.ai.defaultPrompt.title')}
+      description={
+        <View>
+          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+            {t('settings.ai.defaultPrompt.description')}
+          </Text>
+          <Text 
+            variant="bodySmall" 
+            style={{ 
+              marginTop: 8, 
+              color: theme.colors.onSurfaceVariant,
+              fontStyle: 'italic' 
+            }}
+            numberOfLines={2}
+            ellipsizeMode="tail"
+          >
+            "{prompt}"
+          </Text>
+        </View>
+      }
+      right={() => (
+        <Button 
+          mode="text" 
+          onPress={() => setIsEditing(true)}
+          disabled={loading}
+        >
+          {t('common.edit')}
+        </Button>
+      )}
+    />
+  );
+}
+
 export function AIModelSettings({ loading: parentLoading = false, error: parentError }: AIModelSettingsProps) {
   const { t } = useTranslation('settings');
   const { t: tButtons } = useTranslation('buttons');
@@ -1222,6 +1318,35 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
       <Text style={styles.sectionHeader}>{t('settings.ai.title', { defaultValue: 'AI SETTINGS' }).toUpperCase()}</Text>
       <Surface style={styles.section}>
         <Text style={styles.sectionTitle}>{t('settings.ai.globalSettings', { defaultValue: 'Global Settings' })}</Text>
+        
+        {/* Add prompt editor here */}
+        {globalSettings && (
+          <PromptEditor
+            prompt={globalSettings.defaultPrompt}
+            onSave={async (prompt) => {
+              if (!appModel) return;
+              
+              try {
+                // Get creator ID
+                const leuteModel = appModel.leuteModel;
+                const creatorId = await leuteModel.myMainIdentity();
+                if (!creatorId) throw new Error('No creator ID available');
+                
+                // Update global settings with new prompt
+                await updateGlobalSettings({
+                  defaultPrompt: prompt
+                });
+                
+                // Force refresh of state
+                await loadModels();
+              } catch (error) {
+                console.error('Failed to update prompt:', error);
+                throw error;
+              }
+            }}
+            loading={settingsLoading}
+          />
+        )}
         
         <View style={styles.settingRow}>
           <Text>{t('settings.ai.temperatureTitle', { defaultValue: 'Temperature' })}</Text>

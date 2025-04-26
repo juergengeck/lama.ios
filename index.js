@@ -24,24 +24,6 @@ process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
 // Enable llama debugging for troubleshooting
 process.env.LLAMA_RN_DEBUG = 'true';
 
-// Enable native logging for standard Llama.rn module
-import { LlamaBridge } from './src/utils/llamaRNBridge';
-if (LlamaBridge) {
-  try {
-    // Standard llama.rn module - toggleNativeLog may not exist
-    // Only call if it exists
-    if (typeof LlamaBridge.toggleNativeLog === 'function') {
-      LlamaBridge.toggleNativeLog(true).catch((err) => {
-        console.warn('[index.js] Failed to enable Llama native logging:', err);
-      });
-    } else {
-      console.log('[index.js] Using standard llama.rn module (toggleNativeLog not available)');
-    }
-  } catch (err) {
-    console.warn('[index.js] Error initializing Llama logging:', err);
-  }
-}
-
 // Override console.log for [Storage] logs, but allow channel logs
 const originalConsoleLog = console.log;
 console.log = function(...args) {

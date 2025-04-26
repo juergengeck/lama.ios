@@ -12,6 +12,8 @@ import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js
 import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { ChatMessageCard } from '@src/models/chat/types';
 import { createMessageCard } from '@src/models/chat/transformers';
+import { hasSystemCertificate, isSystemMessage, hasAICertificate } from '@src/utils/messageUtils';
+import type { ChatMessage as ExtendedChatMessage } from '@src/types/chat';
 
 interface ChannelSelectionOptions {
   id?: string;
@@ -117,38 +119,52 @@ export function useChatMessages(
     const myId = await leuteModel.myMainIdentity();
     
     const transformedMessages = messageList.map(msg => {
-      // Check if this is a system message
-      const isSystemMessage = msg.data.text?.startsWith('Chat initialized') ||
-                             msg.data.text?.startsWith('Topic created');
+      // Use type assertion for msg.data to access metadata
+      const msgData = msg.data as any;
+      
+      // Skip messages with missing hash
+      if (!msg.channelEntryHash) {
+        console.error('[useChatMessages] Message missing channelEntryHash - skipping message', msgData);
+        return null;
+      }
+      
+      // Check for system message in data or metadata or certificates
+      const isSystemMsg = isSystemMessage(msgData) || 
+                         (msgData.isSystem === true) ||
+                         (msgData.attachments && hasSystemCertificate(msgData.attachments));
                              
       // Check if sender matches current user
       const hasDifferentSender = myId && 
-                                msg.data.sender && 
-                                msg.data.sender.toString() !== myId.toString();
+                                msgData.sender && 
+                                msgData.sender.toString() !== myId.toString();
       
-      // Check if the sender is an AI
-      const isAI = isAISender(msg.data.sender);
+      // Check if the sender is an AI - look for both AI sender and certificate
+      const isAI = isAISender(msgData.sender) || 
+                  (msgData.attachments && hasAICertificate(msgData.attachments));
                                 
-      // Create a ChatMessage from the channel data
-      const chatMessage: ChatMessage = {
+      // Create a ChatMessage from the channel data with proper typing
+      const chatMessage = {
         $type$: 'ChatMessage',
-        text: msg.data.text || '',
-        sender: msg.data.sender,
-        attachments: msg.data.attachments || []
+        text: msgData.text || '',
+        sender: msgData.sender,
+        attachments: msgData.attachments || [],
+        metadata: msgData.metadata,
+        // Add the hash directly from the message
+        idHash: msg.channelEntryHash
       };
       
       // Create a ChatMessageCard with the message and metadata
       return {
         message: createMessageCard(
-          { ...chatMessage, idHash: msg.channelEntryHash },
-          !hasDifferentSender && !isSystemMessage, // isUser
+          chatMessage as any, // Use 'any' casting for now to bypass type conflicts
+          !hasDifferentSender && !isSystemMsg, // isUser
           isAI, // isAI - use the explicit check
-          isSystemMessage,
+          isSystemMsg,
           msg.creationTime || new Date()
         ),
         creationTime: msg.creationTime || new Date()
       };
-    });
+    }).filter(entry => entry !== null) as MessageEntry[]; // Filter out null entries
     
     setMessageEntries(transformedMessages);
     setHasNewMessages(false);
@@ -175,38 +191,52 @@ export function useChatMessages(
     const myId = await leuteModel.myMainIdentity();
     
     const transformedMessages = olderMessages.map(msg => {
-      // Check if this is a system message
-      const isSystemMessage = msg.data.text?.startsWith('Chat initialized') ||
-                             msg.data.text?.startsWith('Topic created');
+      // Use type assertion for msg.data to access metadata
+      const msgData = msg.data as any;
+      
+      // Skip messages with missing hash
+      if (!msg.channelEntryHash) {
+        console.error('[useChatMessages] Message missing channelEntryHash - skipping message', msgData);
+        return null;
+      }
+      
+      // Check for system message in data or metadata or certificates
+      const isSystemMsg = isSystemMessage(msgData) || 
+                         (msgData.isSystem === true) ||
+                         (msgData.attachments && hasSystemCertificate(msgData.attachments));
                              
       // Check if sender matches current user
       const hasDifferentSender = myId && 
-                                msg.data.sender && 
-                                msg.data.sender.toString() !== myId.toString();
+                                msgData.sender && 
+                                msgData.sender.toString() !== myId.toString();
                                 
-      // Check if the sender is an AI
-      const isAI = isAISender(msg.data.sender);
+      // Check if the sender is an AI - look for both AI sender and certificate
+      const isAI = isAISender(msgData.sender) || 
+                  (msgData.attachments && hasAICertificate(msgData.attachments));
                                 
-      // Create a ChatMessage from the channel data
-      const chatMessage: ChatMessage = {
+      // Create a ChatMessage from the channel data with proper typing
+      const chatMessage = {
         $type$: 'ChatMessage',
-        text: msg.data.text || '',
-        sender: msg.data.sender,
-        attachments: msg.data.attachments || []
+        text: msgData.text || '',
+        sender: msgData.sender,
+        attachments: msgData.attachments || [],
+        metadata: msgData.metadata,
+        // Add the hash directly from the message
+        idHash: msg.channelEntryHash
       };
       
       // Create a ChatMessageCard with the message and metadata
       return {
         message: createMessageCard(
-          { ...chatMessage, idHash: msg.channelEntryHash },
-          !hasDifferentSender && !isSystemMessage, // isUser
+          chatMessage as any, // Use 'any' casting for now to bypass type conflicts
+          !hasDifferentSender && !isSystemMsg, // isUser
           isAI, // isAI - use the explicit check
-          isSystemMessage,
+          isSystemMsg,
           msg.creationTime || new Date()
         ),
         creationTime: msg.creationTime || new Date()
       };
-    });
+    }).filter(entry => entry !== null) as MessageEntry[]; // Filter out null entries
     
     setMessageEntries([...messageEntries, ...transformedMessages]);
   };

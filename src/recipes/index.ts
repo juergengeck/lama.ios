@@ -12,6 +12,7 @@ import { LLMRecipe } from './llm';
 import { JournalEntryRecipe } from './JournalRecipes';
 import { GlobalLLMSettingsRecipe } from './GlobalLLMSettingsRecipe';
 import LLMSettingsRecipes, { LLMSettingsRecipe } from './LLMSettingsRecipe';
+import MessageSignatureRecipe from './MessageSignatureRecipe';
 
 // Debug log to check what LLMSettingsRecipes contains
 console.log('[RECIPES] LLMSettingsRecipe definition:', 
@@ -41,6 +42,7 @@ export const ALL_RECIPES: Recipe[] = [
   // Communication
   MessageRecipe,
   TypingStatusRecipe,
+  MessageSignatureRecipe.Recipe,
 ];
 
 // Log all registered recipes for diagnostics
@@ -67,5 +69,6 @@ export {
   JournalEntryRecipe,
   GlobalLLMSettingsRecipe,
   LLMSettingsRecipe,
-  LLMSettingsRecipes
+  LLMSettingsRecipes,
+  MessageSignatureRecipe
 }; 

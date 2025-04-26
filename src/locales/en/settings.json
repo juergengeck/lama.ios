@@ -60,6 +60,10 @@
       "maxTokensTitle": "Max Tokens",
       "autoSummary": "Auto Summary",
       "autoResponse": "Auto Response",
+      "defaultPrompt": {
+        "title": "Default System Prompt",
+        "description": "System instructions used to guide AI responses in conversations"
+      },
       "provider": "Provider",
       "architecture": "Architecture",
       "parametersTitle": "Parameters",

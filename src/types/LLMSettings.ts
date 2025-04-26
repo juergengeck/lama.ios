@@ -79,19 +79,23 @@ export interface LLMGenerationResult {
 
 /**
  * LLM context information
+ * Matches the structure returned by llama.rn's initLlama() method
  */
 export interface LLMContextInfo {
-  /** Context ID */
-  contextId: string;
+  /** Context ID (numeric) - this is the primary identifier returned by llama.rn */
+  id: number;
   
-  /** Model path */
+  /** Whether GPU was used by the native context */
+  gpu: boolean;
+  
+  /** Reason GPU was not used by native context */
+  reasonNoGPU: string;
+  
+  /** Model path (used in our internal tracking) */
   modelPath?: string;
   
-  /** Whether GPU acceleration is enabled */
-  gpuEnabled?: boolean;
-  
-  /** Reason GPU acceleration is not available, if applicable */
-  gpuReason?: string;
+  /** Model metadata and information returned by the native module */
+  model?: any;
 }
 
 /**

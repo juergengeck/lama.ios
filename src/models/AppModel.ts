@@ -1243,33 +1243,33 @@ export class AppModel implements Model {
     }
 
     /**
-     * Forces topic creation for all models that have contacts but no topics
-     * This helps fix issues where models were imported but topics weren't created
-     * @returns Promise resolving to the number of topics created
+     * Ensures topics exist for all models that have contacts but no topics
+     * This helps ensure proper connection between models and chat topics
+     * @returns Promise resolving to the number of topics ensured
      */
     public async forceTopicCreation(): Promise<number> {
-        console.log('[AppModel] Forcing topic creation for all models');
+        console.log('[AppModel] Ensuring topics exist for all models');
         
         try {
             // Check if AIAssistantModel is initialized
             if (!this.aiAssistantModel) {
-                console.error('[AppModel] Cannot force topic creation - AIAssistantModel not initialized');
+                console.error('[AppModel] Cannot ensure topics - AIAssistantModel not initialized');
                 return 0;
             }
             
-            // Check if AIAssistantModel has the force creation method
-            if (typeof this.aiAssistantModel.forceTopicCreationForAllModels !== 'function') {
-                console.error('[AppModel] AIAssistantModel does not have forceTopicCreationForAllModels method');
+            // Check if AIAssistantModel has the proper method
+            if (typeof this.aiAssistantModel.ensureTopicsForModels !== 'function') {
+                console.error('[AppModel] AIAssistantModel does not have ensureTopicsForModels method');
                 return 0;
             }
             
-            // Run the force creation
-            const created = await this.aiAssistantModel.forceTopicCreationForAllModels();
-            console.log(`[AppModel] Created ${created} topics for models`);
+            // Run the ensure topics method
+            const ensured = await this.aiAssistantModel.ensureTopicsForModels();
+            console.log(`[AppModel] Ensured ${ensured} topics for models`);
             
-            return created;
+            return ensured;
         } catch (error) {
-            console.error('[AppModel] Error forcing topic creation:', error);
+            console.error('[AppModel] Error ensuring topics:', error);
             return 0;
         }
     }

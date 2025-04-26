@@ -1,3 +1,5 @@
+import { hasSystemCertificate, hasUserCertificate, MessageCertificateTypes, createUserMessageWithCertificate, hasAICertificate } from '../../utils/messageUtils';
+
 /**
  * Enqueue a request for AI processing
  * @param topicId The topic to get AI response for
@@ -62,4 +64,68 @@ private async processAIQueue(): Promise<void> {
     this.isProcessingAIQueue = false;
     console.log(`[ChatModel] Finished processing AI request queue`);
   }
+}
+
+/**
+ * Check if a message is an AI message
+ * @param message The message to check
+ * @returns True if the message is from an AI
+ */
+private isAIMessage(message: ChatMessage): boolean {
+  const senderId = message.sender;
+  if (!senderId) return false;
+
+  // Check for AI certificate in attachments
+  if (message.attachments && hasAICertificate(message.attachments)) {
+    return true;
+  }
+
+  // Fall back to checking if the sender is an AI contact
+  if (this.appModel?.aiAssistantModel) {
+    return this.appModel.aiAssistantModel.isAIContact(senderId);
+  }
+
+  return false;
+}
+
+/**
+ * Check if a message is a system message
+ * @param message The message to check
+ * @returns True if the message is a system message
+ */
+public isSystemMessage(message: ChatMessage): boolean {
+  // Check for direct isSystem property
+  if (message.isSystem === true) {
+    return true;
+  }
+  
+  // Fallback to checking for system certificate
+  return hasSystemCertificate(message.attachments);
+}
+
+/**
+ * Process a message before adding it to the messages list
+ * @param message The message to process
+ * @returns The processed message
+ */
+private processMessage(message: ChatMessage): ProcessedMessage {
+  const senderId = message.sender;
+  const isUser = this.isUserMessage(message);
+  const isAI = this.isAIMessage(message);
+  const isSystem = this.isSystemMessage(message);
+  const isDelivered = true; // For now, assume all messages are delivered
+  
+  // Get hash for the message (for identification)
+  const hash = calculateHashOfObj(message);
+  
+  console.log(`[ChatModel] Processing message: hash=${hash.substring(0, 8)}, sender=${senderId ? senderId.substring(0, 8) : 'unknown'}, isUser=${isUser}, isAI=${isAI}, isSystem=${isSystem}`);
+  
+  return {
+    messageRef: message,
+    hash,
+    isUser,
+    isAI,
+    isSystem,
+    isDelivered
+  };
 } 
