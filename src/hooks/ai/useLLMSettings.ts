@@ -3,6 +3,7 @@ import { useOne } from '@src/providers/app/OneProvider';
 import { llmSettingsManager, GlobalLLMSettings, DEFAULT_LLM_SETTINGS } from '@src/models/ai/LLMSettingsManager';
 import type { LLM } from '@src/types/llm';
 import type { AppModel } from '@src/models/AppModel';
+import { hasRecipe } from '@refinio/one.core/lib/object-recipes';
 
 /**
  * Hook for accessing and updating LLM settings
@@ -29,20 +30,14 @@ export function useLLMSettings() {
         setLoading(true);
         
         if (!model) {
-          console.warn('[useLLMSettings] Model not available, using default settings');
+          console.warn('[useLLMSettings] Model not available, cannot load settings');
           if (isMounted) {
-            setGlobalSettings({
-              $type$: 'GlobalLLMSettings',
-              creator: 'unknown',
-              created: Date.now(),
-              modified: Date.now(),
-              temperature: DEFAULT_LLM_SETTINGS.temperature,
-              maxTokens: DEFAULT_LLM_SETTINGS.maxTokens,
-              enableAutoSummary: DEFAULT_LLM_SETTINGS.enableAutoSummary,
-              enableAutoResponse: DEFAULT_LLM_SETTINGS.enableAutoResponse
-            });
+            // Do not create default settings in React component
+            // Instead, when settings are needed, we always defer to llmSettingsManager
+            setGlobalSettings(null);
             setModels([]);
             setError(null);
+            setLoading(false);
           }
           return;
         }
@@ -51,7 +46,19 @@ export function useLLMSettings() {
         const appModel = model as unknown as AppModel;
         const personId = await appModel.leuteModel.myMainIdentity();
         
-        // Load global settings
+        // Verify the recipe exists in the runtime registry
+        // This will help diagnose any issues with recipe registration
+        const hasGlobalLLMSettingsRecipe = hasRecipe('GlobalLLMSettings');
+        if (!hasGlobalLLMSettingsRecipe) {
+          console.error('[useLLMSettings] GlobalLLMSettings recipe not found in registry!');
+          if (isMounted) {
+            setError('Configuration error: GlobalLLMSettings recipe not registered');
+            setLoading(false);
+          }
+          return;
+        }
+        
+        // Load global settings through the manager to ensure proper type handling
         const loadedGlobalSettings = await llmSettingsManager.getGlobalSettings(personId);
         
         // Try to get LLM manager - with safety around initialization
@@ -67,7 +74,7 @@ export function useLLMSettings() {
               console.log('[useLLMSettings] Waiting for model manager to be ready...');
               
               // Wait for model manager to be ready (with timeout)
-              await new Promise<void>((resolve, reject) => {
+              await new Promise<void>((resolve) => {
                 const timeout = setTimeout(() => {
                   console.warn('[useLLMSettings] Timeout waiting for model manager');
                   // Resolve anyway to not block the UI
@@ -97,23 +104,23 @@ export function useLLMSettings() {
                 console.log('[useLLMSettings] Model manager is now ready');
               } catch (retryError) {
                 console.warn('[useLLMSettings] Still failed to get model manager after waiting:', retryError);
-                // Continue with default settings
+                // Set settings but no models
                 if (isMounted) {
                   setGlobalSettings(loadedGlobalSettings);
                   setModels([]);
                   setLoading(false);
-                  return;
                 }
+                return;
               }
             } catch (waitError) {
               console.error('[useLLMSettings] Error waiting for model manager:', waitError);
-              // Continue with default settings
+              // Set settings but no models
               if (isMounted) {
                 setGlobalSettings(loadedGlobalSettings);
                 setModels([]);
                 setLoading(false);
-                return;
               }
+              return;
             }
           } else {
             // If there's no event to wait for, just proceed with what we have
@@ -122,8 +129,8 @@ export function useLLMSettings() {
               setGlobalSettings(loadedGlobalSettings);
               setModels([]);
               setLoading(false);
-              return;
             }
+            return;
           }
         }
         
@@ -142,14 +149,12 @@ export function useLLMSettings() {
           setGlobalSettings(loadedGlobalSettings);
           setModels(loadedModels);
           setError(null);
+          setLoading(false);
         }
       } catch (err) {
         console.error('[useLLMSettings] Error loading settings:', err);
         if (isMounted) {
           setError('Failed to load LLM settings');
-        }
-      } finally {
-        if (isMounted) {
           setLoading(false);
         }
       }
@@ -161,33 +166,41 @@ export function useLLMSettings() {
     const unsubscribers: Array<() => void> = [];
     
     // Handle LLM manager model updates
-    try {
-      const appModel = model as unknown as AppModel;
-      const llmManager = appModel.getModelManager();
-      
-      if (llmManager && llmManager.onModelsUpdated) {
-        console.log('[useLLMSettings] Setting up model update listener');
-        const unsubscribe = llmManager.onModelsUpdated.listen(() => {
-          console.log('[useLLMSettings] Models updated, reloading');
-          loadSettings();
-        });
-        unsubscribers.push(() => unsubscribe());
-      }
-      
-      // Listen to channel manager for LLM changes
-      if (appModel.channelManager && appModel.channelManager.onUpdated) {
-        console.log('[useLLMSettings] Setting up channel update listener');
-        const unsubscribe = appModel.channelManager.onUpdated.listen((channelInfoIdHash: string, channelId: string) => {
-          // Only refresh on LLM channel updates
-          if (channelId === 'llm') {
-            console.log('[useLLMSettings] LLM channel updated, reloading models');
-            loadSettings();
+    if (model) {
+      try {
+        const appModel = model as unknown as AppModel;
+        let llmManager;
+        
+        try {
+          llmManager = appModel.getModelManager();
+          
+          if (llmManager && llmManager.onModelsUpdated) {
+            console.log('[useLLMSettings] Setting up model update listener');
+            const unsubscribe = llmManager.onModelsUpdated.listen(() => {
+              console.log('[useLLMSettings] Models updated, reloading');
+              loadSettings();
+            });
+            unsubscribers.push(() => unsubscribe());
           }
-        });
-        unsubscribers.push(() => unsubscribe());
+        } catch (e) {
+          console.warn('[useLLMSettings] LLM manager not available for setting up listeners:', e);
+        }
+        
+        // Listen to channel manager for LLM changes
+        if (appModel.channelManager && appModel.channelManager.onUpdated) {
+          console.log('[useLLMSettings] Setting up channel update listener');
+          const unsubscribe = appModel.channelManager.onUpdated.listen((channelInfoIdHash: string, channelId: string) => {
+            // Only refresh on LLM channel updates
+            if (channelId === 'llm') {
+              console.log('[useLLMSettings] LLM channel updated, reloading models');
+              loadSettings();
+            }
+          });
+          unsubscribers.push(() => unsubscribe());
+        }
+      } catch (error) {
+        console.warn('[useLLMSettings] Error setting up model update listeners:', error);
       }
-    } catch (error) {
-      console.warn('[useLLMSettings] Error setting up model update listeners:', error);
     }
     
     return () => {
@@ -212,10 +225,11 @@ export function useLLMSettings() {
       const appModel = model as unknown as AppModel;
       const personId = await appModel.leuteModel.myMainIdentity();
       
-      // Update global settings
+      // Update global settings through the manager
+      // This ensures proper ONE type handling and validation
       const updatedSettings = await llmSettingsManager.updateGlobalSettings(personId, updates);
       
-      // Update local state
+      // Update local state with the properly validated object returned from manager
       setGlobalSettings(updatedSettings);
       setError(null);
       
@@ -232,7 +246,7 @@ export function useLLMSettings() {
    */
   const updateModelSettings = useCallback(async (
     modelId: string,
-    settings: Partial<LLM['parameters']>
+    settings: Partial<Pick<LLM, 'temperature' | 'maxTokens' | 'threads' | 'topK' | 'topP'>>
   ) => {
     try {
       if (!model) {
@@ -251,14 +265,19 @@ export function useLLMSettings() {
         throw new Error('Model manager not initialized. Please try again later.');
       }
       
-      // Update model settings
+      if (!llmManager) {
+        throw new Error('Model manager is undefined');
+      }
+      
+      // Update model settings through the manager
+      // This ensures proper ONE type handling and validation
       const updatedModel = await llmSettingsManager.updateModelSettings(
         llmManager,
         modelId,
         settings
       );
       
-      // Update local state
+      // Update local state with the validated object returned from manager
       setModels(prevModels => {
         const index = prevModels.findIndex(m => m.name === modelId);
         if (index === -1) {
@@ -302,17 +321,22 @@ export function useLLMSettings() {
         throw new Error('Model manager not initialized. Please try again later.');
       }
       
+      if (!llmManager) {
+        throw new Error('Model manager is undefined');
+      }
+      
       // Get all models
       const allModels = await llmManager.listModels();
       
-      // Apply global settings to each model
+      // Apply global settings to each model through the manager
+      // This ensures proper ONE type handling and validation
       const updatedModels = await Promise.all(
         allModels.map(async m => 
           llmSettingsManager.applyGlobalSettingsToModel(llmManager, m.name, personId)
         )
       );
       
-      // Update local state
+      // Update local state with validated objects returned from manager
       setModels(updatedModels);
       setError(null);
       

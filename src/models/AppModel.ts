@@ -1,25 +1,7 @@
 /*
  * AppModel - Main application model
  * 
- * NOTE ON TYPINGS:
- * This file has multiple TypeScript errors related to imports from @refinio/one.models and @refinio/one.core.
- * These errors are due to inconsistencies between the actual implementation and the TypeScript definitions.
- * 
- * Known issues:
- * 1. ChannelManager and other imported types can't be used as both a type and a value
- * 2. Method signature mismatches (e.g., constructor parameters, missing methods)
- * 3. OEvent missing emit() and listen() methods in TypeScript definitions
- * 4. Type mismatches with SHA256IdHash<Person> vs string 
- * 5. SHA256IdHash<ChannelInfo> casting issues with createChannel() return values
- * 
- * To properly fix:
- * - Update the TypeScript definitions in the @refinio/one.models package
- * - Use consistent module and type exports in external dependencies
- * - Add proper TypeScript declarations for all imported types
- * 
- * For now, we're using type assertions (as any) to bypass these TypeScript errors
- * while maintaining the runtime functionality.
- */
+*/
 
 // CRITICAL: Import objectEvents first to ensure proper initialization of the event system
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
@@ -343,12 +325,13 @@ export class AppModel implements Model {
     }
 
     /**
-     * Initialize the app model with all required models
-     * This method initiates all models and services with their dependencies
+     * Initialize the AppModel and its sub-models
      */
     public async init(): Promise<boolean> {
+        console.log('[AppModel] init() called');
+        
         if (this.isInitialized) {
-            console.log('[AppModel] Already initialized, skipping');
+            console.warn('[AppModel] Already initialized');
             return true;
         }
         

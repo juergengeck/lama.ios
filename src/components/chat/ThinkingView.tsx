@@ -6,12 +6,17 @@ import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { CLOB } from '@refinio/one.core/lib/recipes.js';
 
 interface ThinkingSegment {
+  $type$: 'ThinkingSegment';
+  id: string;
   type: string;
   content: string;
   metadata: {
+    $type$: 'ThinkingSegmentMetadata';
     partIndex: number;
     timestamp: number;
     visible: boolean;
+    modelId?: string;
+    responseLength?: number;
   };
 }
 
@@ -51,19 +56,58 @@ export function ThinkingView({ attachments, onClose }: ThinkingViewProps) {
             // Read the CLOB as text
             const textContent = await readClobAsText(attachmentHash as unknown as SHA256Hash<CLOB>);
             
-            // Parse the JSON content
-            const segmentData = JSON.parse(textContent) as ThinkingSegment;
-            
-            // Add to segments array
-            loadedSegments.push(segmentData);
+            try {
+              // Parse the JSON content
+              const segmentData = JSON.parse(textContent);
+              
+              // Validate the segment data has the required fields
+              if (segmentData && segmentData.type && segmentData.content) {
+                loadedSegments.push(segmentData as ThinkingSegment);
+              }
+            } catch (parseError) {
+              console.error(`[ThinkingView] Error parsing JSON:`, parseError);
+              
+              // If it's not valid JSON, it might be raw thinking content
+              // Create a simple thinking segment from it
+              loadedSegments.push({
+                $type$: 'ThinkingSegment',
+                id: Math.random().toString(36).substring(2),
+                type: 'thinking',
+                content: textContent,
+                metadata: {
+                  $type$: 'ThinkingSegmentMetadata',
+                  partIndex: 0,
+                  timestamp: Date.now(),
+                  visible: true
+                }
+              });
+            }
           } catch (segmentError) {
             console.error(`[ThinkingView] Error loading segment:`, segmentError);
-            // Continue with other segments
+            // Add an error segment instead of just logging
+            let errorMessage = 'Unknown error';
+            if (segmentError instanceof Error) {
+              errorMessage = segmentError.message;
+            }
+            loadedSegments.push({
+              $type$: 'ThinkingSegment',
+              id: `error-${attachmentHash.toString().substring(0, 8)}`,
+              type: 'error',
+              content: `Failed to load segment: ${attachmentHash.toString().substring(0, 8)}... (${errorMessage})`,
+              metadata: {
+                $type$: 'ThinkingSegmentMetadata',
+                partIndex: attachments.indexOf(attachmentHash), // Use original index for ordering
+                timestamp: Date.now(),
+                visible: true
+              }
+            });
           }
         }
         
-        // Sort segments by part index
-        loadedSegments.sort((a, b) => a.metadata.partIndex - b.metadata.partIndex);
+        // Sort segments by part index if available
+        loadedSegments.sort((a, b) => 
+          (a.metadata?.partIndex || 0) - (b.metadata?.partIndex || 0)
+        );
         
         setSegments(loadedSegments);
       } catch (error) {

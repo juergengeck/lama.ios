@@ -32,6 +32,7 @@ export interface MessageListProps {
   // New prop to give parent direct control over whether to auto-scroll
   autoScrollToBottom?: boolean;
   inputHeight?: number;
+  getSenderName: (personId: SHA256IdHash<Person>) => string;
 }
 
 export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({ 
@@ -45,7 +46,8 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
   onShowSignatures,
   onScrollPositionChange,
   autoScrollToBottom = false,
-  inputHeight = 60
+  inputHeight = 60,
+  getSenderName
 }, ref) => {
   const theme = useTheme();
   const [isRefreshing, setIsRefreshing] = React.useState(false);
@@ -362,6 +364,7 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
         setMenuVisible={setMenuVisible}
         menuPosition={menuPosition}
         previousMessage={previousMessage}
+        getSenderName={getSenderName}
       />
     );
   }, [
@@ -375,7 +378,8 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     menuPosition,
     myPersonId,
     theme.colors,
-    messages
+    messages,
+    getSenderName
   ]);
 
   // Improved handleScroll that detects user scrolling and tracks position

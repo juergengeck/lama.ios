@@ -11,7 +11,7 @@ import { getAppModelInstance } from '@src/models/AppModel';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
 // Import ONE core types for proper typing
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import type { LLM } from '@src/@OneObjectInterfaces';
+import type { LLM } from '../../../@OneObjectInterfaces';
 
 export default function TopicScreen() {
   // Router for navigation

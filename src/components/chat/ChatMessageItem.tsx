@@ -7,6 +7,7 @@ import type { ChatMessageCard } from '@src/models/chat/types';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { router } from 'expo-router';
 
 interface MessageItemProps {
   item: ChatMessageCard;
@@ -21,6 +22,7 @@ interface MessageItemProps {
   setMenuVisible: (hash: string | null) => void;
   menuPosition: { x: number; y: number };
   previousMessage?: ChatMessageCard;
+  getSenderName: (personId: SHA256IdHash<Person>) => string;
 }
 
 /**
@@ -39,7 +41,8 @@ export const ChatMessageItem = memo(({
   markdownStyles,
   setMenuVisible,
   menuPosition,
-  previousMessage
+  previousMessage,
+  getSenderName
 }: MessageItemProps) => {
   const [showThinking, setShowThinking] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -143,6 +146,19 @@ export const ChatMessageItem = memo(({
     menuContent: {
       width: 200,
     },
+    segmentContainer: {
+      padding: 8,
+      borderRadius: 8,
+      marginBottom: 8,
+    },
+    segmentType: {
+      fontSize: 12,
+      fontWeight: 'bold',
+      marginBottom: 4,
+    },
+    segmentContent: {
+      fontSize: 14,
+    },
   });
   
   // Only log the first few items for debugging
@@ -167,7 +183,25 @@ export const ChatMessageItem = memo(({
     
     // Get a concise version (first paragraph or first 150 chars)
     const text = item.messageRef.text;
-    const firstParagraphMatch = text.match(/^(.+?)(\n\n|$)/);
+
+    // For AI messages, strip out "User:" and "Assistant:" prefixes
+    let cleanedText = text;
+    if (item.isAI) {
+      // Replace any lines that match the pattern "User: something"
+      cleanedText = cleanedText.replace(/^User:\s+.*$(\r?\n)?/gm, '');
+      // Replace any lines that match the pattern "Assistant: something"
+      cleanedText = cleanedText.replace(/^Assistant:\s+/gm, '');
+      // Trim any leading/trailing whitespace
+      cleanedText = cleanedText.trim();
+    }
+    
+    // If we're left with no content after cleaning, return the original text
+    if (!cleanedText && text) {
+      return text;
+    }
+    
+    // Use the cleaned text for further processing
+    const firstParagraphMatch = cleanedText.match(/^(.+?)(\n\n|$)/);
     if (firstParagraphMatch) {
       const firstParagraph = firstParagraphMatch[1].trim();
       // If the first paragraph is under 200 chars, just show it
@@ -177,7 +211,7 @@ export const ChatMessageItem = memo(({
     }
     
     // Otherwise truncate to first 150 chars with ellipsis
-    return text.substring(0, 150).trim() + '...';
+    return cleanedText.substring(0, 150).trim() + '...';
   };
   
   // Improve the getMessageWidth function to better handle short messages
@@ -257,6 +291,7 @@ export const ChatMessageItem = memo(({
   const isSystem = item.isSystem === true;
   const isUser = item.isUser === true; // Trust the item.isUser flag directly
   const isAI = item.isAI === true; // Trust the item.isAI flag directly
+  const isOtherParticipant = !isUser && !isAI && !isSystem; // Flag for other participants
   
   // Determine alignment based on message type
   const alignmentStyle = isUser
@@ -283,6 +318,105 @@ export const ChatMessageItem = memo(({
   const headerChipLabel = isUser ? 'You' : isAI ? 'AI' : isSystem ? 'SYS' : 'OTHER';
   const headerChipBackground = isUser ? theme.colors.primary : isAI ? theme.colors.secondary : isSystem ? theme.colors.outline : theme.colors.tertiary;
 
+  // --- Get Sender Name for Other Participants ---
+  const senderName = isOtherParticipant && item.messageRef?.sender 
+    ? getSenderName(item.messageRef.sender) 
+    : headerChipLabel; // Fallback to original label if needed
+
+  // --- Navigation Handler ---
+  const handleSenderPress = () => {
+    if (isOtherParticipant && item.messageRef?.sender) {
+      // Navigate to the contact view for this person
+      // Assuming the route is something like '/contact/[personId]'
+      router.push(`/contact/${item.messageRef.sender.toString()}`); 
+    }
+  };
+
+  // Add a new helper function to clean message text
+  const cleanMessageText = (text: string): string => {
+    // Only process AI messages
+    if (!item.isAI) return text;
+    
+    try {
+      let cleanedText = text;
+      
+      // Remove the specific "| end_of_sentence |" token we see in screenshots
+      cleanedText = cleanedText.replace(/\|\s*end_of_sentence\s*\|/g, '');
+      
+      // Remove any thinking tags
+      cleanedText = cleanedText.replace(/<\/?think>/g, '');
+      
+      // Remove thinking sections with Wait, Maybe, etc.
+      const waitPattern = /Wait,[\s\S]*?(?:<\/think>|$)/g;
+      cleanedText = cleanedText.replace(waitPattern, '');
+      
+      // Remove User: and Assistant: prefixes
+      cleanedText = cleanedText.replace(/^User:\s+.*$/gm, '');
+      cleanedText = cleanedText.replace(/^Assistant:\s+/gm, '');
+      
+      // NEW: Remove redundant greeting patterns
+      const greetingPatterns = [
+        /Hello!?\s+How can I (help|assist) you today\?\s+/gi,
+        /Of course,?\s+I'm here to help!?\s+/gi,
+        /Let me know how I can assist you\.?\s+/gi
+      ];
+      
+      // Keep only the first occurrence of each greeting pattern
+      greetingPatterns.forEach(pattern => {
+        let matches = cleanedText.match(pattern);
+        if (matches && matches.length > 1) {
+          // Keep only the first occurrence
+          for (let i = 1; i < matches.length; i++) {
+            cleanedText = cleanedText.replace(matches[i], '');
+          }
+        }
+      });
+      
+      // NEW: More aggressively detect and remove duplicate paragraphs
+      const paragraphs = cleanedText.split(/\n\n+/);
+      const uniqueParagraphs = [];
+      const seenContent = new Set<string>();
+      
+      for (const paragraph of paragraphs) {
+        // Create a simplified version for comparison (lowercase, no punctuation)
+        const simplifiedContent = paragraph.toLowerCase().replace(/[^\w\s]/g, '');
+        // Skip if it's very short or empty
+        if (simplifiedContent.trim().length < 5) continue;
+        
+        // Skip paragraphs that are similar to ones we've seen
+        let isDuplicate = false;
+        for (const seen of seenContent) {
+          if (seen.includes(simplifiedContent) || simplifiedContent.includes(seen)) {
+            isDuplicate = true;
+            break;
+          }
+        }
+        
+        if (!isDuplicate) {
+          uniqueParagraphs.push(paragraph);
+          seenContent.add(simplifiedContent);
+        }
+      }
+      
+      cleanedText = uniqueParagraphs.join('\n\n');
+      
+      // Trim the text
+      cleanedText = cleanedText.trim();
+      
+      // If we've cleared too much, go back to original with minimal cleanup
+      if (cleanedText.length < text.length * 0.2 && text.length > 50) {
+        // We've removed too much, just do minimal cleanup
+        return text.replace(/\|\s*end_of_sentence\s*\|/g, '').trim();
+      }
+      
+      return cleanedText;
+    } catch (error) {
+      // If any error occurs, return the original text
+      console.error('[ChatMessageItem] Error cleaning message:', error);
+      return text;
+    }
+  };
+
   return (
     <React.Fragment>
       {/* Outer container controls alignment based on message type */}
@@ -302,20 +436,23 @@ export const ChatMessageItem = memo(({
           {/* Conditional Header Row - Show for non-system messages or if hash info is expanded */}
           {(!isSystem || showHashInfo) && (
             <View style={styles.headerRow}>
-              {/* Show type chip for all non-system messages */}
-              {!isSystem && (
-                <Chip 
-                  mode="flat" 
-                  compact
-                  style={[
-                    styles.messageTypeChip,
-                    { backgroundColor: headerChipBackground }
-                  ]}
+              {/* Show Type Chip/Name - Hide for user, show clickable name for others */}
+              {!isUser && !isSystem && (
+                <TouchableOpacity 
+                  onPress={isOtherParticipant ? handleSenderPress : undefined} 
+                  disabled={!isOtherParticipant} // Only enable touch for other participants
                 >
-                  <Text style={{ color: theme.colors.background, fontSize: 10 }}>
-                    {headerChipLabel}
+                  <Text 
+                    style={{ 
+                      fontWeight: 'bold', 
+                      fontSize: 12, 
+                      color: isAI ? theme.colors.secondary : theme.colors.tertiary,
+                      marginRight: 8
+                    }}
+                  >
+                    {senderName}
                   </Text>
-                </Chip>
+                </TouchableOpacity>
               )}
               
               {/* Hash badge - Show for non-system messages */}
@@ -362,7 +499,7 @@ export const ChatMessageItem = memo(({
                   style={isSystem ? { ...markdownStyles, body: styles.systemMessageText } : markdownStyles}
                   onLinkPress={onLinkPress}
                 >
-                  {shouldTruncate ? getDisplayText() : item.messageRef?.text || ''}
+                  {shouldTruncate ? getDisplayText() : cleanMessageText(item.messageRef?.text || '')}
                 </Markdown>
               )}
               
@@ -474,6 +611,7 @@ export const ChatMessageItem = memo(({
   );
 }, (prevProps, nextProps) => {
   // Update memo check to include myPersonId if it changes
+  // Add getSenderName to dependency check if needed, assuming it's stable for now
   return (
     prevProps.item.hash.toString() === nextProps.item.hash.toString() &&
     prevProps.menuVisible === nextProps.menuVisible &&

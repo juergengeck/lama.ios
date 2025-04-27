@@ -29,6 +29,9 @@ interface MessageSignature {
   signer: string;
   timestamp: Date;
   certificate: string;
+  certificateType?: string;
+  certificateData?: any;
+  isValid?: boolean;
 }
 
 export default function SignaturesScreen() {
@@ -208,10 +211,24 @@ export default function SignaturesScreen() {
               messageSignatures.push({
                 signer: signatureResult.obj.signer || 'Unknown signer',
                 timestamp: new Date(signatureResult.obj.timestamp || Date.now()),
-                certificate: signatureResult.obj.certificate || ''
+                certificate: signatureResult.obj.certificate || '',
+                certificateType: signatureResult.obj.type || signatureResult.obj.certificateType || undefined,
+                certificateData: signatureResult.obj.data || signatureResult.obj.certificateData || undefined,
+                isValid: signatureResult.obj.isValid === undefined ? undefined : !!signatureResult.obj.isValid
+              });
+            } else if (signatureResult.obj.$type$ === 'Certificate' || signatureResult.obj.$type$ === 'MessageCertificate') {
+              // Handle dedicated certificate objects
+              console.log(`[SignaturesScreen] Certificate loaded: ${signatureResult.obj.$type$}`);
+              messageSignatures.push({
+                signer: signatureResult.obj.issuer || signatureResult.obj.signer || 'Certificate Authority',
+                timestamp: new Date(signatureResult.obj.timestamp || signatureResult.obj.issuedAt || Date.now()),
+                certificate: hash.toString(),
+                certificateType: signatureResult.obj.type || 'certificate',
+                certificateData: signatureResult.obj.data || signatureResult.obj,
+                isValid: signatureResult.obj.isValid === undefined ? undefined : !!signatureResult.obj.isValid
               });
             } else {
-              console.warn(`[SignaturesScreen] Invalid signature type: ${signatureResult.obj.$type$}`);
+              console.warn(`[SignaturesScreen] Unknown signature type: ${signatureResult.obj.$type$}`);
             }
           } catch (err) {
             console.error(`[SignaturesScreen] Error loading signature ${hash.toString()}:`, err);
@@ -297,32 +314,79 @@ export default function SignaturesScreen() {
               color={theme.colors.onBackground}
               backgroundColor={theme.colors.background}
             />
-            <Text style={[styles.routeText, { color: theme.colors.onBackground }]}>
-              {route}
+            <Text style={[styles.routeText, { color: theme.colors.onSurfaceVariant }]} numberOfLines={2} ellipsizeMode="middle">
+              {messageHash}
             </Text>
           </View>
           <List.Section>
-            <List.Subheader>Certificate Details</List.Subheader>
+            <List.Subheader style={styles.listSubheader}>Certificate Details</List.Subheader>
             {signatures.map((signature, index) => (
-              <List.Item
-                key={index}
-                title={signature.signer}
-                description={`${signature.certificate} • ${signature.timestamp.toLocaleString()}`}
-                left={props => <List.Icon {...props} icon="certificate" />}
-                onPress={() => {
-                  Alert.alert(
-                    "Certificate Details", 
-                    `Type: ${signature.certificate}\nSigner: ${signature.signer}\nTimestamp: ${signature.timestamp.toLocaleString()}`,
-                    [
-                      { text: "Close" },
-                      { 
-                        text: "Learn More", 
-                        onPress: showCertificateHelp 
-                      }
-                    ]
-                  );
-                }}
-              />
+              <View key={index} style={styles.certificateListItem}>
+                <List.Item
+                  title={
+                    <View style={styles.titleContainer}>
+                      <Text style={styles.signerTitle}>{signature.signer}</Text>
+                      {signature.certificateType && (
+                        <View style={[styles.certTypeBadge, { backgroundColor: theme.colors.primaryContainer }]}>
+                          <Text style={[styles.certTypeText, { color: theme.colors.onPrimaryContainer }]}>
+                            {signature.certificateType}
+                          </Text>
+                        </View>
+                      )}
+                      {signature.isValid !== undefined && (
+                        <View style={[
+                          styles.validityBadge, 
+                          { backgroundColor: signature.isValid ? '#4caf50' : theme.colors.error }
+                        ]}>
+                          <Text style={[styles.validityText, { color: 'white' }]}>
+                            {signature.isValid ? 'Valid' : 'Invalid'}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                  }
+                  description={() => (
+                    <View style={styles.certificateContainer}>
+                      <Text style={styles.certificateText} numberOfLines={2} ellipsizeMode="middle">
+                        {signature.certificate}
+                      </Text>
+                      <Text style={styles.timestampText}>
+                        • {signature.timestamp.toLocaleString()}
+                      </Text>
+                      {signature.certificateData && (
+                        <Text style={styles.certificateDataText} numberOfLines={1} ellipsizeMode="tail">
+                          With verification data
+                        </Text>
+                      )}
+                    </View>
+                  )}
+                  left={props => (
+                    <List.Icon 
+                      {...props} 
+                      icon={signature.certificateType ? "certificate-outline" : "certificate"} 
+                      color={signature.isValid === true ? '#4caf50' : 
+                             signature.isValid === false ? theme.colors.error :
+                             theme.colors.primary} 
+                    />
+                  )}
+                  onPress={() => {
+                    const detailsText = `Type: ${signature.certificateType || signature.signer}\nCertificate ID: ${signature.certificate}\nTimestamp: ${signature.timestamp.toLocaleString()}${signature.isValid !== undefined ? '\nStatus: ' + (signature.isValid ? 'Valid' : 'Invalid') : ''}`;
+                    
+                    Alert.alert(
+                      "Certificate Details", 
+                      detailsText,
+                      [
+                        { text: "Close" },
+                        { 
+                          text: "Learn More", 
+                          onPress: showCertificateHelp 
+                        }
+                      ]
+                    );
+                  }}
+                  style={styles.listItem}
+                />
+              </View>
             ))}
           </List.Section>
         </ScrollView>
@@ -356,11 +420,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 16,
+    paddingTop: 32,
+    marginTop: 8,
     marginBottom: 16,
   },
   routeText: {
     marginTop: 8,
     fontSize: 12,
+    textAlign: 'center',
+    paddingHorizontal: 16,
   },
   infoButton: {
     marginTop: 8,
@@ -375,4 +443,66 @@ const styles = StyleSheet.create({
     fontSize: 14,
     lineHeight: 20,
   },
+  certificateContainer: {
+    flexDirection: 'column',
+    flex: 1,
+    marginTop: 4,
+  },
+  certificateText: {
+    fontSize: 13,
+    flexShrink: 1,
+    flexWrap: 'wrap',
+    marginBottom: 4,
+  },
+  timestampText: {
+    fontSize: 12,
+    opacity: 0.8,
+  },
+  listSubheader: {
+    fontSize: 16,
+    fontWeight: '600',
+  },
+  titleContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+  },
+  signerTitle: {
+    fontSize: 15,
+    fontWeight: '500',
+    marginRight: 8,
+  },
+  certTypeBadge: {
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    marginRight: 6,
+  },
+  certTypeText: {
+    fontSize: 10,
+    fontWeight: '500',
+  },
+  validityBadge: {
+    borderRadius: 4,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+  },
+  validityText: {
+    fontSize: 10,
+    fontWeight: '500',
+  },
+  certificateDataText: {
+    fontSize: 11,
+    fontStyle: 'italic',
+    opacity: 0.7,
+    marginTop: 2,
+  },
+  certificateListItem: {
+    marginVertical: 4,
+    borderRadius: 8,
+    overflow: 'hidden',
+  },
+  listItem: {
+    paddingVertical: 8,
+  }
 }); 

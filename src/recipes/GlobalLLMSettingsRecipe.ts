@@ -50,6 +50,10 @@ export const GlobalLLMSettingsRecipe: Recipe = {
             itemtype: { type: 'boolean' }
         },
         {
+            itemprop: 'defaultPrompt',
+            itemtype: { type: 'string' }
+        },
+        {
             itemprop: '$versionHash$',
             itemtype: { type: 'string' },
             optional: true

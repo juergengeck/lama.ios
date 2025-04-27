@@ -46,6 +46,12 @@ export interface LLM {
   topK?: number;
   topP?: number;
   
+  // Thinking and reasoning options
+  extractThinking?: boolean;           // Whether to extract thinking content into separate attachments
+  reasoningFormat?: string;            // Format string for reasoning extraction (e.g., 'deepseek', 'command_r7b')
+  thinkingTagsEnabled?: boolean;       // Whether to support thinking tags like <think>...</think>
+  thinkingSeparatorTokens?: string[];  // Custom tokens that mark thinking sections
+  
   // Optional properties
   personId?: SHA256IdHash<Person>;
   architecture?: string;
@@ -55,6 +61,17 @@ export interface LLM {
   provider?: string;
   downloadUrl?: string;
   $versionHash$?: string;
+}
+
+// Register LLM with @OneObjectInterfaces
+declare module '@OneObjectInterfaces' {
+  interface OneIdObjectInterfaces {
+    LLM: Pick<LLM, '$type$' | 'name'>;
+  }
+
+  interface OneVersionedObjectInterfaces {
+    LLM: LLM;
+  }
 }
 
 /**
@@ -95,4 +112,43 @@ export interface GenerationResult {
   text: string;
   tokens?: number;
   timeToGenerate?: number;
-} 
+}
+
+/**
+ * Provider configuration for AI models
+ * Used to configure both local and cloud AI providers
+ */
+export interface AIProviderConfig {
+  id: string;
+  name: string;
+  enabled: boolean;
+  settings: LocalAISettings | CloudAISettings;
+  lastUpdated?: number;
+}
+
+/**
+ * Settings for local AI models
+ */
+export interface LocalAISettings {
+  modelPath: string;
+  modelName?: string;
+  threads: number;
+  batchSize?: number;
+  temperature: number;
+  contextSize?: number;
+}
+
+/**
+ * Settings for cloud-based AI models
+ */
+export interface CloudAISettings {
+  apiKey: string;
+  model?: string;
+  maxTokens: number;
+  temperature?: number;
+  baseUrl?: string;
+}
+
+// Type definitions used in AIProviderSettings.tsx
+export type LocalAIProviderConfig = AIProviderConfig & { id: 'local', settings: LocalAISettings };
+export type CloudAIProviderConfig = AIProviderConfig & { id: 'cloud', settings: CloudAISettings }; 

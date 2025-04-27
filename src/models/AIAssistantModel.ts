@@ -29,7 +29,7 @@ import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.j
 import type { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl';
 
 // Local imports
-import type { LLM } from '../@OneObjectInterfaces';
+import type { LLM } from '../../@OneObjectInterfaces';
 import type { Model } from '../models/chat/types';
 import type { LLMManager } from './ai/LLMManager';
 import { AppModel } from "./AppModel";
@@ -1852,8 +1852,8 @@ export default class AIAssistantModel {
       systemPrompt = "You are a helpful and friendly AI assistant. Provide thoughtful, concise responses.";
     }
     
-    // Build a more complete prompt with user history
-    let enhancedPrompt = `User: ${text}\nAssistant:`;
+    // Start with a simple prompt - we'll build a better one if we can get history
+    let enhancedPrompt = "";
     let promptPrefix = systemPrompt ? `${systemPrompt}\n\n` : "";
     
     // Try to get message history but don't fail if it's not available
@@ -1862,27 +1862,56 @@ export default class AIAssistantModel {
         const objects = await this.channelManager.getObjects({ channelId: topicId });
         // Just use last few messages for context
         const recentMessages = objects.slice(-4);
+        
+        // Build a clean conversation history without redundant formatting
+        // We'll use a cleaner format to avoid the model repeating patterns
         if (recentMessages.length > 0) {
-          const conversation = recentMessages.map(msg => {
+          // Create messages array
+          const messages = [];
+          
+          // Add previous messages first
+          for (const msg of recentMessages) {
             // Use type-safe property access
             const sender = (msg as any)?.sender || "unknown";
             const messageText = (msg as any)?.text || "";
-            if (!messageText) return ""; // Skip empty messages
+            if (!messageText) continue; // Skip empty messages
             
-            const role = this.isAIContact(sender) ? "Assistant" : "User";
-            return `${role}: ${messageText}`;
-          }).filter(line => line !== "").join("\n");
-          
-          if (conversation) {
-            enhancedPrompt = conversation + `\nUser: ${text}\nAssistant:`;
+            // Skip system messages or known redundancy patterns
+            if (messageText.startsWith('[SYSTEM]')) continue;
+            
+            const isAI = this.isAIContact(sender);
+            const role = isAI ? "Assistant" : "User";
+            
+            // Add to messages
+            messages.push(`${role}: ${messageText}`);
           }
+          
+          // Now add the current message
+          messages.push(`User: ${text}`);
+          
+          // Add the Assistant: prompt at the end
+          messages.push("Assistant:");
+          
+          // Build the prompt
+          enhancedPrompt = messages.join("\n\n");
+        } else {
+          // No message history but we have a channel - use a direct prompt
+          enhancedPrompt = `User: ${text}\n\nAssistant:`;
         }
+      } else {
+        throw new Error("[AIAssistantModel] Channel manager not available");
       }
     } catch (error) {
-      console.log(`[AIAssistantModel] Could not get message history, using simple prompt`);
+      console.error(`[AIAssistantModel] Error getting message history: ${error}`);
+      throw new Error("Could not load message history for response generation");
     }
     
-    // Add the system prompt as a prefix if available
+    // If we still don't have a prompt, something went wrong
+    if (!enhancedPrompt) {
+      throw new Error("[AIAssistantModel] Failed to create a valid prompt");
+    }
+    
+    // Add the system prompt as a prefix
     if (promptPrefix) {
       enhancedPrompt = promptPrefix + enhancedPrompt;
     }
@@ -1930,18 +1959,8 @@ export default class AIAssistantModel {
           timeoutPromise
         ]);
         
-        // Clean up the response
-        let cleanedResponse = response.trim();
-        
-        // Remove "Assistant:" prefix if present
-        if (cleanedResponse.startsWith("Assistant:")) {
-          cleanedResponse = cleanedResponse.substring("Assistant:".length).trim();
-        }
-        
-        // Truncate if needed
-        if (cleanedResponse.length > 5000) {
-          cleanedResponse = cleanedResponse.substring(0, 5000) + "...";
-        }
+        // Clean up the response more thoroughly
+        let cleanedResponse = this.cleanAIResponse(response);
         
         console.log(`[AIAssistantModel] Response generated successfully: ${cleanedResponse.substring(0, 50)}...`);
         return cleanedResponse;
@@ -1949,7 +1968,7 @@ export default class AIAssistantModel {
         // Log the error from completion
         console.error(`[AIAssistantModel] Error during model completion:`, error);
         if (error instanceof Error && error.message.includes("timed out")) {
-          return "I'm sorry, but I couldn't generate a response in time. Could you try a simpler question?";
+          return "I'm sorry, but I couldn't generate a response in time. This might be due to the complexity of the request or the model's current load. Could you try a simpler question or try again later?";
         }
         return "I apologize, but I encountered an error generating a response. Please try again.";
       } finally {
@@ -1963,6 +1982,58 @@ export default class AIAssistantModel {
     } finally {
       // Always clear loading state
       this.setTopicLoadingState(topicId, false);
+    }
+  }
+  
+  /**
+   * Clean an AI response to remove artifacts and duplicate content
+   * @param text The raw AI response text
+   * @returns The cleaned response text
+   */
+  private cleanAIResponse(text: string): string {
+    try {
+      let cleanedText = text.trim();
+      
+      // Remove any "Assistant:" prefix
+      if (cleanedText.startsWith("Assistant:")) {
+        cleanedText = cleanedText.substring("Assistant:".length).trim();
+      }
+      
+      // Remove any special tokens that shouldn't be shown to users
+      cleanedText = cleanedText
+        .replace(/\|\s*end_of_sentence\s*\|/g, '')
+        .replace(/<\/?think>/g, '')
+        .replace(/<\/?response>/g, '');
+      
+      // Remove redundant greetings/responses
+      const patterns = [
+        /Hello!?\s+How can I (help|assist) you today\?\s+/gi,
+        /Of course,?\s+I'm here to help!?\s+/gi,
+        /Let me know how I can assist you\.?\s+/gi
+      ];
+      
+      // Keep only the first occurrence of each pattern
+      for (const pattern of patterns) {
+        const matches = cleanedText.match(pattern);
+        if (matches && matches.length > 1) {
+          for (let i = 1; i < matches.length; i++) {
+            cleanedText = cleanedText.replace(matches[i], '');
+          }
+        }
+      }
+      
+      // Fix paragraph formatting - ensure double newlines between paragraphs
+      cleanedText = cleanedText.replace(/\n{3,}/g, '\n\n');
+      
+      // Truncate if needed
+      if (cleanedText.length > 5000) {
+        cleanedText = cleanedText.substring(0, 5000) + "...";
+      }
+      
+      return cleanedText;
+    } catch (error) {
+      console.error('[AIAssistantModel] Error cleaning AI response:', error);
+      return text.trim(); // Return original text if cleaning fails
     }
   }
 
@@ -2246,5 +2317,94 @@ export default class AIAssistantModel {
     this.isInitialized = true;
     
     console.log('[AIAssistantModel] Initialization complete');
+  }
+
+  /**
+   * Creates a topic for a model
+   * @param topicId The ID to use for the topic
+   * @param modelName The name of the model
+   * @param someone The Someone object for the model
+   * @returns The created topic or null if creation failed
+   */
+  private async createTopic(
+    topicId: string,
+    modelName: string,
+    someone: any
+  ): Promise<any> {
+    try {
+      console.log(`[AIAssistantModel] Creating topic ${topicId} for model ${modelName}`);
+      
+      // Get model ID hash first - we need to manage models by their ID hash
+      let modelIdHash: string;
+      try {
+        modelIdHash = await this.llmManager.getModelIdHash(modelName);
+        if (!modelIdHash) {
+          throw new Error(`Cannot get ID hash for model ${modelName}`);
+        }
+        console.log(`[AIAssistantModel] Using model ID hash: ${modelIdHash} for model ${modelName}`);
+      } catch (hashError) {
+        console.error(`[AIAssistantModel] Error getting model ID hash:`, hashError);
+        throw hashError;
+      }
+      
+      // Update the mapping between topic ID and model ID hash
+      this.topicModelMap.set(topicId, modelIdHash);
+      
+      // Check if topic already exists
+      let topic = await this.topicModel.topics.queryById(topicId);
+      if (!topic) {
+        // If not, create it
+        topic = await this.topicModel.createGroupTopic(`Chat with ${modelName}`, topicId);
+        console.log(`[AIAssistantModel] Created new topic ${topicId} for model ${modelName}`);
+      } else {
+        console.log(`[AIAssistantModel] Using existing topic ${topicId} for model ${modelName}`);
+      }
+      
+      // Create or enter the topic room to add members
+      try {
+        const topicRoom = await this.topicModel.enterTopicRoom(topicId);
+        if (topicRoom && topicRoom.addMember) {
+          await topicRoom.addMember(someone.idHash);
+          console.log(`[AIAssistantModel] Added Someone ${someone.idHash} as member to topic ${topicId}`);
+        }
+      } catch (roomError) {
+        console.error(`[AIAssistantModel] Error with topic room for ${topicId}:`, roomError);
+      }
+      
+      // Store the display name for reference
+      this.topicDisplayNames[topicId] = this.generateTopicDisplayName(modelName);
+      
+      return topic;
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error in createTopic:`, error);
+      return null;
+    }
+  }
+
+  /**
+   * Create a topic for a specific LLM model
+   * @param model The LLM model object
+   * @returns Promise resolving to the topic ID
+   */
+  private async createTopicForModel(model: any): Promise<string> {
+    try {
+      console.log(`[AIAssistantModel] Creating topic for model ${model.name}`);
+      
+      // Use the existing ensureTopicForModel method which already has proper implementations
+      // This avoids duplicating code and potential type errors
+      return this.ensureTopicForModel(model);
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error creating topic for model ${model.name}:`, error);
+      throw error;
+    }
+  }
+  
+  /**
+   * Get the topic ID for a model based on its name
+   * @param modelName The name of the model
+   * @returns The topic ID
+   */
+  private getTopicIdForModel(modelName: string): string {
+    return `chat-with-${slugifyModelName(modelName)}`;
   }
 }

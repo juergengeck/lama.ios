@@ -3,7 +3,7 @@ import type { Recipe, RecipeRule, OneObjectTypeNames, BLOB, Person } from '@refi
 import type { VersionedObjectResult } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
-import type { LLM } from '../@OneObjectInterfaces';
+import type { LLM } from './llm';
 
 /**
  * Type definitions for AI functionality that are not ONE objects
@@ -43,6 +43,13 @@ export interface LLMSettings {
     isLoaded?: boolean;      // Runtime state not stored in LLM
     loadProgress?: number;  // Progress during model loading (0-1)
     
+    // Thinking and reasoning extraction state
+    thinkingEnabled?: boolean;        // Whether thinking extraction is enabled for this model
+    thinkingAttachments?: boolean;    // Whether to save thinking as attachments
+    extractReasoning?: boolean;       // Whether to extract reasoning content via LLM API  
+    reasoningFormat?: string;         // Format used for reasoning extraction
+    lastThinkingHash?: string;        // Hash of last thinking segment stored
+    
     // Optional configuration parameters
     temperature?: number;   // Generation temperature (0.0-1.0)
     maxTokens?: number;     // Maximum tokens to generate
@@ -71,6 +78,17 @@ export interface LLMSettings {
 
     modelType?: 'local' | 'remote' | string;
     active?: boolean;
+}
+
+// Register LLMSettings with @OneObjectInterfaces
+declare module '@OneObjectInterfaces' {
+  interface OneIdObjectInterfaces {
+    LLMSettings: Pick<LLMSettings, '$type$' | 'name' | 'llm'>;
+  }
+
+  interface OneVersionedObjectInterfaces {
+    LLMSettings: LLMSettings;
+  }
 }
 
 /**
@@ -133,4 +151,27 @@ export interface GenerateResult {
     text: string;
     tokens: number;
     timeToGenerate: number;
+}
+
+/**
+ * Settings for local AI models
+ */
+export interface LocalAISettings {
+    modelPath: string;
+    modelName?: string;
+    threads: number;
+    batchSize?: number;
+    temperature: number;
+    contextSize?: number;
+}
+
+/**
+ * Settings for cloud-based AI models
+ */
+export interface CloudAISettings {
+    apiKey: string;
+    model?: string;
+    maxTokens: number;
+    temperature?: number;
+    baseUrl?: string;
 } 

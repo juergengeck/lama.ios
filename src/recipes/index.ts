@@ -13,12 +13,12 @@ import { JournalEntryRecipe } from './JournalRecipes';
 import { GlobalLLMSettingsRecipe } from './GlobalLLMSettingsRecipe';
 import LLMSettingsRecipes, { LLMSettingsRecipe } from './LLMSettingsRecipe';
 import MessageSignatureRecipe from './MessageSignatureRecipe';
-
-// Debug log to check what LLMSettingsRecipes contains
-console.log('[RECIPES] LLMSettingsRecipe definition:', 
-  LLMSettingsRecipe ? 
-  `Found (type: ${LLMSettingsRecipe.$type$}, name: ${LLMSettingsRecipe.name})` : 
-  'Not found');
+import AIRecipes, { 
+  AIProviderConfigRecipe,
+  AIProcessingStatusRecipe,
+  AIResponseRecipe, 
+  LocalAIConfigRecipe
+} from './AIRecipes';
 
 // Verify the recipe array
 console.log('[RECIPES] LLMSettingsRecipes array:', 
@@ -33,8 +33,13 @@ export const ALL_RECIPES: Recipe[] = [
   RoleCertificate.Recipe,
   LLMRecipe,
   GlobalLLMSettingsRecipe,
-  // Include LLMSettingsRecipe only once
   LLMSettingsRecipe,
+  
+  // AI functionality
+  AIProviderConfigRecipe,
+  AIProcessingStatusRecipe,
+  AIResponseRecipe,
+  LocalAIConfigRecipe,
   
   // Journal
   JournalEntryRecipe,
@@ -70,5 +75,10 @@ export {
   GlobalLLMSettingsRecipe,
   LLMSettingsRecipe,
   LLMSettingsRecipes,
-  MessageSignatureRecipe
+  MessageSignatureRecipe,
+  AIProviderConfigRecipe,
+  AIProcessingStatusRecipe,
+  AIResponseRecipe,
+  LocalAIConfigRecipe,
+  AIRecipes
 }; 

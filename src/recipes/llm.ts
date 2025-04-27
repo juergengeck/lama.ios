@@ -1,11 +1,11 @@
 import type { Recipe, RecipeRule } from '@refinio/one.core/lib/recipes.js'
-import type { LLM } from '../@OneObjectInterfaces'
+import type { LLM } from '../../@OneObjectInterfaces'
 
 /**
  * Recipe for Large Language Models (LLMs)
  * Handles model metadata and filesystem references
  * 
- * NOTE: This recipe uses the LLM interface from src/@OneObjectInterfaces.d.ts,
+ * NOTE: This recipe uses the LLM interface from @OneObjectInterfaces.d.ts,
  * which is the canonical definition for LLM objects in the application.
  * 
  * IMPORTANT: The modelPath property has been removed from this recipe and LLM objects.

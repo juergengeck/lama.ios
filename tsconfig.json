@@ -29,6 +29,11 @@
   "include": [
     "**/*.ts",
     "**/*.tsx",
-    "llama-module/src/*.d.ts"
+    "llama-module/src/*.d.ts",
+    "@OneObjectInterfaces.d.ts"
+  ],
+  "exclude": [
+    "src/@OneObjectInterfaces.d.ts",
+    "src/types/@OneObjectInterfaces.d.ts"
   ]
 }

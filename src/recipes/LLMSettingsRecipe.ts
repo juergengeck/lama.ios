@@ -3,7 +3,7 @@ import type { Recipe } from '@refinio/one.core/lib/recipes.js'
 // Add interface declaration to register the type with one.core
 declare module '@OneObjectInterfaces' {
     interface OneVersionedObjectInterfaces {
-        LLMSettings: any;
+        LLMSettingsRecipe: any;
     }
 }
 

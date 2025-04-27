@@ -13,6 +13,8 @@ import { useLocalSearchParams, router } from 'expo-router';
 import { useTheme, Surface } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import type Profile from '@refinio/one.models/lib/recipes/Leute/Profile.js';
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js';
 import { useTranslation } from 'react-i18next';
 import { MessageList, MessageListMethods } from './MessageList';
@@ -25,6 +27,7 @@ import type { LLM } from '@src/types/llm';
 import { Namespaces } from '@src/i18n/namespaces';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 
 // Import the background image
 const darkBackgroundImage = require('@src/assets/images/new_organic_pattern_dark.png');
@@ -116,9 +119,14 @@ export function Chat({
   const dot3Scale = useRef(new Animated.Value(0.9)).current;
   
   const [myPersonId, setMyPersonId] = useState<SHA256IdHash<Person> | undefined>();
+  const [leuteModel, setLeuteModel] = useState<LeuteModel | undefined>();
+  const nameCache = useRef<Map<string, string>>(new Map());
   
   // Memoize the ChatModel reference to prevent unnecessary re-renders
   const chatModelRef = useRef(chatModel);
+  
+  // Keep track of pending LLM request IDs
+  const pendingRequestIdRef = useRef<string | null>(null);
   
   // Simple scrollToBottom function that uses MessageList's native implementation
   const scrollToBottom = useCallback(() => {
@@ -143,9 +151,10 @@ export function Chat({
     const fetchMyPersonId = async () => {
       try {
         // Access LeuteModel through ChatModel (assuming it's available)
-        const leuteModel = chatModel.getLeuteModel?.(); 
-        if (leuteModel) {
-          const me = await leuteModel.me();
+        const lm = chatModel.getLeuteModel?.();
+        if (lm) {
+          if (isMounted) setLeuteModel(lm);
+          const me = await lm.me();
           if (me) {
             const personId = await me.mainIdentity();
             if (isMounted) {
@@ -350,6 +359,11 @@ export function Chat({
       // Store this to avoid duplicate sends
       lastSentMessageRef.current = content;
       
+      // Generate a request ID to track this specific LLM request
+      const requestId = `req-${Date.now()}-${Math.random().toString(36).substring(2, 10)}`;
+      pendingRequestIdRef.current = requestId;
+      console.log(`[Chat] Generated tracking requestId: ${requestId}`);
+      
       // Immediately add user message to the UI
       const userMessage = {
         hash: `temp-${Date.now()}`,
@@ -372,19 +386,29 @@ export function Chat({
       setShouldAutoScroll(true);
       
       // Call the callback - fail fast on errors
-      console.log('[Chat] Calling provided onSendMessage handler');
+      console.log(`[Chat] Calling provided onSendMessage handler with requestId: ${requestId}`);
       onSendMessage(content)
         .then(() => {
-          console.log('[Chat] onSendMessage handler completed successfully');
-          // Don't reset states here - they'll be reset when a new AI message arrives
+          console.log(`[Chat] onSendMessage handler completed successfully for requestId: ${requestId}`);
+          
+          // Set a timeout to clear the loading state if no response arrives
+          setTimeout(() => {
+            if (pendingRequestIdRef.current === requestId) {
+              console.log(`[Chat] No response detected for requestId: ${requestId} after timeout, clearing loading state`);
+              setIsProcessing(false);
+              setIsGenerating(false);
+              pendingRequestIdRef.current = null;
+            }
+          }, 30000); // 30 second timeout
         })
         .catch(error => {
           // Log the error but don't hide it
-          console.error('[Chat] Error in onSendMessage handler:', error);
+          console.error(`[Chat] Error in onSendMessage handler for requestId: ${requestId}:`, error);
           
           // Reset processing states to indicate the error
           setIsProcessing(false);
           setIsGenerating(false);
+          pendingRequestIdRef.current = null;
           
           // Add error message to the chat - make the error visible
           const errorMessage = {
@@ -477,6 +501,22 @@ export function Chat({
   useEffect(() => {
     // Just update the reference
     messagesRef.current = messages;
+    
+    // Check if the latest message is an error message and make it visible to the user
+    if (messages && messages.length > 0) {
+      const latestMessage = messages[messages.length - 1];
+      if (latestMessage && latestMessage.messageRef) {
+        const text = latestMessage.messageRef.text || '';
+        // Check if it's an error or timeout message
+        if (text.includes("couldn't generate") || 
+            text.includes("timeout") || 
+            text.includes("sorry") && text.includes("error")) {
+          // Ensure error messages are always visible by auto-scrolling
+          setShouldAutoScroll(true);
+          console.log('[Chat] Error message detected, ensuring visibility');
+        }
+      }
+    }
   }, [messages]);
 
   // Ensure we don't have duplicate loading states
@@ -618,6 +658,135 @@ export function Chat({
     }
   }, [loading, isInitialLoadComplete, isProcessing, isGenerating, dot1Opacity, dot1Scale, dot2Opacity, dot2Scale, dot3Opacity, dot3Scale]);
 
+  // Detect AI message arrivals with smarter tracking
+  useEffect(() => {
+    // Only run this effect if we're waiting for an LLM response
+    if (!pendingRequestIdRef.current || !isGenerating) {
+      return;
+    }
+    
+    // Check if we have messages and if there's a new message
+    if (messages && messages.length > 0) {
+      // Get the last message - our focus is on the newest message
+      const latestMessage = messages[messages.length - 1];
+      
+      // Skip if not a valid message or hash
+      if (!latestMessage || !latestMessage.hash) {
+        return;
+      }
+      
+      // Check if this is an AI-generated message (not from the user)
+      const isAI = isAIMessage(latestMessage);
+      
+      // Only process AI messages
+      if (isAI) {
+        console.log(`[Chat] Detected AI message: ${latestMessage.hash.substring(0, 8)} while waiting for LLM response`);
+        
+        // Get the timestamp of the latest message
+        const messageTime = latestMessage.creationTime || new Date();
+        
+        // Extract the timestamp part from the pending request ID (format: req-timestamp-random)
+        const pendingRequestParts = pendingRequestIdRef.current.split('-');
+        if (pendingRequestParts.length >= 2) {
+          const requestTimestamp = parseInt(pendingRequestParts[1], 10);
+          
+          // Only consider this a response to our request if:
+          // 1. It's from an AI source (not the user)
+          // 2. It came after our request was sent
+          if (isAI && messageTime.getTime() > requestTimestamp) {
+            console.log(`[Chat] AI response detected for request ${pendingRequestIdRef.current} - clearing generation state`);
+            
+            // Clear the loading states
+            setIsGenerating(false);
+            setIsProcessing(false);
+            pendingRequestIdRef.current = null;
+          }
+        }
+      }
+    }
+  }, [messages, isGenerating]);
+  
+  // Helper to check if a message is from the AI
+  const isAIMessage = (message: any) => {
+    if (!message) return false;
+    
+    // AI messages often have a sender property from the AI
+    // or have an isAI property set to true
+    return (
+      (message.messageRef?.sender !== myPersonId) || 
+      (message.sender !== myPersonId) ||
+      message.isAI === true
+    );
+  };
+
+  // --- Function to resolve Person ID to Name ---
+  const getSenderName = useCallback((personId: SHA256IdHash<Person>): string => {
+    // Check cache first
+    const cachedName = nameCache.current.get(personId.toString());
+    if (cachedName) {
+      return cachedName;
+    }
+
+    // If not in cache, fetch asynchronously (don't block render)
+    // Use an IIFE for the async operation inside useCallback
+    (async () => {
+      if (!leuteModel) {
+        console.warn('[Chat] getSenderName (async fetch) called before LeuteModel is ready.');
+        return; // Can't fetch yet
+      }
+      
+      try {
+        // Await the promise to get the SomeoneModel
+        const someone = await leuteModel.getSomeone(personId);
+        
+        let resolvedName = `Unknown (${personId.toString().substring(0, 8)})`; // Default fallback
+        
+        if (someone) {
+          // Get the main profile ID hash (or maybe the object directly?)
+          const profile = await someone.mainProfile();
+          if (profile) {
+            try {
+              // Check if profile is valid and attempt to access name via type assertion
+              const profileAny = profile as any;
+              if (profileAny && typeof profileAny.name === 'string') { 
+                // Get name from profile.name, provide fallback
+                resolvedName = profileAny.name || `Profile ${profile.idHash?.toString().substring(0, 8) || 'unknown'}`;
+              } else {
+                console.warn(`[Chat] Profile object found, but no name property or it's not a string (accessed via 'as any').`);
+                const profileIdStr = profile.idHash?.toString().substring(0, 8) || 'unknown'; 
+                resolvedName = `Profile ${profileIdStr}`;
+              }
+            } catch (profileError) {
+              console.error(`[Chat] Error accessing Profile object:`, profileError);
+              resolvedName = `Error (Profile)`;
+            }
+          } else {
+            console.warn(`[Chat] Someone ${personId.toString()} found, but no mainProfile could be retrieved.`);
+            resolvedName = `No Profile (${personId.toString().substring(0, 8)})`;
+          }
+        } else {
+          console.warn(`[Chat] Could not find Someone with ID: ${personId.toString()} during async fetch.`);
+        }
+        
+        // Update cache and trigger potential re-render if name changed
+        if (nameCache.current.get(personId.toString()) !== resolvedName) {
+          nameCache.current.set(personId.toString(), resolvedName);
+          // Force a re-render if necessary (could use a state update)
+          // For simplicity, relying on other state changes for now.
+          // A more robust solution might involve updating a state map.
+          console.log(`[Chat] Cached name for ${personId.toString().substring(0,8)}: ${resolvedName}`);
+        }
+      } catch (error) {
+        console.error(`[Chat] Error fetching name async for ID ${personId.toString()}:`, error);
+        // Cache an error state?
+        nameCache.current.set(personId.toString(), `Error (${personId.toString().substring(0, 8)})`);
+      }
+    })();
+    
+    // Return placeholder or short hash immediately while fetching
+    return `Loading... (${personId.toString().substring(0, 8)})`;
+  }, [leuteModel]); // Dependency on leuteModel state
+
   return (
     <KeyboardAvoidingView 
       style={styles.container}
@@ -686,6 +855,7 @@ export function Chat({
             onScrollPositionChange={handleScrollPositionChange}
             autoScrollToBottom={shouldAutoScroll}
             inputHeight={inputMeasurements.current.height || 60}
+            getSenderName={getSenderName}
           />
         </View>
         

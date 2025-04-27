@@ -43,7 +43,7 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
 import { getPersonIdForLLM, normalizeModelNameToEmail, getOrCreateSomeoneForLLM } from '../../utils/contactUtils';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import type { LLM } from '../../@OneObjectInterfaces';
+import type { LLM } from '../../../@OneObjectInterfaces';
 import type { LLMSettings } from '../../types/ai';
 import { ModelService } from '../../services/ModelService';
 // Import LlamaModel here instead of dynamically
@@ -2672,6 +2672,138 @@ export class LLMManager {
       throw error;
     }
   }
+
+  /**
+   * Extract thinking content from an LLM response and store it as a CLOB attachment
+   * @param modelId The model ID that generated the response
+   * @param response The raw LLM response object 
+   * @returns Hash of the stored thinking content CLOB, or null if no thinking content
+   */
+  public async extractAndStoreThinking(
+    modelId: string,
+    response: any  // This should match the NativeCompletionResult type but we'll keep it simple
+  ): Promise<SHA256Hash<CLOB> | null> {
+    try {
+      // Get the model settings
+      const modelSettings = this.findKnownModel(modelId);
+      if (!modelSettings || !modelSettings.thinkingEnabled) {
+        return null;
+      }
+      
+      // Extract thinking/reasoning content if available
+      let thinkingContent = '';
+      let thinkingType: 'thinking' | 'reasoning' = 'thinking';
+      
+      // Check for reasoning_content from LLM
+      if (response.reasoning_content && typeof response.reasoning_content === 'string') {
+        thinkingContent = response.reasoning_content;
+        thinkingType = 'reasoning';
+      } 
+      // If no reasoning_content but model has thinking extraction enabled, try to extract from text
+      else if (modelSettings.thinkingEnabled && response.text) {
+        // Extract thinking content using regex patterns based on model's format
+        thinkingContent = this.extractThinkingFromText(response.text, modelSettings.reasoningFormat);
+      }
+      
+      // If no thinking content was found, return null
+      if (!thinkingContent) {
+        console.log('[LLMManager] No thinking content found in response');
+        return null;
+      }
+      
+      console.log(`[LLMManager] Extracted thinking content (${thinkingContent.length} chars)`);
+      
+      // Store as CLOB with appropriate metadata
+      const result = await storeThinkingAsClob(
+        thinkingContent,
+        thinkingType,
+        0,  // partIndex - could be incremented for multi-part thinking
+        {
+          modelId,
+          timestamp: Date.now(),
+          responseLength: response.text?.length || 0
+        }
+      );
+      
+      // Update the model settings with the latest thinking hash if available
+      if (modelSettings && result && result.hash) {
+        console.log(`[LLMManager] Updating model settings with thinking hash: ${result.hash}`);
+        modelSettings.lastThinkingHash = result.hash.toString();
+        // Note: updateModelInSettings doesn't exist in this class, so we'll just log it
+        console.log('[LLMManager] Would update model settings with new thinking hash');
+      }
+      
+      console.log(`[LLMManager] Successfully stored thinking content as CLOB: ${result.hash}`);
+      return result.hash;
+    } catch (error) {
+      console.error('[LLMManager] Error extracting and storing thinking:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Extract thinking content from text based on model format
+   * @param text The raw text to extract thinking from
+   * @param format Optional format identifier for model-specific extraction
+   */
+  private extractThinkingFromText(text: string, format?: string): string {
+    if (!text) return '';
+    
+    try {
+      // Default to generic extraction if no format specified
+      if (!format) {
+        // Standard <think>...</think> tags
+        const thinkTagMatch = /<think>([\s\S]*?)<\/think>/g.exec(text);
+        if (thinkTagMatch && thinkTagMatch[1]) {
+          return thinkTagMatch[1].trim();
+        }
+        
+        // Alternative formats
+        const markdownThink = /```think([\s\S]*?)```/g.exec(text);
+        if (markdownThink && markdownThink[1]) {
+          return markdownThink[1].trim();
+        }
+        
+        const bracketThink = /\[thinking\]([\s\S]*?)\[\/thinking\]/g.exec(text);
+        if (bracketThink && bracketThink[1]) {
+          return bracketThink[1].trim();
+        }
+        
+        // Special command format
+        const commandThink = /<\|START_THINKING\|>([\s\S]*?)<\|END_THINKING\|>/g.exec(text);
+        if (commandThink && commandThink[1]) {
+          return commandThink[1].trim();
+        }
+        
+        // If we still haven't found anything, check for inline thinking tags which may be in the text
+        const inlineThink = text.match(/<think>([^<]+)<\/think>/);
+        if (inlineThink && inlineThink[1]) {
+          return inlineThink[1].trim();
+        }
+        
+        return '';
+      }
+      
+      // Format-specific extraction
+      switch (format.toLowerCase()) {
+        case 'deepseek':
+        case 'deepseek_r1':
+          const deepseekMatch = /<think>([\s\S]*?)<\/think>/g.exec(text);
+          return deepseekMatch && deepseekMatch[1] ? deepseekMatch[1].trim() : '';
+          
+        case 'command_r7b':
+          const commandMatch = /<\|START_THINKING\|>([\s\S]*?)<\|END_THINKING\|>/g.exec(text);
+          return commandMatch && commandMatch[1] ? commandMatch[1].trim() : '';
+          
+        default:
+          // Default to generic extraction
+          return this.extractThinkingFromText(text);
+      }
+    } catch (error) {
+      console.error('[LLMManager] Error in extractThinkingFromText:', error);
+      return '';
+    }
+  }
 }
 
 /**
@@ -2687,3 +2819,7 @@ export interface CompletionOptions {
   stopTokens?: string[];
   systemPrompt?: string; // Add support for system prompt
 }
+
+import { nanoid } from 'nanoid';
+import { storeTextAsClob, storeThinkingAsClob } from '../../utils/storage/clobStorage';
+import type { CLOB } from '@refinio/one.core/lib/recipes.js';

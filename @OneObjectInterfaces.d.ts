@@ -1,82 +1,75 @@
 /**
  * Type declarations for ONE object interfaces
  * Following the pattern from one.core to properly integrate with one.core types
+ * 
+ * IMPORTANT: This is the single source of truth for ONE Object interface declarations.
+ * Do not create additional @OneObjectInterfaces.d.ts files elsewhere.
  */
 
-declare module '@OneCoreTypes' {
-    export interface OneCertificateInterfaces {}
+// Essential imports from one.core needed globally
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { BLOB, Person, Recipe, RecipeRule, OneObjectTypeNames, VersionNode } from '@refinio/one.core/lib/recipes';
+// Import the GlobalLLMSettings interface
+import type { GlobalLLMSettings } from './src/models/ai/LLMSettingsManager';
+import type { LLM } from './src/types/llm';
+import type { LLMSettings } from './src/types/ai';
+import type { AIProviderConfig, AIProcessingStatus, AIResponse, LocalAIConfig } from './src/recipes/AIRecipes';
+// NOTE: Specific type imports like AIMetadata, LLMSettings, etc., are removed.
+//       The modules defining these types should augment the interfaces below.
 
-    export interface OneLicenseInterfaces {}
-
-    export interface OneUnversionedObjectInterfaces extends OneCertificateInterfaces {
-        AIProcessingStatus: {
-            $type$: 'AIProcessingStatus';
-            messageId: string;
-            provider: string;
-            startTime: number;
-        };
-        AIResponse: {
-            $type$: 'AIResponse';
-            messageId: string;
-            provider: string;
-            model: string;
-            tokens: number;
-            processingTime: number;
-            content: string;
-        };
-        AIProviderConfig: {
-            $type$: 'AIProviderConfig';
-            id: string;
-            name: string;
-            enabled: boolean;
-            settings: {
-                modelBlobHash?: string;
-                threads?: number;
-                batchSize?: number;
-                temperature?: number;
-                endpoint?: string;
-                maxTokens?: number;
-                apiKey?: string;
-            };
-            lastUpdated: number;
-            rule: [];
-        };
-        LocalAIConfig: {
-            $type$: 'LocalAIConfig';
-            modelBlobHash: import('@refinio/one.core/lib/recipes').BLOB;
-            threads: number;
-            batchSize: number;
-            temperature: number;
-        };
+/**
+ * ONE Object interfaces for @OneObjectInterfaces module
+ * This extends the core interfaces defined in one.core
+ * Modules should augment these interfaces with their specific types.
+ * e.g., in a file defining AIMetadata:
+ *
+ *   import type { AIMetadata as ActualAIMetadataType } from './path/to/AIMetadata';
+ *   declare module '@OneObjectInterfaces' {
+ *      interface OneUnversionedObjectInterfaces {
+ *          AIMetadata: ActualAIMetadataType;
+ *      }
+ *      interface OneIdObjectInterfaces {
+ *          AIMetadata: Pick<ActualAIMetadataType, '$type$' | 'id'>;
+ *      }
+ *      // ... add to OneVersionedObjectInterfaces if needed
+ *   }
+ */
+declare module '@OneObjectInterfaces' {
+    interface OneUnversionedObjectInterfaces {
+        AIProviderConfig: AIProviderConfig;
+        AIProcessingStatus: AIProcessingStatus;
+        AIResponse: AIResponse;
+        LocalAIConfig: LocalAIConfig;
+        // Interfaces augmented by specific modules, e.g.:
+        // AIMetadata: AIMetadata;
+        // AICapability: AICapability;
+        // AIResponse: { ... };
+        // AIProviderConfig: { ... };
+        // LocalAIConfig: { ... };
     }
 
-    export interface OneIdObjectInterfaces {
-        AIMetadataId: Pick<AIMetadata, '$type$' | 'personId'>;
+    interface OneIdObjectInterfaces {
+        GlobalLLMSettings: GlobalLLMSettings;
+        LLM: Pick<LLM, '$type$' | 'name'>;
+        LLMSettings: Pick<LLMSettings, '$type$' | 'name' | 'llm'>;
+        // Interfaces augmented by specific modules, e.g.:
+        // AIMetadata: Pick<AIMetadata, '$type$' | 'id'>;
+        // LLMSettings: Pick<LLMSettings, ...>;
     }
 
-    export interface OneVersionedObjectInterfaces {
-        AIMetadata: {
-            $type$: 'AIMetadata';
-            personId: import('@refinio/one.core/lib/recipes').SHA256IdHash<'Person'>;
-            someoneId: import('@refinio/one.core/lib/recipes').SHA256IdHash<'Someone'>;
-            modelType: string;
-            capabilities: string[];
-            lastInitialized: number;
-            displayName?: string;
-            status?: 'online' | 'offline';
-            lastSeen?: number;
-            localModel?: {
-                path?: string;
-                loaded: boolean;
-            };
-            modelInfo?: {
-                name: string;
-                version: string;
-                architecture?: string;
-                parameters?: number;
-            };
-        };
+    interface OneVersionedObjectInterfaces {
+        GlobalLLMSettings: GlobalLLMSettings & { $versionHash$?: string };
+        LLM: LLM;
+        LLMSettings: LLMSettings;
+        // Interfaces augmented by specific modules, e.g.:
+        // AIMetadata: AIMetadata;
+        // LLM: LLM;
+        // LLMSettings: LLMSettings;
+        // Topic: Topic;
+        // JournalEntry: JournalEntry;
+        // MessageSignature: { ... };
     }
+}
 
-    export interface OneCrdtObjectInterfaces {}
-} 
+// NOTE: The export statement for specific types has been removed.
+//       Types should be imported directly from their defining modules.

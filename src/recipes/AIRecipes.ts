@@ -9,8 +9,8 @@
  */
 
 import type { Recipe, OneObjectTypeNames, BLOB } from '@refinio/one.core/lib/recipes.js';
-import type { LocalAISettings, CloudAISettings } from '../types/ai.js';
-import type { LLM } from '../@OneObjectInterfaces';
+import type { LocalAISettings, CloudAISettings } from '../types/ai';
+import type { LLM } from '../types/llm';
 
 /**
  * Recipe for AI message processing status
@@ -112,6 +112,7 @@ export const LocalAIConfigRecipe: Recipe = {
  */
 export interface AIProviderConfig {
   $type$: 'AIProviderConfig';
+  id: string;
   name: string;
   enabled: boolean;
   settings: LocalAISettings | CloudAISettings;
@@ -123,6 +124,7 @@ export const AIProviderConfigRecipe: Recipe = {
   $type$: 'Recipe',
   rule: [
     { itemprop: '$type$', itemtype: { type: 'string', regexp: /^AIProviderConfig$/ } },
+    { itemprop: 'id', itemtype: { type: 'string' } },
     { itemprop: 'name', itemtype: { type: 'string' } },
     { itemprop: 'enabled', itemtype: { type: 'boolean' } },
     { itemprop: 'settings', itemtype: { type: 'object', rules: [
@@ -168,6 +170,20 @@ export interface LocalAIConfig {
   batchSize: number;
   temperature: number;
 }
+
+// Register with @OneObjectInterfaces
+declare module '@OneObjectInterfaces' {
+  interface OneUnversionedObjectInterfaces {
+    AIProviderConfig: AIProviderConfig;
+    AIProcessingStatus: AIProcessingStatus;
+    AIResponse: AIResponse;
+    LocalAIConfig: LocalAIConfig;
+  }
+}
+
+// Export provider config types
+export type LocalAIProviderConfig = AIProviderConfig & { id: 'local', settings: LocalAISettings };
+export type CloudAIProviderConfig = AIProviderConfig & { id: 'cloud', settings: CloudAISettings };
 
 export default [
   AIProcessingStatusRecipe,

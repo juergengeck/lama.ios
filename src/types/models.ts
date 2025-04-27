@@ -19,6 +19,13 @@ export interface Topic {
   participants?: string[];
 }
 
+// Register Topic with @OneObjectInterfaces
+declare module '@OneObjectInterfaces' {
+  interface OneVersionedObjectInterfaces {
+    Topic: Topic;
+  }
+}
+
 // Define TopicModel interface
 export interface TopicModel {
   idHash: string;
