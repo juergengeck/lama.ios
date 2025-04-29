@@ -2,6 +2,7 @@ import { DeviceSettingsService } from './DeviceSettingsService';
 import type { DeviceSettingsGroup } from '@src/types/device';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
 import { SettingsManager } from '@src/settings/SettingsManager';
+import { ModelService } from './ModelService';
 
 interface Model extends BaseModel {
   propertyTree: {
@@ -11,8 +12,31 @@ interface Model extends BaseModel {
 }
 
 /**
- * Create a device settings service in a non-React context
- * @param instance Model instance
+ * Create a device settings service with default settings
+ * Use this when no model is available yet
+ * 
+ * @returns A DeviceSettingsService initialized with default settings
+ */
+export function createDefaultDeviceSettingsService(): DeviceSettingsService {
+  console.log('[createDefaultDeviceSettingsService] Creating device settings service with defaults');
+  
+  // Get default device settings
+  const defaultDeviceSettings = SettingsManager.getDefaultDeviceSettings();
+  
+  // Create a dummy save callback that logs but doesn't actually save
+  // This will be replaced when the service is properly initialized later
+  const dummySaveCallback = async (settings: DeviceSettingsGroup): Promise<void> => {
+    console.log('[createDefaultDeviceSettingsService] Warning: Save attempted before service properly initialized');
+    // No-op save callback
+  };
+  
+  // Create and return service
+  return new DeviceSettingsService(defaultDeviceSettings, dummySaveCallback);
+}
+
+/**
+ * Create a device settings service with a model instance
+ * @param instance The model instance to use for storage
  * @returns Device settings service
  */
 export async function createDeviceSettingsService(instance: Model): Promise<DeviceSettingsService> {

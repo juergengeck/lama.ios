@@ -1,15 +1,32 @@
 /**
  * Device Models
  * 
- * This file re-exports models from the network directory.
- * All code should now import from here or directly from the network directory.
+ * This directory contains device management related models.
+ * The proper DeviceModel maintains device state using ONE architecture patterns,
+ * and integrates with the network directory's discovery functionality.
  */
 
-// Re-export all device-related models and types from the network directory
+// Export our main DeviceModel and related types
+export { 
+  default as DeviceModel, 
+} from './DeviceModel';
+
+// Re-export all device types from recipes for convenience
+export {
+  Device,
+  DeviceSettings,
+  DeviceCredential,
+  DeviceRegistrationResult,
+  ESP32DataPresentation,
+  DeviceSettingsGroup,
+  ESP32DeviceSettings
+} from '../../recipes/device';
+
+// Re-export network discovery models and types for backward compatibility
 export {
   DeviceDiscoveryModel,
   DeviceDiscoveryConfig,
-  Device,
+  Device as DiscoveredDevice,
   DeviceCapabilities,
   getDeviceDiscoveryModel,
   ensureDeviceDiscoveryInitialized

@@ -17,7 +17,8 @@ export function createThemedStyles(theme: MD3Theme) {
     // Layout
     screenContainer: {
       flex: 1,
-      backgroundColor: theme.colors.background,
+      paddingTop: standardPadding,
+      backgroundColor: 'transparent',
     },
     
     // Typography
@@ -85,7 +86,7 @@ export function createThemedStyles(theme: MD3Theme) {
     },
     settingsSectionTitle: {
       paddingHorizontal: standardPadding,
-      paddingTop: 24,
+      paddingTop: 16,
       paddingBottom: 8,
       fontSize: 13,
       color: Platform.select({
@@ -93,6 +94,7 @@ export function createThemedStyles(theme: MD3Theme) {
         default: theme.colors.onSurfaceVariant,
       }),
       textTransform: 'uppercase',
+      marginBottom: 8,
     },
     settingsItem: {
       paddingVertical: smallPadding,
@@ -307,5 +309,57 @@ export function createThemedStyles(theme: MD3Theme) {
       flex: 1,
       marginHorizontal: 4,
     },
+    
+    // Device List Screen styles (missing from original)
+    headerContainer: {
+      width: '100%',
+      backgroundColor: theme.colors.surface,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: theme.colors.outline,
+      elevation: 2,
+    },
+    appbarHeader: {
+      backgroundColor: 'transparent',
+      elevation: 0,
+    },
+    screenContent: {
+      flex: 1,
+      paddingBottom: standardPadding,
+    },
+    rowBetween: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      padding: standardPadding,
+    },
+    searchContainer: {
+      paddingHorizontal: standardPadding,
+      paddingVertical: smallPadding,
+    },
+    searchBar: {
+      elevation: 0,
+      backgroundColor: Platform.select({
+        ios: theme.dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.05)',
+        default: theme.colors.surfaceVariant,
+      }),
+      borderRadius: borderRadius,
+    },
+    listContent: {
+      paddingBottom: standardPadding,
+    },
+    emptyContainer: {
+      padding: standardPadding,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    button: {
+      marginTop: standardPadding,
+    },
+    fab: {
+      position: 'absolute',
+      right: standardPadding,
+      bottom: standardPadding,
+      backgroundColor: theme.colors.primary,
+    }
   });
 } 

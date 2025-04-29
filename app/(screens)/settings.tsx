@@ -43,8 +43,8 @@ import { AISettings } from '@src/components/settings/AISettings';
 import { AIModelSettings } from '@src/components/settings/AIModelSettings';
 import { BackupSection } from '@src/components/settings/BackupSection';
 import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
-import { DeviceSettings } from '@src/components/settings/DeviceSettings';
 import { ContactSettings } from '@src/components/settings/ContactSettings';
+import { NetworkSettings } from '@src/components/settings/NetworkSettings';
 import { DebugTools } from '@src/components/settings/DebugTools.js';
 
 // Types
@@ -175,9 +175,41 @@ export default function SettingsScreen() {
   }
 
   return (
-    <SafeAreaView style={themedStyles.screenContainer}>
+    <SafeAreaView style={[themedStyles.screenContainer, { backgroundColor: 'transparent' }]} edges={['top']}>
+      {/* Custom Header */}
+      <View style={{ 
+        flexDirection: 'row', 
+        alignItems: 'center',
+        paddingHorizontal: 16, 
+        paddingVertical: 8,
+        backgroundColor: 'transparent'
+      }}>
+        <IconButton
+          icon="chevron-left"
+          size={24}
+          onPress={() => router.back()}
+        />
+        <Text 
+          style={{ 
+            flex: 1, 
+            fontSize: 20, 
+            fontWeight: '600', 
+            textAlign: 'center' 
+          }}
+        >
+          {t('settings.title')}
+        </Text>
+        <IconButton
+          icon="home"
+          size={24}
+          onPress={() => router.push('/(tabs)/')}
+        />
+      </View>
+      
       <ScrollView 
-        contentInsetAdjustmentBehavior="automatic"
+        contentInsetAdjustmentBehavior="never"
+        contentContainerStyle={{ paddingTop: 16, paddingBottom: 32, backgroundColor: 'transparent' }}
+        style={{ backgroundColor: 'transparent' }}
       >
         {error && (
           <HelperText type="error" style={themedStyles.error}>
@@ -225,10 +257,15 @@ export default function SettingsScreen() {
           <ContactSettings />
         </View>
 
-        {/* AI Settings */}
+        {/* Network Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.ai.title').toUpperCase()}
+          NETWORK
         </Text>
+        <View style={themedStyles.settingsSection}>
+          <NetworkSettings />
+        </View>
+
+        {/* AI Settings */}
         <View style={themedStyles.settingsSection}>
           <AISettings 
             providerConfigs={providerConfigs}
@@ -258,21 +295,6 @@ export default function SettingsScreen() {
             description={t('settings.dataManagement.export.description')}
             onPress={() => router.push('/(screens)/data-management')}
             left={props => <List.Icon {...props} icon="database-export" />}
-            right={props => <List.Icon {...props} icon="chevron-right" />}
-          />
-        </View>
-
-        {/* Device Settings */}
-        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.device.title', { defaultValue: 'DEVICE SETTINGS' }).toUpperCase()}
-        </Text>
-        <View style={themedStyles.settingsSection}>
-          <DeviceSettings />
-          
-          <List.Item
-            title="ESP32 UDP Diagnostics"
-            description="Test and troubleshoot ESP32 UDP communication"
-            onPress={() => router.push('/(screens)/esp32-diagnostics')}
             right={props => <List.Icon {...props} icon="chevron-right" />}
           />
         </View>

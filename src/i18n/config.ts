@@ -31,6 +31,8 @@ import calendarFR from '../locales/fr/calendar.json';
 import contactsDE from '../locales/de/contacts.json';
 import contactsEN from '../locales/en/contacts.json';
 import contactsFR from '../locales/fr/contacts.json';
+import devicesEN from '../locales/en/devices.json';
+import devicesDE from '../locales/de/devices.json';
 
 const resources = {
   de: {
@@ -42,7 +44,8 @@ const resources = {
     buttons: buttonsDE,
     registration: registrationDE,
     calendar: calendarDE,
-    contacts: contactsDE
+    contacts: contactsDE,
+    devices: devicesDE
   },
   en: {
     navigation: navigationEN,
@@ -53,7 +56,8 @@ const resources = {
     buttons: buttonsEN,
     registration: registrationEN,
     calendar: calendarEN,
-    contacts: contactsEN
+    contacts: contactsEN,
+    devices: devicesEN
   },
   fr: {
     navigation: navigationFR,
@@ -102,7 +106,7 @@ i18n
     lng: initialLanguage,
     fallbackLng: defaultLanguage,
     defaultNS: 'common',
-    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration', 'calendar', 'contacts'],
+    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration', 'calendar', 'contacts', 'devices'],
     interpolation: {
       escapeValue: false,
     },

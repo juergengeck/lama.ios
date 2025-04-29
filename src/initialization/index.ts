@@ -60,7 +60,7 @@ import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.j
 import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors.js';
-import { APP_CONFIG, COMMSERVER_URL } from '@src/config/app';
+import { APP_CONFIG } from '@src/config/app';
 import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
 // Only import as a type
 import type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
@@ -74,6 +74,7 @@ import { createDeviceSettingsService } from '@src/services/createDeviceSettingsS
 import { registerServices } from '@src/services/registerServices';
 import { ModelService } from '@src/services/ModelService';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import { COMMSERVER_URL } from '@src/config/server';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
@@ -180,7 +181,7 @@ export async function createInstance(): Promise<MultiUser> {
       ]),
       reverseMapsForIdObjects: new Map([
         ['AIMetadata', new Set(['filename'])]
-      ])
+      ]) as unknown as Map<keyof OneVersionedObjectInterfaces, Set<string>>
     });
     
     // Set up login/logout handlers
@@ -311,6 +312,15 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
     
     // Store in ModelService
     ModelService.setModel(model);
+    
+    // ---> FIX: Set the authenticator instance on the AppModel <--- 
+    if (auth) {
+      console.log('[Initialization] Setting authenticator on AppModel instance');
+      model.setAuth(auth);
+    } else {
+      // This case should ideally not happen if called from onLogin, but log just in case
+      console.warn('[Initialization] initModel called without authenticator instance!');
+    }
     
     // Set logged in state
     isLoggedIn = true;

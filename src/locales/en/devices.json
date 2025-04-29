@@ -1,0 +1,34 @@
+{
+  "devices": {
+    "title": "Device List",
+    "discoveryActive": "Discovery Active",
+    "discoveryInactive": "Discovery Inactive",
+    "searchPlaceholder": "Search devices",
+    "allDevices": "All Devices",
+    "online": "Online",
+    "offline": "Offline",
+    "neverSeen": "Never",
+    "lastSeen": "Last seen",
+    "noDevicesFound": "No devices found",
+    "noMatchingDevices": "No devices match your search",
+    "discoveringDevices": "Searching for devices...",
+    "enableDiscovery": "Enable Discovery",
+    "error": {
+      "title": "Device Error",
+      "toggleEnabled": "Failed to toggle device",
+      "remove": "Failed to remove device",
+      "toggleDiscovery": "Failed to toggle discovery"
+    },
+    "remove": {
+      "title": "Remove Device",
+      "confirm": "Are you sure you want to remove {{name}}?"
+    },
+    "connect": {
+      "title": "Connect to Device",
+      "inProgress": "Connecting to {{name}}..."
+    },
+    "details": {
+      "title": "Device Details"
+    }
+  }
+} 

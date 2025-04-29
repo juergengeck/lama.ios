@@ -26,6 +26,8 @@ import { routes } from '../../../app/routes';
 import LamaIcon from '@src/assets/images/lama.one.svg';
 import { AppModel } from '../../models/AppModel';
 import { useAppModel } from '../../hooks/useAppModel';
+import { detectAndFixDuplicateContacts } from '../../utils/contactUtils';
+import VerifiableCredentialExport from './VerifiableCredentialExport';
 
 /**
  * Interface for the profile data that might not be in the type definitions
@@ -224,6 +226,9 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [menuVisible, setMenuVisible] = useState<string | null>(null);
+  const [isFixingContacts, setIsFixingContacts] = useState(false);
+  const [diagnosisResult, setDiagnosisResult] = useState<any>(null);
+  const [selectedContactForCredentials, setSelectedContactForCredentials] = useState<ExtendedSomeonePreview | null>(null);
 
   // Register for updates from LeuteModel
   useEffect(() => {
@@ -818,6 +823,16 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
               onPress={() => handleShowDetails(contact)}
             />
           )}
+          
+          {/* Add verifiable credential export option */}
+          <Menu.Item
+            title={t('verifiableCredentials.export')}
+            leadingIcon="certificate"
+            onPress={() => {
+              setMenuVisible(null);
+              setSelectedContactForCredentials(contact);
+            }}
+          />
         </Menu>
       </View>
     );
@@ -900,6 +915,36 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
     );
   });
 
+  /**
+   * Run contact diagnostics and fix duplicate contacts
+   */
+  const handleFixContacts = useCallback(async () => {
+    try {
+      setIsFixingContacts(true);
+      console.log('[ContactList] Running contact diagnostics and fix');
+      
+      // Run the diagnostic utility
+      const result = await detectAndFixDuplicateContacts(leuteModel);
+      console.log('[ContactList] Diagnosis complete:', result);
+      
+      // Show results to the user
+      setDiagnosisResult(result);
+      
+      // Refresh contacts list
+      await loadContacts();
+      
+      // Reset diagnosis result after a delay
+      setTimeout(() => {
+        setDiagnosisResult(null);
+      }, 5000);
+    } catch (error) {
+      console.error('[ContactList] Error fixing contacts:', error);
+      alert(`Error fixing contacts: ${error instanceof Error ? error.message : 'unknown error'}`);
+    } finally {
+      setIsFixingContacts(false);
+    }
+  }, [leuteModel, loadContacts]);
+
   return (
     <View style={styles.container}>
       <Searchbar
@@ -952,7 +997,34 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
             >
               {t('add_contact.add')}
             </Button>
+            
+            <Button
+              mode="outlined"
+              icon="account-check"
+              onPress={handleFixContacts}
+              style={styles.button}
+              loading={isFixingContacts}
+              disabled={isFixingContacts}
+            >
+              {isFixingContacts ? 'Fixing...' : 'Fix Contacts'}
+            </Button>
           </View>
+          
+          {diagnosisResult && (
+            <View style={styles.diagnosisContainer}>
+              <Text style={styles.diagnosisText}>
+                Fixed {diagnosisResult.duplicatesFixed} duplicates, {diagnosisResult.namesFixed} missing names
+              </Text>
+            </View>
+          )}
+          
+          {selectedContactForCredentials && (
+            <VerifiableCredentialExport
+              personId={selectedContactForCredentials.model.personId as SHA256IdHash<Person>}
+              visible={!!selectedContactForCredentials}
+              onDismiss={() => setSelectedContactForCredentials(null)}
+            />
+          )}
         </>
       )}
     </View>
@@ -994,9 +1066,12 @@ const styles = StyleSheet.create({
     padding: 16,
     borderTopWidth: 1,
     borderTopColor: 'rgba(0, 0, 0, 0.1)',
+    flexDirection: 'row',
+    justifyContent: 'space-between',
   },
   button: {
-    marginTop: 8,
+    flex: 1,
+    marginHorizontal: 4,
   },
   avatarContainer: {
     width: 40,
@@ -1026,5 +1101,16 @@ const styles = StyleSheet.create({
   },
   listSubheader: {
     paddingLeft: 16, // Align with the search bar
+  },
+  diagnosisContainer: {
+    padding: 8,
+    backgroundColor: 'rgba(0, 120, 255, 0.1)',
+    borderRadius: 4,
+    marginHorizontal: 16,
+    marginBottom: 16,
+  },
+  diagnosisText: {
+    fontSize: 14,
+    textAlign: 'center',
   },
 });

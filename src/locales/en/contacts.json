@@ -81,5 +81,16 @@
     "syncSuccess": "Successfully imported {{count}} contacts",
     "permissionDenied": "Permission to access contacts was denied",
     "noLeuteModel": "Contact system is not available"
+  },
+  "verifiableCredentials": {
+    "export": "Export Device Credentials",
+    "title": "Export Device Ownership Credentials",
+    "noDevices": "No ESP32 devices found in the network. Make sure devices are powered on and connected to the same network.",
+    "selectDevice": "Select a device to export credentials to:",
+    "refresh": "Refresh Devices",
+    "selectedDevice": "Selected Device: {{device}}",
+    "export": "Export Credentials",
+    "exportSuccess": "Credentials exported successfully!",
+    "exportFailed": "Failed to export credentials to device. Please try again."
   }
 } 

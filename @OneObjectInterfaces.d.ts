@@ -14,6 +14,8 @@ import type { GlobalLLMSettings } from './src/models/ai/LLMSettingsManager';
 import type { LLM } from './src/types/llm';
 import type { LLMSettings } from './src/types/ai';
 import type { AIProviderConfig, AIProcessingStatus, AIResponse, LocalAIConfig } from './src/recipes/AIRecipes';
+// Import device-related types from recipes
+import type { Device, DeviceSettings, DeviceCredential, ESP32DataPresentation, DeviceSettingsGroup } from './src/recipes/device';
 // NOTE: Specific type imports like AIMetadata, LLMSettings, etc., are removed.
 //       The modules defining these types should augment the interfaces below.
 
@@ -40,6 +42,10 @@ declare module '@OneObjectInterfaces' {
         AIProcessingStatus: AIProcessingStatus;
         AIResponse: AIResponse;
         LocalAIConfig: LocalAIConfig;
+        // Device-related types
+        DeviceCredential: DeviceCredential;
+        ESP32DataPresentation: ESP32DataPresentation;
+        DeviceSettingsGroup: DeviceSettingsGroup;
         // Interfaces augmented by specific modules, e.g.:
         // AIMetadata: AIMetadata;
         // AICapability: AICapability;
@@ -52,6 +58,10 @@ declare module '@OneObjectInterfaces' {
         GlobalLLMSettings: GlobalLLMSettings;
         LLM: Pick<LLM, '$type$' | 'name'>;
         LLMSettings: Pick<LLMSettings, '$type$' | 'name' | 'llm'>;
+        // Device-related types
+        Device: Pick<Device, '$type$' | 'id'>;
+        DeviceSettings: Pick<DeviceSettings, '$type$' | 'deviceId'>;
+        DeviceCredential: Pick<DeviceCredential, '$type$' | 'id'>;
         // Interfaces augmented by specific modules, e.g.:
         // AIMetadata: Pick<AIMetadata, '$type$' | 'id'>;
         // LLMSettings: Pick<LLMSettings, ...>;
@@ -61,6 +71,9 @@ declare module '@OneObjectInterfaces' {
         GlobalLLMSettings: GlobalLLMSettings & { $versionHash$?: string };
         LLM: LLM;
         LLMSettings: LLMSettings;
+        // Device-related types
+        Device: Device;
+        DeviceSettings: DeviceSettings;
         // Interfaces augmented by specific modules, e.g.:
         // AIMetadata: AIMetadata;
         // LLM: LLM;

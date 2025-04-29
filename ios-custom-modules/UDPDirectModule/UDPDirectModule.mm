@@ -28,6 +28,9 @@
 #import <React/RCTUtils.h>
 #import <Network/Network.h>
 
+// CRITICAL FIX: Forward declare RCTCallableJSModules instead of importing it
+@class RCTCallableJSModules;
+
 // Add these JSI-related includes
 #import <jsi/jsi.h>
 #import <ReactCommon/RCTTurboModule.h>
@@ -49,9 +52,6 @@ extern "C" {
 
 RCT_EXPORT_MODULE();
 
-// Prevent automatic synthesis of callableJSModules property
-@dynamic callableJSModules;
-
 - (instancetype)init {
   if (self = [super init]) {
     _buffers = [NSMutableDictionary dictionary];
@@ -72,16 +72,16 @@ RCT_EXPORT_MODULE();
   self.hasListeners = YES;
   RCTLogInfo(@"UDPDirectModule: startObserving called, listeners registered");
   
-  // Send a test event for verification
-  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-    NSDictionary *testEvent = [self createEventWithType:@"test" 
-                                                socketId:@1 
-                                                address:@"127.0.0.1" 
-                                                   port:@0 
-                                                  extra:@{@"isTest": @YES}];
-    [self sendEventWithName:@"udpDirect" body:testEvent];
-    RCTLogInfo(@"UDPDirectModule: Sent test event: %@", testEvent);
-  });
+  // Don't automatically send a test event - this is causing crashes
+  // dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+  //   NSDictionary *testEvent = [self createEventWithType:@"test" 
+  //                                             socketId:@1 
+  //                                             address:@"127.0.0.1" 
+  //                                                port:@0 
+  //                                               extra:@{@"isTest": @YES}];
+  //   [self sendEventWithName:@"udpDirect" body:testEvent];
+  //   RCTLogInfo(@"UDPDirectModule: Sent test event: %@", testEvent);
+  // });
 }
 
 - (void)stopObserving {
@@ -148,13 +148,27 @@ RCT_EXPORT_MODULE();
     
     RCTLogInfo(@"UDPDirectModule: Emitting event %@ with fields: %@", eventType, [event allKeys]);
     
-    // First send with the standard name
-    [self sendEventWithName:@"udpDirect" body:event];
-    
-    // Also send with the specific event name if we have a socket ID
-    if (socketId) {
-      NSString *specificEventName = [NSString stringWithFormat:@"directMessage-%@", socketId];
-      [self sendEventWithName:specificEventName body:event];
+    // CRITICAL FIX: Wrap the event sending in a try-catch block to catch any RCTCallableJSModules related errors
+    @try {
+      // First send with the standard name
+      [self sendEventWithName:@"udpDirect" body:event];
+      
+      // Also send with the specific event name if we have a socket ID
+      if (socketId) {
+        NSString *specificEventName = [NSString stringWithFormat:@"directMessage-%@", socketId];
+        [self sendEventWithName:specificEventName body:event];
+      }
+    } @catch (NSException *exception) {
+      RCTLogError(@"UDPDirectModule: ❌ ERROR SENDING EVENT: %@", exception);
+      
+      // Try posting a notification as fallback
+      [[NSNotificationCenter defaultCenter] postNotificationName:@"UDPDirectModuleEvent" 
+                                                        object:nil 
+                                                      userInfo:@{
+        @"eventType": eventType,
+        @"socketId": socketId ?: @1,
+        @"payload": event
+      }];
     }
   });
 }

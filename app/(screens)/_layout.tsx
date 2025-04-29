@@ -15,13 +15,11 @@ export default function ScreensLayout() {
         <Stack
             screenOptions={{
                 headerStyle: {
-                    backgroundColor: theme.colors.background,
                 },
-                headerLargeTitle: true,
+                headerLargeTitle: false,
                 headerLargeTitleShadowVisible: false,
-                headerBackVisible: false,
+                headerBackVisible: true,
                 contentStyle: {
-                    backgroundColor: theme.colors.background,
                 },
                 gestureEnabled: true,
                 animation: 'slide_from_right',
@@ -30,15 +28,7 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="settings"
                 options={{
-                    headerTitle: t('settings:settings.title'),
-                    headerRight: () => (
-                        <IconButton
-                            icon="home"
-                            onPress={() => router.push('/(tabs)/')}
-                            size={24}
-                            style={{ margin: 0, marginRight: -8 }}
-                        />
-                    ),
+                    headerShown: false,
                 }}
             />
 

@@ -8,8 +8,8 @@
  * 3. List discovered devices
  */
 
-import { discoveryListener, DiscoveryEvent } from './discovery';
-import { sendTestDiscoveryPacket } from './discovery.test';
+import { discoveryListener, DiscoveryEvent } from '@refinio/one.core/lib/system/esp32-discovery';
+import { sendTestDiscoveryPacket } from '@refinio/one.core/lib/system/esp32-discovery';
 
 // Configuration
 const LISTEN_DURATION = 60000; // 1 minute

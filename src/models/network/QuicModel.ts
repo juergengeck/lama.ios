@@ -16,7 +16,6 @@ import { Buffer } from 'buffer';
 import Debug from 'debug';
 import { Platform } from 'react-native';
 import { EventEmitter } from 'events';
-import { AppUDPSocketOptions, AppUDPSocket } from '../AppModel';
 
 // Initialize debug but don't enable it - controlled by message bus
 const debug = Debug('one:quic:model');
@@ -198,114 +197,76 @@ export class QuicModel extends Model {
     }
     
     try {
-      // Check if transport is already initialized in the core module
+      // Initialize UDP model if needed
+      if (!this._udpModel.isInitialized()) {
+        await this._udpModel.init();
+      }
+      
+      // Set our implementation from one.core
+      setPlatformForQt(quicTransportImplementation);
+      
+      // Get QUIC transport instance
       try {
-        const existingTransport = getQuicTransport();
-        if (existingTransport) {
-          debug('Found existing QUIC transport from core module');
-          console.log('[QuicModel] Found existing QUIC transport from core module');
-          
-          // Debug the existing transport properties
-          console.log('[QuicModel] Existing transport details:', {
-            hasOn: typeof existingTransport.on === 'function',
-            hasEmit: typeof existingTransport.emit === 'function',
-            type: existingTransport.type,
-            methods: Object.keys(existingTransport as unknown as object).filter(k => 
-              typeof (existingTransport as any)[k] === 'function'
-            )
-          });
-          
-          // Verify that the transport has the required EventEmitter methods
-          if (typeof existingTransport.on === 'function' && 
-              typeof existingTransport.emit === 'function') {
-            this._quicTransport = existingTransport;
-            
-            // Register handlers on the existing transport
-            this._registerQuicTransportHandlers(this._quicTransport);
-            
-            debug('Using existing QUIC transport');
-            console.log('[QuicModel] Using existing QUIC transport');
-            return;
-          } else {
-            debug('Existing transport does not support EventEmitter methods, creating our own');
-            console.log('[QuicModel] Existing transport does not support EventEmitter methods, creating our own');
-          }
+        this._quicTransport = getQuicTransport();
+        
+        // Check if _quicTransport is null 
+        if (!this._quicTransport) {
+          throw new Error('QUIC transport not initialized by the platform');
         }
-      } catch (e) {
-        // Error getting existing transport, proceed with initialization
-        debug('No existing transport found, proceeding with initialization: %o', e);
-        console.log('[QuicModel] No existing transport found, proceeding with initialization:', e);
+        
+        // Verify the transport has event emitter methods
+        if (!this._quicTransport.on || !this._quicTransport.emit) {
+          throw new Error('QUIC transport lacks required event emitter methods');
+        }
+        
+        // Additional check to verify it's an EventEmitter instance
+        const isEventEmitter = this._quicTransport instanceof EventEmitter;
+        console.log('[QuicModel] Transport is an EventEmitter instance:', isEventEmitter);
+        
+      } catch (qtError) {
+        console.error('[QuicModel] Error getting QUIC transport:', qtError);
+        this._ready = false; // Explicitly mark as not ready
+        throw new Error(`QUIC transport error: ${String(qtError)}`);
       }
       
-      // Create our own transport implementation with proper EventEmitter methods
-      const emitter = new EventEmitter();
-      const transport = {
-        // Basic event methods
-        on: (event: string, listener: (...args: any[]) => void) => emitter.on(event, listener),
-        once: (event: string, listener: (...args: any[]) => void) => emitter.once(event, listener),
-        off: (event: string, listener: (...args: any[]) => void) => emitter.off(event, listener),
-        emit: (event: string, ...args: any[]) => emitter.emit(event, ...args),
-        
-        // Required QuicTransport properties
-        type: 'fallback',
-        listen: () => Promise.resolve(true),
-        createStream: () => ({}),
-        close: () => Promise.resolve(),
-        isConnected: () => false,
-        connect: () => Promise.resolve(true),
-        disconnect: () => Promise.resolve(true),
-        
-        // Mark as a fallback implementation
-        _isFallbackImplementation: true
-      };
-      
-      // Register our custom transport implementation
-      setPlatformForQt(transport as unknown as QuicTransport);
-      
-      // Get the QUIC transport instance
-      this._quicTransport = getQuicTransport();
-      
-      // Ensure we have a valid transport
-      if (!this._quicTransport) {
-        throw new Error('Failed to initialize QUIC transport');
-      }
-      
-      // Register handlers on the new transport
+      // Register event handlers
       this._registerQuicTransportHandlers(this._quicTransport);
       
       debug('QUIC transport initialized successfully');
     } catch (error) {
-      debug('Failed to initialize QUIC transport: %o', error);
-      throw new Error(`Failed to initialize QUIC transport: ${error instanceof Error ? error.message : String(error)}`);
+      debug('Error initializing QUIC transport: %o', error);
+      this._ready = false; // Explicitly mark as not ready when there's an error
+      throw error;
     }
   }
   
   /**
-   * Register event handlers for the QUIC transport
+   * Register event handlers for QUIC transport
    */
   private _registerQuicTransportHandlers(transport: QuicTransport): void {
-    // Register error handler for the QUIC transport
-    transport.on('error', (error: Error) => {
-      debug('QUIC transport error: %o', error);
-      this.onQuicError.emit(error);
+    if (!transport) {
+      debug('Cannot register handlers for null transport');
+      return;
+    }
+    
+    // Verify event emitter methods exist
+    if (!transport.on || !transport.emit) {
+      debug('Transport does not have proper event emitter methods');
+      console.error('[QuicModel] Transport lacks event emitter methods');
+      throw new Error('QUIC transport lacks required event emitter methods');
+    }
+    
+    // Connection events
+    transport.on('connection', (connection: any) => {
+      debug('QUIC connection established: %o', connection);
     });
     
-    // Register packet handler for debugging
-    transport.on('packet:received', (data: Uint8Array) => {
-      this._messageCount++;
-      this._lastMessageTime = Date.now();
-      
-      // Convert to Buffer for compatibility with older code
-      const buffer = Buffer.from(data);
-      
-      // Process the message to check if it's a binary chunk
-      this._handleUdpMessage(buffer, {
-        address: 'unknown', // Will be populated by native layer
-        port: 0,            // Will be populated by native layer
-        family: 'IPv4',
-        size: buffer.length
-      });
+    transport.on('error', (error: any) => {
+      debug('QUIC transport error: %o', error);
+      this.onQuicError.emit(error instanceof Error ? error : new Error(String(error)));
     });
+    
+    debug('Registered QUIC transport event handlers');
   }
   
   /**
@@ -332,10 +293,13 @@ export class QuicModel extends Model {
    * Create a UDP socket
    * 
    * This convenience method creates a UDP socket through the UDP model.
+   * This ensures we always create sockets through UdpModel.
+   * @param options Options for the UDP socket
+   * @returns A promise resolving to the created UDP socket
    */
-  public async createUdpSocket(options: UdpSocketOptions | AppUDPSocketOptions = {}): Promise<UdpSocket> {
+  public async createUdpSocket(options: UdpSocketOptions = {}): Promise<UdpSocket> {
     if (!this._udpModel) {
-      throw new Error('UDP model not initialized');
+      throw new Error('UDP model not available');
     }
     return await this._udpModel.createSocket(options);
   }
@@ -361,53 +325,38 @@ export class QuicModel extends Model {
    * 
    * This method creates or returns an existing UDP socket for device discovery.
    * @param port The port to bind to (default: 49497)
+   * @param isCredentialSocket Whether this socket is for credential operations
    * @returns A UDP socket for discovery
    */
-  async getDiscoverySocket(port?: number): Promise<UdpSocket | null> {
+  async getDiscoverySocket(port?: number, isCredentialSocket: boolean = false): Promise<UdpSocket | null> {
+    debug('Getting discovery socket');
+    
     try {
-      // Return existing socket if available
-      if (this._discoverySocket) {
-        // Ensure socket has safe wrapper
-        this._ensureSafeSocket(this._discoverySocket);
+      // Ensure UdpModel is initialized
+      if (!this._udpModel) {
+        this._udpModel = UdpModel.getInstance();
+        if (!this._udpModel.isInitialized()) {
+          await this._udpModel.init();
+        }
+      }
+      
+      // If a credential socket is requested, don't reuse the discovery socket
+      if (!isCredentialSocket && this._discoverySocket) {
+        debug('Using existing discovery socket');
         return this._discoverySocket;
       }
       
-      // Check port availability in UdpModel's registry
-      const validPort = (typeof port === 'number' && !isNaN(port)) ? port : 49497;
+      // Create a new socket
+      const newSocket = await this.createDiscoverySocket(port, isCredentialSocket);
       
-      if (!UdpModel.isPortAvailable(validPort)) {
-        console.warn(`[QuicModel] Port ${validPort} is already registered, releasing before socket creation`);
-        
-        // Use targeted port release if UdpModel is available
-        if (this._udpModel) {
-          try {
-            await this._udpModel.releasePort(validPort);
-            console.log(`[QuicModel] Released port ${validPort} before attempting discovery socket creation`);
-          } catch (error) {
-            console.warn(`[QuicModel] Error during port release:`, error);
-          }
-        } else {
-          // Fallback to registry-only release if UdpModel instance not available
-          UdpModel.forceReleasePort(validPort);
-        }
-        
-        // Short wait for OS resources to be released
-        console.log(`[QuicModel] Waiting for OS to release socket resources...`);
-        await new Promise(resolve => setTimeout(resolve, 300));
+      // Only store regular discovery sockets in the class property
+      if (!isCredentialSocket) {
+        this._discoverySocket = newSocket;
       }
       
-      // Create new socket
-      this._discoverySocket = await this.createDiscoverySocket(port);
-      
-      // Emit event if socket was created
-      if (this._discoverySocket) {
-        this.onSocketStateChanged.emit('created', this._discoverySocket.id?.toString());
-      }
-      
-      return this._discoverySocket;
+      return newSocket;
     } catch (error) {
-      console.error('[QuicModel] Error getting discovery socket:', error);
-      this.onSocketStateChanged.emit('error', undefined);
+      debug('Error getting discovery socket: %o', error);
       return null;
     }
   }
@@ -470,12 +419,16 @@ export class QuicModel extends Model {
    * Create a UDP socket for discovery
    * 
    * @param port The port to bind to (default: 49497)
+   * @param isCredentialSocket Whether this socket is for credential operations
    * @returns A UDP socket for discovery
    */
-  private async createDiscoverySocket(port?: number): Promise<UdpSocket | null> {
+  private async createDiscoverySocket(port?: number, isCredentialSocket: boolean = false): Promise<UdpSocket | null> {
     try {
-      // Use default port if none provided
-      const validPort = (typeof port === 'number' && !isNaN(port)) ? port : 49497;
+      // For credential operations, use port 49499, for regular discovery use 49497
+      const validPort = isCredentialSocket ? 49499 : 
+                       (typeof port === 'number' && !isNaN(port)) ? port : 49497;
+      
+      console.log(`[QuicModel] Creating ${isCredentialSocket ? 'credential' : 'discovery'} socket on port ${validPort}`);
       
       // Check if port is available before we even try to create a socket
       if (!UdpModel.isPortAvailable(validPort)) {
@@ -504,7 +457,7 @@ export class QuicModel extends Model {
         type: 'udp4',
         reuseAddr: true, // This sets SO_REUSEADDR
         broadcast: true,
-        debugLabel: 'DiscoverySocket'
+        debugLabel: isCredentialSocket ? 'CredentialSocket' : 'DiscoverySocket'
       };
       
       // Create socket
@@ -602,91 +555,78 @@ export class QuicModel extends Model {
   }
   
   /**
-   * Ensure the singleton instance is initialized
-   * This can be called from anywhere to make sure QUIC transport exists
+   * Ensure the QuicModel is initialized
+   * 
+   * This static method provides a convenient way to get an initialized QuicModel instance
+   * It returns a QuicModel instance that is guaranteed to be properly initialized,
+   * or throws an error if initialization fails.
    */
   public static async ensureInitialized(options?: QuicTransportOptions): Promise<QuicModel> {
     const instance = QuicModel.getInstance();
     
-    // Check if already initialized
-    if (instance._initialized) {
-      debug('Already initialized, returning instance');
-      return instance;
+    if (!instance.isInitialized()) {
+      debug('QuicModel not initialized, initializing now');
+      try {
+        await instance.init(options);
+      } catch (error) {
+        debug('Failed to initialize QuicModel: %o', error);
+        throw new Error(`Failed to initialize QuicModel: ${String(error)}`);
+      }
     }
     
-    // Check if already initializing
-    if (instance._initializing) {
-      debug('Initialization in progress, waiting...');
-      
-      // Wait for initialization to complete or timeout after 10 seconds
-      await new Promise<void>((resolve) => {
-        // Set a timeout in case initialization takes too long
-        const timeout = setTimeout(() => {
-          debug('ensureInitialized: Waited too long for initialization to complete');
-          resolve();
-        }, 10000);
-        
-        // Create a visibility check interval
-        const checkInterval = setInterval(() => {
-          if (!instance._initializing) {
-            clearInterval(checkInterval);
-            clearTimeout(timeout);
-            resolve();
-          }
-        }, 100);
-        
-        // Clean up interval when timeout happens
-        setTimeout(() => {
-          clearInterval(checkInterval);
-        }, 10100);
-      });
-      
-      return instance;
-    }
-    
-    // Not initialized or initializing, so initialize
-    try {
-      await instance.init(options);
-    } catch (error) {
-      debug('ensureInitialized: Initialization failed: %o', error);
-      const err = error instanceof Error ? error : new Error(`Failed to initialize QUIC transport: ${String(error)}`);
-      instance.onQuicError.emit(err);
-      // Continue and return the instance even if initialization failed
-      // This prevents repeated initialization attempts
+    // Verify the model is ready
+    if (!instance.isReady()) {
+      throw new Error('QuicModel initialized but not ready for use');
     }
     
     return instance;
   }
   
   /**
-   * Test the QUIC transport
+   * Test QUIC transport functionality
    * 
-   * This method tests the QUIC transport by sending a test message.
+   * This method verifies that the transport is correctly initialized and functional.
+   * It returns true if the transport passes basic validation tests.
    */
   public async testTransport(): Promise<boolean> {
-    if (!this._initialized) {
-      throw new Error('QUIC transport not initialized');
+    debug('Testing QUIC transport');
+    
+    if (!this._initialized || !this._quicTransport) {
+      debug('Transport not initialized, test failed');
+      return false;
     }
     
     try {
-      // Create a test connection
-      const connection = await this._quicTransport!.connect({
-        host: '127.0.0.1',
-        port: 12345
+      // Verify event emitter methods
+      if (!this._quicTransport.on || !this._quicTransport.emit) {
+        debug('Transport lacks event emitter methods, test failed');
+        return false;
+      }
+      
+      // Verify UDP socket creation
+      const testSocket = await this.createUdpSocket({
+        type: 'udp4',
+        reuseAddr: true,
+        debugLabel: 'TransportTest'
       });
       
-      // Create a test stream
-      const stream = await this._quicTransport!.createStream(connection);
+      if (!testSocket) {
+        debug('Failed to create test UDP socket');
+        return false;
+      }
       
-      // Send a test message
-      await stream.write(new Uint8Array([1, 2, 3, 4]));
+      // Close the test socket
+      try {
+        await testSocket.close();
+      } catch (closeError) {
+        debug('Warning: Error closing test socket: %o', closeError);
+        // Don't fail the test just because of socket close issues
+      }
       
-      // Close the stream
-      await stream.close();
-      
+      debug('QUIC transport test passed');
       return true;
     } catch (error) {
-      debug('Transport test failed: %o', error);
+      debug('Error testing QUIC transport: %o', error);
       return false;
     }
   }
@@ -696,6 +636,12 @@ export class QuicModel extends Model {
    * This method is called internally by the UDP handler
    */
   private _handleUdpMessage(msg: Buffer, rinfo: UdpRemoteInfo): void {
+    debug('Received UDP message from %s:%d (%d bytes)', 
+      rinfo.address,
+      rinfo.port,
+      msg.length
+    );
+    
     // Check if this is a binary chunk message (must be at least 5 bytes: 4 for length + 1 for data)
     if (msg.length >= 5) {
       try {
@@ -860,8 +806,11 @@ export class QuicModel extends Model {
     if (!this._udpModel || !this._udpModel.isInitialized()) {
       debug('UDP model not initialized, initializing now');
       try {
-        await UdpModel.ensureInitialized();
+        // Initialize the UDP model directly instead of using a static method
         this._udpModel = UdpModel.getInstance();
+        if (!this._udpModel.isInitialized()) {
+          await this._udpModel.init();
+        }
       } catch (error) {
         debug('Failed to initialize UDP model: %o', error);
         throw new Error(`Cannot send binary data: UDP initialization failed: ${error instanceof Error ? error.message : String(error)}`);
@@ -948,14 +897,18 @@ export class QuicModel extends Model {
   }
   
   /**
-   * Acquire a discovery socket with user tracking
+   * Acquire the discovery socket for a specific user
    * 
-   * @param userId The ID of the user acquiring the socket
-   * @param port The port to bind to (default: 49497)
-   * @returns A UDP socket for discovery
+   * @param userId Unique identifier for the component acquiring the socket
+   * @param port Optional port to use (default: this._discoveryPort)
+   * @param isCredentialOperation Whether this is for credential operations (uses different port)
+   * @returns Promise resolving to the socket or null if acquisition failed
    */
-  async acquireDiscoverySocket(userId: string, port?: number): Promise<UdpSocket | null> {
+  async acquireDiscoverySocket(userId: string, port?: number, isCredentialOperation: boolean = false): Promise<UdpSocket | null> {
     try {
+      const socketType = isCredentialOperation ? 'credential' : 'discovery';
+      console.log(`[QuicModel] Acquiring ${socketType} socket for user ${userId}`);
+      
       // Don't allow concurrent acquisitions
       if (this._gettingDiscoverySocket) {
         console.log(`[QuicModel] Socket acquisition already in progress, queuing request for user ${userId}`);
@@ -972,11 +925,11 @@ export class QuicModel extends Model {
           console.warn(`[QuicModel] Timed out waiting for socket acquisition, but socket exists, returning for user ${userId}`);
           
           // Track this user
-          if (!this._socketUsers.has('discovery')) {
-            this._socketUsers.set('discovery', new Set());
+          if (!this._socketUsers.has(socketType)) {
+            this._socketUsers.set(socketType, new Set());
           }
           
-          this._socketUsers.get('discovery')?.add(userId);
+          this._socketUsers.get(socketType)?.add(userId);
           this._ensureSafeSocket(this._discoverySocket);
           return this._discoverySocket;
         } else if (this._gettingDiscoverySocket) {
@@ -989,23 +942,27 @@ export class QuicModel extends Model {
       this._gettingDiscoverySocket = true;
       
       try {
-        // Create or get existing socket
-        const socket = await this.getDiscoverySocket(port);
+        // For credential operations, we'll use a dedicated fixed port
+        // ESP32 will send response back to the source port, so we need a consistent one
+        const actualPort = port;
+        
+        // Create or get existing socket, passing the credential operation flag
+        const socket = await this.getDiscoverySocket(actualPort, isCredentialOperation);
         
         // If we failed to get a socket, return null
         if (!socket) {
-          console.error(`[QuicModel] Failed to acquire discovery socket for user ${userId}`);
+          console.error(`[QuicModel] Failed to acquire ${socketType} socket for user ${userId}`);
           this._gettingDiscoverySocket = false;
           return null;
         }
         
         // Track this user
-        if (!this._socketUsers.has('discovery')) {
-          this._socketUsers.set('discovery', new Set());
+        if (!this._socketUsers.has(socketType)) {
+          this._socketUsers.set(socketType, new Set());
         }
         
         // Add this user to the set
-        this._socketUsers.get('discovery')?.add(userId);
+        this._socketUsers.get(socketType)?.add(userId);
         
         // Clear flag
         this._gettingDiscoverySocket = false;
@@ -1026,22 +983,24 @@ export class QuicModel extends Model {
    * Release the discovery socket for a specific user
    * 
    * @param userId Unique identifier for the component releasing the socket
+   * @param isCredentialOperation Whether this is for credential operations
    */
-  async releaseDiscoverySocket(userId: string): Promise<void> {
+  async releaseDiscoverySocket(userId: string, isCredentialOperation: boolean = false): Promise<void> {
     try {
-      debug('Releasing discovery socket for user: %s', userId);
-      console.log(`[QuicModel] Releasing discovery socket for user: ${userId}`);
+      const socketType = isCredentialOperation ? 'credential' : 'discovery';
+      debug(`Releasing ${socketType} socket for user: %s`, userId);
+      console.log(`[QuicModel] Releasing ${socketType} socket for user: ${userId}`);
       
       // Get the users set
-      const users = this._socketUsers.get('discovery');
+      const users = this._socketUsers.get(socketType);
       
       if (!users) {
-        console.log(`[QuicModel] No active users for discovery socket`);
+        console.log(`[QuicModel] No active users for ${socketType} socket`);
         
         // Even if there are no tracked users, we should close the socket if it exists
         // This handles cases where socket tracking is out of sync
         if (this._discoverySocket) {
-          console.warn('[QuicModel] Socket exists but has no tracked users, closing it');
+          console.warn(`[QuicModel] Socket exists but has no tracked users, closing it`);
           await this.closeDiscoverySocket();
         }
         return;
@@ -1054,17 +1013,17 @@ export class QuicModel extends Model {
       
       // If no more users, close the socket
       if (users.size === 0) {
-        console.log(`[QuicModel] No more users for discovery socket, closing it`);
+        console.log(`[QuicModel] No more users for ${socketType} socket, closing it`);
         await this.closeDiscoverySocket();
-      } else if (userId === 'DeviceDiscoveryModel') {
-        // Special handling for DeviceDiscoveryModel - it's the primary user
+      } else if (userId === 'DeviceDiscoveryModel' && socketType === 'discovery') {
+        // Special handling for DeviceDiscoveryModel - it's the primary user of discovery socket
         // If it's releasing the socket, we should close the socket immediately
         console.log('[QuicModel] Primary user DeviceDiscoveryModel released socket, closing immediately');
         await this.closeDiscoverySocket();
       }
     } catch (error) {
-      debug('Error releasing discovery socket: %s', error instanceof Error ? error.message : String(error));
-      console.error(`[QuicModel] Error releasing discovery socket for user ${userId}:`, error);
+      debug('Error releasing socket: %s', error instanceof Error ? error.message : String(error));
+      console.error(`[QuicModel] Error releasing socket for user ${userId}:`, error);
     }
   }
   
@@ -1151,6 +1110,92 @@ export class QuicModel extends Model {
       this._discoverySocket = null;
       this._socketUsers.delete('discovery');
       this._gettingDiscoverySocket = false;
+    }
+  }
+  
+  /**
+   * Send a credential packet to a device and wait for acknowledgment
+   * Uses socket pooling for proper lifecycle management
+   * 
+   * @param data The data to send (credential packet as string)
+   * @param address The target device address
+   * @param port The target device port
+   * @param timeoutMs Timeout in milliseconds to wait for response
+   * @returns Promise resolving to success status and optional response
+   */
+  public async sendCredentialPacket(
+    data: string, 
+    address: string, 
+    port: number,
+    timeoutMs: number = 5000
+  ): Promise<{success: boolean, response?: any}> {
+    // Use a consistent socket ID for credential operations
+    const socketUserId = 'credential-operations';
+    let socket: UdpSocket | null = null;
+    
+    try {
+      console.log(`[QuicModel] Sending credential packet to ${address}:${port}`);
+      
+      // Get a socket from the pool or create one if needed - use dedicated credential port
+      // Use port 49499 for the local port binding as well, to match the ESP32's credential port
+      socket = await this.acquireDiscoverySocket(socketUserId, 49499, true);
+      if (!socket) {
+        console.error('[QuicModel] Failed to acquire credential socket');
+        throw new Error('Failed to acquire credential socket');
+      }
+      
+      console.log(`[QuicModel] Acquired socket ${socket.id} for credential operation (local port: ${socket.port || 'unknown'})`);
+      
+      // Send the packet
+      await socket.send(data, port, address);
+      console.log(`[QuicModel] Sent credential data to ${address}:${port} from local port ${socket.port || 'unknown'}`);
+      
+      // Wait for response with timeout
+      const result = await new Promise<{success: boolean, response?: any}>((resolve) => {
+        const timeoutId = setTimeout(() => {
+          console.log(`[QuicModel] Credential operation timed out after ${timeoutMs}ms`);
+          resolve({success: false});
+        }, timeoutMs);
+        
+        const handleMessage = (msg: Buffer, rinfo: UdpRemoteInfo) => {
+          if (rinfo.address === address) {
+            try {
+              const response = JSON.parse(msg.toString());
+              console.log(`[QuicModel] Received message from ${rinfo.address}:${rinfo.port}:`, response);
+              
+              if (response.type === 'credential_ack') {
+                console.log(`[QuicModel] Received credential ack: ${JSON.stringify(response)}`);
+                clearTimeout(timeoutId);
+                if (socket) {
+                  socket.removeListener('message', handleMessage);
+                }
+                resolve({success: !!response.success, response});
+              }
+            } catch (e) {
+              // Ignore parsing errors
+              console.warn(`[QuicModel] Error parsing message:`, e);
+            }
+          }
+        };
+        
+        if (socket) {
+          socket.on('message', handleMessage);
+          console.log(`[QuicModel] Waiting for credential acknowledgment from ${address}:${port} on local port ${socket.port || 'unknown'}`);
+        } else {
+          // Resolve immediately if no socket available
+          console.error('[QuicModel] No socket available for credential acknowledgment');
+          clearTimeout(timeoutId);
+          resolve({success: false});
+        }
+      });
+      
+      return result;
+    } finally {
+      // Always release the socket when done
+      if (socket) {
+        console.log(`[QuicModel] Releasing credential socket ${socket.id}`);
+        await this.releaseDiscoverySocket(socketUserId, true);
+      }
     }
   }
 } 

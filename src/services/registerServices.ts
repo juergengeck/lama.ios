@@ -7,6 +7,10 @@
 import { NetworkConnectivityService } from './NetworkConnectivityService';
 import { getUDPManager } from '../models/network/UDPSingleton';
 import Debug from 'debug';
+import { createDeviceSettingsService, createDefaultDeviceSettingsService } from './createDeviceSettingsService';
+import { ModelService } from './ModelService';
+import { getLeuteConnectService } from './LeuteConnectService';
+import { getNetworkSettingsService } from './NetworkSettingsService';
 
 // Enable debug logging
 const debug = Debug('one:services:register');
@@ -18,9 +22,9 @@ let networkConnectivityService: NetworkConnectivityService | null = null;
  * Register all services with the application model
  * 
  * @param appModel The application model
- * @param deviceSettingsService The device settings service
+ * @param deviceSettingsService Optional device settings service instance
  */
-export function registerServices(appModel: any, deviceSettingsService: any): void {
+export function registerServices(appModel: any, customDeviceSettingsService?: any): void {
   debug('Registering services with app model');
   
   try {
@@ -42,20 +46,57 @@ export function registerServices(appModel: any, deviceSettingsService: any): voi
       console.error('[Services] Failed to initialize UDPManager:', error);
     });
     
-    // Register services with app model (if needed)
-    if (appModel && typeof appModel.registerService === 'function') {
-      debug('Registering services with app model');
-      
-      // Register device settings service
-      if (deviceSettingsService) {
-        appModel.registerService('deviceSettings', deviceSettingsService);
-        debug('DeviceSettingsService registered');
+    // Handle device settings service
+    let deviceSettingsService = customDeviceSettingsService;
+    
+    if (!deviceSettingsService) {
+      // Check if we have access to the model's propertyTree for persistence
+      if (appModel && appModel.propertyTree) {
+        debug('Creating DeviceSettingsService with model');
+        deviceSettingsService = createDeviceSettingsService(appModel);
+      } else {
+        debug('Creating default DeviceSettingsService');
+        deviceSettingsService = createDefaultDeviceSettingsService();
       }
-      
-      // Register network connectivity service
-      if (networkConnectivityService) {
-        appModel.registerService('networkConnectivity', networkConnectivityService);
-        debug('NetworkConnectivityService registered');
+    }
+    
+    // Initialize LeuteConnectService
+    const leuteConnectService = getLeuteConnectService();
+    
+    // Initialize NetworkSettingsService
+    const networkSettingsService = getNetworkSettingsService();
+    
+    // Register services with app model
+    if (appModel) {
+      if (typeof appModel.registerService === 'function') {
+        // Register using registerService method
+        debug('Registering services with app model.registerService');
+        
+        if (deviceSettingsService) {
+          appModel.registerService('deviceSettings', deviceSettingsService);
+          debug('DeviceSettingsService registered');
+        }
+        
+        if (networkConnectivityService) {
+          appModel.registerService('networkConnectivity', networkConnectivityService);
+          debug('NetworkConnectivityService registered');
+        }
+        
+        appModel.registerService('leuteConnect', leuteConnectService);
+        debug('LeuteConnectService registered');
+        
+        appModel.registerService('networkSettings', networkSettingsService);
+        debug('NetworkSettingsService registered');
+      } else if (appModel.services instanceof Map) {
+        // Register using services Map
+        debug('Registering services with app model.services Map');
+        
+        appModel.services.set('deviceSettings', deviceSettingsService);
+        appModel.services.set('networkConnectivity', networkConnectivityService);
+        appModel.services.set('leuteConnect', leuteConnectService);
+        appModel.services.set('networkSettings', networkSettingsService);
+      } else {
+        debug('No valid registration method found on app model');
       }
     }
     

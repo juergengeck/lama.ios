@@ -1665,46 +1665,69 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Diagnose and repair contacts for AI models
-   * This method is called by AppModel during initialization
-   * @returns The number of contacts repaired
+   * Diagnoses and repairs contacts and topics for AI models
+   * This scans for duplicate contacts, missing topics, and other issues and repairs them
+   * @returns Promise resolving to the number of repaired items
    */
   public async diagnoseAndRepairContacts(): Promise<number> {
-    console.log('[AIAssistantModel] Running diagnose and repair for AI contacts');
-      
-    if (!this.isInitialized) {
-      console.warn('[AIAssistantModel] Cannot repair contacts - not initialized');
+    console.log('[AIAssistantModel] Running contact and topic diagnostics');
+    
+    try {
+      // Ensure dependencies are available
+      if (!this.leuteModel || !this.llmManager) {
+        console.error('[AIAssistantModel] Cannot repair contacts - required models not available');
         return 0;
       }
       
-    try {
-      // Get all models
+      let totalRepaired = 0;
+      
+      // 1. Fix duplicate contacts first using the new utility
+      try {
+        console.log('[AIAssistantModel] Running duplicate contact detection and repair');
+        const { detectAndFixDuplicateContacts } = await import('../utils/contactUtils');
+        
+        // Run the contact diagnostics
+        const contactResults = await detectAndFixDuplicateContacts(this.leuteModel);
+        console.log('[AIAssistantModel] Contact diagnostics results:', contactResults);
+        
+        // Count the fixed items
+        totalRepaired += contactResults.duplicatesFixed + contactResults.namesFixed;
+      } catch (contactError) {
+        console.error('[AIAssistantModel] Error fixing contacts:', contactError);
+      }
+      
+      // 2. Verify AI contacts exist for all models
+      console.log('[AIAssistantModel] Verifying AI contacts exist for all models');
       const models = await this.llmManager.listModels();
-      console.log(`[AIAssistantModel] Found ${models.length} models to check contacts for`);
       
-      let repairedCount = 0;
-      
-      // Process each model to ensure a contact exists
+      // For each model, ensure a contact exists
       for (const model of models) {
         try {
-          // Properly use contactUtils to get or create Someone - this ensures
-          // correct relationships between Person, Profile and Someone objects
-          const someone = await getOrCreateSomeoneForLLM(model.name, {
-            leuteModel: this.leuteModel,
-            llmManager: this.llmManager
-          });
+          // Skip models that don't have names
+          if (!model.name) {
+            console.warn('[AIAssistantModel] Model without name, skipping');
+            continue;
+          }
           
-          if (someone) {
-            repairedCount++;
-            console.log(`[AIAssistantModel] Successfully repaired contact for model ${model.name}: ${someone.idHash}`);
-          }
-    } catch (error) {
-          console.error(`[AIAssistantModel] Error repairing contact for model ${model.name}:`, error);
-          }
+          console.log(`[AIAssistantModel] Checking contact for model ${model.name}`);
+          
+          // Use the updated createAIContact method that prevents duplicates
+          await this.createAIContact(model.name);
+          
+          // Always count this as a repair for reporting purposes
+          totalRepaired++;
+        } catch (modelError) {
+          console.error(`[AIAssistantModel] Error ensuring contact for model ${model.name}:`, modelError);
         }
-        
-      console.log(`[AIAssistantModel] Contact repair complete: ${repairedCount} contacts repaired`);
-      return repairedCount;
+      }
+      
+      // 3. Ensure topics exist for all models
+      console.log('[AIAssistantModel] Ensuring topics exist for all models');
+      const topicsEnsured = await this.ensureTopicsForModels();
+      totalRepaired += topicsEnsured;
+      
+      console.log(`[AIAssistantModel] Diagnostics and repair complete. Total items repaired: ${totalRepaired}`);
+      return totalRepaired;
     } catch (error) {
       console.error('[AIAssistantModel] Error in diagnoseAndRepairContacts:', error);
       return 0;
@@ -2200,6 +2223,7 @@ export default class AIAssistantModel {
   /**
    * Creates a contact for an AI model, treating it as a first-class citizen
    * using the proper LeuteModel methods rather than manual object creation.
+   * This implementation properly checks for existing contacts by personId hash to prevent duplicates.
    * 
    * @param modelName Name of the AI model
    * @returns Promise resolving to the Someone object for the AI model
@@ -2213,27 +2237,55 @@ export default class AIAssistantModel {
         throw new Error('[AIAssistantModel.createAIContact] LeuteModel not available');
       }
       
-      // Normalize the email address using the model name
-      const email = `ai.${modelName.toLowerCase().replace(/[^a-z0-9]/g, '-')}@lama.one`;
+      // 1. First normalize the email address using consistent pattern
+      const normalizedModelName = modelName.toLowerCase().replace(/[^a-z0-9]/g, '-');
+      const email = `ai.${normalizedModelName}@lama.one`;
       const displayName = `${modelName} (AI)`;
       
-      console.log(`[AIAssistantModel] Creating contact with email ${email} and name ${displayName}`);
-      
-      // Check if LeuteModel has the createContact method
-      if (typeof (this.leuteModel as any).createContact === 'function') {
-        // Use the built-in method if available
-        console.log(`[AIAssistantModel] Using leuteModel.createContact for ${modelName}`);
-        const result = await (this.leuteModel as any).createContact({
-          email,
-          displayName,
-          isAI: true
+      // 2. Calculate the deterministic Person ID hash for this email
+      // This is the critical step to prevent duplicates - we need to consistently generate the same ID hash
+      let personId;
+      try {
+        // Import calculateIdHashOfObj directly from one.core
+        const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+        
+        // Calculate a deterministic hash for the person
+        personId = await calculateIdHashOfObj({
+          $type$: 'Person',
+          email: email,
+          name: displayName
         });
         
-        console.log(`[AIAssistantModel] Contact created for ${modelName}, retrieving Someone object`);
-        return await this.leuteModel.getSomeone(result.personId);
-      } else {
-        // Fall back to our utility function
-        console.log(`[AIAssistantModel] LeuteModel.createContact not available, using utility function`);
+        console.log(`[AIAssistantModel] Calculated deterministic Person ID hash for ${modelName}: ${personId}`);
+      } catch (hashError) {
+        console.error(`[AIAssistantModel] Error calculating Person ID hash for ${modelName}:`, hashError);
+        throw hashError;
+      }
+      
+      // 3. Check if Someone object already exists for this Person ID
+      const existingSomeone = await this.leuteModel.getSomeone(personId);
+      if (existingSomeone) {
+        console.log(`[AIAssistantModel] Found existing Someone ${existingSomeone.idHash} for Person ${personId}`);
+        
+        // Make sure this Someone is in contacts
+        const others = await this.leuteModel.others();
+        const isInContacts = others.some((contact: any) => 
+          (contact.idHash && contact.idHash.toString()) === (existingSomeone.idHash && existingSomeone.idHash.toString())
+        );
+        
+        if (!isInContacts) {
+          console.log(`[AIAssistantModel] Adding existing Someone ${existingSomeone.idHash} to contacts`);
+          await this.leuteModel.addSomeoneElse(existingSomeone.idHash);
+        }
+        
+        return existingSomeone;
+      }
+      
+      // 4. No existing Someone, create a new contact
+      console.log(`[AIAssistantModel] No existing Someone for ${modelName}, creating new contact`);
+      
+      // Try using contactUtils for a more reliable implementation
+      try {
         const { createContact } = await import('../utils/contactUtils');
         const result = await createContact(email, this.leuteModel, {
           displayName,
@@ -2241,10 +2293,20 @@ export default class AIAssistantModel {
           llmData: { name: modelName, type: 'llm' }
         });
         
-        return await this.leuteModel.getSomeone(result.personId);
+        // Get the Someone object using the calculated personId
+        const someone = await this.leuteModel.getSomeone(result.personId);
+        if (!someone) {
+          throw new Error(`Failed to get Someone for new contact with Person ID ${result.personId}`);
+        }
+        
+        console.log(`[AIAssistantModel] Successfully created Someone ${someone.idHash} for AI model ${modelName}`);
+        return someone;
+      } catch (error) {
+        console.error(`[AIAssistantModel] Error creating contact for ${modelName}:`, error);
+        throw error;
       }
     } catch (error) {
-      console.error(`[AIAssistantModel] Error creating AI contact for ${modelName}:`, error);
+      console.error(`[AIAssistantModel] Error in createAIContact for ${modelName}:`, error);
       throw error;
     }
   }

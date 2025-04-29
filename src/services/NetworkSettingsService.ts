@@ -3,7 +3,7 @@ import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 import { getLeuteConnectService, LeuteConnectService } from './LeuteConnectService';
-import { getPairingService } from './PairingService';
+import { getPairingService, PairingService } from './PairingService';
 import { DeviceSettingsService } from './DeviceSettingsService';
 import { ModelService } from './ModelService';
 
@@ -14,15 +14,24 @@ import { ModelService } from './ModelService';
  * - Device discovery settings
  * - Leute.one connection settings
  * - Pairing and invitations
+ * - GlueTopic access rights verification
  */
 export class NetworkSettingsService {
   private _deviceSettingsService: DeviceSettingsService | null = null;
   private _leuteConnectService: LeuteConnectService;
+  private _pairingService: PairingService;
+  
+  // Internal state tracking
+  private _internalLeuteConnected: boolean = false;
+  private _internalDiscoveryEnabled: boolean = false;
+  private _internalAutoConnectEnabled: boolean = false;
+  private _glueTopicAccessVerified: boolean = false;
   
   // Events
   public readonly onNetworkStateChanged = new OEvent<(isConnected: boolean) => void>();
   public readonly onConnectionsChanged = new OEvent<() => void>();
   public readonly onPairingSuccess = new OEvent<(remotePersonId: SHA256IdHash<Person>) => void>();
+  public readonly onGlueTopicAccessVerified = new OEvent<(success: boolean) => void>();
   
   // Singleton instance
   private static _instance: NetworkSettingsService | null = null;
@@ -37,8 +46,12 @@ export class NetworkSettingsService {
       this._deviceSettingsService = appModel.services.get('deviceSettings') || null;
     }
     
-    // Create leute connect service
+    // Create leute connect service and pairing service
     this._leuteConnectService = getLeuteConnectService();
+    this._pairingService = getPairingService();
+    
+    // Initial state sync
+    this._syncWithDeviceSettings();
     
     // Set up event listeners
     this.setupEventListeners();
@@ -61,7 +74,13 @@ export class NetworkSettingsService {
     // Monitor connection state changes
     const connectionListener = this._leuteConnectService.onConnectionStateChanged.listen(
       (isConnected: boolean) => {
+        this._internalLeuteConnected = isConnected;
         this.onNetworkStateChanged.emit(isConnected);
+        
+        // When connection is established, verify GlueTopic access rights
+        if (isConnected) {
+          this.verifyGlueTopicAccess();
+        }
       }
     );
     
@@ -78,42 +97,241 @@ export class NetworkSettingsService {
         this.onPairingSuccess.emit(remotePersonId);
       }
     );
+    
+    // Monitor connection establishment from pairing service
+    const pairingConnectionListener = this._pairingService.onConnectionEstablished.listen(
+      (remotePersonId: SHA256IdHash<Person>) => {
+        console.log(`[NetworkSettingsService] Connection established with person: ${remotePersonId}`);
+        // Also verify GlueTopic access rights when a new connection is established
+        this.verifyGlueTopicAccess();
+      }
+    );
   }
   
   /**
-   * Get current leute.one connection state
+   * Verify GlueTopic access rights to ensure data sharing works correctly
+   */
+  public async verifyGlueTopicAccess(): Promise<boolean> {
+    try {
+      console.log('[NetworkSettingsService] Verifying GlueTopic access rights');
+      
+      const appModel = ModelService.getModel();
+      if (!appModel) {
+        console.error('[NetworkSettingsService] Cannot verify GlueTopic access: AppModel not available');
+        this._glueTopicAccessVerified = false;
+        this.onGlueTopicAccessVerified.emit(false);
+        return false;
+      }
+      
+      // Check if topics model is available
+      if (!appModel.chat || !appModel.chat.topics) {
+        console.error('[NetworkSettingsService] Cannot verify GlueTopic access: Topics model not available');
+        this._glueTopicAccessVerified = false;
+        this.onGlueTopicAccessVerified.emit(false);
+        return false;
+      }
+      
+      // Get all topics and find GlueTopic
+      const topics = appModel.chat.topics.topics;
+      const glueTopic = Object.values(topics).find((topic: any) => topic.name === 'GlueOne');
+      
+      if (!glueTopic) {
+        console.log('[NetworkSettingsService] GlueTopic not found, attempting to create');
+        
+        // Attempt to fix by running AppModel repair
+        if (appModel.repairContactsAndTopics) {
+          const repairResult = await appModel.repairContactsAndTopics();
+          console.log('[NetworkSettingsService] Repair result:', repairResult);
+          
+          // Check again after repair
+          const topicsAfterRepair = appModel.chat.topics.topics;
+          const glueTopicAfterRepair = Object.values(topicsAfterRepair).find((topic: any) => topic.name === 'GlueOne');
+          
+          if (!glueTopicAfterRepair) {
+            console.error('[NetworkSettingsService] GlueTopic not found even after repair');
+            this._glueTopicAccessVerified = false;
+            this.onGlueTopicAccessVerified.emit(false);
+            return false;
+          }
+        } else {
+          console.error('[NetworkSettingsService] Cannot repair: AppModel.repairContactsAndTopics not available');
+          this._glueTopicAccessVerified = false;
+          this.onGlueTopicAccessVerified.emit(false);
+          return false;
+        }
+      }
+      
+      // Verify that the "Everyone" group exists
+      if (!appModel.leute || !appModel.leute.groups || !appModel.leute.groups.everyone) {
+        console.error('[NetworkSettingsService] "Everyone" group not found');
+        this._glueTopicAccessVerified = false;
+        this.onGlueTopicAccessVerified.emit(false);
+        return false;
+      }
+      
+      console.log('[NetworkSettingsService] GlueTopic and Everyone group verification successful');
+      this._glueTopicAccessVerified = true;
+      this.onGlueTopicAccessVerified.emit(true);
+      return true;
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error verifying GlueTopic access:', error);
+      this._glueTopicAccessVerified = false;
+      this.onGlueTopicAccessVerified.emit(false);
+      return false;
+    }
+  }
+  
+  /**
+   * Synchronize internal state with device settings and LeuteConnectService
+   * This helps ensure NetworkSettingsService stays in sync
+   * with direct modifications to device settings
+   */
+  private _syncWithDeviceSettings(): void {
+    try {
+      // Check device settings service first
+      const deviceSettingsAvailable = !!this._deviceSettingsService;
+      console.log(`[NetworkSettingsService] Device settings service available: ${deviceSettingsAvailable}`);
+      
+      // Get current state from multiple sources for redundancy
+      const leuteConnected = this._leuteConnectService.isConnected;
+      
+      // Get connection status directly from ConnectionsModel if possible
+      let onlineState = false;
+      const appModel = ModelService.getModel();
+      if (appModel?.connections) {
+        onlineState = !!appModel.connections.onlineState;
+      }
+      
+      // Log current state
+      console.log('[NetworkSettingsService] Current connection state:', {
+        leuteServiceConnected: leuteConnected,
+        connectionsModelOnline: onlineState
+      });
+      
+      // Force consistent state by checking both sources
+      if (leuteConnected || onlineState) {
+        // If either source indicates we're connected, consider us connected
+        console.log('[NetworkSettingsService] Detected connection, updating state to CONNECTED');
+        this._internalLeuteConnected = true;
+        this.onNetworkStateChanged.emit(true);
+        
+        // Also verify GlueTopic access rights when connection is detected
+        this.verifyGlueTopicAccess();
+      } else {
+        this._internalLeuteConnected = false;
+      }
+
+      // Check device settings if available
+      if (deviceSettingsAvailable && this._deviceSettingsService) {
+        const settings = this._deviceSettingsService.getSettings();
+        if (settings) {
+          console.log('[NetworkSettingsService] Device settings values:', {
+            discoveryEnabled: settings.discoveryEnabled,
+            autoConnect: settings.autoConnect
+          });
+          
+          // Update internal state variables to ensure getters return correct values
+          this._internalDiscoveryEnabled = !!settings.discoveryEnabled;
+          this._internalAutoConnectEnabled = !!settings.autoConnect;
+        }
+      }
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error syncing with device settings:', error);
+    }
+  }
+  
+  /**
+   * Get current leute.one connection state with double-check from ConnectionsModel
    */
   public isLeuteConnected(): boolean {
-    return this._leuteConnectService.isConnected;
+    // First check internal state
+    if (this._internalLeuteConnected) {
+      return true;
+    }
+    
+    // Check LeuteConnectService state
+    const leuteConnected = this._leuteConnectService.isConnected;
+    
+    // Double-check ConnectionsModel state as fallback
+    let modelConnected = false;
+    try {
+      const appModel = ModelService.getModel();
+      if (appModel?.connections) {
+        modelConnected = !!appModel.connections.onlineState;
+      }
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error checking ConnectionsModel state:', error);
+    }
+    
+    // Update internal state if either source indicates connected
+    if (leuteConnected || modelConnected) {
+      this._internalLeuteConnected = true;
+    }
+    
+    // Return true if either source indicates connected
+    return leuteConnected || modelConnected;
   }
   
   /**
-   * Get device discovery status
+   * Check if GlueTopic access has been verified
+   */
+  public isGlueTopicAccessVerified(): boolean {
+    return this._glueTopicAccessVerified;
+  }
+  
+  /**
+   * Get device discovery status with double-check from settings
    */
   public isDeviceDiscoveryEnabled(): boolean {
-    return this._deviceSettingsService?.getSettings()?.discoveryEnabled || false;
+    // First check internal state
+    if (this._internalDiscoveryEnabled) {
+      return true;
+    }
+    
+    // Fallback to device settings
+    const deviceSettings = this._deviceSettingsService?.getSettings();
+    if (deviceSettings?.discoveryEnabled) {
+      this._internalDiscoveryEnabled = true;
+      return true;
+    }
+    
+    return false;
+  }
+  
+  /**
+   * Get device auto-connect status with double-check from settings
+   */
+  public isDeviceAutoConnectEnabled(): boolean {
+    // First check internal state
+    if (this._internalAutoConnectEnabled) {
+      return true;
+    }
+    
+    // Fallback to device settings
+    const deviceSettings = this._deviceSettingsService?.getSettings();
+    if (deviceSettings?.autoConnect) {
+      this._internalAutoConnectEnabled = true;
+      return true;
+    }
+    
+    return false;
   }
   
   /**
    * Enable or disable device discovery
    */
   public async setDeviceDiscoveryEnabled(enabled: boolean): Promise<void> {
+    this._internalDiscoveryEnabled = enabled;
     if (this._deviceSettingsService) {
       await this._deviceSettingsService.setDiscoveryEnabled(enabled);
     }
   }
   
   /**
-   * Get device auto-connect status
-   */
-  public isDeviceAutoConnectEnabled(): boolean {
-    return this._deviceSettingsService?.getSettings()?.autoConnect || false;
-  }
-  
-  /**
    * Enable or disable device auto-connect
    */
   public async setDeviceAutoConnectEnabled(enabled: boolean): Promise<void> {
+    this._internalAutoConnectEnabled = enabled;
     if (this._deviceSettingsService) {
       await this._deviceSettingsService.setAutoConnect(enabled);
     }
@@ -123,7 +341,28 @@ export class NetworkSettingsService {
    * Connect to leute.one service
    */
   public async connectToLeute(): Promise<boolean> {
-    return await this._leuteConnectService.connect();
+    try {
+      // Use connect method if available, otherwise fall back to enableConnections
+      if (typeof this._leuteConnectService.connect === 'function') {
+        const result = await this._leuteConnectService.connect();
+        if (result) {
+          this._internalLeuteConnected = true;
+          // Also verify GlueTopic access rights when connection is established
+          await this.verifyGlueTopicAccess();
+        }
+        return result;
+      } else {
+        // Fallback if connect method isn't available
+        this._leuteConnectService.enableConnections();
+        this._internalLeuteConnected = true;
+        // Also verify GlueTopic access rights
+        await this.verifyGlueTopicAccess();
+        return true;
+      }
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error connecting to leute.one:', error);
+      return false;
+    }
   }
   
   /**
@@ -131,6 +370,8 @@ export class NetworkSettingsService {
    */
   public async disconnectFromLeute(): Promise<void> {
     await this._leuteConnectService.disconnect();
+    this._internalLeuteConnected = false;
+    this._glueTopicAccessVerified = false;
   }
   
   /**
@@ -150,7 +391,13 @@ export class NetworkSettingsService {
    * @returns The created invitation
    */
   public async createInvitation(expirationMs?: number): Promise<Invitation> {
-    return await this._leuteConnectService.createInvitation(expirationMs);
+    // Verify GlueTopic access rights before creating invitation
+    const accessVerified = await this.verifyGlueTopicAccess();
+    if (!accessVerified) {
+      console.warn('[NetworkSettingsService] Creating invitation with unverified GlueTopic access');
+    }
+    
+    return await this._pairingService.createInvitation(expirationMs);
   }
   
   /**
@@ -159,7 +406,13 @@ export class NetworkSettingsService {
    * @returns Whether the invitation was accepted successfully
    */
   public async acceptInvitation(invitation: Invitation): Promise<boolean> {
-    return await this._leuteConnectService.acceptInvitation(invitation);
+    // Verify GlueTopic access rights before accepting invitation
+    const accessVerified = await this.verifyGlueTopicAccess();
+    if (!accessVerified) {
+      console.warn('[NetworkSettingsService] Accepting invitation with unverified GlueTopic access');
+    }
+    
+    return await this._pairingService.acceptInvitation(invitation);
   }
   
   /**
@@ -168,7 +421,13 @@ export class NetworkSettingsService {
    * @returns Whether the invitation was accepted successfully
    */
   public async acceptInvitationFromUrl(url: string): Promise<boolean> {
-    return await this._leuteConnectService.acceptInvitationFromUrl(url);
+    const invitation = this._pairingService.extractInvitationFromUrl(url);
+    if (!invitation) {
+      console.error('[NetworkSettingsService] Failed to extract invitation from URL');
+      return false;
+    }
+    
+    return await this.acceptInvitation(invitation);
   }
   
   /**
@@ -216,14 +475,20 @@ export class NetworkSettingsService {
     serverUrl: string;
     connectionCount: number;
     connectionsEnabled: boolean;
+    glueTopicAccessVerified: boolean;
   } {
+    // First, make sure our state is in sync with the device settings
+    this._syncWithDeviceSettings();
+    
+    // Now return the diagnostics data
     return {
       leuteConnected: this.isLeuteConnected(),
       discoveryEnabled: this.isDeviceDiscoveryEnabled(),
       discoveryPort: this._deviceSettingsService?.getSettings()?.discoveryPort || 49497,
       serverUrl: this._leuteConnectService.serverUrl,
       connectionCount: this._leuteConnectService.getConnections().length,
-      connectionsEnabled: this._leuteConnectService.connectionsEnabled
+      connectionsEnabled: this._leuteConnectService.connectionsEnabled,
+      glueTopicAccessVerified: this._glueTopicAccessVerified
     };
   }
   

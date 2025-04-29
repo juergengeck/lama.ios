@@ -1,25 +1,37 @@
 {
   "cli": {
-    "version": ">= 5.9.1"
+    "version": ">= 7.3.0"
   },
   "build": {
+    "base": {
+      "node": "20.10.0",
+      "ios": {
+        "resourceClass": "m-medium"
+      }
+    },
     "development": {
+      "extends": "base",
       "developmentClient": true,
       "distribution": "internal",
-      "ios": {
-        "resourceClass": "m-medium"
-      }
+      "env": {
+        "APP_ENV": "development"
+      },
+      "prebuildCommand": "npm run setup-modules && npm run fix-barcode-scanner"
     },
     "preview": {
+      "extends": "base",
       "distribution": "internal",
-      "ios": {
-        "resourceClass": "m-medium"
-      }
+      "env": {
+        "APP_ENV": "preview"
+      },
+      "prebuildCommand": "npm run setup-modules && npm run fix-barcode-scanner"
     },
     "production": {
-      "ios": {
-        "resourceClass": "m-medium"
-      }
+      "extends": "base",
+      "env": {
+        "APP_ENV": "production"
+      },
+      "prebuildCommand": "npm run setup-modules && npm run fix-barcode-scanner"
     }
   },
   "submit": {

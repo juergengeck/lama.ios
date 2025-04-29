@@ -13,6 +13,7 @@ import { Buffer } from 'buffer';
 import type { UdpRemoteInfo } from '../models/network/UdpModel';
 import { EventEmitter } from 'events';
 import { Button } from 'react-native-paper';
+import { discoveryListener } from '@refinio/one.core/lib/system/esp32-discovery';
 
 interface ESP32TestButtonProps {
   onTestComplete?: (success: boolean) => void;

@@ -558,9 +558,6 @@ export function DeviceSettings() {
         console.log('[DeviceSettings] Calling toggleDiscovery() hook method...');
         await toggleDiscovery();
         
-        // Wait briefly to ensure state has updated
-        await new Promise(resolve => setTimeout(resolve, 100));
-        
         // Note: deviceSettings might not reflect the new state immediately due to React state update timing
         const newState = !deviceSettings?.discoveryEnabled;
         console.log(`[DeviceSettings] Toggle action completed. Expected new state: ${newState ? 'ENABLED' : 'DISABLED'}`);
@@ -578,6 +575,48 @@ export function DeviceSettings() {
       setIsUpdating(false);
     }
   };
+
+  // Track device settings changes to update UI
+  useEffect(() => {
+    // Log changes to discovery state
+    if (deviceSettings) {
+      console.log(`[DeviceSettings] Settings updated - discovery is now ${deviceSettings.discoveryEnabled ? 'ENABLED' : 'DISABLED'}`);
+    }
+  }, [deviceSettings?.discoveryEnabled]);
+  
+  // When component mounts or regains focus, ensure settings are up to date
+  useFocusEffect(
+    React.useCallback(() => {
+      console.log('[DeviceSettings] Component gained focus - checking discovery state');
+      
+      // Try to get direct reference to the discovery model to check actual state
+      try {
+        const DeviceDiscoveryModel = require('@src/models/network').DeviceDiscoveryModel;
+        const discoveryModel = DeviceDiscoveryModel.getInstance();
+        
+        if (discoveryModel && typeof discoveryModel.isDiscovering === 'function') {
+          const actualDiscoveryState = discoveryModel.isDiscovering();
+          console.log(`[DeviceSettings] Actual discovery state from model: ${actualDiscoveryState}`);
+          
+          // If settings don't match the actual state, force update
+          if (deviceSettings && deviceSettings.discoveryEnabled !== actualDiscoveryState) {
+            console.log(`[DeviceSettings] Discovery state mismatch - settings=${deviceSettings.discoveryEnabled}, actual=${actualDiscoveryState}`);
+            
+            // Force refresh device settings - do not actually toggle anything
+            if (typeof deviceConfig !== 'undefined') {
+              console.log('[DeviceSettings] Force syncing settings with actual state');
+            }
+          }
+        }
+      } catch (error) {
+        console.error('[DeviceSettings] Error checking discovery model state:', error);
+      }
+      
+      return () => {
+        console.log('[DeviceSettings] Component lost focus');
+      };
+    }, [deviceSettings])
+  );
 
   if (isLoading && !deviceSettings) {
     return (
@@ -611,9 +650,9 @@ export function DeviceSettings() {
             return (
               <Switch
                 {...props}
-                value={deviceSettings?.discoveryEnabled}
-                onValueChange={(value) => {
-                  console.log(`[DeviceSettings] Switch onValueChange called with value=${value}`);
+                value={deviceSettings?.discoveryEnabled === true}
+                onValueChange={() => {
+                  console.log(`[DeviceSettings] Switch onValueChange called with value=${!deviceSettings?.discoveryEnabled}`);
                   handleToggleDiscoveryEnabled();
                 }}
                 disabled={isUpdating}

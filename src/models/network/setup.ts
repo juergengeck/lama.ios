@@ -7,6 +7,7 @@
 
 import { setPlatformForQt, getQuicTransport, isQuicTransportInitialized } from '@refinio/one.core/lib/system/quic-transport.js';
 import type { QuicTransport } from '@refinio/one.core/lib/system/quic-transport.js';
+import { implementation as quicTransportImplementation } from '@refinio/one.core/lib/system/expo/quic-transport.js';
 import Debug from 'debug';
 import { Platform } from 'react-native';
 import { EventEmitter } from 'events';
@@ -61,13 +62,8 @@ export function initializeQuicTransport(): boolean {
       return true;
     }
     
-    // Create a basic transport implementation that satisfies the interface
-    const transport = createBasicTransport();
-    
-    // Register our transport implementation
-    // We use a type assertion because our minimal implementation doesn't match
-    // the full QuicTransport interface, but has the essential methods needed
-    setPlatformForQt(transport as QuicTransport);
+    // Use the actual implementation from one.core
+    setPlatformForQt(quicTransportImplementation);
     
     // Verify the transport is available
     const registeredTransport = getQuicTransport();
@@ -75,6 +71,15 @@ export function initializeQuicTransport(): boolean {
       debug('QUIC transport not available after initialization');
       return false;
     }
+    
+    // Verify it's an EventEmitter instance
+    const isEventEmitter = registeredTransport instanceof EventEmitter;
+    console.log('[QUIC Setup] Transport is an EventEmitter instance:', isEventEmitter);
+
+    // Verify event emitter methods are accessible
+    const hasOn = typeof registeredTransport.on === 'function';
+    const hasEmit = typeof registeredTransport.emit === 'function';
+    console.log('[QUIC Setup] Transport has required methods:', { on: hasOn, emit: hasEmit });
     
     debug('QUIC transport initialized successfully');
     return true;

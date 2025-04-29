@@ -30,6 +30,7 @@ type Routes = {
     addContact: string;
     editContact: string;
     contactDetails: string;
+    deviceList: string;
   };
 };
 
@@ -62,6 +63,7 @@ export const routes: Routes = {
     addContact: '/(screens)/contacts/add-contact',
     editContact: '/(screens)/contacts/edit',
     contactDetails: '/(screens)/contacts',
+    deviceList: '/(screens)/device-list',
   },
 };
 

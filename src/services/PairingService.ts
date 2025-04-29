@@ -1,10 +1,12 @@
 import { ModelService } from './ModelService';
-import { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { SHA256IdHash, ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { getInstanceIdHash, getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
+import { createAccess } from '@refinio/one.core/lib/access.js';
+import { SET_ACCESS_MODE } from '@refinio/one.core/lib/storage-base-common.js';
 
 /**
  * PairingService
@@ -18,6 +20,7 @@ export class PairingService {
   // Events
   public readonly onInvitationCreated = new OEvent<(invitation: Invitation) => void>();
   public readonly onInvitationAccepted = new OEvent<(invitation: Invitation) => void>();
+  public readonly onConnectionEstablished = new OEvent<(personId: SHA256IdHash<Person>) => void>();
   
   // Default pairing token expiration in ms (15 minutes)
   private readonly DEFAULT_INVITATION_EXPIRATION = 15 * 60 * 1000;
@@ -63,6 +66,27 @@ export class PairingService {
     }
     
     try {
+      // Verify that the everyoneGroup exists in LeuteModel
+      const appModel = ModelService.getModel();
+      if (appModel && appModel.leuteModel) {
+        const groups = await appModel.leuteModel.groups();
+        const everyoneGroup = groups.find(g => g.name === "Everyone");
+        console.log(`[PairingService] Everyone group exists: ${!!everyoneGroup}`);
+        
+        // Verify GlueTopic exists
+        if (appModel.glueTopic) {
+          console.log(`[PairingService] GlueTopic exists with ID: ${appModel.glueTopic.id}`);
+        } else {
+          console.warn('[PairingService] GlueTopic not found, creating it now');
+          try {
+            appModel.glueTopic = await appModel.topicModel.createGlueTopic();
+            console.log(`[PairingService] GlueTopic created with ID: ${appModel.glueTopic.id}`);
+          } catch (glueError) {
+            console.error('[PairingService] Error creating GlueTopic:', glueError);
+          }
+        }
+      }
+      
       // Store original expiration duration
       const originalDuration = connectionsModel.pairing.inviteExpirationDurationInMs;
       
@@ -103,25 +127,171 @@ export class PairingService {
     }
     
     try {
-      // Connect using the invitation directly 
-      // This method is provided by PairingManager and doesn't require us to extract fields
-      await connectionsModel.pairing.connectUsingInvitation(invitation);
+      // Ensure GlueTopic exists before proceeding - this is critical for connection sharing
+      const appModel = ModelService.getModel();
+      if (!appModel || !appModel.topicModel) {
+        throw new Error('AppModel or TopicModel not available');
+      }
       
-      // This is normally handled by the ConnectionsModel internally through WebSocket
-      // For direct invitation acceptance, we just ensure routes are enabled
-      console.log('[PairingService] Successfully processed invitation');
+      if (!appModel.glueTopic) {
+        console.log('[PairingService] GlueTopic not found, creating it now');
+        try {
+          appModel.glueTopic = await appModel.topicModel.createGlueTopic();
+          console.log(`[PairingService] GlueTopic created with ID: ${appModel.glueTopic.id}`);
+        } catch (glueError) {
+          console.error('[PairingService] Error creating GlueTopic:', glueError);
+          throw new Error('Failed to create required GlueTopic');
+        }
+      }
       
-      // Set new routes enabled to allow connections
+      // Ensure routes are enabled before connecting
       connectionsModel.newRoutesEnabled = true;
-      console.log('[PairingService] Enabled new routes');
+      console.log('[PairingService] Enabled new routes before connecting');
       
-      // Emit event
+      // Ensure all connections are enabled
+      await connectionsModel.enableAllConnections();
+      console.log('[PairingService] Enabled all connections');
+      
+      // Validate the invitation has required fields
+      if (!invitation.token || !invitation.publicKey || !invitation.url) {
+        throw new Error('Invalid invitation: missing required fields');
+      }
+      
+      console.log('[PairingService] Invitation validation passed:', {
+        url: invitation.url,
+        token: invitation.token.substring(0, 8) + '...',
+        publicKeyLength: invitation.publicKey.length
+      });
+      
+      // Get current person ID to pass to connectUsingInvitation
+      const leuteModel = appModel?.leuteModel;
+      let myPersonId: SHA256IdHash<Person> | undefined;
+      
+      if (leuteModel) {
+        try {
+          myPersonId = await leuteModel.myMainIdentity();
+          console.log(`[PairingService] Using person ID: ${myPersonId}`);
+        } catch (error) {
+          console.warn('[PairingService] Could not get main identity, using instanceOwner:', error);
+          myPersonId = await getInstanceOwnerIdHash();
+        }
+      }
+      
+      if (!myPersonId) {
+        throw new Error('Failed to get valid Person ID for connection');
+      }
+      
+      // Connect using the invitation with explicit person ID
+      await connectionsModel.pairing.connectUsingInvitation(invitation, myPersonId);
+      console.log('[PairingService] connectUsingInvitation called successfully.');
+      
+      // Diagnostic: Check if our GlueTopic is visible to everyone
+      await this.verifyGlueTopicAccess(myPersonId);
+      
+      // Emit the event immediately after calling connectUsingInvitation.
       this.onInvitationAccepted.emit(invitation);
       
+      // Register a listener to look for the connection state change
+      const listenForConnection = connectionsModel.onConnectionsChange.listen(() => {
+        try {
+          // Check if we have the connection now
+          const connections = connectionsModel.connectionsInfo();
+          const successfulConnection = connections.find(conn => 
+            conn.isConnected === true &&
+            // Check if connection has a route using a type-safe approach
+            (conn as any).routeExists === true &&
+            conn.remotePersonId
+          );
+          
+          if (successfulConnection && successfulConnection.remotePersonId) {
+            console.log(`[PairingService] Connection successfully established with: ${successfulConnection.remotePersonId}`);
+            // Remove the listener - handle potential missing 'remove' method
+            if (typeof listenForConnection === 'object' && listenForConnection && 'remove' in listenForConnection) {
+              (listenForConnection as any).remove();
+            }
+            // Emit our event
+            this.onConnectionEstablished.emit(ensureIdHash(successfulConnection.remotePersonId));
+          }
+        } catch (error) {
+          console.error('[PairingService] Error checking connection status:', error);
+        }
+      });
+      
+      // Return true indicating the acceptance process was initiated.
       return true;
     } catch (error) {
       console.error('[PairingService] Error accepting invitation:', error);
       throw new Error(`Failed to accept invitation: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  
+  /**
+   * Verify GlueTopic access rights are properly set
+   * @param myPersonId The current user's person ID
+   */
+  private async verifyGlueTopicAccess(myPersonId: SHA256IdHash<Person>): Promise<void> {
+    try {
+      const appModel = ModelService.getModel();
+      if (!appModel || !appModel.topicModel || !appModel.glueTopic) {
+        console.warn('[PairingService] Cannot verify GlueTopic access - missing dependencies');
+        return;
+      }
+      
+      console.log(`[PairingService] Verifying GlueTopic access rights`);
+      
+      const leuteModel = appModel.leuteModel;
+      if (!leuteModel) {
+        console.warn('[PairingService] LeuteModel not available');
+        return;
+      }
+      
+      // Get the Everyone group
+      const groups = await leuteModel.groups();
+      const everyoneGroup = groups.find(g => g.name === "Everyone");
+      
+      if (!everyoneGroup) {
+        console.warn('[PairingService] Everyone group not found, cannot verify access');
+        return;
+      }
+      
+      // Get the GlueTopic channel
+      const glueTopicChannel = appModel.glueTopic.channel;
+      if (!glueTopicChannel) {
+        console.warn('[PairingService] GlueTopic has no channel property');
+        return;
+      }
+      
+      console.log(`[PairingService] Found GlueTopic channel: ${glueTopicChannel}`);
+      console.log(`[PairingService] Everyone group ID: ${everyoneGroup.groupIdHash}`);
+      
+      // Create access rights for the GlueTopic explicitly
+      console.log('[PairingService] Setting Access rights for GlueTopic channel');
+      await createAccess([
+        {
+          id: glueTopicChannel,
+          person: [myPersonId],
+          group: [everyoneGroup.groupIdHash],
+          mode: SET_ACCESS_MODE.ADD
+        }
+      ]);
+      
+      // Also set access for the Topic object
+      const glueTopicHash = await appModel.topicModel.topics.queryHashById(appModel.glueTopic.id);
+      if (glueTopicHash) {
+        console.log('[PairingService] Setting Access rights for GlueTopic object');
+        await createAccess([
+          {
+            object: glueTopicHash,
+            person: [myPersonId],
+            group: [everyoneGroup.groupIdHash],
+            mode: SET_ACCESS_MODE.ADD
+          }
+        ]);
+      }
+      
+      console.log('[PairingService] GlueTopic access rights verified and set');
+    } catch (error) {
+      console.error('[PairingService] Error verifying GlueTopic access:', error);
     }
   }
   
@@ -213,6 +383,34 @@ export class PairingService {
     } catch (error) {
       console.error('[PairingService] Error extracting invitation from URL:', error);
       return null;
+    }
+  }
+
+  /**
+   * Get all valid invitations that haven't expired
+   * @returns Array of valid invitation objects
+   */
+  public getValidInvitations(): Invitation[] {
+    console.log('[PairingService] Getting valid invitations');
+    
+    const connectionsModel = this.getConnectionsModel();
+    
+    if (!connectionsModel) {
+      console.error('[PairingService] ConnectionsModel not available, cannot get invitations');
+      return [];
+    }
+    
+    try {
+      // Since getInvitations doesn't exist in PairingManager, we'll have to
+      // rely on cached invitations in our service
+      console.log('[PairingService] No direct API to get invitations from PairingManager');
+      
+      // For now, just return an empty array
+      // In a real implementation, we would need to track invitations when they're created
+      return [];
+    } catch (error) {
+      console.error('[PairingService] Error getting valid invitations:', error);
+      return [];
     }
   }
 }

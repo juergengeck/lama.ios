@@ -18,7 +18,6 @@ export default function TabsLayout() {
     <Tabs 
       screenOptions={{ 
         headerStyle: {
-          backgroundColor: theme.colors.background,
         },
         headerRight: () => (
           <MaterialCommunityIcons

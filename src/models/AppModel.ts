@@ -50,7 +50,9 @@ import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile';
 import { QuicModel } from './network/QuicModel';
 import type { UdpSocket, UdpSocketOptions } from './network/UdpModel';
 import type { QuicTransport } from '@refinio/one.core/lib/system/quic-transport.js';
-import type { DeviceSettingsService } from '@src/services/DeviceSettingsService';
+import { DeviceSettingsService } from '@src/services/DeviceSettingsService';
+import type { DeviceSettingsService as DeviceSettingsServiceType } from '@src/services/DeviceSettingsService';
+import type { DeviceSettingsGroup, ESP32DataPresentation } from '@src/types/device';
 import { DeviceDiscoveryModel } from './network/DeviceDiscoveryModel';
 import NetInfo from '@react-native-community/netinfo';
 import { AsyncConditional } from './AsyncConditional';
@@ -239,7 +241,7 @@ export class AppModel implements Model {
         
         // Instantiate models immediately
         console.log('[AppModel] Creating LeuteModel');
-        this.leuteModel = new LeuteModel(commServerUrl);
+        this.leuteModel = new LeuteModel(commServerUrl, true);
         
         console.log('[AppModel] Setting up Profile model');
         this.profileModel = ProfileModel; 
@@ -259,7 +261,18 @@ export class AppModel implements Model {
         (this as any).topicModel = new TopicModel(this._channelManager, this.leuteModel as any);
         (this as any).notifications = new Notifications(this._channelManager);
         (this as any).questionnaireModel = new QuestionnaireModel(this._channelManager);
-        (this as any).connections = new ConnectionsModel(this.leuteModel, {} as any);
+        
+        // Initialize ConnectionsModel with proper leute.one connection config
+        (this as any).connections = new ConnectionsModel(this.leuteModel, {
+            commServerUrl,
+            acceptIncomingConnections: true,
+            acceptUnknownInstances: true,
+            acceptUnknownPersons: false,
+            allowPairing: true,
+            allowDebugRequests: true,
+            pairingTokenExpirationDuration: 60000 * 15, // 15 minute invitation timeout
+            establishOutgoingConnections: true
+        });
         
         // Define JournalModel retrieval functions
         const getLeuteJournalEntries = async function*(this: AppModel, queryOptions?: Record<string, unknown>) {
@@ -379,6 +392,9 @@ export class AppModel implements Model {
             throw new Error(`LeuteModel verification failed: ${error instanceof Error ? error.message : String(error)}`);
         }
         
+        // 3.5 Initialize and register DeviceSettingsService
+        await this.initializeDeviceSettingsService();
+        
         // 4. NOW initialize ChannelManager - following one.leute's sequence exactly
         console.log('[AppModel] Initializing ChannelManager');
         
@@ -394,6 +410,11 @@ export class AppModel implements Model {
         // 5. Initialize all models that depend on ChannelManager
         await this._initializeModels();
         console.log('[AppModel] Models initialized successfully');
+        
+        // 5.5 Initialize QUIC Transport (which initializes UDP)
+        console.log('[AppModel] Initializing network stack (QUIC/UDP)');
+        await this.initQuicModel();
+        console.log('[AppModel] Network stack initialized');
         
         // 6. Set up event handlers
         this.setupEventHandlers();
@@ -424,6 +445,14 @@ export class AppModel implements Model {
         
         // Notify any listeners that we're ready
         this.onReady.emit();
+        
+        // Initialize DeviceDiscoveryModel
+        this._deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
+        // Ensure QuicModel is passed to DeviceDiscoveryModel
+        this._deviceDiscoveryModel.setQuicModel(this.quicModel);
+        // Initialize DeviceDiscoveryModel (it will handle settings service connection internally if needed)
+        await this._deviceDiscoveryModel.init();
+        console.log('[AppModel] DeviceDiscoveryModel initialized and linked');
         
         return true;
     }
@@ -1195,34 +1224,65 @@ export class AppModel implements Model {
 
     /**
      * Diagnose and repair contacts and topics for AI models
-     * This method will check for missing contacts and topics and repair them if needed
-     * @returns Promise resolving to the number of repaired items
+     * This method will check for missing or duplicate contacts and topics and repair them
+     * @returns Promise resolving to an object with detailed repair statistics
      */
-    public async repairContactsAndTopics(): Promise<number> {
-        console.log('[AppModel] Repairing contacts and topics for AI models');
+    public async repairContactsAndTopics(): Promise<{
+      success: boolean;
+      totalRepaired: number;
+      details?: {
+        contactsRepaired: number;
+        topicsRepaired: number;
+        duplicatesFixed: number;
+        namesFixed: number;
+      }
+    }> {
+      console.log('[AppModel] Running comprehensive contact and topic repair');
+      
+      try {
+        // Check if AIAssistantModel is initialized
+        if (!this.aiAssistantModel) {
+          console.error('[AppModel] Cannot repair contacts - AIAssistantModel not initialized');
+          return { success: false, totalRepaired: 0 };
+        }
+        
+        // First run general contact diagnostics to fix any duplicate contacts
+        let duplicatesFixed = 0;
+        let namesFixed = 0;
         
         try {
-            // Check if AIAssistantModel is initialized
-            if (!this.aiAssistantModel) {
-                console.error('[AppModel] Cannot repair contacts - AIAssistantModel not initialized');
-                return 0;
-            }
-            
-            // Check if AIAssistantModel has the repair method
-            if (typeof this.aiAssistantModel.diagnoseAndRepairContacts !== 'function') {
-                console.error('[AppModel] AIAssistantModel does not have diagnoseAndRepairContacts method');
-                return 0;
-            }
-            
-            // Run the repair
-            const repaired = await this.aiAssistantModel.diagnoseAndRepairContacts();
-            console.log(`[AppModel] Repaired ${repaired} contacts and topics`);
-            
-            return repaired;
-        } catch (error) {
-            console.error('[AppModel] Error repairing contacts and topics:', error);
-            return 0;
+          // Use the utility directly for a first pass
+          const { detectAndFixDuplicateContacts } = await import('../utils/contactUtils');
+          const results = await detectAndFixDuplicateContacts(this.leuteModel);
+          
+          console.log('[AppModel] Contact diagnostics results:', results);
+          duplicatesFixed = results.duplicatesFixed;
+          namesFixed = results.namesFixed;
+        } catch (diagnosticsError) {
+          console.error('[AppModel] Error running contact diagnostics:', diagnosticsError);
         }
+        
+        // Then run AIAssistantModel's repair to fix AI-specific contacts and topics
+        console.log('[AppModel] Running AI-specific contact and topic repair');
+        const aiRepaired = await this.aiAssistantModel.diagnoseAndRepairContacts();
+        
+        const totalRepaired = duplicatesFixed + namesFixed + aiRepaired;
+        console.log(`[AppModel] Repair complete. Fixed ${duplicatesFixed} duplicates, ${namesFixed} names, ${aiRepaired} AI contacts/topics`);
+        
+        return {
+          success: true,
+          totalRepaired,
+          details: {
+            contactsRepaired: duplicatesFixed + namesFixed,
+            topicsRepaired: aiRepaired - (duplicatesFixed + namesFixed),
+            duplicatesFixed,
+            namesFixed
+          }
+        };
+      } catch (error) {
+        console.error('[AppModel] Error repairing contacts and topics:', error);
+        return { success: false, totalRepaired: 0 };
+      }
     }
 
     /**
@@ -1291,5 +1351,81 @@ export class AppModel implements Model {
         
         console.log('[AppModel] Successfully connected ChatModel with AIAssistantModel');
         return true;
+    }
+
+    /**
+     * Initialize device settings service and register it with services map
+     * This ensures DeviceSettingsService is properly available to all components
+     */
+    private async initializeDeviceSettingsService(): Promise<void> {
+      console.log('[AppModel] Initializing DeviceSettingsService...');
+      try {
+        // Check if service already exists
+        if (this.services.has('deviceSettings')) {
+          console.log('[AppModel] DeviceSettingsService already registered');
+          return;
+        }
+        
+        try {
+          // Import the service dynamically to avoid TypeScript errors
+          const { DeviceSettingsService } = await import('@src/services/DeviceSettingsService');
+          
+          // Create default device settings with proper type
+          const defaultSettings: DeviceSettingsGroup = {
+            $type$: 'Settings.device',
+            devices: {},
+            discoveryEnabled: false,
+            discoveryPort: 49497,
+            autoConnect: false,
+            addOnlyConnectedDevices: false,
+            defaultDataPresentation: {
+              $type$: 'ESP32DataPresentation',
+              format: 'json'
+            } as ESP32DataPresentation
+          };
+          
+          // Create save callback that uses propertyTree or other storage mechanism
+          const saveCallback = async (settings: any) => {
+            console.log('[AppModel] Saving device settings:', JSON.stringify(settings));
+            // Store in propertyTree if available
+            if (this.propertyTree) {
+              await this.propertyTree.setValue('deviceSettings', JSON.stringify(settings));
+              console.log('[AppModel] Saved device settings to propertyTree');
+            } else {
+              console.warn('[AppModel] No storage available for device settings');
+            }
+          };
+          
+          // Create device settings service with default settings and save callback
+          const deviceSettingsService = new DeviceSettingsService(defaultSettings, saveCallback);
+          
+          // Register with services map
+          this.services.set('deviceSettings', deviceSettingsService);
+          console.log('[AppModel] DeviceSettingsService registered successfully');
+          
+          // Initialize DeviceDiscoveryModel with the settings service if available
+          try {
+            const deviceDiscoveryModel = this.getDeviceDiscoveryModel();
+            if (deviceDiscoveryModel && typeof deviceDiscoveryModel.setSettingsService === 'function') {
+              deviceDiscoveryModel.setSettingsService(deviceSettingsService);
+              console.log('[AppModel] Connected DeviceDiscoveryModel with DeviceSettingsService');
+            }
+          } catch (discoveryError) {
+            console.error('[AppModel] Error connecting DeviceDiscoveryModel:', discoveryError);
+            // Continue even if this fails - not critical
+          }
+        } catch (importError) {
+          console.error('[AppModel] Failed to import DeviceSettingsService:', importError);
+        }
+      } catch (error) {
+        console.error('[AppModel] Failed to initialize DeviceSettingsService:', error);
+      }
+    }
+
+    /**
+     * Gets the DeviceDiscoveryModel instance
+     */
+    public get deviceDiscoveryModel(): DeviceDiscoveryModel | undefined {
+      return this._deviceDiscoveryModel;
     }
 }

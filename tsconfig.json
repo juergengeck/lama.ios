@@ -22,7 +22,7 @@
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "moduleResolution": "node",
-    "types": ["react", "react-native"],
+    "types": ["react", "react-native", "node"],
     "typeRoots": ["./node_modules/@types"],
     "skipLibCheck": true
   },

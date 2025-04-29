@@ -1107,3 +1107,199 @@ async function getModelIdHash(llm: LLM, llmManager: LLMManager): Promise<SHA256I
        throw new Error(`Failed to get ID hash via manager for LLM ${llm.name}: ${error instanceof Error ? error.message : error}`);
     }
 }
+
+/**
+ * Detects and fixes duplicate contacts by analyzing the Someone objects that point to the same Person.
+ * This is a diagnostic and repair utility for fixing contact display issues.
+ * 
+ * @param leuteModel The initialized LeuteModel instance
+ * @returns A promise resolving to an object containing counts of issues found and fixed
+ */
+export async function detectAndFixDuplicateContacts(
+  leuteModel: LeuteModel
+): Promise<{
+  duplicatesFound: number;
+  duplicatesFixed: number;
+  orphanedProfiles: number;
+  missingNames: number;
+  namesFixed: number;
+}> {
+  if (!leuteModel || !leuteModel.state || leuteModel.state.currentState !== 'Initialised') {
+    throw new Error('LeuteModel must be initialized before detecting duplicates');
+  }
+
+  console.log('[detectAndFixDuplicateContacts] Starting duplicate contact detection');
+  
+  // Result counters
+  const result = {
+    duplicatesFound: 0,
+    duplicatesFixed: 0,
+    orphanedProfiles: 0,
+    missingNames: 0,
+    namesFixed: 0
+  };
+
+  try {
+    // 1. Get all contacts (Someone objects)
+    const allContacts = await leuteModel.others();
+    console.log(`[detectAndFixDuplicateContacts] Found ${allContacts.length} contacts`);
+    
+    // 2. Group Someone objects by Person ID to find duplicates
+    const personIdToSomeoneMap = new Map<string, Array<any>>();
+    
+    // Track Someone objects by their hash IDs
+    const someoneIdToPersonIdMap = new Map<string, string>();
+    
+    // Process all Someone objects
+    for (const someone of allContacts) {
+      try {
+        // Get the person ID for this Someone
+        let personId: string;
+        
+        // Try mainIdentity method first
+        if (someone.mainIdentity && typeof someone.mainIdentity === 'function') {
+          personId = (await someone.mainIdentity()).toString();
+        } 
+        // Try getting from main profile
+        else if (someone.mainProfile && typeof someone.mainProfile === 'function') {
+          const profile = await someone.mainProfile();
+          if (profile && profile.personId) {
+            personId = profile.personId.toString();
+          } else {
+            console.log(`[detectAndFixDuplicateContacts] Someone ${someone.idHash} has no valid personId, skipping`);
+            continue;
+          }
+        } else {
+          console.log(`[detectAndFixDuplicateContacts] Someone ${someone.idHash} has no valid personId, skipping`);
+          continue;
+        }
+        
+        // Store mapping from Someone ID to Person ID
+        someoneIdToPersonIdMap.set(someone.idHash.toString(), personId);
+        
+        // Group Someone objects by Person ID
+        if (!personIdToSomeoneMap.has(personId)) {
+          personIdToSomeoneMap.set(personId, []);
+        }
+        personIdToSomeoneMap.get(personId)?.push(someone);
+      } catch (error) {
+        console.error(`[detectAndFixDuplicateContacts] Error processing Someone ${someone.idHash}:`, error);
+      }
+    }
+    
+    // 3. Process each Person to detect duplicates
+    for (const [personId, someones] of personIdToSomeoneMap.entries()) {
+      // Skip if there's only one Someone for this Person
+      if (someones.length <= 1) {
+        continue;
+      }
+      
+      // We found duplicates
+      result.duplicatesFound += someones.length - 1;
+      console.log(`[detectAndFixDuplicateContacts] Found ${someones.length} duplicates for Person ${personId}`);
+      
+      // Sort by creation time or idHash to find the "primary" Someone to keep
+      const primarySomeone = someones[0]; // Just use the first one for now
+      const duplicateSomeones = someones.slice(1);
+      
+      // Remove duplicate Someones from contact list
+      for (const duplicate of duplicateSomeones) {
+        try {
+          console.log(`[detectAndFixDuplicateContacts] Removing duplicate Someone ${duplicate.idHash} for Person ${personId}`);
+          await leuteModel.removeSomeoneElse(duplicate.idHash);
+          result.duplicatesFixed++;
+        } catch (error) {
+          console.error(`[detectAndFixDuplicateContacts] Error removing duplicate Someone ${duplicate.idHash}:`, error);
+        }
+      }
+    }
+    
+    // 4. Check for and fix missing names
+    for (const someone of allContacts) {
+      try {
+        // Get the main profile
+        const profile = await someone.mainProfile();
+        if (!profile) continue;
+        
+        // Check if profile has a name descriptor
+        const hasName = profile.descriptionsOfType && 
+                      typeof profile.descriptionsOfType === 'function' && 
+                      profile.descriptionsOfType('PersonName').length > 0;
+        
+        // Fix missing names
+        if (!hasName) {
+          result.missingNames++;
+          
+          // Try to get personId safely
+          let personId;
+          if (someone.mainIdentity && typeof someone.mainIdentity === 'function') {
+            personId = await someone.mainIdentity();
+          } else if (profile.personId) {
+            personId = profile.personId;
+          }
+          
+          if (!personId) {
+            console.log(`[detectAndFixDuplicateContacts] Cannot fix name for Someone ${someone.idHash} - no personId`);
+            continue;
+          }
+          
+          try {
+            // Check if this is an AI contact by looking for patterns in the email
+            let isAI = false;
+            let displayName = "Unnamed Contact";
+            
+            try {
+              // Get the person object to check email
+              // Use getObjectByIdHash instead of getIdObject
+              const personResult = await getObjectByIdHash(personId);
+              const person = personResult?.obj;
+              if (person && person.email) {
+                const email = person.email.toLowerCase();
+                
+                // Check if this looks like an AI email
+                if (email.includes('ai.') || email.includes('llm.') || email.includes('assistant')) {
+                  isAI = true;
+                  // Try to extract model name from email
+                  const match = email.match(/ai\.(.*?)@/);
+                  if (match && match[1]) {
+                    const modelName = match[1].replace(/-/g, ' ').replace(/\b\w/g, (letter: string) => letter.toUpperCase());
+                    displayName = `${modelName} (AI)`;
+                  } else {
+                    displayName = "AI Assistant";
+                  }
+                } else {
+                  // Use email as display name if we have it
+                  displayName = person.email.split('@')[0].replace(/[._-]/g, ' ');
+                  displayName = displayName.replace(/\b\w/g, (letter: string) => letter.toUpperCase());
+                }
+              }
+            } catch (e) {
+              console.log(`[detectAndFixDuplicateContacts] Error checking person for ${personId}:`, e);
+            }
+            
+            // Add a name descriptor to the profile
+            const personName = {
+              $type$: 'PersonName' as const,
+              name: displayName
+            };
+            
+            profile.personDescriptions.push(personName);
+            await profile.saveAndLoad();
+            
+            console.log(`[detectAndFixDuplicateContacts] Added name "${displayName}" to profile ${profile.idHash}`);
+            result.namesFixed++;
+          } catch (nameError) {
+            console.error(`[detectAndFixDuplicateContacts] Error fixing name for Someone ${someone.idHash}:`, nameError);
+          }
+        }
+      } catch (profileError) {
+        console.error(`[detectAndFixDuplicateContacts] Error checking/fixing profile for Someone ${someone.idHash}:`, profileError);
+      }
+    }
+    
+    return result;
+  } catch (error) {
+    console.error('[detectAndFixDuplicateContacts] Error detecting/fixing duplicates:', error);
+    throw error;
+  }
+}

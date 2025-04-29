@@ -143,10 +143,6 @@ RCT_EXTERN_METHOD(forciblyReleasePort:(nonnull NSNumber *)port
   NSMutableDictionary *_sockets;
 }
 
-// Remove any explicit @synthesize of RCTCallableJSModules to fix warning
-// RCTEventEmitter already provides this property
-@dynamic callableJSModules;  // Suppress automatic synthesis
-
 // Initialize with notification observer
 - (instancetype)init
 {
@@ -171,9 +167,10 @@ RCT_EXTERN_METHOD(forciblyReleasePort:(nonnull NSNumber *)port
     }
     
     // Register for notifications from C++ code
+    // FIXING: Use "UDPModuleDataReceived" - the exact name used in the C++ code
     [[NSNotificationCenter defaultCenter] addObserver:self 
                                              selector:@selector(handleUDPDataNotification:) 
-                                                 name:@"UDPDataReceived" 
+                                                 name:@"UDPModuleDataReceived" 
                                                object:nil];
   }
   return self;
@@ -271,10 +268,27 @@ void UDPModuleLogSection(const char* sectionName, BOOL isStart) {
     standardEventName = @"close";
   }
   
-  // Emit with standard event name
-  [self sendEventWithName:standardEventName body:standardizedPayload];
-  
-  UDPModuleLog("EVENT '%s' SENT TO JS BRIDGE", [standardEventName UTF8String]);
+  // CRITICAL FIX: Wrap the event sending in a try-catch block to catch any RCTCallableJSModules related errors
+  @try {
+    // Check if there are any listeners before emitting the event
+    if (self.bridge && [self hasListeners]) {
+      // Emit with standard event name
+      [self sendEventWithName:standardEventName body:standardizedPayload];
+      UDPModuleLog("EVENT '%s' SENT TO JS BRIDGE", [standardEventName UTF8String]);
+    } else {
+      UDPModuleLog("EVENT '%s' NOT SENT - No active listeners or bridge not ready", [standardEventName UTF8String]);
+    }
+  } @catch (NSException *exception) {
+    UDPModuleLog("❌ ERROR SENDING EVENT: %@", exception);
+    
+    // Try posting a notification as fallback
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"UDPModuleEvent" 
+                                                      object:nil 
+                                                    userInfo:@{
+      @"eventName": standardEventName,
+      @"payload": standardizedPayload
+    }];
+  }
 }
 
 // Helper method for executing module methods with consistent error handling

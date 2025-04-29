@@ -1,0 +1,1090 @@
+/**
+ * Network Settings Screen
+ * 
+ * Provides a centralized place to manage all network-related settings:
+ * - Device discovery
+ * - Connection to leute.one
+ * - Network connectivity options
+ * 
+ * Note: This component uses the updated expo-camera API (v16+) for SDK 50
+ */
+
+import React, { useState, useEffect } from 'react';
+import { 
+  View, 
+  Text, 
+  StyleSheet, 
+  ScrollView, 
+  TouchableOpacity, 
+  SafeAreaView,
+  ActivityIndicator,
+  Alert,
+  TextInput,
+  FlatList,
+  Modal,
+  Platform
+} from 'react-native';
+import { useDeviceSettings } from '../hooks/useDeviceSettings';
+import { useNetworkSettings } from '../hooks/useNetworkSettings';
+import { SettingsSection, SettingsSwitchEntry } from '../components/settings/SettingsSection';
+import { useRouter } from 'expo-router';
+import { Ionicons } from '@expo/vector-icons';
+import { Button } from 'react-native-paper';
+import { useTranslation } from 'react-i18next';
+// Import camera components correctly for SDK 50
+import CameraView from 'expo-camera/build/CameraView';
+import type { BarcodeScanningResult } from 'expo-camera/build/Camera.types';
+import { routes } from '../../app/routes';
+
+export const NetworkSettingsScreen: React.FC = () => {
+  const { t } = useTranslation();
+  const [activeTab, setActiveTab] = useState<'discovery' | 'connection' | 'advanced'>('discovery');
+  const [diagnosticsResult, setDiagnosticsResult] = useState<any>(null);
+  const router = useRouter();
+  
+  // Connection tab state
+  const [invitationsExpanded, setInvitationsExpanded] = useState(true);
+  const [internetOfMeExpanded, setInternetOfMeExpanded] = useState(true);
+  const [internetOfPeopleExpanded, setInternetOfPeopleExpanded] = useState(true);
+  const [invitationLink, setInvitationLink] = useState('');
+  const [isProcessingInvitation, setIsProcessingInvitation] = useState(false);
+  
+  // QR Scanner state
+  const [isQRScannerVisible, setIsQRScannerVisible] = useState(false);
+  const [scanned, setScanned] = useState(false);
+  const [qrScanError, setQrScanError] = useState<string | null>(null);
+  const [cameraPermission, setCameraPermission] = useState<boolean>(true); // Simplify for now
+
+  // Check and request permissions are implemented elsewhere in the app
+  // This is a simplified implementation for the demo
+  
+  // Use our network settings hook
+  const {
+    leuteConnected,
+    discoveryEnabled,
+    autoConnectEnabled,
+    isLoading,
+    error,
+    connectToLeute,
+    disconnectFromLeute,
+    toggleDiscovery,
+    toggleAutoConnect,
+    toggleLeuteConnectionsEnabled,
+    runNetworkDiagnostics,
+    connections: liveConnections
+  } = useNetworkSettings();
+  
+  // Use device settings for additional device-specific settings
+  const { 
+    deviceSettings,
+    setDiscoveryPort,
+    toggleAddOnlyConnectedDevices
+  } = useDeviceSettings();
+  
+  // Process and connect to invitation
+  const connectToInvitation = async (invitationUrl: string) => {
+    console.log('Connecting to invitation:', invitationUrl);
+    
+    // Set processing state
+    setIsProcessingInvitation(true);
+    
+    // Parse the invitation URL
+    try {
+      // Extract the connection information from the URL
+      // The format is: https://leute.dev.refinio.one/invites/inviteDevice/?invited=true/#{"token":"...","publicKey":"...","url":"..."}
+      const hashIndex = invitationUrl.indexOf('#');
+      if (hashIndex === -1) {
+        throw new Error('Invalid invitation URL: missing connection data');
+      }
+      
+      // Extract the JSON part from the URL (it's URL encoded)
+      const jsonStr = decodeURIComponent(invitationUrl.substring(hashIndex + 1));
+      console.log('Extracted JSON data:', jsonStr);
+      
+      // Parse the JSON data
+      let connectionData;
+      try {
+        connectionData = JSON.parse(jsonStr);
+        console.log('Parsed connection data:', connectionData);
+      } catch (err) {
+        throw new Error('Invalid invitation data format');
+      }
+      
+      // Validate the required fields
+      if (!connectionData.token || !connectionData.publicKey || !connectionData.url) {
+        throw new Error('Missing required connection information');
+      }
+      
+      // First display a confirmation dialog with the extracted data
+      Alert.alert(
+        'Connect Device', 
+        `Do you want to connect to this device?\n\nServer: ${connectionData.url}\nToken: ${connectionData.token.substring(0, 8)}...`,
+        [
+          {
+            text: 'Cancel',
+            style: 'cancel',
+            onPress: () => setIsProcessingInvitation(false)
+          },
+          {
+            text: 'Connect',
+            onPress: async () => {
+              try {
+                // Import the connection module dynamically to avoid TypeScript errors
+                const { ModelService } = await import('../services/ModelService');
+                const appModel = ModelService.getModel();
+                
+                if (appModel && appModel.connections) {
+                  console.log('Got connections model, attempting to connect');
+                  
+                  try {
+                    // Store the connection token and URL in our app settings
+                    // This uses our known working network settings hooks
+                    console.log('Storing connection info for discovery');
+                    
+                    // Try using multiple approaches to enable discovery
+                    try {
+                      // 1. Access services through the model instead of direct property modification
+                      console.log('Using proper service methods to update discovery settings');
+                      const deviceSettingsService = appModel.services?.get('deviceSettings');
+                      
+                      if (deviceSettingsService) {
+                        console.log('Got device settings service, enabling discovery directly');
+                        
+                        // Use the service methods consistently - these will trigger proper events
+                        try {
+                          await deviceSettingsService.setDiscoveryEnabled(true);
+                          console.log('Directly enabled discovery via service');
+                        } catch (discoveryError) {
+                          console.error('Error enabling discovery via service:', discoveryError);
+                        }
+                        
+                        try {
+                          await deviceSettingsService.setAutoConnect(true);
+                          console.log('Directly enabled auto-connect via service');
+                        } catch (autoConnectError) {
+                          console.error('Error enabling auto-connect via service:', autoConnectError);
+                        }
+                        
+                        // Verify settings were applied
+                        const updatedSettings = deviceSettingsService.getSettings();
+                        console.log('Updated device settings:', {
+                          discoveryEnabled: updatedSettings?.discoveryEnabled,
+                          autoConnect: updatedSettings?.autoConnect,
+                        });
+                      } else {
+                        console.log('Device settings service not available, trying hooks');
+                        
+                        // Fall back to hooks as they're designed to work with the service layer
+                        if (!discoveryEnabled) {
+                          await toggleDiscovery();
+                          console.log('Toggled device discovery via hook');
+                        }
+                        
+                        if (!autoConnectEnabled) {
+                          await toggleAutoConnect();
+                          console.log('Toggled auto-connect via hook');
+                        }
+                      }
+                      
+                      // Ensure ConnectionsModel is properly configured
+                      if (appModel.connections) {
+                        // This is a critical setting for discovery to work
+                        appModel.connections.newRoutesEnabled = true;
+                        console.log('Enabled new routes in ConnectionsModel');
+                      }
+                      
+                      // 2. After proper setting changes, trigger notification to NetworkSettingsService
+                      // Wait a moment for settings to propagate through events
+                      console.log('Waiting for settings to propagate...');
+                      await new Promise(resolve => setTimeout(resolve, 300));
+                      
+                      // Get the network settings service and update its state to match
+                      const networkSettingsService = require('../services/NetworkSettingsService')
+                        .getNetworkSettingsService();
+                      
+                      if (networkSettingsService) {
+                        console.log('Synchronizing NetworkSettingsService state with current settings');
+                        // Force state refresh to ensure consistency
+                        await networkSettingsService.runNetworkDiagnostics();
+                      }
+                    } catch (settingsError) {
+                      console.error('Error configuring settings:', settingsError);
+                    }
+                    
+                    console.log('Connection configured for discovery');
+                    
+                    // Add direct connection attempt using the invitation URL
+                    try {
+                      // Initialize connection using LeuteConnectService for proper event handling
+                      const { getLeuteConnectService } = await import('../services/LeuteConnectService');
+                      const leuteConnectService = getLeuteConnectService();
+                      
+                      // First, try direct invitation acceptance using PairingService
+                      console.log('Attempting to accept invitation from URL directly');
+                      let invitationSuccess = false;
+                      try {
+                        invitationSuccess = await leuteConnectService.acceptInvitationFromUrl(invitationUrl);
+                        if (invitationSuccess) {
+                          console.log('Successfully initiated invitation acceptance via PairingService');
+                          // No need to wait or connect again, PairingService initiated the connection.
+                          // Status updates will come via events.
+                        } else {
+                          console.warn('acceptInvitationFromUrl returned false, connection might not establish.');
+                        }
+                      } catch (inviteError) {
+                        console.error('Error accepting invitation directly:', inviteError);
+                        // Decide how to proceed if initial acceptance fails
+                        // Maybe try the fallback below, or alert the user?
+                      }
+
+                      // Show an alert indicating connection attempt has started
+                      Alert.alert(
+                        'Connection Initiated',
+                        'Attempting to establish connection via invitation. Status will update automatically.'
+                      );
+
+                    } catch (error) {
+                      console.error('Error in connection attempt:', error);
+                      Alert.alert(
+                        'Connection Error',
+                        `Failed to initiate connection attempt: ${error instanceof Error ? error.message : 'Unknown error'}`
+                      );
+                      // Ensure state is reset on error
+                      setIsProcessingInvitation(false);
+                    } finally {
+                      // Ensure processing state is always reset
+                      setIsProcessingInvitation(false);
+                    }
+                  } catch (error) {
+                    console.error('Error in connection attempt:', error);
+                    Alert.alert('Connection Error', 'Failed to establish connection. Please try again.');
+                    setIsProcessingInvitation(false);
+                  }
+                } else {
+                  console.log('Connection model not available, using fallback approach');
+                  // Just show a message that discovery is enabled
+                  Alert.alert('Discovery Enabled', 'Device discovery is enabled. The device will appear in your list if it is detected.');
+                }
+              } catch (error) {
+                const errorMessage = error instanceof Error ? error.message : String(error);
+                console.error('Connection error:', errorMessage);
+                Alert.alert('Connection Error', errorMessage);
+                setIsProcessingInvitation(false);
+              }
+            }
+          }
+        ]
+      );
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      console.error('Error parsing invitation:', errorMessage);
+      Alert.alert('Invitation Error', errorMessage);
+      setIsProcessingInvitation(false);
+    }
+  };
+  
+  // Handle QR scan result
+  const handleBarCodeScanned = (result: BarcodeScanningResult) => {
+    const { type, data } = result;
+    setScanned(true);
+    
+    // Basic validation for invitation links
+    if (data && (data.startsWith('https://') || data.startsWith('http://') || data.startsWith('refinio:'))) {
+      setInvitationLink(data);
+      setIsQRScannerVisible(false);
+      
+      // Auto-connect if the link format is valid
+      Alert.alert(
+        'Connection Invitation',
+        `Connect to ${data}?`,
+        [
+          {
+            text: 'Cancel',
+            style: 'cancel'
+          },
+          {
+            text: 'Connect',
+            onPress: () => connectToInvitation(data)
+          }
+        ]
+      );
+    } else {
+      setQrScanError('Invalid invitation link format');
+      setTimeout(() => {
+        setScanned(false);
+        setQrScanError(null);
+      }, 2000);
+    }
+  };
+  
+  // Display error if present
+  useEffect(() => {
+    if (error) {
+      Alert.alert('Network Error', error);
+    }
+  }, [error]);
+  
+  // Connect to invitation link action
+  const handleConnectPress = () => {
+    if (!invitationLink) {
+      Alert.alert('Error', 'Please enter an invitation link');
+      return;
+    }
+    
+    if (connectToInvitation && typeof connectToInvitation === 'function') {
+      connectToInvitation(invitationLink);
+    } else {
+      Alert.alert('Not Implemented', 'Connection functionality is not available');
+    }
+  };
+
+  // QR Scanner Modal
+  const renderQRScanner = () => {
+    return (
+      <Modal
+        visible={isQRScannerVisible}
+        animationType="slide"
+        onRequestClose={() => setIsQRScannerVisible(false)}
+      >
+        <SafeAreaView style={styles.qrScannerContainer}>
+          <View style={styles.qrScannerHeader}>
+            <TouchableOpacity
+              style={styles.qrScannerCloseButton}
+              onPress={() => setIsQRScannerVisible(false)}
+            >
+              <Ionicons name="close" size={28} color="#fff" />
+            </TouchableOpacity>
+            <Text style={styles.qrScannerTitle}>Scan QR Code</Text>
+          </View>
+          
+          <View style={styles.qrScannerCameraContainer}>
+            <CameraView
+              style={styles.camera}
+              facing="back"
+              barcodeScannerSettings={{
+                barcodeTypes: ['qr'],
+              }}
+              onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
+            >
+              <View style={styles.cameraOverlay}>
+                <View style={styles.scannerTarget} />
+              </View>
+            </CameraView>
+          </View>
+        </SafeAreaView>
+      </Modal>
+    );
+  };
+  
+  // Render discovery settings tab
+  const renderDiscoveryTab = () => (
+    <ScrollView style={styles.tabContent}>
+      <SettingsSection title="Device Discovery">
+        <SettingsSwitchEntry
+          title="Enable Device Discovery"
+          description="Allow discovery of ESP32 devices on your local network (same as main settings toggle)"
+          value={discoveryEnabled}
+          onValueChange={toggleDiscovery}
+          disabled={isLoading}
+        />
+        
+        <SettingsSwitchEntry
+          title="Auto-Connect Devices"
+          description="Automatically connect to discovered devices"
+          value={autoConnectEnabled}
+          onValueChange={toggleAutoConnect}
+          disabled={isLoading}
+        />
+        
+        <SettingsSwitchEntry
+          title="Add Only Connected Devices" 
+          description="Only add devices that are currently connected"
+          value={deviceSettings?.addOnlyConnectedDevices || false}
+          onValueChange={toggleAddOnlyConnectedDevices}
+          disabled={isLoading}
+        />
+      </SettingsSection>
+      
+      <SettingsSection title="Discovery Port">
+        <View style={styles.portContainer}>
+          <Text style={styles.portValue}>Current port: {deviceSettings?.discoveryPort || 49497}</Text>
+          <TouchableOpacity 
+            style={styles.portButton}
+            onPress={() => setDiscoveryPort(49497)}
+            disabled={isLoading}
+          >
+            <Text style={styles.portButtonText}>Default (49497)</Text>
+          </TouchableOpacity>
+        </View>
+      </SettingsSection>
+    </ScrollView>
+  );
+  
+  // Render connection settings tab
+  const renderConnectionTab = () => {
+    // Define type for live connection data item (should match ConnectionInfo)
+    // Use 'any' for now if exact type is complex or unknown
+    type LiveConnection = any;
+
+    return (
+      <ScrollView style={styles.tabContent}>
+        {/* Invitations Section */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionHeaderText}>INVITATIONS</Text>
+          <TouchableOpacity onPress={() => setInvitationsExpanded(!invitationsExpanded)}>
+            <Ionicons 
+              name={invitationsExpanded ? "chevron-up" : "chevron-down"} 
+              size={24} 
+              color="#007aff" 
+            />
+          </TouchableOpacity>
+        </View>
+        
+        {invitationsExpanded && (
+          <View style={styles.sectionCard}>
+            <View style={styles.invitationContainer}>
+              <TextInput
+                style={styles.invitationInput}
+                placeholder="Invitation link"
+                value={invitationLink}
+                onChangeText={setInvitationLink}
+                editable={!isProcessingInvitation}
+              />
+              <TouchableOpacity 
+                style={[styles.connectButton, isProcessingInvitation && styles.connectingButton]}
+                disabled={!invitationLink || isProcessingInvitation || isLoading}
+                onPress={handleConnectPress}
+              >
+                {isProcessingInvitation ? (
+                  <ActivityIndicator size="small" color="#007aff" />
+                ) : (
+                <Text style={styles.connectButtonText}>CONNECT</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+            
+            {isProcessingInvitation && (
+              <Text style={styles.statusText}>Processing invitation, please wait...</Text>
+            )}
+            
+            <TouchableOpacity 
+              style={styles.qrButton}
+              onPress={() => setIsQRScannerVisible(true)}
+              disabled={isProcessingInvitation}
+            >
+              <Text style={[styles.qrButtonText, isProcessingInvitation && styles.disabledText]}>QR-SCANNER</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+        
+        {/* Internet of Me Section */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionHeaderText}>INTERNET OF ME</Text>
+          <TouchableOpacity onPress={() => setInternetOfMeExpanded(!internetOfMeExpanded)}>
+            <Ionicons 
+              name={internetOfMeExpanded ? "chevron-up" : "chevron-down"} 
+              size={24} 
+              color="#007aff" 
+            />
+          </TouchableOpacity>
+        </View>
+        
+        {internetOfMeExpanded && (
+          <>
+            <View style={styles.tableHeader}>
+              <Text style={styles.tableHeaderText}>Devices</Text>
+              <Text style={styles.tableHeaderText}>Status</Text>
+            </View>
+            
+            {liveConnections.length === 0 ? (
+              <View style={styles.emptyState}>
+                <Text style={styles.emptyStateText}>0–0 of 0</Text>
+              </View>
+            ) : (
+              <FlatList
+                data={liveConnections}
+                keyExtractor={(item) => item.id || item.url || Math.random().toString()}
+                renderItem={({ item }) => (
+                  <View style={styles.tableRow}>
+                    <Text style={styles.deviceName}>{item.remotePersonId ? `Person: ${item.remotePersonId.substring(0, 8)}...` : 
+                     item.serverUrl || item.url || 'Unknown Connection'}</Text>
+                    <View style={[styles.statusIndicator, { backgroundColor: item.isConnected ? '#4CAF50' : '#F44336' }]} />
+                  </View>
+                )}
+              />
+            )}
+            
+            <View style={styles.paginationRow}>
+              <View style={styles.rowsPerPage}>
+                <Text style={styles.paginationText}>Rows per page:</Text>
+                <TouchableOpacity style={styles.rowsPerPageSelector}>
+                  <Text style={styles.paginationText}>10</Text>
+                  <Ionicons name="chevron-down" size={16} color="#757575" />
+                </TouchableOpacity>
+              </View>
+              
+              <Text style={styles.paginationText}>
+                {liveConnections ? `${liveConnections.length} connection(s)` : 'Loading...'}
+              </Text>
+              
+              <View style={styles.paginationControls}>
+                <TouchableOpacity disabled={true}>
+                  <Ionicons name="chevron-back" size={24} color="#D0D0D0" />
+                </TouchableOpacity>
+                <TouchableOpacity disabled={true}>
+                  <Ionicons name="chevron-forward" size={24} color="#D0D0D0" />
+                </TouchableOpacity>
+              </View>
+            </View>
+            
+            <View style={styles.buttonContainer}>
+              <TouchableOpacity 
+                style={styles.addButton}
+                onPress={() => router.push(routes.screens.deviceList)}
+              >
+                <Text style={styles.addButtonText}>MANAGE DEVICES</Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
+        
+        {/* Internet of People Section */}
+        <View style={styles.sectionHeader}>
+          <Text style={styles.sectionHeaderText}>INTERNET OF PEOPLE</Text>
+          <TouchableOpacity onPress={() => setInternetOfPeopleExpanded(!internetOfPeopleExpanded)}>
+            <Ionicons 
+              name={internetOfPeopleExpanded ? "chevron-up" : "chevron-down"} 
+              size={24} 
+              color="#007aff" 
+            />
+          </TouchableOpacity>
+        </View>
+        
+        {internetOfPeopleExpanded && (
+          <>
+            <View style={styles.tableHeader}>
+              <Text style={styles.tableHeaderText}>Person / Endpoint</Text>
+              <Text style={styles.tableHeaderText}>Status</Text>
+            </View>
+            
+            {(liveConnections && liveConnections.length > 0) ? (
+              liveConnections.map((connection: LiveConnection) => (
+                <View key={connection.id || connection.url || Math.random()} style={styles.tableRow}>
+                  <Text style={styles.personName}>
+                    {connection.remotePersonId ? `Person: ${connection.remotePersonId.substring(0, 8)}...` : 
+                     connection.serverUrl || connection.url || 'Unknown Connection'}
+                  </Text>
+                  <View style={[styles.statusIndicator, { backgroundColor: connection.isConnected ? '#4CAF50' : '#F44336' }]} />
+                </View>
+              ))
+            ) : (
+              <View style={styles.emptyState}>
+                {isLoading ? (
+                  <ActivityIndicator />
+                ) : (
+                  <Text style={styles.emptyStateText}>No connections established.</Text>
+                )}
+              </View>
+            )}
+            
+            <View style={styles.paginationRow}>
+              <View style={styles.rowsPerPage}>
+                <Text style={styles.paginationText}>Rows per page:</Text>
+                <TouchableOpacity style={styles.rowsPerPageSelector}>
+                  <Text style={styles.paginationText}>10</Text>
+                  <Ionicons name="chevron-down" size={16} color="#757575" />
+                </TouchableOpacity>
+              </View>
+              
+              <Text style={styles.paginationText}>
+                {liveConnections ? `${liveConnections.length} connection(s)` : 'Loading...'}
+              </Text>
+              
+              <View style={styles.paginationControls}>
+                <TouchableOpacity>
+                  <Ionicons name="chevron-back" size={24} color="#757575" />
+                </TouchableOpacity>
+                <TouchableOpacity>
+                  <Ionicons name="chevron-forward" size={24} color="#757575" />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </>
+        )}
+      </ScrollView>
+    );
+  };
+  
+  // Render advanced settings tab
+  const renderAdvancedTab = () => (
+    <ScrollView style={styles.tabContent}>
+      <SettingsSection title="Advanced Network Settings">
+        <Text style={styles.advancedDescription}>
+          These settings are for advanced users and may affect application stability.
+        </Text>
+        
+        <TouchableOpacity 
+          style={styles.diagnosticButton}
+          onPress={() => {
+            const result = runNetworkDiagnostics();
+            setDiagnosticsResult(result);
+          }}
+        >
+          <Text style={styles.diagnosticButtonText}>Run Network Diagnostics</Text>
+        </TouchableOpacity>
+      </SettingsSection>
+      
+      {diagnosticsResult && (
+        <SettingsSection title="Diagnostics Result">
+          {Object.entries(diagnosticsResult).map(([key, value]) => (
+            <View key={key} style={styles.diagnosticItem}>
+              <Text style={styles.diagnosticKey}>{key}:</Text>
+              <Text style={styles.diagnosticValue}>{value?.toString()}</Text>
+            </View>
+          ))}
+        </SettingsSection>
+      )}
+    </ScrollView>
+  );
+  
+  return (
+    <SafeAreaView style={styles.container}>
+      <View style={styles.navigationArea}>
+        {/* Back button */}
+        <View style={styles.header}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={() => router.back()}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 20 }}
+          >
+            <Ionicons name="chevron-back" size={24} color="#007aff" />
+            <Text style={styles.backButtonText}>Back</Text>
+          </TouchableOpacity>
+        </View>
+        
+        {/* Tabs */}
+        <View style={styles.tabBar}>
+          <TouchableOpacity 
+            style={[styles.tab, activeTab === 'discovery' && styles.activeTab]}
+            onPress={() => setActiveTab('discovery')}
+          >
+            <Text style={[styles.tabText, activeTab === 'discovery' && styles.activeTabText]}>
+              Discovery
+            </Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={[styles.tab, activeTab === 'connection' && styles.activeTab]}
+            onPress={() => setActiveTab('connection')}
+          >
+            <Text style={[styles.tabText, activeTab === 'connection' && styles.activeTabText]}>
+              Connection
+            </Text>
+          </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={[styles.tab, activeTab === 'advanced' && styles.activeTab]}
+            onPress={() => setActiveTab('advanced')}
+          >
+            <Text style={[styles.tabText, activeTab === 'advanced' && styles.activeTabText]}>
+              Advanced
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+      
+      {/* Tab Content */}
+      {activeTab === 'discovery' && renderDiscoveryTab()}
+      {activeTab === 'connection' && renderConnectionTab()}
+      {activeTab === 'advanced' && renderAdvancedTab()}
+      
+      {/* QR Scanner Modal */}
+      {renderQRScanner()}
+    </SafeAreaView>
+  );
+};
+
+// Split the StyleSheet to avoid duplicate property names
+const commonStyles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: '#f6f6f6',
+  },
+  navigationArea: {
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 6,
+    backgroundColor: '#fff',
+  },
+  backButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+  },
+  backButtonText: {
+    fontSize: 17,
+    color: '#007aff',
+    fontWeight: '400',
+    marginLeft: 2,
+  },
+  tabBar: {
+    flexDirection: 'row',
+    backgroundColor: '#fff',
+  },
+  tab: {
+    flex: 1,
+    paddingVertical: 14,
+    alignItems: 'center',
+  },
+  activeTab: {
+    borderBottomWidth: 2,
+    borderBottomColor: '#007aff',
+  },
+  tabText: {
+    fontSize: 16,
+    color: '#8e8e93',
+  },
+  activeTabText: {
+    color: '#007aff',
+    fontWeight: '500',
+  },
+  tabContent: {
+    flex: 1,
+    paddingTop: 16,
+  },
+  // Original status indicator
+  statusIndicator: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginRight: 8,
+  },
+});
+
+// Connection tab specific styles
+const connectionStyles = StyleSheet.create({
+  sectionHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    backgroundColor: '#f6f6f6',
+  },
+  sectionHeaderText: {
+    fontSize: 17,
+    fontWeight: '500',
+    color: '#007aff',
+  },
+  sectionCard: {
+    backgroundColor: '#ffffff',
+    borderRadius: 8,
+    margin: 16,
+    padding: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.1,
+    shadowRadius: 2,
+    elevation: 2,
+  },
+  invitationContainer: {
+    flexDirection: 'row',
+    marginBottom: 16,
+  },
+  invitationInput: {
+    flex: 1,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+    paddingVertical: 8,
+    marginRight: 12,
+    fontSize: 16,
+  },
+  connectButton: {
+    backgroundColor: '#f5f5f5',
+    borderRadius: 4,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    justifyContent: 'center',
+  },
+  connectButtonText: {
+    color: '#007aff',
+    fontWeight: '500',
+  },
+  qrButton: {
+    borderWidth: 1,
+    borderColor: '#007aff',
+    borderRadius: 4,
+    padding: 12,
+    alignItems: 'center',
+  },
+  qrButtonText: {
+    color: '#007aff',
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  tableHeader: {
+    flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+    backgroundColor: '#fff',
+  },
+  tableHeaderText: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: '500',
+    color: '#424242',
+  },
+  emptyState: {
+    padding: 16,
+    alignItems: 'center',
+    backgroundColor: '#fff',
+  },
+  emptyStateText: {
+    color: '#757575',
+  },
+  tableRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+    backgroundColor: '#fff',
+  },
+  deviceName: {
+    flex: 1,
+    fontSize: 16,
+  },
+  personName: {
+    flex: 1,
+    fontSize: 16,
+  },
+  addToIoMButton: {
+    width: 40,
+    height: 40,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  paginationRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 16,
+    backgroundColor: '#fff',
+  },
+  rowsPerPage: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  rowsPerPageSelector: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginLeft: 8,
+  },
+  paginationText: {
+    color: '#757575',
+    fontSize: 14,
+  },
+  paginationControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  buttonContainer: {
+    padding: 16,
+    alignItems: 'flex-end',
+    backgroundColor: '#fff',
+  },
+  addButton: {
+    borderWidth: 1,
+    borderColor: '#007aff',
+    borderRadius: 4,
+    paddingHorizontal: 20,
+    paddingVertical: 10,
+  },
+  addButtonText: {
+    color: '#007aff',
+    fontWeight: '500',
+    fontSize: 15,
+  },
+  connectingButton: {
+    backgroundColor: '#f0f0f0',
+    opacity: 0.8,
+  },
+  statusText: {
+    color: '#007aff',
+    fontSize: 14,
+    textAlign: 'center',
+    marginBottom: 16,
+  },
+  disabledText: {
+    opacity: 0.5,
+  },
+});
+
+// Discovery tab styles
+const discoveryStyles = StyleSheet.create({
+  portContainer: {
+    padding: 16,
+  },
+  portValue: {
+    fontSize: 15,
+    color: '#6d6d72',
+    marginBottom: 12,
+  },
+  portButton: {
+    backgroundColor: '#e9e9eb',
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 8,
+    alignSelf: 'flex-start',
+  },
+  portButtonText: {
+    fontSize: 15,
+    color: '#007aff',
+    fontWeight: '500',
+  }
+});
+
+// Advanced tab styles
+const advancedStyles = StyleSheet.create({
+  advancedDescription: {
+    fontSize: 15,
+    color: '#6d6d72',
+    padding: 16,
+    paddingBottom: 8,
+  },
+  diagnosticButton: {
+    backgroundColor: '#e9e9eb',
+    paddingVertical: 12,
+    paddingHorizontal: 20,
+    borderRadius: 8,
+    alignItems: 'center',
+    margin: 16,
+    marginTop: 8,
+  },
+  diagnosticButtonText: {
+    fontSize: 15,
+    color: '#007aff',
+    fontWeight: '500',
+  },
+  diagnosticItem: {
+    padding: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+    flexDirection: 'row',
+  },
+  diagnosticKey: {
+    fontSize: 15,
+    fontWeight: '500',
+    marginRight: 8,
+    width: 120,
+  },
+  diagnosticValue: {
+    fontSize: 15,
+    color: '#6d6d72',
+    flex: 1,
+  }
+});
+
+// QR Scanner styles
+const qrScannerStyles = StyleSheet.create({
+  qrScannerContainer: {
+    flex: 1,
+    backgroundColor: '#000',
+  },
+  qrScannerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    backgroundColor: '#000',
+  },
+  qrScannerCloseButton: {
+    padding: 8,
+  },
+  qrScannerTitle: {
+    color: '#fff',
+    fontSize: 18,
+    fontWeight: '600',
+    marginLeft: 16,
+  },
+  qrScannerLoading: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  qrScannerLoadingText: {
+    color: '#fff',
+    marginTop: 16,
+  },
+  qrScannerError: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  qrScannerErrorText: {
+    color: '#fff',
+    textAlign: 'center',
+    marginTop: 16,
+    marginBottom: 24,
+  },
+  qrScannerRetryButton: {
+    backgroundColor: '#007aff',
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 8,
+  },
+  qrScannerRetryButtonText: {
+    color: '#fff',
+    fontWeight: '600',
+  },
+  qrScannerCameraContainer: {
+    flex: 1,
+    position: 'relative',
+  },
+  camera: {
+    ...StyleSheet.absoluteFillObject,
+  },
+  cameraOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  scannerTarget: {
+    width: 250,
+    height: 250,
+    borderWidth: 2,
+    borderColor: '#fff',
+    backgroundColor: 'transparent',
+  },
+  scannerContainer: {
+    flex: 1,
+    position: 'relative',
+  },
+  cameraContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+});
+
+// Combine all styles into one object
+const styles = {
+  ...commonStyles,
+  ...connectionStyles,
+  ...discoveryStyles,
+  ...advancedStyles,
+  ...qrScannerStyles
+};
+
+export default NetworkSettingsScreen; 

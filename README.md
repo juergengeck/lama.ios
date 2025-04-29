@@ -381,3 +381,240 @@ npm run build:ios:with-fix
 ```
 
 See [docs/llama-rn-usage.md](docs/llama-rn-usage.md) for detailed integration documentation.
+
+# QUICVC Protocol for ESP32
+
+An implementation of QUIC with Verifiable Credentials for ESP32 devices. This component provides a secure transport protocol for IoT devices without the online dependencies of traditional PKI.
+
+## Features
+
+- QUIC-like transport protocol with verifiable credentials for authentication
+- Secure connection establishment with credential exchange
+- Device discovery over UDP
+- Credential provisioning and management
+- Drop-in replacement for traditional UDP-based discovery and credential operations
+
+## Installation
+
+### ESP-IDF Component Registry
+
+This component can be installed directly from the ESP-IDF component registry:
+
+```bash
+idf.py add-dependency "refinio/quicvc^1.0.0"
+```
+
+### Manual Installation
+
+1. Clone this repository into your project's `components` directory:
+
+```bash
+mkdir -p components
+cd components
+git clone https://github.com/refinio/quicvc.git
+```
+
+2. Include the component in your project's `CMakeLists.txt`:
+
+```cmake
+set(EXTRA_COMPONENT_DIRS ${EXTRA_COMPONENT_DIRS} "components/quicvc")
+```
+
+## Usage
+
+### Initialize the Transport
+
+```c
+#include "quicvc_transport.h"
+
+// Define the transport handle
+quicvc_transport_t transport;
+
+// Initialize with standard ports
+esp_err_t ret = quicvc_transport_init(&transport, 49497, 49499);
+if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to initialize QUICVC transport: %d", ret);
+    return;
+}
+```
+
+### Set Credential
+
+```c
+// Set local credential
+ret = quicvc_transport_set_credential(&transport,
+                                     "vc-esp32-12345678",       // id
+                                     "issuer-id",               // issuer
+                                     "subject-id",              // subject
+                                     "esp32-12345678",          // device_id
+                                     "ESP32",                   // device_type
+                                     "AA:BB:CC:DD:EE:FF",       // device_mac
+                                     1613692800,                // issued_at
+                                     1645228800,                // expires_at
+                                     "owner",                   // ownership
+                                     "control,configure,monitor", // permissions
+                                     "proof-signature");        // proof
+if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to set credential: %d", ret);
+    return;
+}
+```
+
+### Send Discovery Broadcast
+
+```c
+// Send discovery to all devices (broadcast)
+ret = quicvc_transport_send_discovery(&transport, NULL);
+if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to send discovery: %d", ret);
+    return;
+}
+```
+
+### Check for Discovery Packets
+
+```c
+// Callback for discovery packets
+void discovery_callback(const char *addr, uint16_t port, const char *device_id, void *user_data) {
+    ESP_LOGI(TAG, "Discovery from %s:%d, device: %s", addr, port, device_id);
+    
+    // Store device information for later use
+    // ...
+}
+
+// Check for discovery packets with 1-second timeout
+ret = quicvc_transport_check_discovery(&transport, discovery_callback, NULL, 1000);
+if (ret == ESP_OK) {
+    ESP_LOGI(TAG, "Received discovery packet");
+} else if (ret != ESP_ERR_TIMEOUT) {
+    ESP_LOGE(TAG, "Error checking discovery: %d", ret);
+}
+```
+
+### Send Credential to Device
+
+```c
+// Create a JSON credential
+const char *json_credential = 
+    "{"
+    "\"id\":\"vc-device-12345678\","
+    "\"iss\":\"issuer-id\","
+    "\"sub\":\"subject-id\","
+    "\"dev\":\"device-12345678\","
+    "\"typ\":\"ESP32\","
+    "\"mac\":\"AA:BB:CC:DD:EE:FF\","
+    "\"iat\":1613692800,"
+    "\"exp\":1645228800,"
+    "\"own\":\"owner\","
+    "\"prm\":\"control,configure,monitor\","
+    "\"prf\":\"proof-signature\""
+    "}";
+
+// Send credential to device
+ret = quicvc_transport_send_credential(&transport, "192.168.1.100", 49499, json_credential);
+if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to send credential: %d", ret);
+    return;
+}
+```
+
+### Check for Credential Responses
+
+```c
+// Callback for credential responses
+void credential_callback(const char *addr, uint16_t port, bool success, 
+                       const char *message, const char *device_id, void *user_data) {
+    if (success) {
+        ESP_LOGI(TAG, "Credential accepted by %s:%d, device: %s", addr, port, device_id);
+    } else {
+        ESP_LOGW(TAG, "Credential rejected by %s:%d: %s", addr, port, message ? message : "Unknown error");
+    }
+}
+
+// Check for credential responses with 5-second timeout
+ret = quicvc_transport_check_credential_response(&transport, credential_callback, NULL, 5000);
+if (ret == ESP_OK) {
+    ESP_LOGI(TAG, "Received credential response");
+} else if (ret != ESP_ERR_TIMEOUT) {
+    ESP_LOGE(TAG, "Error checking credential response: %d", ret);
+}
+```
+
+### Establish a Secure Connection
+
+```c
+// Connect to a device (client mode)
+ret = quicvc_transport_connect(&transport, "192.168.1.100", 443, 5000);
+if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to connect: %d", ret);
+    return;
+}
+```
+
+### Listen for Connections
+
+```c
+// Listen for connections (server mode)
+ret = quicvc_transport_listen(&transport, 443);
+if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to start listening: %d", ret);
+    return;
+}
+
+// Accept connection with 10-second timeout
+ret = quicvc_transport_accept(&transport, 10000);
+if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to accept connection: %d", ret);
+    return;
+}
+```
+
+### Send and Receive Data
+
+```c
+// Send data
+const char *message = "Hello, world!";
+ret = quicvc_transport_send(&transport, message, strlen(message));
+if (ret != ESP_OK) {
+    ESP_LOGE(TAG, "Failed to send data: %d", ret);
+    return;
+}
+
+// Receive data
+char buffer[1024];
+size_t len = sizeof(buffer);
+ret = quicvc_transport_recv(&transport, buffer, &len, 1000);
+if (ret == ESP_OK) {
+    ESP_LOGI(TAG, "Received %d bytes: %.*s", len, len, buffer);
+} else if (ret != ESP_ERR_TIMEOUT) {
+    ESP_LOGE(TAG, "Error receiving data: %d", ret);
+}
+```
+
+### Close Connection
+
+```c
+// Close the connection and clean up
+quicvc_transport_close(&transport);
+```
+
+## API Reference
+
+For detailed API documentation, see the header files:
+
+- [quicvc.h](quicvc.h) - Core QUICVC protocol implementation
+- [quicvc_transport.h](quicvc_transport.h) - High-level transport API
+
+## Security Considerations
+
+This implementation uses verifiable credentials for authentication, eliminating the need for online certificate authorities. However, you should still follow these security best practices:
+
+1. Store credentials securely, preferably in encrypted storage
+2. Implement regular credential rotation
+3. Validate all credential fields, especially expiration dates
+4. Use strong proofs and signatures in your credentials
+5. Implement a credential revocation mechanism for compromised devices
+
+## License
+
+Apache License 2.0

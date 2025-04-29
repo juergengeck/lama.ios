@@ -20,7 +20,7 @@ export class DeviceSettingsService {
   private settingsEventCounter = 0;
   
   // Debounce-related properties
-  private saveDebounceTimeout: number | null = null;
+  private saveDebounceTimeout: NodeJS.Timeout | null = null;
   private pendingSave = false;
   private changesSinceLastSave = false;
   private readonly SAVE_DEBOUNCE_MS = 2000; // 2 seconds
@@ -247,6 +247,9 @@ export class DeviceSettingsService {
       console.log(`[DeviceSettingsService] Calling handleSettingsChange to emit event and save settings`);
       await this.handleSettingsChange();
       
+      // Ensure we try to update the actual discovery model state
+      this.notifyDiscoveryStateChanged(enabled);
+      
       // Double-check that setting was actually applied
       if (this.settings.discoveryEnabled !== enabled) {
         console.error(`[DeviceSettingsService] CRITICAL ERROR: Setting did not take effect! Value is still ${this.settings.discoveryEnabled} after update`);
@@ -260,6 +263,61 @@ export class DeviceSettingsService {
       console.error(`[DeviceSettingsService] ERROR in setDiscoveryEnabled:`, error);
       console.error(`[DeviceSettingsService] ===== SET DISCOVERY ENABLED END (ERROR) =====`);
       throw error;
+    }
+  }
+  
+  /**
+   * Notify the DeviceDiscoveryModel about discovery state change
+   */
+  private notifyDiscoveryStateChanged(enabled: boolean): void {
+    try {
+      const globalContext = window as any;
+      
+      // Try to get the DeviceDiscoveryModel from the global context
+      const discoveryModel = globalContext.appModel?.deviceDiscoveryModel || 
+        (globalContext.DeviceDiscoveryModel?.getInstance?.());
+      
+      if (discoveryModel) {
+        console.log(`[DeviceSettingsService] Found DeviceDiscoveryModel, updating forciblyDisabled=${!enabled}`);
+        
+        // Update the model directly
+        if (typeof discoveryModel.setForciblyDisabled === 'function') {
+          discoveryModel.setForciblyDisabled(!enabled);
+          console.log(`[DeviceSettingsService] Updated discoveryModel.forciblyDisabled=${!enabled}`);
+        }
+        
+        // Also directly start/stop discovery based on new state
+        if (enabled) {
+          // If enabling discovery, start it directly
+          if (typeof discoveryModel.startDiscovery === 'function' && !discoveryModel.isDiscovering()) {
+            console.log('[DeviceSettingsService] Directly starting discovery');
+            discoveryModel.startDiscovery().catch((err: Error) => {
+              console.error('[DeviceSettingsService] Error starting discovery:', err);
+            });
+          }
+        } else {
+          // If disabling discovery, stop it directly
+          if (typeof discoveryModel.stopDiscovery === 'function' && discoveryModel.isDiscovering()) {
+            console.log('[DeviceSettingsService] Directly stopping discovery');
+            discoveryModel.stopDiscovery().catch((err: Error) => {
+              console.error('[DeviceSettingsService] Error stopping discovery:', err);
+            });
+          }
+        }
+        
+        // Broadcast discovery state for anyone listening
+        if (enabled && typeof discoveryModel.onDiscoveryStarted?.emit === 'function') {
+          console.log('[DeviceSettingsService] Broadcasting discovery started event');
+          discoveryModel.onDiscoveryStarted.emit();
+        } else if (!enabled && typeof discoveryModel.onDiscoveryStopped?.emit === 'function') {
+          console.log('[DeviceSettingsService] Broadcasting discovery stopped event');
+          discoveryModel.onDiscoveryStopped.emit();
+        }
+      } else {
+        console.log(`[DeviceSettingsService] DeviceDiscoveryModel not found in global context`);
+      }
+    } catch (error) {
+      console.error(`[DeviceSettingsService] Error notifying DeviceDiscoveryModel:`, error);
     }
   }
 

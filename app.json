@@ -72,12 +72,14 @@
                 "name": "UDPDirectModule",
                 "path": "./UDPDirectModule"
               }
-            ]
+            ],
+            "newArchitectureEnabled": true
           },
           "android": {
             "compileSdkVersion": 34,
             "targetSdkVersion": 34,
-            "buildToolsVersion": "34.0.0"
+            "buildToolsVersion": "34.0.0",
+            "newArchitectureEnabled": true
           }
         }
       ],
@@ -95,7 +97,8 @@
       "expo-image-picker",
       "expo-document-picker",
       "expo-secure-store",
-      "expo-file-system"
+      "expo-file-system",
+      "./plugins/withLlamaFix.js"
     ],
     "scheme": "lama.one",
     "experiments": {

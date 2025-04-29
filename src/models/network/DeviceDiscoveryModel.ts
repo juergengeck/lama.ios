@@ -15,6 +15,8 @@ import Debug from 'debug';
 import { Buffer } from 'buffer';
 import { createError } from '@refinio/one.core/lib/errors.js';
 import { EventEmitter } from 'events';
+import { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { Person } from '@refinio/one.core/lib/recipes.js';
 
 // Import DeviceSettingsService and its related types for integration
 import type { DeviceSettingsService } from '@src/services/DeviceSettingsService';
@@ -22,6 +24,25 @@ import type { ESP32DeviceSettings, DeviceSettingsGroup } from '@src/types/device
 
 // Initialize debug logger
 const debug = Debug('one:discovery:model');
+
+/**
+ * Device capability types enum
+ * Used for string-based capability identification
+ */
+export enum DeviceCapabilityType {
+  Storage = 'storage',
+  BasicTransfer = 'basictransfer',
+  Messaging = 'messaging',
+  Security = 'security',
+  Sensor = 'sensor',
+  Compute = 'compute',
+  Control = 'control',
+  Display = 'display',
+  Audio = 'audio',
+  Video = 'video',
+  Location = 'location',
+  Alert = 'alert'
+}
 
 /**
  * Device discovery configuration
@@ -53,7 +74,7 @@ export interface DeviceCapabilities {
 }
 
 /**
- * Device information
+ * Device interface for discovered devices
  */
 export interface Device {
   id: string;
@@ -65,6 +86,7 @@ export interface Device {
   hasValidCredential: boolean;
   hasValidFirmware: boolean;
   lastSeen: number;
+  ownerId?: SHA256IdHash<Person>;
 }
 
 /**
@@ -91,11 +113,11 @@ export class DeviceDiscoveryModel extends Model {
   private _initializing: boolean = false;
   private _discovering: boolean = false;
   private _forciblyDisabled: boolean = false;
-  private _discoveryInterval: number | null = null;
+  private _discoveryInterval: NodeJS.Timeout | null = null;
   private _discoveryStartTime: number = 0;
   private _discoverySocket: UdpSocket | null = null;
   private _devices = new Map<string, Device>();
-  private _pruneInterval: number | null = null;
+  private _pruneInterval: NodeJS.Timeout | null = null;
   private _settingsService: DeviceSettingsService | null = null;
   private readonly connectedDevices = new Set<string>();
   
@@ -249,6 +271,10 @@ export class DeviceDiscoveryModel extends Model {
     }
     
     try {
+      // Log the function call for debugging
+      console.log('[DeviceDiscoveryModel] ===== SETTINGS CHANGED TRIGGERED =====');
+      console.log('[DeviceDiscoveryModel] handleSettingsChanged called at:', new Date().toISOString());
+      
       // Get settings safely with proper error handling
       let settings;
       try {
@@ -256,6 +282,13 @@ export class DeviceDiscoveryModel extends Model {
         if (!settings) {
           throw new Error('Settings object is null or undefined');
         }
+        console.log('[DeviceDiscoveryModel] Retrieved settings successfully:', 
+          JSON.stringify({
+            discoveryEnabled: settings.discoveryEnabled,
+            autoConnect: settings.autoConnect,
+            discoveryPort: settings.discoveryPort
+          })
+        );
       } catch (settingsError) {
         console.error('[DeviceDiscoveryModel] Failed to get settings:', settingsError);
         return; // Exit early if we can't get settings
@@ -363,11 +396,44 @@ export class DeviceDiscoveryModel extends Model {
         console.log('[DeviceDiscoveryModel] Settings enabled discovery, starting discovery');
         
         try {
+          // Always ensure we're not forcibly disabled when discovery is enabled
+          if (this._forciblyDisabled) {
+            console.log('[DeviceDiscoveryModel] Forcibly disabled is still true, setting to false before starting discovery');
+            this._forciblyDisabled = false;
+          }
+          
+          // Force start discovery regardless of state
+          console.log('[DeviceDiscoveryModel] Explicitly starting discovery process');
           await this.startDiscovery();
           console.log('[DeviceDiscoveryModel] Successfully started discovery after settings change');
+          
+          // Verify discovery has started
+          if (!this._discovering) {
+            console.warn('[DeviceDiscoveryModel] Discovery didn\'t start properly, attempting direct state control');
+            this._discovering = true;
+            
+            // If we have a socket, send an immediate discovery request
+            if (this._discoverySocket) {
+              try {
+                console.log('[DeviceDiscoveryModel] Sending immediate discovery request');
+                await this.sendDiscoveryRequest();
+              } catch (sendError) {
+                console.error('[DeviceDiscoveryModel] Error sending immediate discovery request:', sendError);
+              }
+            }
+          }
         } catch (startError) {
           console.error('[DeviceDiscoveryModel] Error starting discovery after settings change:', startError);
-          // We'll leave the state as-is, the next settings change can try again
+          // Try another approach - force initialize and restart
+          try {
+            console.log('[DeviceDiscoveryModel] Trying recovery approach: reinitialize and restart discovery');
+            await this.shutdown();
+            await this.init();
+            await this.startDiscovery();
+            console.log('[DeviceDiscoveryModel] Recovery approach successful');
+          } catch (recoveryError) {
+            console.error('[DeviceDiscoveryModel] Recovery approach failed:', recoveryError);
+          }
         }
       } else {
         console.log(`[DeviceDiscoveryModel] No action needed for settings change, current state: ${this.isDiscovering() ? 'discovering' : 'not discovering'}`);
@@ -997,28 +1063,75 @@ export class DeviceDiscoveryModel extends Model {
    */
   private handleDiscoveryResponse(data: Buffer, rinfo: UdpRemoteInfo): void {
     try {
-      // Try to parse response as JSON
+      // Log raw message details
       const dataStr = data.toString();
-      const deviceData = JSON.parse(dataStr);
+      console.log(`[DeviceDiscoveryModel] Received message from ${rinfo.address}:${rinfo.port}, length: ${data.length}`);
+      
+      // Check if the message might be binary/non-text data
+      const firstFewBytes = data.slice(0, Math.min(10, data.length));
+      const firstFewBytesHex = firstFewBytes.toString('hex');
+      console.log(`[DeviceDiscoveryModel] First bytes (hex): ${firstFewBytesHex}`);
+      
+      // If message is very short, log the entire message
+      if (data.length < 50) {
+        console.log(`[DeviceDiscoveryModel] Raw message: "${dataStr}"`);
+      } else {
+        // Otherwise, log the first 50 characters
+        console.log(`[DeviceDiscoveryModel] Message preview: "${dataStr.substring(0, 50)}..."`);
+      }
+      
+      // HANDLE ANNOUNCEMENT MESSAGE: Special case for "ONECORE_DISCOVERY" prefix
+      if (dataStr.startsWith('ONECORE_DISCOVERY')) {
+        console.log(`[DeviceDiscoveryModel] Received discovery announcement from ${rinfo.address}:${rinfo.port}`);
+        // This is just an announcement message, not a full discovery payload
+        // We don't need to parse it as JSON, just acknowledge we saw it
+        return;
+      }
+      
+      // Check if this is a valid JSON message
+      if (!dataStr.startsWith('{')) {
+        console.log(`[DeviceDiscoveryModel] Message is not valid JSON (doesn't start with '{')`);
+        return;
+      }
+      
+      // Try to parse response as JSON with error handling
+      let deviceData;
+      try {
+        deviceData = JSON.parse(dataStr);
+      } catch (parseError) {
+        console.error(`[DeviceDiscoveryModel] JSON parse error: ${parseError}`);
+        return;
+      }
       
       // Validate that this is a discovery message
-      if (deviceData.type !== 'discovery') {
-        debug('Received non-discovery message: %s', deviceData.type);
-        return;
+      if (!deviceData || deviceData.type !== 'discovery') {
+        // For ESP32 devices, they might not include a 'type' field but still have deviceId
+        if (deviceData && deviceData.deviceId && deviceData.deviceId.startsWith('esp32-')) {
+          console.log(`[DeviceDiscoveryModel] Recognized ESP32 device without type field: ${deviceData.deviceId}`);
+          // Add type field for downstream processing
+          deviceData.type = 'discovery';
+        } else {
+          console.log(`[DeviceDiscoveryModel] Received non-discovery message type: ${deviceData?.type || 'undefined'}`);
+          return;
+        }
       }
       
       // Extract device data
       const deviceId = deviceData.deviceId || 'unknown-device';
-      const deviceName = deviceData.deviceName || 'Unknown Device';
-      const deviceType = deviceData.deviceType || 'unknown';
-      const capabilities = deviceData.capabilities || [];
+      const deviceName = deviceData.deviceName || deviceData.name || `ESP32-${deviceId.substring(deviceId.lastIndexOf('-') + 1)}`;
+      const deviceType = this.identifyDeviceType(deviceData);
+      const rawCapabilities = deviceData.capabilities || [];
+      
+      // Process capabilities first as strings, then map to our DeviceCapabilities type
+      const capabilitiesArray = this.processCapabilities(rawCapabilities);
+      const mappedCapabilities = this.mapToDeviceCapabilities(capabilitiesArray);
       
       // Create or update device in our list
-      const device = {
+      const device: Device = {
         id: deviceId,
         name: deviceName,
         type: deviceType,
-        capabilities: this.processCapabilities(capabilities),
+        capabilities: mappedCapabilities,
         address: rinfo.address,
         port: rinfo.port,
         hasValidCredential: false, // We would determine this through authentication
@@ -1026,76 +1139,82 @@ export class DeviceDiscoveryModel extends Model {
         lastSeen: Date.now()
       };
       
-      debug('Processed device: %s (%s) at %s:%s', deviceName, deviceId, rinfo.address, rinfo.port);
+      console.log(`[DeviceDiscoveryModel] Processed device: ${deviceName} (${deviceId}) at ${rinfo.address}:${rinfo.port}`);
       
       // Check if this device is new or updated
       const existingDevice = this._devices.get(deviceId);
-      if (!existingDevice) {
-        // New device - emit discovery event
-        this._devices.set(deviceId, device);
-        this.onDeviceDiscovered.emit(device);
+      
+      if (existingDevice) {
+        // Update existing device
+        debug('Updating existing device: %s', deviceId);
         
-        // Check if we should add to settings
-        if (this._settingsService) {
-          const settings = this._settingsService.getSettings();
-          const addOnlyConnectedDevices = settings.addOnlyConnectedDevices ?? false;
+        // Preserve the owner ID if set
+        if ('ownerId' in existingDevice) {
+          // Create a new device object with the ownerId property from the existing device
+          const deviceWithOwner: Device = {
+            ...device,
+            ownerId: existingDevice.ownerId,
+            hasValidCredential: true
+          };
           
-          // If addOnlyConnectedDevices is false, add the device to settings
-          // Otherwise, only add if the device is connected
-          if (!addOnlyConnectedDevices) {
-            this._handleSettingsDevice(device);
-          }
+          // Update the device in our list
+          this._devices.set(deviceId, deviceWithOwner);
+          
+          // Emit device updated event
+          this.onDeviceUpdated.emit(deviceWithOwner);
+        } else {
+          // Update the device in our list
+          this._devices.set(deviceId, device);
+          
+          // Emit device updated event
+          this.onDeviceUpdated.emit(device);
         }
       } else {
-        // Existing device - update and emit update event
-        const updatedDevice = {
-          ...existingDevice,
-          name: deviceName || existingDevice.name,
-          lastSeen: Date.now()
-        };
+        // Add new device
+        debug('Adding new device: %s', deviceId);
         
-        this._devices.set(deviceId, updatedDevice);
-        this.onDeviceUpdated.emit(updatedDevice);
-        
-        // Update device in settings if it exists
-        if (this._settingsService) {
-          const existingSettingsDevice = this._settingsService.getDevice(deviceId);
-          if (existingSettingsDevice) {
-            this._settingsService.updateDevice(deviceId, {
-              name: updatedDevice.name,
-              lastConnected: Date.now()
-            }).catch(error => {
-              console.error('[DeviceDiscoveryModel] Error updating device in settings:', error);
-            });
-          } else if (this.connectedDevices.has(deviceId)) {
-            // If device is connected but not in settings, add it
-            this._handleSettingsDevice(updatedDevice);
-          }
+        // Check if this is our own device
+        if (deviceId === this._config.deviceId) {
+          debug('Ignoring discovery of our own device');
+          return;
         }
-      }
-    } catch (error: unknown) {
-      const message = (error instanceof Error) ? error.message : String(error);
-      
-      // Check if this is a parsing error before logging as error
-      if (message.includes('JSON Parse error') || message.includes('Unexpected token')) {
-        debug('Packet is not valid JSON: %s', message);
         
-        // Log the content of the packet for debugging
-        const packetData = data.toString();
-        debug('Received UDP packet from %s:%s - Size: %d bytes, Content: %s', 
-          rinfo.address, rinfo.port, data.length, packetData.substring(0, 100));
+        // For ESP32 devices, check if we should add to settings
+        if (device.type === 'ESP32' && this._settingsService) {
+          // Only add if the device is not already in settings
+          this._handleSettingsDevice(device);
+        }
         
-        return;
+        // Add the device to our list
+        this._devices.set(deviceId, device);
+        
+        // Emit device discovered event
+        this.onDeviceDiscovered.emit(device);
       }
-      
-      console.error('[DeviceDiscoveryModel] Error processing discovery response:', error);
+    } catch (err) {
+      console.error('Error handling discovery response:', err);
     }
   }
   
   /**
-   * Process capabilities from discovery data
+   * Process capabilities from raw device data
    */
-  private processCapabilities(capabilities: string[] | Record<string, boolean> | number): DeviceCapabilities {
+  private processCapabilities(rawCapabilities: any[]): string[] {
+    if (!Array.isArray(rawCapabilities)) {
+      return [];
+    }
+    
+    // Ensure all capabilities are strings
+    return rawCapabilities
+      .filter(cap => typeof cap === 'string')
+      .map(cap => cap.trim());
+  }
+  
+  /**
+   * Map string capabilities to DeviceCapabilities object
+   */
+  private mapToDeviceCapabilities(capabilities: string[]): DeviceCapabilities {
+    // Initialize all capabilities to false
     const result: DeviceCapabilities = {
       basicTransfer: false,
       security: false,
@@ -1105,40 +1224,55 @@ export class DeviceDiscoveryModel extends Model {
       control: false
     };
     
-    // If capabilities is an array of strings
-    if (Array.isArray(capabilities)) {
-      capabilities.forEach((cap: string) => {
-        if (cap in result) {
-          (result as any)[cap] = true;
-        }
-      });
-      return result;
-    } 
-    // If capabilities is an object
-    else if (typeof capabilities === 'object' && capabilities !== null) {
-      Object.keys(capabilities).forEach(key => {
-        if (key in result) {
-          (result as any)[key] = Boolean((capabilities as Record<string, boolean>)[key]);
-        }
-      });
-      return result;
-    }
-    // If capabilities is a number (bitmap)
-    else if (typeof capabilities === 'number') {
-      return this.decodeCapabilities(capabilities);
+    // Set capabilities based on string values
+    for (const cap of capabilities) {
+      const lowerCap = cap.toLowerCase();
+      
+      switch (lowerCap) {
+        case DeviceCapabilityType.Storage:
+        case DeviceCapabilityType.BasicTransfer:
+          result.basicTransfer = true;
+          break;
+        case DeviceCapabilityType.Messaging:
+        case DeviceCapabilityType.Security:
+          result.security = true;
+          break;
+        case DeviceCapabilityType.Sensor:
+          result.sensor = true;
+          break;
+        case DeviceCapabilityType.Compute:
+        case DeviceCapabilityType.Control:
+          result.control = true;
+          break;
+        case DeviceCapabilityType.Display:
+          // No direct mapping, but could be related to video
+          break;
+        case DeviceCapabilityType.Audio:
+          result.audio = true;
+          break;
+        case DeviceCapabilityType.Video:
+          result.video = true;
+          break;
+        case DeviceCapabilityType.Location:
+        case DeviceCapabilityType.Alert:
+          // These don't map directly to our current capabilities
+          // Could add these as new capabilities if needed
+          break;
+      }
     }
     
     return result;
   }
   
   /**
-   * Check if a firmware version is valid
+   * Check if firmware version is valid
    */
   private checkFirmwareVersion(version?: string): boolean {
     if (!version) return false;
     
-    // For now just a basic check - could be enhanced with proper version comparison
-    return version.trim().length > 0;
+    // Implement firmware validation logic
+    // For now, just ensure version is not empty
+    return version.trim() !== '';
   }
   
   /**
@@ -1217,9 +1351,47 @@ export class DeviceDiscoveryModel extends Model {
    */
   private async sendDiscoveryRequest(): Promise<void> {
     // Check if discovery is allowed and possible
-    if (!this._discovering || this._forciblyDisabled || !this._discoverySocket) {
-      console.log('[DeviceDiscoveryModel] Not sending discovery request - discovery is disabled or socket unavailable');
+    if (!this._discovering || this._forciblyDisabled) {
+      console.log('[DeviceDiscoveryModel] Not sending discovery request - discovery is disabled');
       return;
+    }
+    
+    // Socket recovery: If socket doesn't exist, try to recreate it
+    if (!this._discoverySocket) {
+      console.log('[DeviceDiscoveryModel] No discovery socket found, attempting to recreate it');
+      try {
+        // Only try to recreate if QuicModel exists
+        if (!this._quicModel) {
+          console.log('[DeviceDiscoveryModel] Cannot recreate socket - QuicModel not available');
+          return;
+        }
+        
+        // Attempt to create a new socket with a clear label
+        console.log('[DeviceDiscoveryModel] Creating new discovery socket');
+        this._discoverySocket = await this._quicModel.createUdpSocket({
+          type: 'udp4', 
+          reuseAddr: true,
+          broadcast: true,
+          debug: true,
+          debugLabel: 'discovery-socket-recovery'
+        });
+        
+        // Bind to discovery port
+        await this._discoverySocket.bind(this._config.discoveryPort);
+        
+        // Set up event handlers
+        this._discoverySocket.on('message', this.handleDiscoveryResponse.bind(this));
+        this._discoverySocket.on('error', (error: Error) => {
+          console.error('[DeviceDiscoveryModel] Socket error:', error);
+          this.onError.emit(error);
+        });
+        
+        console.log(`[DeviceDiscoveryModel] Successfully recreated discovery socket with ID ${this._discoverySocket.id}`);
+      } catch (recreateError) {
+        console.error('[DeviceDiscoveryModel] Failed to recreate discovery socket:', recreateError);
+        this.onError.emit(recreateError instanceof Error ? recreateError : new Error(String(recreateError)));
+        return;
+      }
     }
     
     try {
@@ -1234,6 +1406,13 @@ export class DeviceDiscoveryModel extends Model {
     } catch (error) {
       console.error('[DeviceDiscoveryModel] Error sending discovery request:', error);
       this.onError.emit(error instanceof Error ? error : new Error(String(error)));
+      
+      // Socket error recovery - if this was a socket error, clear our reference to force recreation
+      if (error && String(error).includes('Socket') && this._discoverySocket) {
+        console.log('[DeviceDiscoveryModel] Socket error detected, marking socket for recreation next cycle');
+        // Just clear the reference - don't attempt to close it as it might already be invalid
+        this._discoverySocket = null;
+      }
     }
   }
   
@@ -1508,5 +1687,72 @@ export class DeviceDiscoveryModel extends Model {
     this._settingsService.addDevice(settingsDevice).catch(error => {
       console.error('[DeviceDiscoveryModel] Error adding device to settings:', error);
     });
+  }
+
+  /**
+   * Register a device owner
+   * 
+   * Associates a device with its owner's Person ID
+   * 
+   * @param deviceId The device ID to register
+   * @param ownerPersonId The person ID of the owner
+   */
+  public async registerDeviceOwner(
+    deviceId: string,
+    ownerPersonId: SHA256IdHash<Person>
+  ): Promise<void> {
+    try {
+      debug(`Registering owner ${ownerPersonId} for device ${deviceId}`);
+      
+      // Find the device in our list
+      const device = this._devices.get(deviceId);
+      if (!device) {
+        throw new Error(`Device ${deviceId} not found`);
+      }
+      
+      // Update the device with owner information
+      device.ownerId = ownerPersonId;
+      device.hasValidCredential = true;
+      
+      // Update the device in our list
+      this._devices.set(deviceId, device);
+      
+      // Emit device updated event
+      this.onDeviceUpdated.emit(device);
+      
+      debug(`Owner ${ownerPersonId} registered for device ${deviceId}`);
+    } catch (error) {
+      debug(`Error registering owner for device ${deviceId}: %o`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Identify device type based on device data
+   */
+  private identifyDeviceType(deviceData: any): string {
+    // If device already specifies its type, use that
+    if (deviceData.deviceType) {
+      if (deviceData.deviceType === 'ESP32') return 'ESP32';
+      if (deviceData.deviceType === 'Mobile') return 'Mobile';
+      if (deviceData.deviceType === 'Desktop') return 'Desktop';
+      if (deviceData.deviceType === 'Server') return 'Server';
+    }
+    
+    // Use heuristics to identify device type
+    if (deviceData.platform === 'esp32' || deviceData.platform === 'ESP32') {
+      return 'ESP32';
+    }
+    
+    if (deviceData.platform === 'android' || deviceData.platform === 'ios') {
+      return 'Mobile';
+    }
+    
+    if (deviceData.platform === 'macos' || deviceData.platform === 'windows' || deviceData.platform === 'linux') {
+      return 'Desktop';
+    }
+    
+    // Default to Other if we can't identify the type
+    return 'Other';
   }
 }

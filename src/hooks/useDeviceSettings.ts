@@ -286,6 +286,16 @@ export function useDeviceSettings() {
       try {
         await service.setDiscoveryEnabled(newDiscoveryState);
         console.log(`[useDeviceSettings] Device settings service updated successfully`);
+        
+        // Force an immediate update to the global settings state to help synchronize
+        // between different components using this hook
+        if (typeof updateDeviceSettings === 'function') {
+          console.log(`[useDeviceSettings] Forcing immediate global settings update`);
+          updateDeviceSettings({
+            ...deviceSettings,
+            discoveryEnabled: newDiscoveryState
+          });
+        }
       } catch (settingsError) {
         console.error('[useDeviceSettings] ERROR updating device settings:', settingsError);
         throw new Error('Failed to update device settings service');
