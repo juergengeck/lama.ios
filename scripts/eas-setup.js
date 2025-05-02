@@ -41,12 +41,12 @@ function runCommand(command, cwd = ROOT_DIR) {
 
 // Build and prepare one.core
 console.log('Building @refinio/one.core...');
-runCommand('npm install', ONE_CORE_DIR);
+runCommand('npm install --legacy-peer-deps', ONE_CORE_DIR);
 runCommand('npm run build', ONE_CORE_DIR);
 
 // Build and prepare one.models
 console.log('Building @refinio/one.models...');
-runCommand('npm install', ONE_MODELS_DIR);
+runCommand('npm install --legacy-peer-deps', ONE_MODELS_DIR);
 runCommand('npm run build', ONE_MODELS_DIR);
 
 // Run the other setup scripts

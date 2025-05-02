@@ -12,7 +12,8 @@
         "resourceClass": "m-medium"
       },
       "env": {
-        "EXPO_PUBLIC_APP_ENV": "production"
+        "EXPO_PUBLIC_APP_ENV": "production",
+        "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
       },
       "cache": {
         "key": "workspace-modules-v1"
