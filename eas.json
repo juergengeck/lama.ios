@@ -7,7 +7,6 @@
   "build": {
     "base": {
       "node": "20.10.0",
-      "yarn": "1.22.19",
       "ios": {
         "resourceClass": "m-medium"
       },
@@ -16,7 +15,7 @@
         "NPM_CONFIG_LEGACY_PEER_DEPS": "true"
       },
       "cache": {
-        "key": "workspace-modules-v1"
+        "key": "workspace-modules-v2"
       }
     },
     "development": {
@@ -27,7 +26,7 @@
         "APP_ENV": "development",
         "EXPO_PUBLIC_APP_ENV": "development"
       },
-      "prebuildCommand": "node scripts/eas-setup.js",
+      "prebuildCommand": "bash scripts/fix-for-eas.sh",
       "channel": "development"
     },
     "preview": {
@@ -37,7 +36,7 @@
         "APP_ENV": "preview",
         "EXPO_PUBLIC_APP_ENV": "preview"
       },
-      "prebuildCommand": "node scripts/eas-setup.js",
+      "prebuildCommand": "bash scripts/fix-for-eas.sh",
       "channel": "preview"
     },
     "production": {
@@ -45,7 +44,7 @@
       "env": {
         "APP_ENV": "production"
       },
-      "prebuildCommand": "node scripts/eas-setup.js",
+      "prebuildCommand": "bash scripts/fix-for-eas.sh",
       "channel": "production"
     }
   },
