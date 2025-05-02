@@ -1,0 +1,18 @@
+# EAS ignore file
+.git/
+.github/
+
+# Node modules (they'll be installed during build)
+node_modules/
+
+# Build artifacts
+ios/
+android/
+
+# Tests and development files
+**/__tests__/
+**/test/
+**/*.test.js
+**/*.spec.js
+packages/*/bin/
+packages/*/dist/ 
