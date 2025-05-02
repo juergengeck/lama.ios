@@ -1,16 +1,21 @@
 {
   "cli": {
     "version": ">= 7.3.0",
-    "appVersionSource": "remote"
+    "appVersionSource": "remote",
+    "promptToConfigurePushNotifications": false
   },
   "build": {
     "base": {
       "node": "20.10.0",
+      "yarn": "1.22.19",
       "ios": {
         "resourceClass": "m-medium"
       },
       "env": {
         "EXPO_PUBLIC_APP_ENV": "production"
+      },
+      "cache": {
+        "key": "workspace-modules-v1"
       }
     },
     "development": {
@@ -21,7 +26,8 @@
         "APP_ENV": "development",
         "EXPO_PUBLIC_APP_ENV": "development"
       },
-      "prebuildCommand": "npm install && expo prebuild --clean"
+      "prebuildCommand": "node scripts/eas-setup.js",
+      "channel": "development"
     },
     "preview": {
       "extends": "base",
@@ -30,14 +36,16 @@
         "APP_ENV": "preview",
         "EXPO_PUBLIC_APP_ENV": "preview"
       },
-      "prebuildCommand": "npm install && expo prebuild --clean"
+      "prebuildCommand": "node scripts/eas-setup.js",
+      "channel": "preview"
     },
     "production": {
       "extends": "base",
       "env": {
         "APP_ENV": "production"
       },
-      "prebuildCommand": "npm install && expo prebuild --clean"
+      "prebuildCommand": "node scripts/eas-setup.js",
+      "channel": "production"
     }
   },
   "submit": {
