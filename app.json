@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "lama.one",
-    "slug": "lama_one",
+    "slug": "lamaone",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./src/assets/images/lama.one.square.png",
@@ -28,11 +28,9 @@
         "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to use the camera",
         "NSPhotoLibraryUsageDescription": "Allow $(PRODUCT_NAME) to access your photos",
         "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos",
-        "UIFileSharingEnabled": true
+        "UIFileSharingEnabled": true,
+        "ITSAppUsesNonExemptEncryption": false
       },
-      "podspecRepos": [
-        "trunk"
-      ],
       "appleTeamId": "26W8AC52QS"
     },
     "android": {
@@ -67,16 +65,6 @@
             "useFrameworks": "static",
             "deploymentTarget": "16.0",
             "enableBitcode": false,
-            "extraPods": [
-              {
-                "name": "UDPModule",
-                "path": "./UDPModule"
-              },
-              {
-                "name": "UDPDirectModule",
-                "path": "./UDPDirectModule"
-              }
-            ],
             "newArchitectureEnabled": true
           },
           "android": {
@@ -87,22 +75,10 @@
           }
         }
       ],
-      [
-        "expo-asset",
-        {
-          "ios": {
-            "useFrameworks": "static"
-          }
-        }
-      ],
-      "./udp-module-plugin.js",
-      "./udp-direct-module-plugin.js",
-      "./llama-rn-plugin.js",
       "expo-image-picker",
       "expo-document-picker",
       "expo-secure-store",
-      "expo-file-system",
-      "./plugins/withLlamaFix.js"
+      "expo-file-system"
     ],
     "scheme": "lama.one",
     "experiments": {
@@ -130,6 +106,9 @@
       "dynamicConfigPath": null,
       "staticConfigPath": "./app.json",
       "packageJsonPath": "./package.json"
+    },
+    "cli": {
+      "appVersionSource": "remote"
     }
   }
 }
