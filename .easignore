@@ -5,11 +5,11 @@
 # Node modules (they'll be installed during build)
 node_modules/
 
-# Build artifacts
+# Build artifacts (but keep package files)
 ios/
 android/
 
-# Tests and development files
+# Tests
 **/__tests__/
 **/test/
 **/*.test.js

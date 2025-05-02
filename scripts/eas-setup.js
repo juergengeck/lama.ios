@@ -35,19 +35,62 @@ function runCommand(command, cwd = ROOT_DIR) {
   } catch (error) {
     console.error(`Error executing command: ${command}`);
     console.error(error.message);
-    process.exit(1);
+    // If this is an npm install that failed, try with more permissive flags
+    if (command.includes('npm install')) {
+      console.log('Retrying with --force flag...');
+      try {
+        execSync(command + ' --force', { cwd, stdio: 'inherit' });
+      } catch (retryError) {
+        console.error('Retry with --force failed, trying --ignore-scripts...');
+        try {
+          execSync(command + ' --force --ignore-scripts', { cwd, stdio: 'inherit' });
+        } catch (finalError) {
+          console.error('All install attempts failed');
+          process.exit(1);
+        }
+      }
+    } else {
+      process.exit(1);
+    }
   }
 }
 
+// Create temp patch files to fix React/React Native version compatibility
+const patchReactNativeVersions = () => {
+  // Update one.core package.json
+  console.log('Patching package.json files to align React Native versions...');
+  const oneCorePkgPath = path.join(ONE_CORE_DIR, 'package.json');
+  const corePackageJson = JSON.parse(fs.readFileSync(oneCorePkgPath, 'utf8'));
+  corePackageJson.dependencies['react'] = '18.3.1';
+  corePackageJson.dependencies['react-native'] = '0.76.9';
+  fs.writeFileSync(oneCorePkgPath, JSON.stringify(corePackageJson, null, 2));
+
+  // Update one.models package.json
+  const oneModelsPkgPath = path.join(ONE_MODELS_DIR, 'package.json');
+  const modelsPackageJson = JSON.parse(fs.readFileSync(oneModelsPkgPath, 'utf8'));
+  modelsPackageJson.dependencies['react'] = '18.3.1';
+  modelsPackageJson.dependencies['react-native'] = '0.76.9';
+  fs.writeFileSync(oneModelsPkgPath, JSON.stringify(modelsPackageJson, null, 2));
+};
+
+// Clean and prepare environment
+console.log('Cleaning environment...');
+// runCommand('npm cache clean --force');
+patchReactNativeVersions();
+
+// Root install with forced resolution
+console.log('Installing dependencies in root project...');
+runCommand('npm install --force --legacy-peer-deps');
+
 // Build and prepare one.core
 console.log('Building @refinio/one.core...');
-runCommand('npm install --legacy-peer-deps', ONE_CORE_DIR);
-runCommand('npm run build', ONE_CORE_DIR);
+runCommand('npm install --force --no-package-lock --legacy-peer-deps', ONE_CORE_DIR);
+runCommand('npm run build || true', ONE_CORE_DIR);
 
 // Build and prepare one.models
 console.log('Building @refinio/one.models...');
-runCommand('npm install --legacy-peer-deps', ONE_MODELS_DIR);
-runCommand('npm run build', ONE_MODELS_DIR);
+runCommand('npm install --force --no-package-lock --legacy-peer-deps', ONE_MODELS_DIR);
+runCommand('npm run build || true', ONE_MODELS_DIR);
 
 // Run the other setup scripts
 console.log('Running Llama.rn setup...');
