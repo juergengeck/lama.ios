@@ -11,6 +11,7 @@ import { createDeviceSettingsService, createDefaultDeviceSettingsService } from 
 import { ModelService } from './ModelService';
 import { getLeuteConnectService } from './LeuteConnectService';
 import { getNetworkSettingsService } from './NetworkSettingsService';
+import { getPairingService } from './PairingService';
 
 // Enable debug logging
 const debug = Debug('one:services:register');
@@ -98,6 +99,29 @@ export function registerServices(appModel: any, customDeviceSettingsService?: an
       } else {
         debug('No valid registration method found on app model');
       }
+    }
+    
+    // Register services with global context for debugging
+    if (__DEV__) {
+      (global as any).services = {
+        deviceSettings: deviceSettingsService,
+        modelService: ModelService,
+        network: networkSettingsService,
+        leute: leuteConnectService,
+        pairing: getPairingService(),
+        
+        // Add a helper function to connect to URLs with key mismatch handling
+        connectToUrl: async (url: string) => {
+          try {
+            console.log('[services.connectToUrl] Attempting to connect to:', url);
+            return await leuteConnectService.connectToServer(url);
+          } catch (error) {
+            console.error('[services.connectToUrl] Connection failed:', error);
+            return false;
+          }
+        }
+      };
+      console.log('[registerServices] Registered services with global context for debugging');
     }
     
     debug('Services registered successfully');

@@ -211,9 +211,13 @@ export class DeviceDiscoveryModel extends Model {
     // Register for socket state change events
     this._quicModel.onSocketStateChanged.listen((status: 'created' | 'closed' | 'error', socketId?: string) => {
       if (status === 'created') {
-        // When socket is created, start discovery if it was previously active
-        if (this._discovering) {
+        // When socket is created, only start discovery if enabled in settings
+        if (this._discovering && !this._forciblyDisabled) {
+          // Only auto-resume if discovery is enabled and not forcibly disabled
+          console.log('[DeviceDiscoveryModel] Socket created, auto-resuming discovery (was previously active)');
           this.startDiscovery();
+        } else {
+          console.log('[DeviceDiscoveryModel] Socket created but not starting discovery (not enabled or forcibly disabled)');
         }
       } else if (status === 'closed' || status === 'error') {
         // When socket is closed or has error, pause discovery
@@ -231,6 +235,8 @@ export class DeviceDiscoveryModel extends Model {
    * @param service Device settings service
    */
   public setSettingsService(service: DeviceSettingsService): void {
+    console.log('[DeviceDiscoveryModel] ===== SET SETTINGS SERVICE START =====');
+    
     // Store service reference
     this._settingsService = service;
 
@@ -247,17 +253,37 @@ export class DeviceDiscoveryModel extends Model {
       
       // Initialize with current settings - this will set forcibly disabled if needed
       console.log('[DeviceDiscoveryModel] Initializing with current settings');
+      
+      // Remember previous state to detect changes
+      const wasDisabled = this._forciblyDisabled;
+      
+      // Set the new state based on settings
       this._forciblyDisabled = !isDiscoveryEnabled;
       
       console.log(`[DeviceDiscoveryModel] Initial discovery state: enabled=${isDiscoveryEnabled}, forciblyDisabled=${this._forciblyDisabled}`);
       
+      // If we're changing state from enabled to disabled, stop discovery immediately
+      if (!wasDisabled && this._forciblyDisabled && this._discovering) {
+        console.log('[DeviceDiscoveryModel] Discovery is now disabled by settings but was running - stopping immediately');
+        
+        // Use stopDiscovery rather than a direct state change to ensure proper cleanup
+        this.stopDiscovery().catch(error => {
+          console.error('[DeviceDiscoveryModel] Error stopping discovery after settings change:', error);
+        });
+      }
+      
       // Set up event listener after initial setup
+      console.log('[DeviceDiscoveryModel] Setting up onSettingsChanged listener');
       service.onSettingsChanged.listen(this.handleSettingsChanged.bind(this));
+      
+      console.log('[DeviceDiscoveryModel] ===== SET SETTINGS SERVICE END =====');
     } catch (error) {
       console.error('[DeviceDiscoveryModel] Error initializing with settings:', error);
       
       // In case of error, default to disabled for safety
       this._forciblyDisabled = true;
+      
+      console.log('[DeviceDiscoveryModel] ===== SET SETTINGS SERVICE END (ERROR) =====');
     }
   }
   
@@ -502,48 +528,122 @@ export class DeviceDiscoveryModel extends Model {
   }
   
   /**
-   * Initialize the model
-   * Sets up required dependencies and configurations
+   * Initialize the model with QuicModel and settings
    */
   public async init(): Promise<void> {
-    debug('Initializing DeviceDiscoveryModel');
-    console.log('[DeviceDiscoveryModel] Initializing DeviceDiscoveryModel');
+    console.log('[DeviceDiscoveryModel] ===== INIT START =====');
     
+    // Exit if already initialized
     if (this._initialized) {
-      debug('Already initialized');
-      console.log('[DeviceDiscoveryModel] Already initialized');
+      debug('Already initialized, exiting init()');
+      console.log('[DeviceDiscoveryModel] Already initialized, exiting init()');
+      console.log('[DeviceDiscoveryModel] ===== INIT END (ALREADY INITIALIZED) =====');
       return;
     }
     
+    // Mark as initializing
     if (this._initializing) {
-      debug('Initialization already in progress');
-      console.log('[DeviceDiscoveryModel] Initialization already in progress');
+      debug('Already initializing, exiting init()');
+      console.log('[DeviceDiscoveryModel] Already initializing, exiting init()');
+      console.log('[DeviceDiscoveryModel] ===== INIT END (ALREADY INITIALIZING) =====');
       return;
     }
     
     this._initializing = true;
     
     try {
-      // STEP 1: Validate QuicModel is available
-      if (!this._quicModel) {
-        throw new Error('QuicModel is not available. Please ensure it is properly initialized before using DeviceDiscoveryModel.');
-      }
-      
-      // STEP 2: Clean up existing resources to ensure a clean initialization
-      await this._cleanupExistingResources();
-      
-      // STEP 3: Initialize configuration with defaults
+      // Initialize configuration with defaults
       this._initializeConfiguration();
       
-      // STEP 4: Mark as initialized so other operations can proceed
-      this._initialized = true;
-      this._initializing = false;
+      // Clean up any existing resources first
+      await this._cleanupExistingResources();
       
-      debug('DeviceDiscoveryModel initialized successfully');
-      console.log('[DeviceDiscoveryModel] Initialization completed successfully');
-    } catch (error) {
+      // We need QuicModel available
+      if (!this._quicModel) {
+        debug('QuicModel not set, attempting to initialize through singleton');
+        console.log('[DeviceDiscoveryModel] QuicModel not set, attempting to initialize through singleton');
+        
+        try {
+          const QuicModelModule = await import('./QuicModel');
+          const QuicModel = QuicModelModule.QuicModel;
+          console.log('[DeviceDiscoveryModel] Imported QuicModel');
+          
+          // Ensure QuicModel is initialized before we use it
+          console.log('[DeviceDiscoveryModel] Ensuring QuicModel is initialized');
+          await QuicModel.ensureInitialized();
+          
+          this._quicModel = QuicModel.getInstance();
+          console.log('[DeviceDiscoveryModel] Got QuicModel instance successfully');
+        } catch (error) {
+          console.error('[DeviceDiscoveryModel] Failed to get QuicModel instance:', error);
+          throw new Error('Failed to initialize: QuicModel not available');
+        }
+      }
+      
+      // Mark as initialized before we check settings
+      this._initialized = true;
+      
+      // CRITICAL: Check settings BEFORE we do anything with discovery
+      // This is the definitive place where we determine if discovery should be enabled
+      let shouldStartDiscovery = false;
+      
+      // Check settings service for discovery enabled state
+      if (this._settingsService) {
+        try {
+          const settings = this._settingsService.getSettings();
+          const discoveryEnabled = settings?.discoveryEnabled === true;
+          console.log(`[DeviceDiscoveryModel] Settings indicate discovery should be ${discoveryEnabled ? 'ENABLED' : 'DISABLED'}`);
+          
+          // Set forciblyDisabled based on settings - this is our main control flag
+          this._forciblyDisabled = !discoveryEnabled;
+          
+          // Only start discovery if explicitly enabled
+          shouldStartDiscovery = discoveryEnabled;
+        } catch (error) {
+          console.error('[DeviceDiscoveryModel] Error checking settings during init:', error);
+          // Default to disabled if we can't check settings
+          this._forciblyDisabled = true;
+          shouldStartDiscovery = false;
+        }
+      } else {
+        console.log('[DeviceDiscoveryModel] No settings service available, defaulting to discovery DISABLED');
+        this._forciblyDisabled = true;
+        shouldStartDiscovery = false;
+      }
+      
+      // Start discovery only if explicitly enabled through settings
+      if (shouldStartDiscovery) {
+        console.log('[DeviceDiscoveryModel] Starting discovery during init because it is enabled in settings');
+        try {
+          await this.startDiscovery();
+          console.log('[DeviceDiscoveryModel] Successfully started discovery during init');
+        } catch (error) {
+          console.error('[DeviceDiscoveryModel] Failed to start discovery during init:', error);
+        }
+      } else {
+        console.log('[DeviceDiscoveryModel] Discovery DISABLED by settings during initialization');
+        // Ensure discover state is definitely off
+        this._discovering = false;
+      }
+      
+      // Mark as no longer initializing
       this._initializing = false;
+      console.log('[DeviceDiscoveryModel] Initialization complete');
+      console.log('[DeviceDiscoveryModel] ===== INIT END (SUCCESS) =====');
+    } catch (error) {
+      // Reset initialization state
+      this._initializing = false;
+      this._initialized = false;
+      
+      // Log error
+      debug('Initialization failed: %o', error);
       console.error('[DeviceDiscoveryModel] Initialization failed:', error);
+      console.error('[DeviceDiscoveryModel] ===== INIT END (ERROR) =====');
+      
+      // Emit error event
+      this.onError.emit(error instanceof Error ? error : new Error(String(error)));
+      
+      // Rethrow
       throw error;
     }
   }
@@ -652,6 +752,24 @@ export class DeviceDiscoveryModel extends Model {
     if (this._forciblyDisabled) {
       console.log('[DeviceDiscoveryModel] Cannot start discovery - disabled by settings');
       return;
+    }
+    
+    // Double-check with settings service if available (this is important to prevent race conditions)
+    if (this._settingsService) {
+      try {
+        const settings = this._settingsService.getSettings();
+        const discoveryEnabled = settings?.discoveryEnabled === true;
+        
+        if (!discoveryEnabled) {
+          console.log('[DeviceDiscoveryModel] Settings service indicates discovery should be disabled');
+          this._forciblyDisabled = true;
+          console.log('[DeviceDiscoveryModel] Set forciblyDisabled=true based on current settings');
+          return;
+        }
+      } catch (error) {
+        console.error('[DeviceDiscoveryModel] Error checking settings during startDiscovery:', error);
+        // Continue since we already checked _forciblyDisabled
+      }
     }
 
     try {

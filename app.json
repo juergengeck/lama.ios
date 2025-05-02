@@ -27,9 +27,13 @@
         "NSBluetoothPeripheralUsageDescription": "Allow $(PRODUCT_NAME) to use Bluetooth",
         "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to use the camera",
         "NSPhotoLibraryUsageDescription": "Allow $(PRODUCT_NAME) to access your photos",
-        "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos"
+        "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos",
+        "UIFileSharingEnabled": true
       },
-      "podspecRepos": ["trunk"]
+      "podspecRepos": [
+        "trunk"
+      ],
+      "appleTeamId": "26W8AC52QS"
     },
     "android": {
       "adaptiveIcon": {

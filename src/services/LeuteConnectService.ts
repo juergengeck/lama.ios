@@ -496,6 +496,104 @@ export class LeuteConnectService {
       console.error('[LeuteConnectService] Error setting up connection listeners:', error);
     }
   }
+  
+  /**
+   * Reset connection data for a specific server URL
+   * This is useful when encountering "Key does not match your previous visit" errors
+   * @param serverUrl The server URL to reset connection data for
+   */
+  public async resetConnectionDataForUrl(serverUrl: string): Promise<void> {
+    try {
+      console.log(`[LeuteConnectService] Resetting connection data for URL: ${serverUrl}`);
+      
+      // First disconnect from any existing connections
+      await this.disconnect();
+      
+      // Get the connections model
+      const connectionsModel = this._appModel.connections;
+      if (!connectionsModel) {
+        throw new Error('ConnectionsModel not available');
+      }
+      
+      // Clear the appropriate connection caches
+      if (typeof (connectionsModel as any).clearConnectionCacheForUrl === 'function') {
+        await (connectionsModel as any).clearConnectionCacheForUrl(serverUrl);
+        console.log(`[LeuteConnectService] Successfully cleared connection cache for URL: ${serverUrl}`);
+      } else {
+        // Fallback: force an updated cache which should refresh all connection data
+        console.log(`[LeuteConnectService] Forcing cache update to refresh connection data`);
+        try {
+          // Try directly using updateCache if available
+          if (typeof (connectionsModel as any).updateCache === 'function') {
+            await (connectionsModel as any).updateCache();
+          } else {
+            // Last resort: re-initialize the entire connections model
+            console.log(`[LeuteConnectService] No cache update method available, reinitializing connections`);
+            await connectionsModel.disableAllConnections();
+            await connectionsModel.enableAllConnections();
+          }
+        } catch (cacheError) {
+          console.warn(`[LeuteConnectService] Error updating connection cache:`, cacheError);
+          // Continue despite error - connection might still work
+        }
+      }
+      
+      console.log(`[LeuteConnectService] Connection data reset completed for URL: ${serverUrl}`);
+      return;
+    } catch (error) {
+      console.error(`[LeuteConnectService] Error resetting connection data:`, error);
+      throw new Error(`Failed to reset connection data: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  
+  /**
+   * Connect to a server with invitation URL, handling potential key mismatches
+   * @param invitationUrl The invitation URL to connect to
+   * @returns Promise resolving to boolean indicating success
+   */
+  public async connectToServer(invitationUrl: string): Promise<boolean> {
+    console.log(`[LeuteConnectService] Connecting to server with invitation: ${invitationUrl}`);
+    
+    try {
+      // Try to accept invitation directly
+      const success = await this.acceptInvitationFromUrl(invitationUrl);
+      console.log(`[LeuteConnectService] Successfully connected to server`);
+      return success;
+    } catch (error) {
+      const errorMessage = error instanceof Error ? error.message : String(error);
+      
+      // Check if this is a key mismatch error
+      if (errorMessage.includes('Key does not match') || 
+          errorMessage.includes('Terminate called: Keepalive: No lifesign')) {
+        
+        console.log(`[LeuteConnectService] Connection failed with key mismatch, attempting recovery`);
+        
+        try {
+          // Parse the URL to get the invitation
+          const pairingService = getPairingService();
+          const invitation = pairingService.extractInvitationFromUrl(invitationUrl);
+          
+          if (!invitation) {
+            throw new Error('Failed to extract invitation from URL');
+          }
+          
+          // Reset connection data for this server
+          await this.resetConnectionDataForUrl(invitation.url);
+          
+          // Try connecting again after reset
+          const retrySuccess = await this.acceptInvitationFromUrl(invitationUrl);
+          console.log(`[LeuteConnectService] Connection successful after reset`);
+          return retrySuccess;
+        } catch (retryError) {
+          console.error(`[LeuteConnectService] Failed to recover from connection error:`, retryError);
+          throw new Error(`Unable to establish connection after reset: ${retryError instanceof Error ? retryError.message : String(retryError)}`);
+        }
+      }
+      
+      // Rethrow other errors
+      throw error;
+    }
+  }
 }
 
 // Export singleton getter for use throughout the app

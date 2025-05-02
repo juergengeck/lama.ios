@@ -208,6 +208,9 @@ export default class AIAssistantModel {
   // Add missing modelMappings property
   private modelMappings = new Map<string, { idHash: string, model: LLM, personId: string }>();
   
+  // Private property to store system topic messages for access by all LLMs
+  private systemTopicMessages: Map<string, Array<{text: string, sender: string, timestamp: number}>> = new Map();
+  
   /**
    * Constructor for AIAssistantModel
    */
@@ -860,73 +863,30 @@ export default class AIAssistantModel {
           "\n\n[Response truncated due to length]";
       }
       
-      // Import createAIMessage dynamically to avoid circular dependencies
-      // const { createAIMessage } = await import('../utils/messageUtils');
+      // Use the new certificate-based method instead
+      const { createAIMessageWithCertificate } = await import('../utils/messageUtils');
+      const message = await createAIMessageWithCertificate(cleanedText, modelInfo.personId);
       
-      // Create AI message with proper certificate and validation
-      const message = createAIMessage(cleanedText, modelInfo.personId);
+      // Ensure the model's personId is a valid SHA256IdHash<Person>
+      const modelPersonId = ensureIdHash<Person>(modelInfo.personId as any);
       
-      // Convert personId to proper SHA256IdHash format if it's a string
-      const personIdHash = ensureIdHash<Person>(modelInfo.personId);
+      // Convert this.personId to a valid SHA256IdHash<Person> if it exists
+      const channelOwner = this.personId ? ensureIdHash<Person>(this.personId as any) : undefined;
       
-      // CRITICAL: First verify the channel exists before trying to post to it
-      try {
-        // Check if the channel exists via hasChannel instead of channels.queryById
-        console.log(`[AIAssistantModel] Verifying channel exists for topic ${topicId}`);
-        const channelExists = await this.channelManager.hasChannel(topicId, personIdHash);
-        
-        if (!channelExists) {
-          console.warn(`[AIAssistantModel] Channel ${topicId} not found, attempting to create`);
-          
-          // Create the channel if it doesn't exist - use performChannelOperation to avoid race conditions
-          await this.performChannelOperation(
-            `create channel for topic ${topicId}`,
-            async () => {
-              const channelInfoHash = await this.channelManager.createChannel(topicId, personIdHash);
-              console.log(`[AIAssistantModel] Created channel for topic ${topicId}, channel info hash: ${channelInfoHash}`);
-              return channelInfoHash;
-            }
-          );
-        }
-      } catch (channelError) {
-        if (channelError instanceof Error && 
-            (channelError.message.includes('does not exist') || 
-             channelError.message.includes('channel not found'))) {
-          console.warn(`[AIAssistantModel] Channel ${topicId} verify failed, attempting to create`);
-          
-          // Create the channel if it doesn't exist - use performChannelOperation to avoid race conditions
-          await this.performChannelOperation(
-            `create channel for topic ${topicId} after failed verification`,
-            async () => {
-              const channelInfoHash = await this.channelManager.createChannel(topicId, personIdHash);
-              console.log(`[AIAssistantModel] Created channel for topic ${topicId}, channel info hash: ${channelInfoHash}`);
-              return channelInfoHash;
-            }
-          );
-        } else {
-          // If it's another error, propagate it
-          throw channelError;
-        }
-      }
-      
-      // Now post the message to the channel - use performChannelOperation to avoid race conditions
-      await this.performChannelOperation(
-        `post message to channel ${topicId}`,
-        async () => {
-          console.log(`[AIAssistantModel] Posting message to channel ${topicId}`);
-          await this.channelManager.postToChannel(
-            topicId, 
-            message,
-            personIdHash, // channelOwner - properly converted to SHA256IdHash
-            undefined, // metadata
-            personIdHash // author - properly converted to SHA256IdHash
-          );
-      console.log(`[AIAssistantModel] Successfully posted message to channel for topic ${topicId}`);
-          return null;
-        }
+      // Post it to the topic's channel
+      const result = await this.channelManager.postToChannel(
+        topicId,
+        message,
+        channelOwner, // Use the user's personId as channel owner
+        undefined,  // No metadata
+        modelPersonId // Use the model's person ID as the author
       );
+      
+      console.log(`[AIAssistantModel] Response posted successfully to topic ${topicId}`);
+      return result;
     } catch (error) {
       console.error(`[AIAssistantModel] Error sending response to topic ${topicId}:`, error);
+      throw error;
     }
   }
   
@@ -1522,19 +1482,45 @@ export default class AIAssistantModel {
         this.setTopicLoadingState(topicId, true);
         
         try {
-          // Get model for this topic
-          const modelId = this.topicModelMap.get(topicId);
-          if (!modelId) {
-            throw new Error(`No model mapped for topic ${topicId}`);
+          // Special handling for system topics (EveryoneTopic, GlueTopic)
+          if (topicId === 'EveryoneTopic' || topicId === 'GlueTopic' || topicId === 'GlueOneTopic') {
+            console.log(`[AIAssistantModel] Processing message in system topic ${topicId} (monitoring only)`);
+            // Just store the message - no need to generate a response
+            // Remove it from queue now that we've processed it
+            queueInfo.queue.shift();
+            continue;
+          }
+
+          // Special handling for system topics (EveryoneTopic, GlueTopic)
+          if (this.isSystemTopic(topicId)) {
+            console.log(`[AIAssistantModel] Processing message in system topic ${topicId} (monitoring only)`);
+            // Store the message for access by other LLMs
+            this.storeSystemTopicMessage(topicId, text, message.sender || 'unknown');
+            // Remove it from queue now that we've processed it
+            queueInfo.queue.shift();
+            continue;
           }
           
-          // Generate response using the model - let errors propagate
+          // Regular AI topic processing for non-system topics
+          const modelId = this.topicModelMap.get(topicId);
+          if (!modelId) {
+            console.warn(`[AIAssistantModel] No model mapped for topic ${topicId}, skipping response generation`);
+            // Remove from queue and continue
+            queueInfo.queue.shift();
+            continue;
+          }
+          
+          // Generate response using the model
           const response = await this.generateResponse(modelId, text, topicId);
           
           // Send the response back to the topic
           await this.sendResponseToTopic(topicId, response);
           
           // Remove the processed message from the queue
+          queueInfo.queue.shift();
+        } catch (error) {
+          console.error(`[AIAssistantModel] Error processing message for topic ${topicId}:`, error);
+          // Remove the failing message from the queue to prevent getting stuck
           queueInfo.queue.shift();
         } finally {
           // Always clear loading state when done
@@ -2468,5 +2454,54 @@ export default class AIAssistantModel {
    */
   private getTopicIdForModel(modelName: string): string {
     return `chat-with-${slugifyModelName(modelName)}`;
+  }
+
+  /**
+   * Stores a message from a system topic for access by all LLMs
+   * @param topicId The ID of the system topic (e.g., EveryoneTopic)
+   * @param message The message text
+   * @param sender The sender ID or identifier
+   */
+  private storeSystemTopicMessage(topicId: string, message: string, sender: string): void {
+    if (!this.systemTopicMessages.has(topicId)) {
+      this.systemTopicMessages.set(topicId, []);
+    }
+    
+    const messages = this.systemTopicMessages.get(topicId)!;
+    messages.push({
+      text: message,
+      sender,
+      timestamp: Date.now()
+    });
+    
+    // Limit to last 100 messages per topic to avoid memory issues
+    if (messages.length > 100) {
+      messages.shift(); // Remove oldest message
+    }
+    
+    console.log(`[AIAssistantModel] Stored message in system topic ${topicId}, total messages: ${messages.length}`);
+  }
+  
+  /**
+   * Gets recent messages from a system topic
+   * @param topicId The topic ID to get messages for (e.g., EveryoneTopic)
+   * @param limit Maximum number of messages to return (default 10)
+   * @returns Array of message objects, newest first
+   */
+  public getSystemTopicMessages(topicId: string, limit: number = 10): Array<{text: string, sender: string, timestamp: number}> {
+    const messages = this.systemTopicMessages.get(topicId) || [];
+    // Return newest messages first, limited to requested count
+    return [...messages].reverse().slice(0, limit);
+  }
+  
+  /**
+   * Checks if a topic ID is a system topic
+   * @param topicId The topic ID to check
+   * @returns true if this is a system topic
+   */
+  private isSystemTopic(topicId: string): boolean {
+    return topicId === 'EveryoneTopic' || 
+           topicId === 'GlueTopic' || 
+           topicId === 'GlueOneTopic';
   }
 }

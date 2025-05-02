@@ -203,6 +203,60 @@ export function createAIMessage(text: string, senderId: string | SHA256IdHash<Pe
 }
 
 /**
+ * Creates an AI message with proper certificate stored in versioned storage
+ * This async version creates a proper MessageSignature object in storage
+ * following the ONE certificate architecture.
+ * 
+ * @param text Message text
+ * @param senderId AI sender ID
+ * @returns Promise resolving to schema-compliant message with AI certificate
+ * @throws Error if message creation fails
+ */
+export async function createAIMessageWithCertificate(
+  text: string, 
+  senderId: string | SHA256IdHash<Person>
+): Promise<ChatMessage> {
+  if (!text) {
+    throw new Error('AI message text cannot be empty');
+  }
+  
+  if (!senderId) {
+    throw new Error('AI message sender ID cannot be empty');
+  }
+  
+  // Create a proper MessageSignature certificate object
+  const messageSignature = {
+    $type$: 'MessageSignature',
+    signer: 'AI',
+    timestamp: Date.now(),
+    certificate: MessageCertificateTypes.AI
+  };
+  
+  try {
+    // Store the certificate object and get its hash
+    const signatureResult = await storeVersionedObject(messageSignature);
+    
+    if (!signatureResult || !signatureResult.hash) {
+      console.error('[messageUtils] Failed to store AI message certificate');
+      throw new Error('Failed to store AI message certificate');
+    }
+    
+    // Create message with the certificate in attachments
+    const message = {
+      $type$: 'ChatMessage' as 'ChatMessage',
+      text: text,
+      sender: ensureIdHash<Person>(senderId),
+      attachments: [signatureResult.hash] // Real certificate reference
+    };
+    
+    return message;
+  } catch (error) {
+    console.error('[messageUtils] Error creating AI message with certificate:', error);
+    throw new Error(`Failed to create AI message with certificate: ${error}`);
+  }
+}
+
+/**
  * Create a system message with proper attribution
  * Creates a standard chat message with a system certificate in the attachments array.
  * The certificate will be detected during message processing to identify it as a system message.

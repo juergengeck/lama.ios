@@ -139,79 +139,29 @@ export const NetworkSettingsScreen: React.FC = () => {
                   try {
                     // Store the connection token and URL in our app settings
                     // This uses our known working network settings hooks
-                    console.log('Storing connection info for discovery');
+                    console.log('Preparing to process connection invitation');
                     
-                    // Try using multiple approaches to enable discovery
+                    // Configure connection settings properly without affecting discovery
                     try {
-                      // 1. Access services through the model instead of direct property modification
-                      console.log('Using proper service methods to update discovery settings');
-                      const deviceSettingsService = appModel.services?.get('deviceSettings');
-                      
-                      if (deviceSettingsService) {
-                        console.log('Got device settings service, enabling discovery directly');
-                        
-                        // Use the service methods consistently - these will trigger proper events
-                        try {
-                          await deviceSettingsService.setDiscoveryEnabled(true);
-                          console.log('Directly enabled discovery via service');
-                        } catch (discoveryError) {
-                          console.error('Error enabling discovery via service:', discoveryError);
-                        }
-                        
-                        try {
-                          await deviceSettingsService.setAutoConnect(true);
-                          console.log('Directly enabled auto-connect via service');
-                        } catch (autoConnectError) {
-                          console.error('Error enabling auto-connect via service:', autoConnectError);
-                        }
-                        
-                        // Verify settings were applied
-                        const updatedSettings = deviceSettingsService.getSettings();
-                        console.log('Updated device settings:', {
-                          discoveryEnabled: updatedSettings?.discoveryEnabled,
-                          autoConnect: updatedSettings?.autoConnect,
-                        });
-                      } else {
-                        console.log('Device settings service not available, trying hooks');
-                        
-                        // Fall back to hooks as they're designed to work with the service layer
-                        if (!discoveryEnabled) {
-                          await toggleDiscovery();
-                          console.log('Toggled device discovery via hook');
-                        }
-                        
-                        if (!autoConnectEnabled) {
-                          await toggleAutoConnect();
-                          console.log('Toggled auto-connect via hook');
-                        }
-                      }
-                      
-                      // Ensure ConnectionsModel is properly configured
+                      // Ensure ConnectionsModel is properly configured for connections
                       if (appModel.connections) {
-                        // This is a critical setting for discovery to work
+                        // Enable new routes which is needed for connections to work properly
                         appModel.connections.newRoutesEnabled = true;
                         console.log('Enabled new routes in ConnectionsModel');
                       }
                       
-                      // 2. After proper setting changes, trigger notification to NetworkSettingsService
-                      // Wait a moment for settings to propagate through events
-                      console.log('Waiting for settings to propagate...');
-                      await new Promise(resolve => setTimeout(resolve, 300));
-                      
-                      // Get the network settings service and update its state to match
+                      // Make sure NetworkSettingsService is aware of connection state
                       const networkSettingsService = require('../services/NetworkSettingsService')
                         .getNetworkSettingsService();
                       
                       if (networkSettingsService) {
-                        console.log('Synchronizing NetworkSettingsService state with current settings');
-                        // Force state refresh to ensure consistency
+                        console.log('Synchronizing NetworkSettingsService state');
+                        // Force state refresh to ensure proper state representation
                         await networkSettingsService.runNetworkDiagnostics();
                       }
                     } catch (settingsError) {
-                      console.error('Error configuring settings:', settingsError);
+                      console.error('Error configuring connection settings:', settingsError);
                     }
-                    
-                    console.log('Connection configured for discovery');
                     
                     // Add direct connection attempt using the invitation URL
                     try {

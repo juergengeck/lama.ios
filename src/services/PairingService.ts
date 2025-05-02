@@ -7,6 +7,8 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { getInstanceIdHash, getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
 import { createAccess } from '@refinio/one.core/lib/access.js';
 import { SET_ACCESS_MODE } from '@refinio/one.core/lib/storage-base-common.js';
+import { getLeuteConnectService } from './LeuteConnectService';
+import { hasDefaultKeys, createDefaultKeys } from '@refinio/one.core/lib/keychain/keychain.js';
 
 /**
  * PairingService
@@ -169,11 +171,37 @@ export class PairingService {
       
       if (leuteModel) {
         try {
+          // Get main identity
           myPersonId = await leuteModel.myMainIdentity();
           console.log(`[PairingService] Using person ID: ${myPersonId}`);
+          
+          // Ensure we have default keys for this identity
+          if (myPersonId) {
+            const hasKeys = await hasDefaultKeys(myPersonId);
+            console.log(`[PairingService] Has default keys: ${hasKeys}`);
+            
+            if (!hasKeys) {
+              console.log('[PairingService] Creating default keys for main identity');
+              await createDefaultKeys(myPersonId);
+              console.log('[PairingService] Default keys created successfully');
+            }
+          }
         } catch (error) {
           console.warn('[PairingService] Could not get main identity, using instanceOwner:', error);
           myPersonId = await getInstanceOwnerIdHash();
+          console.log(`[PairingService] Using instance owner ID: ${myPersonId}`);
+          
+          // Ensure keys exist for instance owner as well
+          if (myPersonId) {
+            const hasKeys = await hasDefaultKeys(myPersonId);
+            console.log(`[PairingService] Instance owner has default keys: ${hasKeys}`);
+            
+            if (!hasKeys) {
+              console.log('[PairingService] Creating default keys for instance owner');
+              await createDefaultKeys(myPersonId);
+              console.log('[PairingService] Default keys created for instance owner');
+            }
+          }
         }
       }
       
@@ -182,8 +210,9 @@ export class PairingService {
       }
       
       // Connect using the invitation with explicit person ID
+      console.log(`[PairingService] Connecting using invitation with person ID: ${myPersonId}`);
       await connectionsModel.pairing.connectUsingInvitation(invitation, myPersonId);
-      console.log('[PairingService] connectUsingInvitation called successfully.');
+      console.log('[PairingService] connectUsingInvitation called successfully');
       
       // Diagnostic: Check if our GlueTopic is visible to everyone
       await this.verifyGlueTopicAccess(myPersonId);
