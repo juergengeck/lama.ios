@@ -9,38 +9,49 @@
  * Note: This component uses the updated expo-camera API (v16+) for SDK 50
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { 
   View, 
   Text, 
   StyleSheet, 
   ScrollView, 
   TouchableOpacity, 
-  SafeAreaView,
   ActivityIndicator,
   Alert,
   TextInput,
   FlatList,
   Modal,
-  Platform
+  Platform,
+  useWindowDimensions
 } from 'react-native';
 import { useDeviceSettings } from '../hooks/useDeviceSettings';
 import { useNetworkSettings } from '../hooks/useNetworkSettings';
 import { SettingsSection, SettingsSwitchEntry } from '../components/settings/SettingsSection';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { Button } from 'react-native-paper';
+import { Button, useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 // Import camera components correctly for SDK 50
 import CameraView from 'expo-camera/build/CameraView';
 import type { BarcodeScanningResult } from 'expo-camera/build/Camera.types';
 import { routes } from '../../app/routes';
+import { TabView, TabBar } from 'react-native-tab-view';
 
+/**
+ * Network Settings Screen with tabbed interface
+ */
 export const NetworkSettingsScreen: React.FC = () => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'discovery' | 'connection' | 'advanced'>('discovery');
-  const [diagnosticsResult, setDiagnosticsResult] = useState<any>(null);
-  const router = useRouter();
+  const paperTheme = useTheme();
+  const layout = useWindowDimensions();
+  
+  // Tab navigation state
+  const [index, setIndex] = useState(0);
+  const [routes] = useState([
+    { key: 'discovery', title: 'Discovery' },
+    { key: 'connection', title: 'Connection' },
+    { key: 'advanced', title: 'Advanced' },
+  ]);
   
   // Connection tab state
   const [invitationsExpanded, setInvitationsExpanded] = useState(true);
@@ -54,10 +65,10 @@ export const NetworkSettingsScreen: React.FC = () => {
   const [scanned, setScanned] = useState(false);
   const [qrScanError, setQrScanError] = useState<string | null>(null);
   const [cameraPermission, setCameraPermission] = useState<boolean>(true); // Simplify for now
-
-  // Check and request permissions are implemented elsewhere in the app
-  // This is a simplified implementation for the demo
   
+  const [diagnosticsResult, setDiagnosticsResult] = useState<any>(null);
+  const router = useRouter();
+
   // Use our network settings hook
   const {
     leuteConnected,
@@ -259,69 +270,69 @@ export const NetworkSettingsScreen: React.FC = () => {
         ]
       );
     } else {
-      setQrScanError('Invalid invitation link format');
-      setTimeout(() => {
-        setScanned(false);
-        setQrScanError(null);
-      }, 2000);
+      setQrScanError('Invalid QR code format. Expected invitation URL.');
     }
   };
   
-  // Display error if present
-  useEffect(() => {
-    if (error) {
-      Alert.alert('Network Error', error);
-    }
-  }, [error]);
-  
-  // Connect to invitation link action
+  // Handle connect button press
   const handleConnectPress = () => {
-    if (!invitationLink) {
-      Alert.alert('Error', 'Please enter an invitation link');
-      return;
-    }
-    
-    if (connectToInvitation && typeof connectToInvitation === 'function') {
+    if (invitationLink) {
       connectToInvitation(invitationLink);
     } else {
-      Alert.alert('Not Implemented', 'Connection functionality is not available');
+      Alert.alert('Error', 'Please enter an invitation link first');
     }
   };
-
-  // QR Scanner Modal
+  
+  // Render QR scanner modal
   const renderQRScanner = () => {
     return (
       <Modal
         visible={isQRScannerVisible}
-        animationType="slide"
         onRequestClose={() => setIsQRScannerVisible(false)}
+        animationType="slide"
       >
-        <SafeAreaView style={styles.qrScannerContainer}>
-          <View style={styles.qrScannerHeader}>
-            <TouchableOpacity
-              style={styles.qrScannerCloseButton}
-              onPress={() => setIsQRScannerVisible(false)}
-            >
-              <Ionicons name="close" size={28} color="#fff" />
-            </TouchableOpacity>
-            <Text style={styles.qrScannerTitle}>Scan QR Code</Text>
+        <View style={{ flex: 1 }}>
+          <View style={{ padding: 16, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+            <Button onPress={() => setIsQRScannerVisible(false)}>Cancel</Button>
+            <Text style={{ fontSize: 18, fontWeight: '600' }}>Scan QR Code</Text>
+            <View style={{ width: 70 }} />
           </View>
           
-          <View style={styles.qrScannerCameraContainer}>
-            <CameraView
-              style={styles.camera}
-              facing="back"
-              barcodeScannerSettings={{
-                barcodeTypes: ['qr'],
-              }}
-              onBarcodeScanned={scanned ? undefined : handleBarCodeScanned}
-            >
-              <View style={styles.cameraOverlay}>
-                <View style={styles.scannerTarget} />
-              </View>
-            </CameraView>
-          </View>
-        </SafeAreaView>
+          {cameraPermission ? (
+            <View style={{ flex: 1 }}>
+              <CameraView
+                style={{ flex: 1 }}
+                barcodeScannerSettings={{
+                  barcodeTypes: ['qr'],
+                  onBarcodeScanned: scanned ? undefined : handleBarCodeScanned,
+                }}
+              />
+              {qrScanError ? (
+                <View style={{ position: 'absolute', bottom: 0, left: 0, right: 0, padding: 16, backgroundColor: 'rgba(255, 59, 48, 0.8)' }}>
+                  <Text style={{ color: 'white', textAlign: 'center' }}>{qrScanError}</Text>
+                </View>
+              ) : null}
+              {scanned && (
+                <Button 
+                  style={{ position: 'absolute', bottom: 32, alignSelf: 'center' }}
+                  mode="contained"
+                  onPress={() => setScanned(false)}
+                >
+                  Scan Again
+                </Button>
+              )}
+            </View>
+          ) : (
+            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20 }}>
+              <Text style={{ fontSize: 18, marginBottom: 20, textAlign: 'center' }}>
+                Camera permission is required to scan QR codes
+              </Text>
+              <Button mode="contained" onPress={() => setCameraPermission(true)}>
+                Enable Camera
+              </Button>
+            </View>
+          )}
+        </View>
       </Modal>
     );
   };
@@ -375,192 +386,90 @@ export const NetworkSettingsScreen: React.FC = () => {
     // Define type for live connection data item (should match ConnectionInfo)
     // Use 'any' for now if exact type is complex or unknown
     type LiveConnection = any;
-
+    
     return (
       <ScrollView style={styles.tabContent}>
-        {/* Invitations Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionHeaderText}>INVITATIONS</Text>
-          <TouchableOpacity onPress={() => setInvitationsExpanded(!invitationsExpanded)}>
-            <Ionicons 
-              name={invitationsExpanded ? "chevron-up" : "chevron-down"} 
-              size={24} 
-              color="#007aff" 
+        {/* Invitation Panel */}
+        <SettingsSection title="Connection Invitations">
+          <View style={styles.invitationContainer}>
+            <TextInput
+              style={styles.invitationInput}
+              placeholder="Enter invitation link"
+              value={invitationLink}
+              onChangeText={setInvitationLink}
+              autoCapitalize="none"
+              autoComplete="off"
+              autoCorrect={false}
             />
-          </TouchableOpacity>
-        </View>
-        
-        {invitationsExpanded && (
-          <View style={styles.sectionCard}>
-            <View style={styles.invitationContainer}>
-              <TextInput
-                style={styles.invitationInput}
-                placeholder="Invitation link"
-                value={invitationLink}
-                onChangeText={setInvitationLink}
-                editable={!isProcessingInvitation}
-              />
-              <TouchableOpacity 
-                style={[styles.connectButton, isProcessingInvitation && styles.connectingButton]}
-                disabled={!invitationLink || isProcessingInvitation || isLoading}
-                onPress={handleConnectPress}
-              >
-                {isProcessingInvitation ? (
-                  <ActivityIndicator size="small" color="#007aff" />
-                ) : (
-                <Text style={styles.connectButtonText}>CONNECT</Text>
-                )}
-              </TouchableOpacity>
-            </View>
-            
-            {isProcessingInvitation && (
-              <Text style={styles.statusText}>Processing invitation, please wait...</Text>
-            )}
-            
-            <TouchableOpacity 
-              style={styles.qrButton}
-              onPress={() => setIsQRScannerVisible(true)}
-              disabled={isProcessingInvitation}
+            <TouchableOpacity
+              style={[styles.connectButton, isProcessingInvitation && { opacity: 0.7 }]}
+              onPress={handleConnectPress}
+              disabled={isProcessingInvitation || !invitationLink}
             >
-              <Text style={[styles.qrButtonText, isProcessingInvitation && styles.disabledText]}>QR-SCANNER</Text>
+              {isProcessingInvitation ? (
+                <ActivityIndicator size="small" />
+              ) : (
+                <Text style={styles.connectButtonText}>Connect</Text>
+              )}
             </TouchableOpacity>
           </View>
-        )}
+          
+          <TouchableOpacity
+            style={styles.qrButton}
+            onPress={() => {
+              setScanned(false);
+              setQrScanError(null);
+              setIsQRScannerVisible(true);
+            }}
+          >
+            <Text style={styles.qrButtonText}>Scan QR Code</Text>
+          </TouchableOpacity>
+        </SettingsSection>
         
         {/* Internet of Me Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionHeaderText}>INTERNET OF ME</Text>
-          <TouchableOpacity onPress={() => setInternetOfMeExpanded(!internetOfMeExpanded)}>
-            <Ionicons 
-              name={internetOfMeExpanded ? "chevron-up" : "chevron-down"} 
-              size={24} 
-              color="#007aff" 
-            />
-          </TouchableOpacity>
-        </View>
-        
-        {internetOfMeExpanded && (
-          <>
+        <SettingsSection title="My Connections">
+          <View style={styles.sectionContent}>
             <View style={styles.tableHeader}>
-              <Text style={styles.tableHeaderText}>Devices</Text>
+              <Text style={styles.tableHeaderText}>Device</Text>
               <Text style={styles.tableHeaderText}>Status</Text>
             </View>
             
-            {liveConnections.length === 0 ? (
-              <View style={styles.emptyState}>
-                <Text style={styles.emptyStateText}>0–0 of 0</Text>
-              </View>
-            ) : (
+            {liveConnections && liveConnections.length > 0 ? (
               <FlatList
                 data={liveConnections}
-                keyExtractor={(item) => item.id || item.url || Math.random().toString()}
-                renderItem={({ item }) => (
-                  <View style={styles.tableRow}>
-                    <Text style={styles.deviceName}>{item.remotePersonId ? `Person: ${item.remotePersonId.substring(0, 8)}...` : 
-                     item.serverUrl || item.url || 'Unknown Connection'}</Text>
-                    <View style={[styles.statusIndicator, { backgroundColor: item.isConnected ? '#4CAF50' : '#F44336' }]} />
+                keyExtractor={(item: LiveConnection) => item.id || String(Math.random())}
+                renderItem={({ item }: { item: LiveConnection }) => (
+                  <View style={styles.connectionRow}>
+                    <View style={styles.connectionInfo}>
+                      <Text style={styles.connectionName}>{item.name || 'Unknown device'}</Text>
+                      <Text style={styles.connectionDetail}>{item.id?.substring(0, 8) || 'No ID'}</Text>
+                    </View>
+                    <View style={styles.statusContainer}>
+                      <View style={[
+                        styles.statusIndicator,
+                        { backgroundColor: item.isConnected ? '#4CD964' : '#FF3B30' }
+                      ]} />
+                      <Text style={styles.statusText}>
+                        {item.isConnected ? 'Connected' : 'Disconnected'}
+                      </Text>
+                    </View>
                   </View>
                 )}
               />
-            )}
-            
-            <View style={styles.paginationRow}>
-              <View style={styles.rowsPerPage}>
-                <Text style={styles.paginationText}>Rows per page:</Text>
-                <TouchableOpacity style={styles.rowsPerPageSelector}>
-                  <Text style={styles.paginationText}>10</Text>
-                  <Ionicons name="chevron-down" size={16} color="#757575" />
-                </TouchableOpacity>
-              </View>
-              
-              <Text style={styles.paginationText}>
-                {liveConnections ? `${liveConnections.length} connection(s)` : 'Loading...'}
-              </Text>
-              
-              <View style={styles.paginationControls}>
-                <TouchableOpacity disabled={true}>
-                  <Ionicons name="chevron-back" size={24} color="#D0D0D0" />
-                </TouchableOpacity>
-                <TouchableOpacity disabled={true}>
-                  <Ionicons name="chevron-forward" size={24} color="#D0D0D0" />
-                </TouchableOpacity>
-              </View>
-            </View>
-            
-            <View style={styles.buttonContainer}>
-              <TouchableOpacity 
-                style={styles.addButton}
-                onPress={() => router.push(routes.screens.deviceList)}
-              >
-                <Text style={styles.addButtonText}>MANAGE DEVICES</Text>
-              </TouchableOpacity>
-            </View>
-          </>
-        )}
-        
-        {/* Internet of People Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionHeaderText}>INTERNET OF PEOPLE</Text>
-          <TouchableOpacity onPress={() => setInternetOfPeopleExpanded(!internetOfPeopleExpanded)}>
-            <Ionicons 
-              name={internetOfPeopleExpanded ? "chevron-up" : "chevron-down"} 
-              size={24} 
-              color="#007aff" 
-            />
-          </TouchableOpacity>
-        </View>
-        
-        {internetOfPeopleExpanded && (
-          <>
-            <View style={styles.tableHeader}>
-              <Text style={styles.tableHeaderText}>Person / Endpoint</Text>
-              <Text style={styles.tableHeaderText}>Status</Text>
-            </View>
-            
-            {(liveConnections && liveConnections.length > 0) ? (
-              liveConnections.map((connection: LiveConnection) => (
-                <View key={connection.id || connection.url || Math.random()} style={styles.tableRow}>
-                  <Text style={styles.personName}>
-                    {connection.remotePersonId ? `Person: ${connection.remotePersonId.substring(0, 8)}...` : 
-                     connection.serverUrl || connection.url || 'Unknown Connection'}
-                  </Text>
-                  <View style={[styles.statusIndicator, { backgroundColor: connection.isConnected ? '#4CAF50' : '#F44336' }]} />
-                </View>
-              ))
             ) : (
               <View style={styles.emptyState}>
-                {isLoading ? (
-                  <ActivityIndicator />
-                ) : (
-                  <Text style={styles.emptyStateText}>No connections established.</Text>
-                )}
+                <Text style={styles.emptyText}>No active connections</Text>
               </View>
             )}
-            
-            <View style={styles.paginationRow}>
-              <View style={styles.rowsPerPage}>
-                <Text style={styles.paginationText}>Rows per page:</Text>
-                <TouchableOpacity style={styles.rowsPerPageSelector}>
-                  <Text style={styles.paginationText}>10</Text>
-                  <Ionicons name="chevron-down" size={16} color="#757575" />
-                </TouchableOpacity>
-              </View>
-              
-              <Text style={styles.paginationText}>
-                {liveConnections ? `${liveConnections.length} connection(s)` : 'Loading...'}
-              </Text>
-              
-              <View style={styles.paginationControls}>
-                <TouchableOpacity>
-                  <Ionicons name="chevron-back" size={24} color="#757575" />
-                </TouchableOpacity>
-                <TouchableOpacity>
-                  <Ionicons name="chevron-forward" size={24} color="#757575" />
-                </TouchableOpacity>
-              </View>
-            </View>
-          </>
-        )}
+          </View>
+        </SettingsSection>
+        
+        {/* Internet of People Section */}
+        <SettingsSection title="People Connections">
+          <View style={styles.emptyState}>
+            <Text style={styles.emptyText}>No connections established.</Text>
+          </View>
+        </SettingsSection>
       </ScrollView>
     );
   };
@@ -597,156 +506,85 @@ export const NetworkSettingsScreen: React.FC = () => {
     </ScrollView>
   );
   
+  // Render scene based on route
+  const renderScene = ({ route }) => {
+    switch (route.key) {
+      case 'discovery':
+        return renderDiscoveryTab();
+      case 'connection':
+        return renderConnectionTab();
+      case 'advanced':
+        return renderAdvancedTab();
+      default:
+        return null;
+    }
+  };
+  
   return (
-    <SafeAreaView style={styles.container}>
-      <View style={styles.navigationArea}>
-        {/* Back button */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={() => router.back()}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 20 }}
-          >
-            <Ionicons name="chevron-back" size={24} color="#007aff" />
-            <Text style={styles.backButtonText}>Back</Text>
-          </TouchableOpacity>
-        </View>
-        
-        {/* Tabs */}
-        <View style={styles.tabBar}>
-          <TouchableOpacity 
-            style={[styles.tab, activeTab === 'discovery' && styles.activeTab]}
-            onPress={() => setActiveTab('discovery')}
-          >
-            <Text style={[styles.tabText, activeTab === 'discovery' && styles.activeTabText]}>
-              Discovery
-            </Text>
-          </TouchableOpacity>
-          
-          <TouchableOpacity 
-            style={[styles.tab, activeTab === 'connection' && styles.activeTab]}
-            onPress={() => setActiveTab('connection')}
-          >
-            <Text style={[styles.tabText, activeTab === 'connection' && styles.activeTabText]}>
-              Connection
-            </Text>
-          </TouchableOpacity>
-          
-          <TouchableOpacity 
-            style={[styles.tab, activeTab === 'advanced' && styles.activeTab]}
-            onPress={() => setActiveTab('advanced')}
-          >
-            <Text style={[styles.tabText, activeTab === 'advanced' && styles.activeTabText]}>
-              Advanced
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-      
-      {/* Tab Content */}
-      {activeTab === 'discovery' && renderDiscoveryTab()}
-      {activeTab === 'connection' && renderConnectionTab()}
-      {activeTab === 'advanced' && renderAdvancedTab()}
+    <View style={styles.container}>
+      <TabView
+        navigationState={{ index, routes }}
+        renderScene={renderScene}
+        onIndexChange={setIndex}
+        initialLayout={{ width: layout.width }}
+        renderTabBar={props => (
+          <TabBar
+            {...props}
+            style={{ backgroundColor: paperTheme.colors.surface }}
+            indicatorStyle={{ backgroundColor: paperTheme.colors.primary }}
+            activeColor={paperTheme.colors.primary}
+            inactiveColor={paperTheme.colors.onSurfaceVariant}
+            labelStyle={{ 
+              textTransform: 'none',
+              fontSize: 16,
+              fontWeight: '500'
+            }}
+          />
+        )}
+      />
       
       {/* QR Scanner Modal */}
       {renderQRScanner()}
-    </SafeAreaView>
+    </View>
   );
 };
 
-// Split the StyleSheet to avoid duplicate property names
-const commonStyles = StyleSheet.create({
+const styles = StyleSheet.create({
   container: {
     flex: 1,
     backgroundColor: '#f6f6f6',
-  },
-  navigationArea: {
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    backgroundColor: '#fff',
-  },
-  backButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-  },
-  backButtonText: {
-    fontSize: 17,
-    color: '#007aff',
-    fontWeight: '400',
-    marginLeft: 2,
-  },
-  tabBar: {
-    flexDirection: 'row',
-    backgroundColor: '#fff',
-  },
-  tab: {
-    flex: 1,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  activeTab: {
-    borderBottomWidth: 2,
-    borderBottomColor: '#007aff',
-  },
-  tabText: {
-    fontSize: 16,
-    color: '#8e8e93',
-  },
-  activeTabText: {
-    color: '#007aff',
-    fontWeight: '500',
   },
   tabContent: {
     flex: 1,
     paddingTop: 16,
   },
-  // Original status indicator
-  statusIndicator: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    marginRight: 8,
-  },
-});
-
-// Connection tab specific styles
-const connectionStyles = StyleSheet.create({
-  sectionHeader: {
+  // Discovery tab styles
+  portContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingHorizontal: 16,
     paddingVertical: 12,
-    backgroundColor: '#f6f6f6',
   },
-  sectionHeaderText: {
-    fontSize: 17,
-    fontWeight: '500',
+  portValue: {
+    fontSize: 16,
+  },
+  portButton: {
+    backgroundColor: '#f5f5f5',
+    borderRadius: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  portButtonText: {
     color: '#007aff',
+    fontWeight: '500',
   },
-  sectionCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 8,
-    margin: 16,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
+  // Connection tab styles
   invitationContainer: {
     flexDirection: 'row',
     marginBottom: 16,
+    paddingHorizontal: 16,
+    paddingTop: 8,
   },
   invitationInput: {
     flex: 1,
@@ -773,11 +611,16 @@ const connectionStyles = StyleSheet.create({
     borderRadius: 4,
     padding: 12,
     alignItems: 'center',
+    marginHorizontal: 16,
+    marginBottom: 16,
   },
   qrButtonText: {
     color: '#007aff',
     fontSize: 16,
     fontWeight: '500',
+  },
+  sectionContent: {
+    marginBottom: 16,
   },
   tableHeader: {
     flexDirection: 'row',
@@ -793,248 +636,83 @@ const connectionStyles = StyleSheet.create({
     fontWeight: '500',
     color: '#424242',
   },
+  connectionRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#e0e0e0',
+    backgroundColor: '#fff',
+  },
+  connectionInfo: {
+    flex: 1,
+  },
+  connectionName: {
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  connectionDetail: {
+    fontSize: 14,
+    color: '#757575',
+    marginTop: 2,
+  },
+  statusContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  statusIndicator: {
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    marginRight: 8,
+  },
+  statusText: {
+    fontSize: 14,
+    color: '#757575',
+  },
   emptyState: {
     padding: 16,
     alignItems: 'center',
     backgroundColor: '#fff',
   },
-  emptyStateText: {
+  emptyText: {
     color: '#757575',
-  },
-  tableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-    backgroundColor: '#fff',
-  },
-  deviceName: {
-    flex: 1,
     fontSize: 16,
   },
-  personName: {
-    flex: 1,
-    fontSize: 16,
-  },
-  addToIoMButton: {
-    width: 40,
-    height: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  paginationRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    backgroundColor: '#fff',
-  },
-  rowsPerPage: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  rowsPerPageSelector: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginLeft: 8,
-  },
-  paginationText: {
-    color: '#757575',
-    fontSize: 14,
-  },
-  paginationControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  buttonContainer: {
-    padding: 16,
-    alignItems: 'flex-end',
-    backgroundColor: '#fff',
-  },
-  addButton: {
-    borderWidth: 1,
-    borderColor: '#007aff',
-    borderRadius: 4,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-  },
-  addButtonText: {
-    color: '#007aff',
-    fontWeight: '500',
-    fontSize: 15,
-  },
-  connectingButton: {
-    backgroundColor: '#f0f0f0',
-    opacity: 0.8,
-  },
-  statusText: {
-    color: '#007aff',
-    fontSize: 14,
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  disabledText: {
-    opacity: 0.5,
-  },
-});
-
-// Discovery tab styles
-const discoveryStyles = StyleSheet.create({
-  portContainer: {
-    padding: 16,
-  },
-  portValue: {
-    fontSize: 15,
-    color: '#6d6d72',
-    marginBottom: 12,
-  },
-  portButton: {
-    backgroundColor: '#e9e9eb',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    alignSelf: 'flex-start',
-  },
-  portButtonText: {
-    fontSize: 15,
-    color: '#007aff',
-    fontWeight: '500',
-  }
-});
-
-// Advanced tab styles
-const advancedStyles = StyleSheet.create({
+  // Advanced tab styles
   advancedDescription: {
-    fontSize: 15,
-    color: '#6d6d72',
-    padding: 16,
-    paddingBottom: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    fontSize: 16,
+    color: '#757575',
   },
   diagnosticButton: {
-    backgroundColor: '#e9e9eb',
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    alignItems: 'center',
+    backgroundColor: '#007aff',
+    borderRadius: 4,
+    padding: 12,
     margin: 16,
-    marginTop: 8,
+    alignItems: 'center',
   },
   diagnosticButtonText: {
-    fontSize: 15,
-    color: '#007aff',
+    color: '#fff',
+    fontSize: 16,
     fontWeight: '500',
   },
   diagnosticItem: {
-    padding: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
     flexDirection: 'row',
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: '#e0e0e0',
   },
   diagnosticKey: {
-    fontSize: 15,
+    flex: 1,
     fontWeight: '500',
-    marginRight: 8,
-    width: 120,
   },
   diagnosticValue: {
-    fontSize: 15,
-    color: '#6d6d72',
-    flex: 1,
+    flex: 2,
   }
 });
-
-// QR Scanner styles
-const qrScannerStyles = StyleSheet.create({
-  qrScannerContainer: {
-    flex: 1,
-    backgroundColor: '#000',
-  },
-  qrScannerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    backgroundColor: '#000',
-  },
-  qrScannerCloseButton: {
-    padding: 8,
-  },
-  qrScannerTitle: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '600',
-    marginLeft: 16,
-  },
-  qrScannerLoading: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  qrScannerLoadingText: {
-    color: '#fff',
-    marginTop: 16,
-  },
-  qrScannerError: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  qrScannerErrorText: {
-    color: '#fff',
-    textAlign: 'center',
-    marginTop: 16,
-    marginBottom: 24,
-  },
-  qrScannerRetryButton: {
-    backgroundColor: '#007aff',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-  },
-  qrScannerRetryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  qrScannerCameraContainer: {
-    flex: 1,
-    position: 'relative',
-  },
-  camera: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  cameraOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.6)',
-  },
-  scannerTarget: {
-    width: 250,
-    height: 250,
-    borderWidth: 2,
-    borderColor: '#fff',
-    backgroundColor: 'transparent',
-  },
-  scannerContainer: {
-    flex: 1,
-    position: 'relative',
-  },
-  cameraContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-});
-
-// Combine all styles into one object
-const styles = {
-  ...commonStyles,
-  ...connectionStyles,
-  ...discoveryStyles,
-  ...advancedStyles,
-  ...qrScannerStyles
-};
 
 export default NetworkSettingsScreen; 

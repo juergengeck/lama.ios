@@ -66,6 +66,7 @@ interface BaseModel {
 interface AIModelSettingsProps {
   loading?: boolean;
   error?: string;
+  importOnly?: boolean;  // Add this prop to control rendering mode
 }
 
 // Utility functions
@@ -218,7 +219,11 @@ function PromptEditor({
   );
 }
 
-export function AIModelSettings({ loading: parentLoading = false, error: parentError }: AIModelSettingsProps) {
+export function AIModelSettings({ 
+  loading: parentLoading = false, 
+  error: parentError,
+  importOnly = false  // Default to false if not provided
+}: AIModelSettingsProps) {
   const { t } = useTranslation('settings');
   const { t: tButtons } = useTranslation('buttons');
   const { theme, isLoading: themeLoading } = useTheme();
@@ -749,7 +754,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
    * Handle file import process
    * Imports a model file from DocumentPicker
    */
-  const handleFileImport = useCallback(async () => {
+  const handlePickFile = useCallback(async () => {
     try {
       console.log('[AIModelSettings] Starting file import process');
       
@@ -1312,6 +1317,87 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
     }
   };
 
+  // In the return statement, check importOnly prop to conditionally render
+  if (importOnly) {
+    return (
+      <View>
+        <List.Item
+          title={t('settings.ai.import.file.title', { defaultValue: 'Import from File' })}
+          description={t('settings.ai.import.file.description', { defaultValue: 'Select a model file from your device' })}
+          left={props => <List.Icon {...props} icon="file-upload" />}
+          onPress={handlePickFile}
+          disabled={loading || importing.active}
+        />
+        
+        <Divider />
+        
+        <List.Item
+          title={t('settings.ai.import.url.title', { defaultValue: 'Import from URL' })}
+          description={t('settings.ai.import.url.description', { defaultValue: 'Download a model from a URL' })}
+          left={props => <List.Icon {...props} icon="link" />}
+          onPress={() => setUrlDialog({ ...urlDialog, visible: true })}
+          disabled={loading || importing.active}
+        />
+        
+        {/* URL Input Dialog */}
+        <Portal>
+          <Dialog 
+            visible={urlDialog.visible} 
+            onDismiss={() => setUrlDialog({ ...urlDialog, visible: false })}
+          >
+            <Dialog.Title>{t('settings.ai.import.url.dialogTitle')}</Dialog.Title>
+            <Dialog.Content>
+              <TextInput
+                label={t('settings.ai.import.url.inputLabel')}
+                value={urlDialog.url}
+                onChangeText={(text) => setUrlDialog({ ...urlDialog, url: text })}
+                mode="outlined"
+                autoCapitalize="none"
+                autoComplete="off"
+                autoCorrect={false}
+              />
+            </Dialog.Content>
+            <Dialog.Actions>
+              <Button onPress={() => setUrlDialog({ ...urlDialog, visible: false })}>{t('common.cancel')}</Button>
+              <Button 
+                onPress={() => {
+                  setUrlDialog({ ...urlDialog, visible: false });
+                  handleUrlImport(urlDialog.url);
+                }}
+                disabled={!urlDialog.url}
+              >
+                {t('common.import')}
+              </Button>
+            </Dialog.Actions>
+          </Dialog>
+        </Portal>
+        
+        {/* Import Progress Dialog */}
+        <Portal>
+          <Dialog 
+            visible={importing.active} 
+            dismissable={false}
+          >
+            <Dialog.Title>{t('settings.ai.import.progress.title')}</Dialog.Title>
+            <Dialog.Content>
+              <Text style={{ marginBottom: 16 }}>
+                {importing.file 
+                  ? t('settings.ai.import.progress.downloading', { file: importing.file })
+                  : t('settings.ai.import.progress.processing')
+                }
+              </Text>
+              <ProgressBar 
+                progress={importing.progress} 
+                color={paperTheme.colors.primary} 
+              />
+            </Dialog.Content>
+          </Dialog>
+        </Portal>
+      </View>
+    );
+  }
+
+  // Original return statement for the full component
   return (
     <ScrollView style={{ flex: 1 }}>
       {/* Global AI Settings */}
@@ -1417,7 +1503,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
             <ActivityIndicator {...props} size="small" /> : 
             <List.Icon {...props} icon="file" />
           }
-          onPress={handleFileImport}
+          onPress={handlePickFile}
           disabled={loading || importing.active}
         />
         

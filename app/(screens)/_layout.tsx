@@ -1,26 +1,67 @@
 import React from 'react';
 import { Stack, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
-import { useTheme, IconButton } from 'react-native-paper';
-import { View } from 'react-native';
+import { useTheme as usePaperTheme, IconButton } from 'react-native-paper';
+import { View, Platform } from 'react-native';
+import { useTheme } from '@src/providers/app/AppTheme';
 
 console.log('[ScreensLayout] Rendering screens layout');
 
 export default function ScreensLayout() {
     const { t } = useTranslation();
-    const theme = useTheme();
+    const paperTheme = usePaperTheme();
+    const { theme } = useTheme();
     const router = useRouter();
+    
+    // Standard header left back button (better than the default)
+    const BackButton = () => (
+        <IconButton
+            icon="chevron-left"
+            size={24}
+            iconColor={paperTheme.colors.primary}
+            onPress={() => router.back()}
+            style={{ marginLeft: -8 }}
+        />
+    );
+    
+    // Standard home button for the header right
+    const HomeButton = () => (
+        <IconButton
+            icon="home"
+            size={24}
+            iconColor={paperTheme.colors.primary}
+            onPress={() => router.push('/(tabs)/')}
+            style={{ marginRight: 4 }}
+        />
+    );
     
     return (
         <Stack
             screenOptions={{
+                // Standardized header styling
                 headerStyle: {
+                    backgroundColor: Platform.OS === 'ios' ? 
+                        (paperTheme.dark ? 'rgba(0,0,0,0.85)' : '#FFFFFF') : 
+                        paperTheme.colors.surface,
                 },
-                headerLargeTitle: false,
-                headerLargeTitleShadowVisible: false,
-                headerBackVisible: true,
+                headerTitleStyle: {
+                    fontWeight: '600',
+                    fontSize: 17,
+                },
+                headerTintColor: paperTheme.colors.onSurface,
+                headerShadowVisible: false, // No shadow for iOS style
+                headerLeft: () => <BackButton />,
+                
+                // iOS-specific back settings
+                headerBackVisible: false, // We're using our custom back button
+                headerBackTitle: 'Back',
+                
+                // Content area styling
                 contentStyle: {
+                    backgroundColor: theme.colors.background,
                 },
+                
+                // Animation and gesture settings
                 gestureEnabled: true,
                 animation: 'slide_from_right',
             }}
@@ -28,7 +69,9 @@ export default function ScreensLayout() {
             <Stack.Screen
                 name="settings"
                 options={{
-                    headerShown: false,
+                    headerShown: true, // Show header, but customize in the settings screen itself
+                    title: t('settings:title', { defaultValue: 'Settings' }),
+                    headerRight: () => <HomeButton />
                 }}
             />
 
@@ -36,7 +79,6 @@ export default function ScreensLayout() {
                 name="edit-profile"
                 options={{
                     headerTitle: t('settings:profile.edit'),
-                    headerLargeTitle: false,
                 }}
             />
 
@@ -44,7 +86,6 @@ export default function ScreensLayout() {
                 name="language-selection"
                 options={{
                     headerTitle: t('settings:language.title'),
-                    headerLargeTitle: false,
                 }}
             />
 
@@ -52,7 +93,6 @@ export default function ScreensLayout() {
                 name="data-management"
                 options={{
                     headerTitle: t('settings:dataManagement.title'),
-                    headerLargeTitle: false,
                 }}
             />
 
@@ -60,7 +100,6 @@ export default function ScreensLayout() {
                 name="about"
                 options={{
                     headerTitle: t('settings:about.title'),
-                    headerLargeTitle: false,
                 }}
             />
 
@@ -68,7 +107,6 @@ export default function ScreensLayout() {
                 name="consent"
                 options={{
                     headerTitle: t('settings:consent.title'),
-                    headerLargeTitle: false,
                 }}
             />
 
@@ -76,20 +114,20 @@ export default function ScreensLayout() {
                 name="calendar"
                 options={{
                     headerTitle: t('calendar:title'),
-                    headerLargeTitle: false,
                     headerRight: () => (
                         <View style={{ flexDirection: 'row' }}>
                             <IconButton
                                 icon="home"
-                                onPress={() => router.push('/(tabs)/')}
                                 size={24}
-                                style={{ margin: 0, marginRight: 8 }}
+                                iconColor={paperTheme.colors.primary}
+                                onPress={() => router.push('/(tabs)/')}
+                                style={{ marginRight: 8 }}
                             />
                             <IconButton
                                 icon="notebook"
-                                onPress={() => router.push('/(tabs)/journal')}
                                 size={24}
-                                style={{ margin: 0, marginRight: -8 }}
+                                iconColor={paperTheme.colors.primary}
+                                onPress={() => router.push('/(tabs)/journal')}
                             />
                         </View>
                     ),
@@ -101,15 +139,6 @@ export default function ScreensLayout() {
                 name="contacts/add-contact"
                 options={{
                     headerTitle: t('contacts:add_contact.title'),
-                    headerLargeTitle: false,
-                    headerLeft: () => (
-                        <IconButton
-                            icon="arrow-left"
-                            onPress={() => router.back()}
-                            size={24}
-                            style={{ margin: 0 }}
-                        />
-                    ),
                 }}
             />
 
@@ -117,15 +146,6 @@ export default function ScreensLayout() {
                 name="contacts/share-contact"
                 options={{
                     headerTitle: t('contacts:share_contact.title'),
-                    headerLargeTitle: false,
-                    headerLeft: () => (
-                        <IconButton
-                            icon="arrow-left"
-                            onPress={() => router.back()}
-                            size={24}
-                            style={{ margin: 0 }}
-                        />
-                    ),
                 }}
             />
 
@@ -133,30 +153,27 @@ export default function ScreensLayout() {
                 name="contacts/invite"
                 options={{
                     headerTitle: t('contacts:invite.title', { defaultValue: 'Invite' }),
-                    headerLargeTitle: false,
-                    headerLeft: () => (
-                        <IconButton
-                            icon="arrow-left"
-                            onPress={() => router.back()}
-                            size={24}
-                            style={{ margin: 0 }}
-                        />
-                    ),
                 }}
             />
             
             <Stack.Screen
                 name="contacts/[id]"
                 options={{
-                    headerLargeTitle: false,
-                    headerLeft: () => (
-                        <IconButton
-                            icon="arrow-left"
-                            onPress={() => router.back()}
-                            size={24}
-                            style={{ margin: 0 }}
-                        />
-                    ),
+                    // Dynamic title set in the screen itself
+                }}
+            />
+            
+            <Stack.Screen
+                name="network-settings"
+                options={{
+                    headerTitle: t('settings:network.title', { defaultValue: 'Network Settings' }),
+                }}
+            />
+            
+            <Stack.Screen
+                name="ai-settings"
+                options={{
+                    headerTitle: t('settings:ai.title', { defaultValue: 'AI Settings' }),
                 }}
             />
             
@@ -164,24 +181,8 @@ export default function ScreensLayout() {
                 name="udp-diagnostic"
                 options={{
                     headerTitle: "ESP32 UDP Diagnostics",
-                    headerLargeTitle: false,
                     animation: 'slide_from_bottom',
-                    headerLeft: () => (
-                        <IconButton
-                            icon="arrow-left"
-                            onPress={() => router.back()}
-                            size={24}
-                            style={{ margin: 0 }}
-                        />
-                    ),
-                    headerRight: () => (
-                        <IconButton
-                            icon="home"
-                            onPress={() => router.push('/(tabs)/')}
-                            size={24}
-                            style={{ margin: 0, marginRight: -8 }}
-                        />
-                    ),
+                    headerRight: () => <HomeButton />,
                 }}
             />
             
@@ -190,15 +191,13 @@ export default function ScreensLayout() {
                 name="topics/new"
                 options={{
                     headerTitle: t('topics:new', { defaultValue: 'New Topic' }),
-                    headerLargeTitle: false,
-                    headerLeft: () => (
-                        <IconButton
-                            icon="arrow-left"
-                            onPress={() => router.back()}
-                            size={24}
-                            style={{ margin: 0 }}
-                        />
-                    ),
+                }}
+            />
+            
+            <Stack.Screen
+                name="topics/[id]"
+                options={{
+                    // Dynamic title set in the screen itself
                 }}
             />
         </Stack>

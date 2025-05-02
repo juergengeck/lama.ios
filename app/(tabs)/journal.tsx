@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState, useContext } from 'react';
 import { View, FlatList, StyleSheet } from 'react-native';
 import { Text, useTheme, IconButton, Button, Card } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
@@ -8,16 +8,20 @@ import type { JournalEntry } from '@src/recipes/JournalRecipes';
 import ErrorView from '@src/components/ErrorView';
 import CalendarScreen from '../(screens)/calendar';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
+import { ScreenLayout } from '@src/components/layout';
+import { JournalViewContext } from './_layout';
 
 export default function JournalScreen() {
     const { instance, isAuthenticated } = useInstance();
     const { t } = useTranslation('journal');
     const theme = useTheme();
     const router = useRouter();
+    
+    // Use the journal view context instead of local state
+    const { viewMode, setViewMode } = useContext(JournalViewContext);
 
     const [entries, setEntries] = useState<JournalEntry[]>([]);
     const [error, setError] = useState<Error | null>(null);
-    const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
     const [modelState, setModelState] = useState<'initializing' | 'ready' | 'error'>('initializing');
 
     // Handle errors
@@ -49,12 +53,12 @@ export default function JournalScreen() {
             }
             
             // Convert to the expected format and update state
-            const journalEntries = latestEvents.map(event => {
+            const journalEntries = latestEvents.map((event: any) => {
                 // Safely handle the timestamp using creationTime
                 let timestamp: number;
                 try {
                     // Access the timestamp via event.data.creationTime
-                    const eventCreationTime = (event as any)?.data?.creationTime;
+                    const eventCreationTime = event?.data?.creationTime;
                     
                     if (eventCreationTime) {
                         // Handle string or Date objects for creationTime
@@ -218,20 +222,7 @@ export default function JournalScreen() {
 
     if (modelState === 'initializing') {
         return (
-            <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-                <Stack.Screen options={{ 
-                    title: t('title', { defaultValue: 'Journal' }),
-                    headerLeft: () => (
-                        <Button 
-                            icon="arrow-left" 
-                            onPress={() => router.push('/(tabs)')} 
-                            mode="text" 
-                            compact
-                        >
-                            Back
-                        </Button>
-                    ),
-                }} />
+            <ScreenLayout>
                 <View style={styles.centerContent}>
                     <LoadingSpinner
                         message={t('loading.title', { defaultValue: 'Loading Journal' })}
@@ -239,28 +230,12 @@ export default function JournalScreen() {
                         size="large"
                     />
                 </View>
-            </View>
+            </ScreenLayout>
         );
     }
 
     return (
-        <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-            <View style={styles.header}>
-                <Text style={styles.title}>{t('title')}</Text>
-                <View style={styles.viewToggle}>
-                    <IconButton 
-                        icon="format-list-bulleted" 
-                        size={24}
-                        onPress={() => setViewMode('list')}
-                    />
-                    <IconButton 
-                        icon="calendar" 
-                        size={24}
-                        onPress={() => setViewMode('calendar')}
-                    />
-                </View>
-            </View>
-            
+        <ScreenLayout>
             {viewMode === 'list' ? (
                 <>
                     <Button 
@@ -286,26 +261,13 @@ export default function JournalScreen() {
             ) : (
                 <CalendarScreen />
             )}
-        </View>
+        </ScreenLayout>
     );
 }
 
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-    },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: 16,
-    },
-    title: {
-        fontSize: 24,
-        fontWeight: 'bold',
-    },
-    viewToggle: {
-        flexDirection: 'row',
     },
     list: {
         padding: 16,

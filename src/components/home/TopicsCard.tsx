@@ -1,28 +1,25 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { View, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
-import { List, Text, IconButton, useTheme } from 'react-native-paper';
-import { useNavigation } from '@react-navigation/native';
+import { Text, useTheme as usePaperTheme } from 'react-native-paper';
 import { router } from 'expo-router';
 import { useTopics } from '../../hooks/chat/topicHooks';
 import { useModel } from '../../hooks/model';
-import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
+import { useTheme } from '@src/providers/app/AppTheme';
 import type { Model } from '@src/models/Model';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
 import { useAITopics } from '../../hooks/chat/useAITopics';
-import { format } from 'date-fns';
 import type { TopicListItem } from '@/types/chat';
 import { Alert } from 'react-native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import { Card, ActionButton } from '@src/components/layout';
+import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
 
 /**
  * Component for displaying recent topics in a collapsible card on the home screen
  */
 export function TopicsCard() {
   const [expanded, setExpanded] = useState(true);
-  const [loadingTopics, setLoadingTopics] = useState<Set<string>>(new Set());
-  const theme = useTheme();
-  const { styles: themedStyles } = useAppTheme();
-  const navigation = useNavigation<NativeStackNavigationProp<any>>();
+  const paperTheme = usePaperTheme();
+  const { styles: themedStyles } = useTheme();
   
   // Safely access the model with error handling
   let model: Model | undefined;
@@ -97,98 +94,91 @@ export function TopicsCard() {
   // If model is not initialized, show a loading state
   if (!model) {
     return (
-      <View style={themedStyles.collapsibleSection}>
-        <View style={themedStyles.collapsibleHeader}>
-          <Text style={themedStyles.collapsibleHeaderText}>Topics</Text>
-        </View>
-        <View style={[themedStyles.collapsibleContent, styles.loadingContainer]}>
+      <Card title="Topics">
+        <View style={styles.loadingContainer}>
           <LoadingSpinner 
             message="Loading Topics" 
             size="small"
           />
         </View>
-      </View>
+      </Card>
     );
   }
 
   return (
-    <View style={themedStyles.collapsibleSection}>
-      <TouchableOpacity onPress={() => setExpanded(!expanded)} style={themedStyles.collapsibleHeader}>
-        <Text style={themedStyles.collapsibleHeaderText}>Topics</Text>
-        <IconButton
-          icon={expanded ? 'chevron-up' : 'chevron-down'}
-          onPress={() => setExpanded(!expanded)}
-          size={20}
+    <Card 
+      title="Topics"
+      expandable={true}
+      expanded={expanded}
+      onToggleExpand={() => setExpanded(!expanded)}
+    >
+      {sortedTopics.length === 0 ? (
+        <ActionButton
+          label="Add Topic"
+          onPress={handleAddTopic}
+          variant="full-width"
         />
-      </TouchableOpacity>
-
-      {expanded && (
-        <View style={themedStyles.collapsibleContent}>
-          {sortedTopics.length === 0 ? (
-            <TouchableOpacity
-              onPress={handleAddTopic}
-              style={themedStyles.actionButton}
-            >
-              <Text style={themedStyles.actionButtonText}>Add Topic</Text>
-            </TouchableOpacity>
-          ) : (
-            <View>
-              {sortedTopics.map((topic: TopicListItem, index: number) => {
-                // Determine if this is a system topic for special styling
-                const isSystemTopic = 
-                  topic.isSystemTopic || 
-                  topic.id === 'EveryoneTopic' || 
-                  topic.id === 'GlueTopic' ||
-                  topic.id === 'GlueOneTopic';
-                
-                const isLastItem = index === sortedTopics.length - 1;
-                
-                return (
-                  <TouchableOpacity
-                    key={topic.id}
-                    onPress={() => handleTopicPress(topic.id)}
-                    style={[
-                      styles.topicItem, 
-                      isSystemTopic && styles.systemTopic,
-                      isLastItem && styles.lastTopicItem,
-                      checkTopicLoading(topic.id) && styles.loadingTopicItem
-                    ]}
-                    disabled={checkTopicLoading(topic.id)}
-                  >
-                    <View style={styles.topicContent}>
-                      <Text style={[themedStyles.itemTitle, styles.topicTitle]} numberOfLines={1} ellipsizeMode="tail">
-                        {topic.name}
-                        {isSystemTopic && <Text style={styles.systemBadge}> (System)</Text>}
-                      </Text>
-                      <Text style={[themedStyles.itemDescription, styles.topicDescription]} numberOfLines={2} ellipsizeMode="tail">
-                        {checkTopicLoading(topic.id) ? 'Preparing model...' : topic.lastMessage}
-                      </Text>
-                    </View>
-                    <View style={styles.rightContent}>
-                      <Text style={styles.participantCount}>
-                        {topic.participantCount} {topic.participantCount === 1 ? 'participant' : 'participants'}
-                      </Text>
-                      {checkTopicLoading(topic.id) && (
-                        <ActivityIndicator size="small" style={styles.loadingIndicator} />
-                      )}
-                      <IconButton icon="chevron-right" size={20} />
-                    </View>
-                  </TouchableOpacity>
-                );
-              })}
-              
-              {/* Add Topic button after the list */}
+      ) : (
+        <View>
+          {sortedTopics.map((topic: TopicListItem, index: number) => {
+            // Determine if this is a system topic for special styling
+            const isSystemTopic = 
+              topic.isSystemTopic || 
+              topic.id === 'EveryoneTopic' || 
+              topic.id === 'GlueTopic' ||
+              topic.id === 'GlueOneTopic';
+            
+            const isLastItem = index === sortedTopics.length - 1;
+            
+            return (
               <TouchableOpacity
-                onPress={handleAddTopic}
-                style={themedStyles.actionButton}
+                key={topic.id}
+                onPress={() => handleTopicPress(topic.id)}
+                style={[
+                  styles.topicItem, 
+                  isSystemTopic && styles.systemTopic,
+                  isLastItem && styles.lastTopicItem,
+                  checkTopicLoading(topic.id) && styles.loadingTopicItem
+                ]}
+                disabled={checkTopicLoading(topic.id)}
               >
-                <Text style={themedStyles.actionButtonText}>Add Topic</Text>
+                <View style={styles.topicContent}>
+                  <Text style={[styles.topicTitle, { color: paperTheme.colors.onSurface }]} numberOfLines={1} ellipsizeMode="tail">
+                    {topic.name}
+                    {isSystemTopic && <Text style={styles.systemBadge}> (System)</Text>}
+                  </Text>
+                  <Text style={[styles.topicDescription, { color: paperTheme.colors.onSurfaceVariant }]} numberOfLines={2} ellipsizeMode="tail">
+                    {checkTopicLoading(topic.id) ? 'Preparing model...' : topic.lastMessage}
+                  </Text>
+                </View>
+                <View style={styles.rightContent}>
+                  <Text style={[styles.participantCount, { color: paperTheme.colors.onSurfaceVariant }]}>
+                    {topic.participantCount} {topic.participantCount === 1 ? 'participant' : 'participants'}
+                  </Text>
+                  {checkTopicLoading(topic.id) && (
+                    <ActivityIndicator size="small" style={styles.loadingIndicator} />
+                  )}
+                  <TouchableOpacity 
+                    onPress={() => handleTopicPress(topic.id)} 
+                    hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+                  >
+                    <MaterialCommunityIcons name="chevron-right" size={24} color={paperTheme.colors.onSurfaceVariant} />
+                  </TouchableOpacity>
+                </View>
               </TouchableOpacity>
-            </View>
-          )}
+            );
+          })}
+          
+          {/* Add Topic button after the list */}
+          <ActionButton
+            label="Add Topic"
+            onPress={handleAddTopic}
+            variant="full-width"
+            style={{ marginTop: 16 }}
+          />
         </View>
       )}
-    </View>
+    </Card>
   );
 }
 
@@ -197,16 +187,13 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: 'rgba(60, 60, 67, 0.29)',
   },
   systemTopic: {
     // Remove the gray background
     // backgroundColor: 'rgba(60, 60, 67, 0.05)',
-  },
-  systemTopicText: {
-    fontWeight: '600',
   },
   systemBadge: {
     fontSize: 12,
@@ -219,17 +206,18 @@ const styles = StyleSheet.create({
   },
   topicTitle: {
     fontSize: 16,
+    fontWeight: '500',
   },
   topicDescription: {
     fontSize: 14,
-    opacity: 0.6,
+    opacity: 0.7,
+    marginTop: 2,
   },
   rightContent: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   participantCount: {
-    opacity: 0.6,
     marginRight: 8,
     fontSize: 13,
   },
@@ -239,9 +227,6 @@ const styles = StyleSheet.create({
   },
   loadingIndicator: {
     marginRight: 4
-  },
-  addTopicButton: {
-    marginTop: 16, // Add space between the last topic and Add Topic button
   },
   lastTopicItem: {
     borderBottomWidth: 0, // Remove border for the last topic item

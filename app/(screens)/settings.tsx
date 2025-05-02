@@ -36,6 +36,7 @@ import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { closeInstance } from '@refinio/one.core/lib/instance.js';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { createThemedStyles } from '@src/constants/ThemeStyles';
+import { ScreenLayout } from '@src/components/layout';
 
 // Components
 import { LanguageSelector } from '@src/components/settings/LanguageSelector';
@@ -45,7 +46,6 @@ import { BackupSection } from '@src/components/settings/BackupSection';
 import { DetailedInstanceSettings } from '@src/components/settings/DetailedInstanceSettings';
 import { ContactSettings } from '@src/components/settings/ContactSettings';
 import { NetworkSettings } from '@src/components/settings/NetworkSettings';
-import { DebugTools } from '@src/components/settings/DebugTools.js';
 
 // Types
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
@@ -72,91 +72,98 @@ interface Model extends BaseModel {
  */
 export default function SettingsScreen() {
   const { t } = useTranslation('settings');
-  const tCommon = useTranslation('common').t;
-  const router = useRouter();
-  const { theme, styles: themedStyles, isDarkMode, toggleTheme } = useAppTheme();
-  const { providerConfigs, summaryConfig, updateProvider, updateSummary, language, setLanguage, isLoading, error, exportSettings, importSettings } = useSettings();
-
-  // Debug output
-  console.log('[Settings] Translation namespace:', 'settings');
-  console.log('[Settings] Raw keys:', {
-    title: t('settings.title'),
-    languageTitle: t('settings.language.title'),
-    appearanceTitle: t('settings.appearance.title'),
-    aiTitle: t('settings.ai.title'),
-    aiModelsTitle: t('settings.ai.models.title')
-  });
+  const { t: tCommon } = useTranslation('common');
   
-  // Debug AIModelSettings section
-  console.log('[Settings] Rendering AI Models section');
-
-  const { instance } = useInstance() as { instance: Model | undefined };
-
-  // Reset PIN state
+  const router = useRouter();
+  const { theme, styles: themeStyles } = useAppTheme();
+  const { instance } = useInstance() as { instance: Model };
+  
+  // Use the hooks for settings
+  const { isDarkMode, toggleTheme, isLoading, error } = useSettings();
+  const { language, setLanguage } = useSettings();
+  const { providerConfigs, summaryConfig, updateProvider, updateSummary } = useAISettings();
+  
+  // PIN dialog state for reset confirmation
   const [pinDialogVisible, setPinDialogVisible] = useState(false);
-  const [pinInput, setPinInput] = useState('');
   const [currentPin, setCurrentPin] = useState('');
-
-  // Generate random 4-letter PIN
+  const [pinInput, setPinInput] = useState('');
+  
+  // Generate a random 4-letter pin for confirmation
   const generatePin = () => {
-    const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // Omitting similar looking characters
     let pin = '';
     for (let i = 0; i < 4; i++) {
       pin += chars.charAt(Math.floor(Math.random() * chars.length));
     }
     return pin;
   };
-
-  /**
-   * Handles the app reset process with PIN verification
-   * 
-   * @note This is a destructive operation that will delete all user data
-   * @warning This operation cannot be undone
-   */
+  
+  // Handle the logout operation
+  const handleLogout = useCallback(async () => {
+    try {
+      // Confirm with user
+      Alert.alert(
+        tCommon('confirm'),
+        t('settings.user.logoutConfirm'),
+        [
+          { text: tCommon('cancel'), style: 'cancel' },
+          {
+            text: tCommon('confirm'),
+            style: 'destructive',
+            onPress: async () => {
+              try {
+                if (instance && instance.one) {
+                  await instance.one.logout();
+                  console.log('Logout successful');
+                } else {
+                  console.error('No instance available for logout');
+                }
+              } catch (error) {
+                console.error('Logout error:', error);
+                Alert.alert(t('settings.user.logout'), t('settings.user.logoutError'));
+              }
+            }
+          }
+        ]
+      );
+    } catch (error) {
+      console.error('Error in logout process:', error);
+      Alert.alert(t('settings.user.logout'), t('settings.user.logoutError'));
+    }
+  }, [instance, t, tCommon]);
+  
+  // Handle the reset operation (show PIN confirmation)
   const handleReset = useCallback(() => {
     const pin = generatePin();
     setCurrentPin(pin);
     setPinInput('');
-    setPinDialogVisible(true);
+    
     Alert.alert(
-      t('resetTitle'),
-      t('resetMessage', { pin })
+      t('settings.user.reset'),
+      t('settings.user.resetConfirm', { defaultValue: 'This will delete all your data. Enter this PIN to confirm: {{pin}}' }, { pin }),
+      [
+        { text: tCommon('cancel'), style: 'cancel' },
+        { 
+          text: tCommon('continue'), 
+          style: 'destructive',
+          onPress: () => setPinDialogVisible(true)
+        }
+      ]
     );
-  }, [t]);
-
-  /**
-   * Handles the logout process
-   * 
-   * @note This is a system-level operation that should be used with caution
-   * @warning Does not clean up local data - use reset for full cleanup
-   */
-  const handleLogout = useCallback(async () => {
-    try {
-      if (instance?.one) {
-        await instance.one.logout();
-      }
-      router.replace('/(auth)/login');
-    } catch (error) {
-      console.error('[Settings] Logout failed:', error);
-      Alert.alert(
-        t('settings.user.logout'),
-        t('settings.user.logout')
-      );
-    }
-  }, [instance, router, t]);
-
+  }, [t, tCommon]);
+  
+  // Handle the PIN confirmation for reset
   const handlePinConfirm = useCallback(async () => {
-    if (pinInput === currentPin) {
+    if (pinInput.toUpperCase() === currentPin) {
       setPinDialogVisible(false);
       
       try {
-        if (instance?.one) {
-          await instance.one.logout();
+        if (instance) {
+          await closeInstance();
+          router.replace('/(auth)');
         }
-        await closeInstance();
-        router.replace('/(auth)/login');
       } catch (error) {
-        console.error('[Settings] Reset failed:', error);
+        console.error('Reset error:', error);
         Alert.alert(
           t('settings.user.reset', { defaultValue: 'Reset Account' }),
           t('settings.user.resetError', { defaultValue: 'Failed to reset account' })
@@ -174,42 +181,14 @@ export default function SettingsScreen() {
     return null;
   }
 
+  // Create local styles with theme
+  const themedStyles = createThemedStyles(theme);
+
   return (
-    <SafeAreaView style={[themedStyles.screenContainer, { backgroundColor: 'transparent' }]} edges={['top']}>
-      {/* Custom Header */}
-      <View style={{ 
-        flexDirection: 'row', 
-        alignItems: 'center',
-        paddingHorizontal: 16, 
-        paddingVertical: 8,
-        backgroundColor: 'transparent'
-      }}>
-        <IconButton
-          icon="chevron-left"
-          size={24}
-          onPress={() => router.back()}
-        />
-        <Text 
-          style={{ 
-            flex: 1, 
-            fontSize: 20, 
-            fontWeight: '600', 
-            textAlign: 'center' 
-          }}
-        >
-          {t('settings.title')}
-        </Text>
-        <IconButton
-          icon="home"
-          size={24}
-          onPress={() => router.push('/(tabs)/')}
-        />
-      </View>
-      
+    <ScreenLayout transparentBackground>
       <ScrollView 
         contentInsetAdjustmentBehavior="never"
-        contentContainerStyle={{ paddingTop: 16, paddingBottom: 32, backgroundColor: 'transparent' }}
-        style={{ backgroundColor: 'transparent' }}
+        contentContainerStyle={{ paddingTop: 16, paddingBottom: 32 }}
       >
         {error && (
           <HelperText type="error" style={themedStyles.error}>
@@ -265,24 +244,18 @@ export default function SettingsScreen() {
           <NetworkSettings />
         </View>
 
-        {/* AI Settings */}
-        <View style={themedStyles.settingsSection}>
-          <AISettings 
-            providerConfigs={providerConfigs}
-            summaryConfig={summaryConfig}
-            onUpdateProvider={updateProvider}
-            onUpdateSummary={updateSummary}
-            loading={isLoading}
-            error={error || undefined}
-          />
-        </View>
-
-        {/* AI Models */}
+        {/* AI Settings - updated to link to dedicated screen */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.ai.models.title').toUpperCase()}
+          {t('settings.ai.title', { defaultValue: 'AI SETTINGS' })}
         </Text>
         <View style={themedStyles.settingsSection}>
-          <AIModelSettings key="ai-model-settings-fixed" />
+          <List.Item
+            title={t('settings.ai.title', { defaultValue: 'AI Settings' })}
+            description={t('settings.ai.description', { defaultValue: 'Configure AI providers, models, and summary settings' })}
+            onPress={() => router.push('/(screens)/ai-settings')}
+            left={props => <List.Icon {...props} icon="robot" />}
+            right={props => <List.Icon {...props} icon="chevron-right" />}
+          />
         </View>
 
         {/* Data Management */}
@@ -298,18 +271,6 @@ export default function SettingsScreen() {
             right={props => <List.Icon {...props} icon="chevron-right" />}
           />
         </View>
-
-        {/* Debug Tools (DEV MODE ONLY) */}
-        {__DEV__ && (
-          <>
-            <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-              DEBUG TOOLS (DEV ONLY)
-            </Text>
-            <View style={themedStyles.settingsSection}>
-              <DebugTools />
-            </View>
-          </>
-        )}
 
         {/* User Actions */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
@@ -355,6 +316,6 @@ export default function SettingsScreen() {
           </Dialog>
         </Portal>
       </ScrollView>
-    </SafeAreaView>
+    </ScreenLayout>
   );
 } 
