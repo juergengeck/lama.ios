@@ -24,7 +24,8 @@
     "moduleResolution": "node",
     "types": ["react", "react-native", "node"],
     "typeRoots": ["./node_modules/@types"],
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "noImplicitAny": false
   },
   "include": [
     "**/*.ts",

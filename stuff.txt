@@ -69,3 +69,5 @@ one.leute is in our package root folder, and it contains the sourcecode of the w
 
 
 we want to do the same for a new turbo module for bluetooth. similar to what we did with udp, use existing oss software as template and build a clean stack from it, we will do the same for bluetooth based on react-native-ble. plese write a document ble.md that describes the architecture. start with a high level overview, we will fill in the details when we have the components installed.
+
+      "./plugins/withLlamaFix.js"

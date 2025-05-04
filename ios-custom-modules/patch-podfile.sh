@@ -85,8 +85,8 @@ if [ -n "$POST_INSTALL_END" ]; then
   # Insert before the post_install end
   sed -i '' "${POST_INSTALL_END}i\\
     # Fix llama-rn header issues with a simple bash script\\
-    system('PODS_ROOT=\\\"\#{installer.sandbox.root}\\\" ../scripts/fix-llama-rn-headers.sh')\\
-" "$PODFILE"
+    system('PODS_ROOT=\\\\\\"\\#{installer.sandbox.root}\\\\\\" ../scripts/fix-llama-rn-headers.sh')\\
+  " "$PODFILE"
 fi
 
 # Add a marker to indicate this file has been patched
@@ -95,4 +95,12 @@ echo "# Note: llama.rn podspec is already patched by setup-llama-rn.js" >> "$POD
 echo "# to prevent duplicate header issues" >> "$PODFILE"
 echo "# Patched by patch-podfile.sh for standard llama.rn" >> "$PODFILE"
 
-echo "Podfile patched successfully for standard llama.rn usage" 
+# Now apply fixes to ExpoModulesProvider.swift and other files AFTER pod install
+# (This will be called by package.json script)
+echo "Applying module fixes for UDPModule and Expo modules..."
+node "scripts/fix-udp-modules-build.js"
+
+echo "Podfile patched successfully for standard llama.rn usage"
+
+# AppDelegate is now copied by the setup-udp-modules.js script
+# We don't need to call any additional scripts here

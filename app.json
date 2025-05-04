@@ -30,9 +30,6 @@
         "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos",
         "UIFileSharingEnabled": true
       },
-      "podspecRepos": [
-        "trunk"
-      ],
       "appleTeamId": "26W8AC52QS"
     },
     "android": {
@@ -87,21 +84,8 @@
           }
         }
       ],
-      [
-        "expo-asset",
-        {
-          "ios": {
-            "useFrameworks": "static"
-          }
-        }
-      ],
-      "./udp-module-plugin.js",
       "./udp-direct-module-plugin.js",
       "./llama-rn-plugin.js",
-      "expo-image-picker",
-      "expo-document-picker",
-      "expo-secure-store",
-      "expo-file-system",
       "./plugins/withLlamaFix.js"
     ],
     "scheme": "lama.one",

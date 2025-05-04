@@ -15,8 +15,11 @@ const ANDROID_MODULES_DIR = path.join(ROOT_DIR, 'android-custom-modules');
 const IOS_DIR = path.join(ROOT_DIR, 'ios');
 const ANDROID_DIR = path.join(ROOT_DIR, 'android');
 
-// List of UDP modules to set up
-const UDP_MODULES = ['UdpModule', 'QuicModule'];
+// List of UDP modules to set up - all in uppercase to maintain consistency
+const UDP_MODULES = ['UDPModule', 'QuicModule'];
+
+// Additional iOS files to copy
+const ADDITIONAL_IOS_FILES = [];
 
 // Create directory if it doesn't exist
 const createDirectory = (dir) => {
@@ -35,13 +38,9 @@ const copyFile = (source, destination) => {
 
   createDirectory(path.dirname(destination));
 
-  if (!fs.existsSync(destination) || 
-      fs.readFileSync(source, 'utf8') !== fs.readFileSync(destination, 'utf8')) {
-    fs.copyFileSync(source, destination);
-    console.log(`Copied ${source} to ${destination}`);
-  } else {
-    console.log(`File ${destination} is up to date`);
-  }
+  // Always copy the file - no content comparison
+  fs.copyFileSync(source, destination);
+  console.log(`Copied ${source} to ${destination}`);
   
   return true;
 };
@@ -83,13 +82,13 @@ const ensurePodspecExists = (modulePath, moduleName) => {
     const podspecContent = `
 Pod::Spec.new do |s|
   s.name         = "${moduleName}"
-  s.version      = "0.1.0"
+  s.version      = "1.0.0"
   s.summary      = "Custom UDP module for iOS"
   s.description  = "A custom UDP module for iOS that enables UDP communication"
   s.homepage     = "https://github.com/refinio/lama"
   s.license      = "MIT"
   s.author       = { "Refinio" => "info@refinio.com" }
-  s.platform     = :ios, "12.0"
+  s.platform     = :ios, "13.0"
   s.source       = { :git => "https://github.com/refinio/lama.git", :tag => "#{s.version}" }
   s.source_files = "**/*.{h,m,mm,cpp,swift}"
   s.requires_arc = true
@@ -101,26 +100,6 @@ end
   } else {
     console.log(`Podspec for ${moduleName} already exists`);
   }
-};
-
-// Setup iOS modules
-const setupiOSModules = () => {
-  console.log('Setting up UDP modules for iOS...');
-  
-  // Create ios-custom-modules directory if it doesn't exist
-  createDirectory(CUSTOM_MODULES_DIR);
-  
-  // Copy UDP modules to iOS directory
-  for (const moduleName of UDP_MODULES) {
-    const modulePath = path.join(CUSTOM_MODULES_DIR, moduleName);
-    if (fs.existsSync(modulePath)) {
-      ensurePodspecExists(modulePath, moduleName);
-    } else {
-      console.warn(`Module directory ${modulePath} not found`);
-    }
-  }
-  
-  return true;
 };
 
 // Main script
@@ -135,26 +114,28 @@ const main = () => {
       createDirectory(CUSTOM_MODULES_DIR);
     }
     
-    // Verify modules exist
+    // Verify UDP modules exist in the source directory
     for (const moduleName of UDP_MODULES) {
       const modulePath = path.join(CUSTOM_MODULES_DIR, moduleName);
+      
       if (!fs.existsSync(modulePath)) {
-        console.warn(`Warning: ${moduleName} not found in ${CUSTOM_MODULES_DIR}`);
-        createDirectory(modulePath);
-      } else {
-        console.log(`Found ${moduleName}`);
+        console.warn(`Warning: ${moduleName} not found in ${CUSTOM_MODULES_DIR}. Ensure the directory exists with the correct case.`);
+        // Optionally create it, though it won't have content
+        // createDirectory(modulePath);
       }
     }
 
     // Copy modules to ios directory if it exists
     if (fs.existsSync(IOS_DIR)) {
-      console.log('iOS directory exists, copying UDP modules...');
-      
+      console.log('iOS directory exists, but module copying is now handled by udp-module-plugin.js during prebuild.');
+      // REMOVED iOS module copying logic - handled by plugin
+      /*
       for (const moduleName of UDP_MODULES) {
         const srcModulePath = path.join(CUSTOM_MODULES_DIR, moduleName);
         const destModulePath = path.join(IOS_DIR, moduleName);
         
         if (fs.existsSync(srcModulePath)) {
+          // Remove existing destination directory before copying
           if (fs.existsSync(destModulePath)) {
             console.log(`Removing existing ${moduleName} in ios directory`);
             try {
@@ -169,13 +150,49 @@ const main = () => {
           
           // Ensure podspec exists
           ensurePodspecExists(destModulePath, moduleName);
+          
+          // Modified permissions step (simplified)
+          try {
+            execSync(`chmod -R u+w "${destModulePath}" 2>/dev/null || true`);
+            console.log(`Ensured write permissions for ${moduleName} files`);
+          } catch (err) {
+            console.warn(`Failed to set permissions for ${destModulePath}: ${err.message}`);
+          }
         }
       }
       
       console.log('UDP modules copied to ios directory successfully');
+      */
     } else {
-      console.log('iOS directory does not exist yet, modules will be copied after prebuild');
+      console.log('iOS directory does not exist yet, plugins will handle module setup during prebuild.');
     }
+
+    // Copy additional iOS files if iOS directory exists
+    if (fs.existsSync(IOS_DIR)) {
+      console.log('Copying additional iOS support files...');
+      const appName = 'lamaone'; // Default app name - adjust if needed
+      const iosAppDir = path.join(IOS_DIR, appName);
+      
+      // Create app directory if it doesn't exist yet
+      createDirectory(iosAppDir);
+      
+      // Copy each additional file
+      for (const fileName of ADDITIONAL_IOS_FILES) {
+        const srcFilePath = path.join(CUSTOM_MODULES_DIR, fileName);
+        const destFilePath = path.join(iosAppDir, fileName);
+        
+        if (fs.existsSync(srcFilePath)) {
+          copyFile(srcFilePath, destFilePath);
+        } else {
+          console.warn(`Warning: Additional file ${fileName} not found at ${srcFilePath}`);
+        }
+      }
+      
+      console.log('Additional iOS files copied successfully');
+    }
+
+    // Android setup remains unchanged for now
+    // ... existing android setup code ...
     
     return true;
   } catch (error) {

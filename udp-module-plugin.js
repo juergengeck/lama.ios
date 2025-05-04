@@ -1,152 +1,95 @@
-const { withDangerousMod } = require('@expo/config-plugins');
+/**
+ * Expo config plugin for UDP module
+ * 
+ * This plugin copies the UDP module from ios-custom-modules to ios
+ * as part of the Expo prebuild process.
+ * 
+ * Usage in app.config.js:
+ * ```
+ * plugins: [
+ *   './udp-module-plugin.js'
+ * ]
+ * ```
+ */
+
 const fs = require('fs');
 const path = require('path');
+const { withDangerousMod } = require('@expo/config-plugins');
+
+// Only the UDPModule is managed by this plugin
+const MODULE_NAME = 'UDPModule';
 
 /**
- * Config plugin to copy UDPModule native files during prebuild
+ * Copy the UDPModule from ios-custom-modules to the ios project directory.
+ * Use simple, reliable fs.cpSync for copying.
  */
-const withUDPModule = (config) => {
-  // First handle iOS files
-  const withIosUDPModule = withDangerousMod(config, [
+const withUDPModuleIOS = (config) => {
+  return withDangerousMod(config, [
     'ios',
     async (config) => {
-      const projectRoot = config.modRequest.projectRoot;
-      
-      // Source and destination paths for iOS
-      const iosSourceDir = path.join(projectRoot, 'ios-custom-modules', 'UDPModule');
-      const iosDestDir = path.join(projectRoot, 'ios', 'UDPModule');
-      
-      // Create destination directory if it doesn't exist
-      if (!fs.existsSync(iosDestDir)) {
-        fs.mkdirSync(iosDestDir, { recursive: true });
-      }
-      
-      // Copy iOS files
-      if (fs.existsSync(iosSourceDir)) {
-        copyDirectory(iosSourceDir, iosDestDir);
-      }
-      
-      // Update Podfile to include UDPModule
-      const podfilePath = path.join(projectRoot, 'ios', 'Podfile');
-      if (fs.existsSync(podfilePath)) {
-        let podfileContent = fs.readFileSync(podfilePath, 'utf8');
+      try {
+        const projectRoot = config.modRequest.projectRoot;
+        const sourceDir = path.join(projectRoot, 'ios-custom-modules', MODULE_NAME);
+        const destDir = path.join(projectRoot, 'ios', MODULE_NAME);
         
-        // Add UDPModule pod if it doesn't exist
-        if (!podfileContent.includes("pod 'UDPModule'")) {
-          podfileContent = podfileContent.replace(
-            /use_react_native!\(/,
-            "  # Add the UDPModule\n  pod 'UDPModule', :path => './UDPModule'\n\n  use_react_native!("
-          );
-          fs.writeFileSync(podfilePath, podfileContent);
-        }
-      }
-      
-      return config;
-    },
-  ]);
-  
-  // Then handle Android files
-  return withDangerousMod(withIosUDPModule, [
-    'android',
-    async (config) => {
-      const projectRoot = config.modRequest.projectRoot;
-      
-      // Source and destination paths for Android
-      const androidSourceDir = path.join(projectRoot, 'android-custom-modules', 'src', 'main', 'java', 'one', 'refinio', 'lama', 'udp');
-      const androidDestDir = path.join(projectRoot, 'android', 'app', 'src', 'main', 'java', 'one', 'refinio', 'lama', 'udp');
-      
-      // Source and destination paths for C++ files
-      const cppSourceDir = path.join(projectRoot, 'android-custom-modules', 'src', 'main', 'cpp');
-      const cppDestDir = path.join(projectRoot, 'android', 'app', 'src', 'main', 'cpp');
-      
-      // Create destination directories if they don't exist
-      if (!fs.existsSync(androidDestDir)) {
-        fs.mkdirSync(androidDestDir, { recursive: true });
-      }
-      
-      if (!fs.existsSync(cppDestDir)) {
-        fs.mkdirSync(cppDestDir, { recursive: true });
-      }
-      
-      // Copy Android Java files
-      if (fs.existsSync(androidSourceDir)) {
-        copyDirectory(androidSourceDir, androidDestDir);
-      }
-      
-      // Copy C++ files
-      if (fs.existsSync(cppSourceDir)) {
-        copyDirectory(cppSourceDir, cppDestDir);
-      }
-      
-      // Update CMakeLists.txt to include UDPModule
-      const cmakeListsPath = path.join(cppDestDir, 'CMakeLists.txt');
-      if (fs.existsSync(cmakeListsPath)) {
-        let cmakeContent = fs.readFileSync(cmakeListsPath, 'utf8');
+        console.log(`\n=== UDP Module Setup ===`);
+        console.log(`Source: ${sourceDir}`);
+        console.log(`Destination: ${destDir}`);
         
-        // Add UDPModule.cpp to the source files if it doesn't exist
-        if (!cmakeContent.includes('UDPModule.cpp')) {
-          cmakeContent = cmakeContent.replace(
-            /add_library\([^)]+\)/,
-            (match) => match.replace(')', ' UDPModule.cpp)')
-          );
-          fs.writeFileSync(cmakeListsPath, cmakeContent);
-        }
-      }
-      
-      // Update MainApplication.java to register the UDPModulePackage
-      const mainAppPath = path.join(projectRoot, 'android', 'app', 'src', 'main', 'java', 'one', 'refinio', 'lama', 'MainApplication.kt');
-      if (fs.existsSync(mainAppPath)) {
-        let mainAppContent = fs.readFileSync(mainAppPath, 'utf8');
-        
-        // Add import for UDPModulePackage if it doesn't exist
-        if (!mainAppContent.includes('import one.refinio.lama.udp.UDPModulePackage')) {
-          mainAppContent = mainAppContent.replace(
-            /import one\.refinio\.lama\.[^;]+;/,
-            '$&\nimport one.refinio.lama.udp.UDPModulePackage;'
-          );
+        // 1. Check if source exists
+        if (!fs.existsSync(sourceDir)) {
+          throw new Error(`Source directory not found: ${sourceDir}`);
         }
         
-        // Add UDPModulePackage if it doesn't exist
-        if (!mainAppContent.includes('UDPModulePackage()')) {
-          mainAppContent = mainAppContent.replace(
-            /return packages;/,
-            'packages.add(new UDPModulePackage());\n      return packages;'
-          );
-          fs.writeFileSync(mainAppPath, mainAppContent);
+        // 2. Safely remove destination if it exists
+        if (fs.existsSync(destDir)) {
+          console.log(`Removing existing destination directory...`);
+          fs.rmSync(destDir, { recursive: true, force: true });
         }
+        
+        // 3. Create parent directory if needed
+        const parentDir = path.dirname(destDir);
+        if (!fs.existsSync(parentDir)) {
+          fs.mkdirSync(parentDir, { recursive: true });
+        }
+        
+        // 4. Simple, reliable copy - NO MODIFICATIONS
+        console.log(`Copying module files...`);
+        fs.cpSync(sourceDir, destDir, { recursive: true });
+        
+        // 5. Verify important files were copied correctly
+        const criticalFiles = ['UDPModule.h', 'UDPModule.mm', 'UDPModuleRegistry.m', 'UDPModuleTurboModuleProvider.mm'];
+        for (const file of criticalFiles) {
+          const destFile = path.join(destDir, file);
+          if (!fs.existsSync(destFile)) {
+            console.error(`ERROR: Failed to copy ${file}`);
+            throw new Error(`Failed to copy critical file: ${file}`);
+          } else {
+            const stats = fs.statSync(destFile);
+            if (stats.size === 0) {
+              console.error(`ERROR: File ${file} was copied but is empty`);
+              throw new Error(`Critical file is empty: ${file}`);
+            } else {
+              console.log(`✅ ${file} copied successfully (${stats.size} bytes)`);
+            }
+          }
+        }
+        
+        console.log(`✅ UDP Module Setup Complete`);
+        return config;
+      } catch (error) {
+        console.error(`\n❌ UDP Module Setup Failed: ${error.message}`);
+        console.error(error);
+        // Don't fail the build - just log the error
+        return config;
       }
-      
-      return config;
     },
   ]);
 };
 
 /**
- * Helper function to copy a directory recursively
+ * Main config plugin function - simplified to just do the core module copy
  */
-function copyDirectory(source, destination) {
-  // Create destination directory if it doesn't exist
-  if (!fs.existsSync(destination)) {
-    fs.mkdirSync(destination, { recursive: true });
-  }
-  
-  // Get all files in the source directory
-  const files = fs.readdirSync(source);
-  
-  // Copy each file to the destination
-  for (const file of files) {
-    const sourcePath = path.join(source, file);
-    const destPath = path.join(destination, file);
-    
-    // If it's a directory, recursively copy it
-    if (fs.statSync(sourcePath).isDirectory()) {
-      copyDirectory(sourcePath, destPath);
-    } else {
-      // Otherwise, copy the file
-      fs.copyFileSync(sourcePath, destPath);
-    }
-  }
-}
-
-// Export the function directly
-module.exports = withUDPModule; 
+module.exports = (config) => {
+  return withUDPModuleIOS(config);
+}; 

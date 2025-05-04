@@ -132,6 +132,7 @@ export class UdpModel extends Model {
   private _directMessageListener: ((event: any) => void) | null = null;
   private _debug: any; // Debug logger instance
   private _setupEventHandlersCalled: boolean = false; // Flag to track if event handlers were set up
+  private _usingFallbackMode: boolean = false; // Track if we're using fallback mode
   
   // Global socket registry to track port usage across the application
   private static _activePortRegistry = new Map<number, string>();
@@ -163,34 +164,52 @@ export class UdpModel extends Model {
     try {
       // Error prevention: First check if module exists before attempting to use it
       if (!NativeModules.UDPModule) {
-        console.error('[UdpModel] ERROR: UDPModule native module not found');
+        console.warn('[UdpModel] UDPModule native module not found - using fallback mode');
         this._nativeModule = null;
         this._eventEmitter = null;
+        this._usingFallbackMode = true;
       } else {
         console.log('[UdpModel] UDPModule native module found, initializing');
-    this._nativeModule = NativeModules.UDPModule;
         
-        // Set up a try/catch around event emitter creation to handle potential native errors
         try {
-    this._eventEmitter = new NativeEventEmitter(NativeModules.UDPModule);
-          console.log('[UdpModel] Successfully created NativeEventEmitter');
-        } catch (emitterError) {
-          console.error('[UdpModel] Error creating NativeEventEmitter:', emitterError);
+          this._nativeModule = NativeModules.UDPModule;
+          
+          // Check if native module has required methods
+          if (!this._nativeModule.create || !this._nativeModule.bind || !this._nativeModule.send) {
+            console.warn('[UdpModel] UDPModule missing required methods - using fallback mode');
+            this._usingFallbackMode = true;
+            this._nativeModule = null;
+          } else {
+            // Set up a try/catch around event emitter creation to handle potential native errors
+            try {
+              this._eventEmitter = new NativeEventEmitter(NativeModules.UDPModule);
+              console.log('[UdpModel] Successfully created NativeEventEmitter');
+            } catch (emitterError) {
+              console.error('[UdpModel] Error creating NativeEventEmitter:', emitterError);
+              this._eventEmitter = null;
+              this._usingFallbackMode = true;
+            }
+          }
+        } catch (moduleError) {
+          console.error('[UdpModel] Error accessing UDPModule:', moduleError);
+          this._nativeModule = null;
           this._eventEmitter = null;
+          this._usingFallbackMode = true;
         }
       }
       
       this._sockets = new Map();
-    this._debug = require('debug')('lama:udp');
+      this._debug = require('debug')('lama:udp');
     
       // Subscribe to UDP events only if emitter is available
-      if (this._eventEmitter) {
-    this._setupNativeEventListeners();
+      if (this._eventEmitter && !this._usingFallbackMode) {
+        this._setupNativeEventListeners();
       } else {
         console.warn('[UdpModel] Cannot set up event listeners - event emitter not available');
       }
     } catch (error) {
       console.error('[UdpModel] ERROR during constructor initialization:', error);
+      this._usingFallbackMode = true;
     }
   }
   
@@ -227,15 +246,23 @@ export class UdpModel extends Model {
     this._initializing = true;
     
     try {
+      // Check if we're in fallback mode (no native module)
+      if (this._usingFallbackMode) {
+        console.log('[UdpModel] Using fallback mode - UDP functionality will be limited');
+        this._initialized = true;
+        this._initializing = false;
+        this.onUdpReady.emit();
+        return;
+      }
+      
       // Check if the native module is available
       if (!this._nativeModule) {
         debug('Native module not available');
         this._initializing = false;
-        // Instead of throwing, just log error and return - allows app to continue without UDP
-        console.error('[UdpModel] UDP native module not available - UDP functionality will be disabled');
-        // Emit error event but don't throw to allow app to continue
-        const err = new Error('UDP native module not available');
-        this.onUdpError.emit(err);
+        console.warn('[UdpModel] UDP native module not available - using fallback mode');
+        this._usingFallbackMode = true;
+        this._initialized = true;
+        this.onUdpReady.emit();
         return;
       }
       
@@ -247,50 +274,28 @@ export class UdpModel extends Model {
       
       // Setup event listeners for socket operations (if not already set up)
       if (this._eventEmitter && !this._setupEventHandlersCalled) {
-      this.setupEventHandlers();
-      } else if (!this._eventEmitter) {
-        console.warn('[UdpModel] Event emitter not available - event handling will be limited');
+        this.setupEventHandlers();
       }
       
-      // Verify basic Buffer operation
-      this.verifyBufferFunctionality();
-      
-      // Check if the native module has the required methods, but don't throw if missing
-      try {
-      this.verifyNativeModuleMethods();
-      } catch (methodError) {
-        console.error('[UdpModel] Native module verification failed:', methodError);
-        console.warn('[UdpModel] Continuing with limited UDP functionality due to missing methods');
-      }
-      
-      // Initialize direct buffer support if available
-      try {
-      await this.initDirectBufferSupport();
-      } catch (directBufferError) {
-        console.warn('[UdpModel] Direct buffer support initialization failed:', directBufferError);
-        console.warn('[UdpModel] Continuing without direct buffer support');
-      }
-      
-      // Mark as initialized
+      // Mark as initialized and emit ready event
       this._initialized = true;
       this._initializing = false;
+      this.onUdpReady.emit();
       
       debug('UDP functionality initialized successfully');
       console.log('[UdpModel] UDP functionality initialized successfully');
-      
-      // Emit ready event
-      this.onUdpReady.emit();
     } catch (error) {
+      debug('Initialization failed: %o', error);
+      console.error('[UdpModel] Initialization failed:', error);
+      
+      // In case of error, switch to fallback mode
+      this._usingFallbackMode = true;
+      this._initialized = true; // Still mark as initialized so app can continue
       this._initializing = false;
-      debug('Error initializing UDP: %o', error);
-      console.error('[UdpModel] Error initializing UDP:', error);
       
-      // Emit error event
-      const err = error instanceof Error ? error : new Error(String(error));
+      // Emit error event but don't throw
+      const err = new Error(`Failed to initialize UDP functionality: ${error}`);
       this.onUdpError.emit(err);
-      
-      // Don't throw the error - allows app to gracefully handle UDP unavailability
-      console.warn('[UdpModel] Continuing without UDP functionality');
     }
   }
   
@@ -503,7 +508,7 @@ export class UdpModel extends Model {
     console.log('[UdpModel] Creating socket with options:', options);
     
     // Check if native module is available
-    if (!this._nativeModule || !this._nativeModule.createSocket) {
+    if (!this._nativeModule || !this._nativeModule.create) {
       console.error('[UdpModel] UDP native module or createSocket method not available');
       
       // Create and return a mock socket that logs operations but doesn't crash

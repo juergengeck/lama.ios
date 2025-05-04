@@ -1,0 +1,67 @@
+#!/usr/bin/env node
+
+/**
+ * Script to fix the AppDelegate.swift file after prebuild
+ * Ensures the correct import statement for ExpoModulesCore is used
+ */
+
+const fs = require('fs');
+const path = require('path');
+
+const TARGET_APP_DELEGATE_PATH = path.join(process.cwd(), 'ios/lamaone/AppDelegate.swift');
+
+const fixAppDelegate = () => {
+  console.log('Fixing AppDelegate.swift import...');
+  
+  // Check if target file exists
+  if (!fs.existsSync(TARGET_APP_DELEGATE_PATH)) {
+    console.error(`Error: File not found at ${TARGET_APP_DELEGATE_PATH}`);
+    return false;
+  }
+  
+  try {
+    // Read the AppDelegate file
+    const content = fs.readFileSync(TARGET_APP_DELEGATE_PATH, 'utf8');
+    console.log(`Read ${TARGET_APP_DELEGATE_PATH} successfully.`);
+    
+    // Split into lines
+    const lines = content.split('\n');
+    
+    // Check the first line for ExpoModulesCore - only replace if it's wrong
+    if (lines[0].includes('ExpoModulesCore') && lines[0] !== 'import ExpoModulesCore') {
+      lines[0] = 'import ExpoModulesCore';
+      console.log('Fixed ExpoModulesCore import line');
+      
+      // Write the file back
+      fs.writeFileSync(TARGET_APP_DELEGATE_PATH, lines.join('\n'));
+      console.log(`Updated ${TARGET_APP_DELEGATE_PATH} successfully.`);
+      
+      // Make sure it's writable
+      fs.chmodSync(TARGET_APP_DELEGATE_PATH, '644');
+      console.log(`Updated file permissions for AppDelegate.`);
+    } else if (!lines[0].includes('ExpoModulesCore')) {
+      // If there's no ExpoModulesCore import, replace the first line
+      lines[0] = 'import ExpoModulesCore';
+      console.log('Added ExpoModulesCore import');
+      
+      // Write the file back
+      fs.writeFileSync(TARGET_APP_DELEGATE_PATH, lines.join('\n'));
+      console.log(`Updated ${TARGET_APP_DELEGATE_PATH} successfully.`);
+      
+      // Make sure it's writable
+      fs.chmodSync(TARGET_APP_DELEGATE_PATH, '644');
+      console.log(`Updated file permissions for AppDelegate.`);
+    } else {
+      console.log('ExpoModulesCore import already correct, no changes needed.');
+    }
+    
+    return true;
+  } catch (error) {
+    console.error(`Error: ${error.message}`);
+    return false;
+  }
+};
+
+// Run the function
+const success = fixAppDelegate();
+process.exit(success ? 0 : 1); 

@@ -20,132 +20,143 @@
  * This file implements the provider for the UDP module in the React Native TurboModule system.
  */
 
+// C++ standard headers must come first
+#include <string>
+#include <memory>
+#include <tuple>
+#include <vector>
+#include <unordered_map>
+#include <functional>
+#include <utility>
+#include <algorithm>
+#include <array>
+#include <type_traits>
+
+// React Native includes
 #import <ReactCommon/TurboModuleUtils.h>
 #import <ReactCommon/TurboModule.h>
 #import <React/RCTUtils.h>
 #import <React/RCTBridge+Private.h>
-#import <React/RCTModuleMethod.h>
-#import "UDPModulePackage.h"
+#import <React/RCTEventEmitter.h>
+#import <React/RCTLog.h>
+#import <React/RCTBridgeModule.h>
 
-// Import the Objective-C UDPModule header
-#import "UDPModuleRegister.h"
+// Module-specific includes
+#import "UDPModule.h"
 
-@interface RCTBridge ()
-- (std::shared_ptr<facebook::react::CallInvoker>)jsCallInvoker;
-@end
+using namespace facebook;
+using namespace facebook::react;
 
 /**
- * This file provides the TurboModule provider function that will be included
- * in the React Native initialization process. This ensures the UDPModule
- * can be properly loaded by the React Native runtime.
+ * This file provides the TurboModule provider function for UDPModule.
+ * It follows the React Native 0.79 TurboModule architecture.
  */
 
 namespace facebook {
 namespace react {
 
 /**
- * Wrapper class for UDPModule that bridges the Objective-C implementation to the C++ TurboModule system
+ * UDPModuleTurboModule - TurboModule adapter for UDPModule
+ * This class adapts the Objective-C implementation to the TurboModule system
  */
-class UDPModuleCxxWrapper : public TurboModule {
+class UDPModuleTurboModule : public TurboModule {
 private:
   UDPModule *module_;
 
 public:
-  UDPModuleCxxWrapper(std::shared_ptr<CallInvoker> jsInvoker, UDPModule *module)
-      : TurboModule("UDPModule", jsInvoker), module_(module) {
+  UDPModuleTurboModule(const std::string &name, 
+                        std::shared_ptr<CallInvoker> jsInvoker,
+                        UDPModule *module)
+      : TurboModule(name, jsInvoker), module_(module) {
     
-    // Define methods here to match the JavaScript interface with promises
-    // For each method, the first parameter is the number of arguments
-    // and the second parameter is an object with method metadata
-    // For promise-based methods, we have: (required params + 1) arguments
-    // where the +1 is for the resolver
-    methodMap_["createSocket"] = MethodMetadata{2, {}}; // Options, resolver
-    methodMap_["create"] = MethodMetadata{2, {}}; // Options, resolver (alias for createSocket)
-    methodMap_["bind"] = MethodMetadata{4, {}}; // socketId, port, address, resolver
-    methodMap_["send"] = MethodMetadata{5, {}}; // socketId, data, port, address, resolver
-    methodMap_["close"] = MethodMetadata{2, {}}; // socketId, resolver
-    methodMap_["setBroadcast"] = MethodMetadata{3, {}}; // socketId, flag, resolver
-    methodMap_["setDataEventHandler"] = MethodMetadata{2, {}}; // socketId, resolver
-    methodMap_["addMembership"] = MethodMetadata{4, {}}; // socketId, multicastAddress, interfaceAddress, resolver
-    methodMap_["dropMembership"] = MethodMetadata{4, {}}; // socketId, multicastAddress, interfaceAddress, resolver
-    methodMap_["getAddress"] = MethodMetadata{2, {}}; // socketId, resolver
-    methodMap_["setTTL"] = MethodMetadata{3, {}}; // socketId, ttl, resolver
-    methodMap_["setMulticastTTL"] = MethodMetadata{3, {}}; // socketId, ttl, resolver
-    methodMap_["setMulticastLoopback"] = MethodMetadata{3, {}}; // socketId, flag, resolver
-    methodMap_["getNetworkInterfaces"] = MethodMetadata{1, {}}; // resolver
-    methodMap_["checkNetworkPermissions"] = MethodMetadata{1, {}}; // resolver
-    methodMap_["testEventEmission"] = MethodMetadata{1, {}}; // resolver
-    methodMap_["diagnosticTest"] = MethodMetadata{1, {}}; // resolver
-    
-    // RCTEventEmitter methods
+    // Register methods in the method map
+    methodMap_["createSocket"] = MethodMetadata{2, {}};
+    methodMap_["bind"] = MethodMetadata{4, {}};
+    methodMap_["send"] = MethodMetadata{5, {}};
+    methodMap_["close"] = MethodMetadata{2, {}};
     methodMap_["addListener"] = MethodMetadata{1, {}};
     methodMap_["removeListeners"] = MethodMetadata{1, {}};
   }
   
+  // Method dispatcher - Called by the TurboModule system to invoke methods
   jsi::Value invokeMethod(
       jsi::Runtime &runtime,
       TurboModuleMethodValueKind valueKind,
       const std::string &methodName,
       const jsi::Value *args,
       size_t count) {
-      
-    // Log that method is being invoked (for debugging)
-    NSLog(@"🔄 UDPModuleCxxWrapper: Invoking method %s with %zu args", methodName.c_str(), count);
     
-    // Here we forward method calls to the Objective-C implementation
-    if (!module_) {
-      NSLog(@"❌ UDPModuleCxxWrapper: Module instance is null");
+    // Log method invocation for debugging
+    RCTLogInfo(@"UDPModule TurboModule: Invoking %s with %zu args", methodName.c_str(), count);
+    
+    // Handle RCTEventEmitter methods
+    if (methodName == "addListener" && count > 0 && args[0].isString()) {
+      std::string eventType = args[0].getString(runtime).utf8(runtime);
+      [module_ addListener:[NSString stringWithUTF8String:eventType.c_str()]];
+      return jsi::Value::undefined();
+    } 
+    else if (methodName == "removeListeners" && count > 0 && args[0].isNumber()) {
+      int listenerCount = (int)args[0].getNumber();
+      [module_ removeListeners:listenerCount];
       return jsi::Value::undefined();
     }
     
-    // Use the method map to handle the method call
-    auto methodIt = methodMap_.find(methodName);
-    if (methodIt == methodMap_.end()) {
-      NSLog(@"❌ UDPModuleCxxWrapper: Method %s not found in methodMap_", methodName.c_str());
-      return jsi::Value::undefined();
-    }
-    
-    // The actual call forwarding would be implemented here.
-    // For now, we're just returning undefined as this is just a bridge
-    // The real work is done by the Objective-C module through React Native's
-    // existing module system.
-    
+    // Return undefined for any other methods
     return jsi::Value::undefined();
   }
 };
 
-/**
- * TurboModule provider function that will be registered with the React Native runtime.
- * This function checks if the requested module name is "UDPModule" and returns 
- * the appropriate TurboModule implementation.
- */
-std::shared_ptr<TurboModule> UDPModuleTurboModuleProvider(
-    const std::string &name,
-    const std::shared_ptr<CallInvoker> &jsInvoker,
-    id<RCTTurboModule> module) {
-  
-  if (name == "UDPModule") {
-    // Create a TurboModule instance for UDPModule with the Objective-C module instance
-    return std::make_shared<UDPModuleCxxWrapper>(jsInvoker, (UDPModule *)module);
-  }
-  
-  return nullptr;
-}
-
 } // namespace react
 } // namespace facebook
 
-// Get the module instance from the RCTCxxBridge
-UDPModule *getUDPModuleInstance(RCTBridge *bridge) {
-  return [bridge moduleForClass:[UDPModule class]];
+/**
+ * Provider function - Creates the TurboModule instance
+ * This function is called by the React Native runtime
+ */
+facebook::react::TurboModule* UDPModuleModuleProvider(
+    const std::string& name,
+    std::shared_ptr<facebook::react::CallInvoker> jsInvoker) {
+  
+  // Only respond to our specific module name
+  if (name != "UDPModule") {
+    return nullptr;
+  }
+  
+  // Create an instance of our Objective-C module
+  UDPModule* module = [UDPModule new];
+  
+  // Wrap it in the TurboModule adapter
+  return new facebook::react::UDPModuleTurboModule(name, jsInvoker, module);
 }
 
-// Export the provider function with C++ linkage
-__attribute__((visibility("default")))
-facebook::react::TurboModule *UDPModuleModuleProvider(const std::string &name, std::shared_ptr<facebook::react::CallInvoker> jsInvoker, id<RCTTurboModule> turboModule) {
-  auto module = facebook::react::UDPModuleTurboModuleProvider(name, jsInvoker, turboModule);
-  if (module) {
-    return module.get();
+/**
+ * C-compatible provider function for backward compatibility
+ */
+extern "C" NSObject* UDPModuleModuleProviderBridge(const char* name, id jsInvoker) {
+  // Convert C types to C++ types
+  std::string nameCpp(name);
+  auto callInvoker = (__bridge facebook::react::CallInvoker*)jsInvoker;
+  
+  // Call the C++ version with proper type conversions
+  if (callInvoker != nullptr) {
+    facebook::react::TurboModule* module = UDPModuleModuleProvider(
+      nameCpp, 
+      std::shared_ptr<facebook::react::CallInvoker>(callInvoker)
+    );
+    return (__bridge_transfer NSObject*)module;
   }
+  
   return nullptr;
+}
+
+/**
+ * Provider function for Objective-C TurboModule system
+ */
+extern "C" NSObject* UDPModuleModuleProviderRegistry(NSString* name, id<RCTTurboModuleRegistry> registry) {
+  if (![@"UDPModule" isEqualToString:name]) {
+    return nullptr;
+  }
+  
+  // Create the native module
+  return [UDPModule new];
 } 
