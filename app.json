@@ -61,7 +61,6 @@
         "expo-build-properties",
         {
           "ios": {
-            "useFrameworks": "static",
             "deploymentTarget": "16.0",
             "enableBitcode": false,
             "extraPods": [
@@ -86,8 +85,8 @@
       ],
       "./udp-direct-module-plugin.js",
       "./llama-rn-plugin.js",
-      "./plugins/withLlamaFix.js",
-      "./plugins/withUdpHeaderPaths.js"
+      "./plugins/withUdpHeaderPaths.js",
+      "expo-image-picker"
     ],
     "scheme": "lama.one",
     "experiments": {

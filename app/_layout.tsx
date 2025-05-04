@@ -98,14 +98,15 @@ export default function RootLayout() {
     return <View style={styles.container} />; // Clean loading state
   }
 
+  console.log('[RootLayout] Rendering OneProvider');
   return (
     <OneProvider authenticator={authenticator}>
       <AppThemeProvider>
-        <SettingsProvider>
+        {/* <SettingsProvider> */}
           <NotificationProvider>
             <Slot />
           </NotificationProvider>
-        </SettingsProvider>
+        {/* </SettingsProvider> */}
       </AppThemeProvider>
     </OneProvider>
   );

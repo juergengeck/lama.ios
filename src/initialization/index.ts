@@ -105,11 +105,11 @@ let platformInitialized = false;
 // Define recipe maps for reverse mapping
 const RECIPE_MAPS = new Map<OneObjectTypeNames, Set<string>>();
 
-// Import channelManagerSingleton functions directly without creating dependencies
+// Import channelManagerSingleton functions directly
 import {
-  getChannelManager as getSingletonManager,
-  getChannelManagerInstanceId,
-  hasChannelManager
+  createChannelManager,
+  getChannelManager as getSingletonManager, // Import the getter
+  getChannelManagerInstanceId // Import function to get ID
 } from './channelManagerSingleton';
 
 // Import storage functions from the specific platform implementation
@@ -290,49 +290,69 @@ const initializeMessageBus = async () => {
  * Initialize the model after successful login
  */
 export async function initModel(auth?: MultiUser): Promise<AppModel> {
-  console.log('[Initialization] Initializing model after successful login');
+  console.log('[initModel] Starting model initialization...');
+  if (!auth) {
+    throw new Error('[initModel] Authenticator instance is required');
+  }
   
+  // Check if already initialized
+  if (ModelService.getModel()) {
+     console.warn('[initModel] Model already exists. Returning existing instance.');
+     return ModelService.getModel()!;
+  }
+
   try {
-    // 1. First make sure LeuteModel is created
+    console.log('[initModel] Ensuring platform is loaded...');
+    await ensurePlatformLoaded(); 
+    console.log('[initModel] Platform loaded.');
+    
+    // --- Restore Original Logic Flow --- 
+    // 1. Create and init temporary LeuteModel for ChannelManager
+    console.log('[initModel] Creating temporary LeuteModel...');
     const tempLeuteModel = new LeuteModel(COMMSERVER_URL);
-    console.log('[Initialization] Created temporary LeuteModel for ChannelManager initialization');
-    
-    // 2. Initialize the LeuteModel to ensure it has myMainIdentity
+    console.log('[initModel] Initializing temporary LeuteModel...');
     await tempLeuteModel.init();
-    console.log('[Initialization] Temporary LeuteModel initialized successfully');
-    
-    // 3. Create ChannelManager singleton BEFORE AppModel tries to use it
-    const { createChannelManager } = await import('./channelManagerSingleton');
-    const channelManager = createChannelManager(tempLeuteModel);
-    console.log('[Initialization] ChannelManager singleton created successfully');
-    
-    // 4. Create AppModel now that ChannelManager singleton is ready
-    console.log('[Initialization] Creating AppModel with pre-initialized ChannelManager');
-    const model = new AppModel(COMMSERVER_URL);
-    
-    // Store in ModelService
-    ModelService.setModel(model);
-    
-    // ---> FIX: Set the authenticator instance on the AppModel <--- 
-    if (auth) {
-      console.log('[Initialization] Setting authenticator on AppModel instance');
-      model.setAuth(auth);
-    } else {
-      // This case should ideally not happen if called from onLogin, but log just in case
-      console.warn('[Initialization] initModel called without authenticator instance!');
+    console.log('[initModel] Temporary LeuteModel initialized.');
+
+    // 2. Create ChannelManager singleton using the initialized LeuteModel
+    console.log('[initModel] Creating ChannelManager singleton...');
+    const channelManager = createChannelManager(tempLeuteModel); // Pass LeuteModel
+    if (!channelManager) { // Add check
+        throw new Error('[initModel] Failed to create ChannelManager singleton');
     }
-    
-    // Set logged in state
-    isLoggedIn = true;
-    
-    // Initialize the model
+    console.log('[initModel] ChannelManager singleton created successfully.');
+    // --- End Restore --- 
+
+    // Create the AppModel instance 
+    console.log('[initModel] Creating new AppModel instance...');
+    const model = new AppModel(COMMSERVER_URL); 
+    console.log('[initModel] AppModel instance created.');
+
+    // Set the authenticator instance on the model
+    console.log('[initModel] Setting authenticator on AppModel...');
+    model.setAuth(auth);
+    console.log('[initModel] Authenticator set on AppModel.');
+
+    // Perform asynchronous initialization within AppModel (this likely uses ChannelManager)
+    console.log('[initModel] Calling model.init()...');
     await model.init();
+    console.log('[initModel] model.init() completed.');
+
+    // Register model with the service *after* successful init
+    ModelService.setModel(model);
+    console.log('[initModel] Model initialization successful. Model set in ModelService.');
     
+    // Additional setup like service registration
+    console.log('[initModel] Registering services...');
+    registerServices(model);
+    console.log('[initModel] Services registered.');
+
+    console.log('[initModel] FULL Initialization complete. Returning model.');
     return model;
-  } catch (error: unknown) {
-    console.error('[Initialization] Error initializing model:', error);
-    await clearModel(); // Clean up on error
-    throw error;
+  } catch (error) {
+    console.error('[initModel] CRITICAL ERROR during model initialization:', error);
+    ModelService.clearModel(); 
+    throw error; 
   }
 }
 
@@ -455,14 +475,17 @@ export function getLeuteModel(): any {
  */
 export function getChannelManager(): any {
   console.log('[Initialization] Getting ChannelManager (if exists)');
-  const instance = getSingletonManager();
+  // Use the getter function to retrieve the existing singleton
+  const instance = getSingletonManager(); 
   
   if (!instance) {
     console.warn('[Initialization] No ChannelManager instance exists yet. It must be created after LeuteModel is fully initialized.');
     return undefined;
   }
   
-  console.log(`[Initialization] Retrieved ChannelManager instance with ID: ${getChannelManagerInstanceId()}`);
+  // Use the specific function to get the manager's ID if needed, or instance ID
+  const managerId = getChannelManagerInstanceId ? getChannelManagerInstanceId() : getInstanceIdHash(); 
+  console.log(`[Initialization] Retrieved ChannelManager instance with ID: ${managerId}`);
   return instance;
 }
 
