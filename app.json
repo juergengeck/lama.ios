@@ -86,7 +86,8 @@
       ],
       "./udp-direct-module-plugin.js",
       "./llama-rn-plugin.js",
-      "./plugins/withLlamaFix.js"
+      "./plugins/withLlamaFix.js",
+      "./plugins/withUdpHeaderPaths.js"
     ],
     "scheme": "lama.one",
     "experiments": {
