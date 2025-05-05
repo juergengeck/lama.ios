@@ -26,8 +26,13 @@ const debug = Debug('one:udp:singleton');
 export async function getUDPManager(): Promise<UdpModel> {
   try {
     debug('Getting UdpModel instance');
-    // Use UdpModel's static methods directly
-    const model = await UdpModel.ensureInitialized();
+    // Correct pattern: get instance, then call init if needed
+    const model = UdpModel.getInstance();
+    if (!model.isInitialized()) {
+      debug('UdpModel not initialized, calling init()');
+      await model.init();
+      debug('UdpModel init() complete');
+    }
     return model;
   } catch (error) {
     debug('UdpModel initialization failed: %o', error);

@@ -4,16 +4,17 @@ const path = require('path');
 const child_process = require('child_process');
 
 /**
- * This plugin fixes llama.rn-related build issues by:
+ * This plugin fixes issues with native modules in the React Native New Architecture by:
  * 1. Adding necessary header search paths for React components
  * 2. Fixing duplicate header issues in the Pods project
+ * 3. Ensuring proper TurboModule registration in the iOS build
  */
 const withLlamaFix = (config) => {
   return withDangerousMod(config, [
     'ios',
     async (config) => {
       try {
-        console.log('🔄 Setting up llama.rn fixes');
+        console.log('🔄 Setting up TurboModule fixes for llama.rn and UDP modules');
         
         // Create a Podfile.patch file that applies the fix
         const iosDir = path.join(config.modRequest.platformProjectRoot);
@@ -23,17 +24,28 @@ const withLlamaFix = (config) => {
         if (fs.existsSync(podfilePath)) {
           let podfileContent = fs.readFileSync(podfilePath, 'utf8');
           
+          // Fix folly_flags problem if it exists
+          if (podfileContent.includes(':folly_flags =>')) {
+            console.log('⚠️ Removing unsupported folly_flags from Podfile');
+            podfileContent = podfileContent.replace(
+              /\s*:folly_flags => \[[^\]]+\],/g,
+              ''
+            );
+            fs.writeFileSync(podfilePath, podfileContent);
+            console.log('✅ Removed unsupported folly_flags parameter');
+          }
+          
           // Only add the fix if it's not already there
-          if (!podfileContent.includes('# Fix llama.rn header issues')) {
-            console.log('✏️ Adding llama.rn fix to Podfile');
+          if (!podfileContent.includes('# Fix TurboModule header issues')) {
+            console.log('✏️ Adding TurboModule fixes to Podfile');
             
             // Add our fix to the post_install block
             podfileContent = podfileContent.replace(
               /post_install do \|installer\|/,
               `post_install do |installer|
-    # Fix llama.rn header issues
+    # Fix TurboModule header issues
     installer.pods_project.targets.each do |target|
-      if target.name == 'llama-rn'
+      if ['llama-rn', 'UDPModule', 'UDPDirectModule'].include?(target.name)
         target.build_configurations.each do |config|
           # Fix header search paths for React
           header_search_paths = config.build_settings['HEADER_SEARCH_PATHS'] || '$(inherited)'
@@ -45,7 +57,10 @@ const withLlamaFix = (config) => {
             '"$(PODS_ROOT)/Headers/Public/React"',
             '"$(PODS_ROOT)/Headers/Public/React-RCTEventEmitter"',
             '"$(PODS_ROOT)/Headers/Public/React-cxxreact"',
-            '"$(PODS_ROOT)/Headers/Public/React-jsi"'
+            '"$(PODS_ROOT)/Headers/Public/React-jsi"',
+            '"$(PODS_ROOT)/Headers/Public/ReactCommon"',
+            '"$(PODS_ROOT)/Headers/Public/React-callinvoker"',
+            '"$(PODS_ROOT)/Headers/Public/React-runtimeexecutor"'
           ]
           react_paths.each do |path|
             header_search_paths << path unless header_search_paths.include?(path)
@@ -55,6 +70,23 @@ const withLlamaFix = (config) => {
           # Fix duplicate header issues by making the output directories unique
           if config.build_settings['COPY_HEADERS_RUN_UNIFDEF'] == 'NO'
             config.build_settings['COPY_HEADERS_RUN_UNIFDEF'] = 'YES'
+          end
+          
+          # Enable C++17 for all TurboModules
+          config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++17'
+          
+          # Add folly flags
+          if config.build_settings['OTHER_CFLAGS']
+            config.build_settings['OTHER_CFLAGS'] += ' -DFOLLY_NO_CONFIG -DFOLLY_MOBILE=1 -DFOLLY_USE_LIBCPP=1 -DFOLLY_CFG_NO_COROUTINES=1'
+          else
+            config.build_settings['OTHER_CFLAGS'] = '$(inherited) -DFOLLY_NO_CONFIG -DFOLLY_MOBILE=1 -DFOLLY_USE_LIBCPP=1 -DFOLLY_CFG_NO_COROUTINES=1'
+          end
+          
+          # Enable TurboModule architecture flags
+          if config.build_settings['GCC_PREPROCESSOR_DEFINITIONS']
+            config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'RCT_NEW_ARCH_ENABLED=1'
+          else
+            config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = ['$(inherited)', 'RCT_NEW_ARCH_ENABLED=1']
           end
         end
         
@@ -84,15 +116,29 @@ const withLlamaFix = (config) => {
             );
             
             fs.writeFileSync(podfilePath, podfileContent);
-            console.log('✅ Successfully added llama.rn fixes to Podfile');
+            console.log('✅ Successfully added TurboModule fixes to Podfile');
           } else {
-            console.log('✅ llama.rn fixes already present in Podfile');
+            console.log('✅ TurboModule fixes already present in Podfile');
           }
         } else {
           console.log('❌ Could not find Podfile to patch');
         }
+        
+        // Fix AppDelegate to register the TurboModules correctly if needed
+        const appDelegateFile = path.join(iosDir, config.modRequest.projectName, 'AppDelegate.mm');
+        if (fs.existsSync(appDelegateFile)) {
+          let appDelegate = fs.readFileSync(appDelegateFile, 'utf8');
+          
+          // Make sure AppDelegate has proper TurboModule inclusion
+          if (!appDelegate.includes('#import <ReactCommon/RCTTurboModuleManager.h>') && 
+              !appDelegate.includes('RCTTurboModuleManager')) {
+            console.log('⚠️ The AppDelegate.mm file should be configured for TurboModules');
+            console.log('   Please ensure your AppDelegate has TurboModule initialization code');
+          }
+        }
+        
       } catch (error) {
-        console.error('❌ Error applying llama.rn fixes:', error);
+        console.error('❌ Error applying TurboModule fixes:', error);
       }
       
       return config;

@@ -23,7 +23,7 @@ import { setupDiagnostics } from '../utils/channelEventDiagnostics';
 // Explicitly declare that these are type-only imports which don't affect runtime behavior
 import type { Model } from '@refinio/one.models/lib/models/Model.js';
 import type { QueryOptions } from '@refinio/one.models/lib/models/ChannelManager';
-import type { AuthState, AuthEvent } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
+import type { AuthEvent, AuthState } from '../types/auth';
 import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 // Import implementation classes normally
 import { Model as ModelBase } from '@refinio/one.models/lib/models/Model.js';
@@ -198,7 +198,8 @@ export class AppModel implements Model {
     public state: StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">;
     public services: Map<string, any> = new Map();
     public auth: any;
-    public authState!: AuthState;
+    // Initialize authState to undefined until explicitly set in setAuth
+    public authState!: StateMachine<AuthState, AuthEvent>;
     
     // Private properties
     private _isModelManagerReady: boolean = false;
@@ -238,6 +239,11 @@ export class AppModel implements Model {
         this.state.onStateChange.listen((newState: string, oldState: string) => {
             console.log(`[AppModel] State changed from ${oldState} to ${newState}`);
         });
+        
+        // Initialize auth state machine - but don't set transitions here
+        // They will be set properly in setAuth when we get the actual auth instance
+        this.authState = new StateMachine<AuthState, AuthEvent>();
+        console.log('[AppModel] Created empty auth state machine - will be configured in setAuth');
         
         // Instantiate models immediately
         console.log('[AppModel] Creating LeuteModel');
@@ -628,8 +634,30 @@ export class AppModel implements Model {
     }
 
     setAuth(auth: any) {
+        console.log('[AppModel] Setting auth reference');
+        
+        if (!auth) {
+            console.error('[AppModel] Received null or undefined auth instance in setAuth');
+            return;
+        }
+        
         this.auth = auth;
-        this.authState = auth.authState;
+        
+        // Simply use the auth state machine directly instead of creating our own
+        if (auth.authState) {
+            console.log(`[AppModel] Using auth instance's state machine, current state: ${auth.authState.currentState}`);
+            this.authState = auth.authState;
+            
+            // Add our own listener for logging
+            const disconnect = this.authState.onStateChange.listen((newState: AuthState, oldState: AuthState) => {
+                console.log(`[AppModel] Auth state changed: ${oldState} -> ${newState}`);
+            });
+            
+            // Store disconnect function for cleanup
+            this.disconnectFunctions.push(disconnect);
+        } else {
+            console.error('[AppModel] Auth instance has no state machine');
+        }
     }
 
     /**

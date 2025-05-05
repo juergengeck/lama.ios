@@ -9,9 +9,23 @@ import { ChatModel } from '@src/models/chat/ChatModel';
 import { Chat } from '@src/components/chat/Chat';
 import { getAppModelInstance } from '@src/models/AppModel';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
+// Remove the isTopicEntryPending import
 // Import ONE core types for proper typing
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import type { LLM } from '../../../@OneObjectInterfaces';
+// Fix LLM import to use local type
+import type { LLM } from '@src/types/llm';
+
+// Import proper types to avoid type errors
+import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+
+// Define a proper interface for the instance to avoid type errors
+interface AppInstance {
+  topicModel: TopicModel;
+  channelManager: ChannelManager;
+  leuteModel: LeuteModel;
+}
 
 export default function TopicScreen() {
   // Router for navigation
@@ -43,6 +57,8 @@ export default function TopicScreen() {
     return translated && translated !== key ? translated : t('topics.loading');
   });
   const [isAITopicLoading, setIsAITopicLoading] = React.useState(false);
+  // Track if we've already attempted to load this topic to prevent duplicates
+  const [topicLoadAttempted, setTopicLoadAttempted] = React.useState(false);
 
   // Check if this is an AI chat topic
   const isAITopic = id && typeof id === 'string' && id.startsWith('chat-with-');
@@ -92,7 +108,10 @@ export default function TopicScreen() {
 
   // Initialize chat model
   const [chatModel] = React.useState(() => {
-    if (!instance?.topicModel || !instance?.channelManager || !instance?.leuteModel) {
+    // Type-cast instance to our known interface to avoid type errors
+    const typedInstance = instance as unknown as AppInstance;
+    
+    if (!typedInstance?.topicModel || !typedInstance?.channelManager || !typedInstance?.leuteModel) {
       console.error("[TopicScreen] Missing required models for chat initialization");
       return null;
     }
@@ -119,9 +138,9 @@ export default function TopicScreen() {
     
     // Create ChatModel with all required dependencies including LLMManager and AIAssistantModel
     const newChatModel = new ChatModel(
-      instance.topicModel,
-      instance.channelManager,
-      instance.leuteModel,
+      typedInstance.topicModel,
+      typedInstance.channelManager,
+      typedInstance.leuteModel,
       { 
         llmManager,
         aiAssistantModel // Pass the AIAssistantModel directly
@@ -156,8 +175,14 @@ export default function TopicScreen() {
     return newChatModel;
   });
 
-  // Effect to load topic
+  // Effect to load topic - run ONCE only when first mounting, then only if id changes
   React.useEffect(() => {
+    // Skip if we've already attempted to load this topic
+    if (topicLoadAttempted && id) {
+      console.log(`[TopicScreen] Already attempted to load topic ${id}, skipping duplicate load`);
+      return;
+    }
+
     const loadTopic = async () => {
       if (!chatModel || !id || typeof id !== 'string') {
         setError(t('errors.invalidTopic'));
@@ -165,7 +190,17 @@ export default function TopicScreen() {
         return;
       }
 
+      // If we're already in this topic, don't reload
+      if (chatModel.getCurrentTopicRoom() === id) {
+        console.log(`[TopicScreen] Already in topic room ${id}, skipping duplicate loading`);
+        setIsLoading(false);
+        return;
+      }
+
       try {
+        // Mark that we've attempted to load this topic
+        setTopicLoadAttempted(true);
+        
         updateLoadingPhase('entering');
         console.log(`[TopicScreen] Starting to load topic: ${id}`);
         
@@ -255,6 +290,14 @@ export default function TopicScreen() {
 
     loadTopic();
   }, [chatModel, id, t]);
+  
+  // Reset the load attempt flag when id changes
+  React.useEffect(() => {
+    if (id) {
+      console.log(`[TopicScreen] Topic ID changed to ${id}, resetting load attempt flag`);
+      setTopicLoadAttempted(false);
+    }
+  }, [id]);
 
   // Handle message sending
   const handleSendMessage = async (content: string) => {

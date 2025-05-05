@@ -57,7 +57,11 @@ export const getDeviceDiscoveryModel = (config?: Partial<DeviceDiscoveryConfig>)
 
 // Initialization helpers
 export const ensureUdpInitialized = async (): Promise<UdpModel> => {
-  return await UdpModel.ensureInitialized();
+  const model = UdpModel.getInstance();
+  if (!model.isInitialized()) {
+    await model.init();
+  }
+  return model;
 };
 
 export const ensureQuicInitialized = async (options?: QuicTransportOptions): Promise<QuicModel> => {
@@ -69,7 +73,10 @@ export const ensureDeviceDiscoveryInitialized = async (config?: Partial<DeviceDi
 };
 
 // Direct buffer helpers
-export const getDirectBufferPool = _getDirectBufferPool;
+export const getDirectBufferPool = () => {
+  console.warn('[NetworkIndex] Direct access to DirectBufferPool requested');
+  return _getDirectBufferPool();
+};
 
 export const createDirectBuffer = async (size: number = 1500): Promise<DirectBuffer> => {
   return await getDirectBufferPool().createBuffer(size);
@@ -96,4 +103,13 @@ export function ensureQuicTransportInitialized(): boolean {
     console.error('[QUIC] Failed to initialize transport:', error);
     return false;
   }
-} 
+}
+
+// Utility functions
+export { createError } from '@refinio/one.core/lib/errors.js';
+
+// Type re-exports for convenience
+export type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+
+// Re-export debug factory
+export { default as Debug } from 'debug'; 

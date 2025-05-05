@@ -229,6 +229,12 @@ export class ChatModel {
       throw new Error('Topic ID is required');
     }
 
+    // If we're already in this topic room, return it immediately
+    if (this.currentTopicId === topicId && this.currentTopicRoom) {
+      console.log(`[ChatModel] Already in topic room ${topicId}, returning existing room`);
+      return this.currentTopicRoom;
+    }
+
     console.log(`[ChatModel] Entering topic room for ID: ${topicId}`);
     
     try {
@@ -280,7 +286,9 @@ export class ChatModel {
    * Set current topic and load messages
    */
   async setTopic(topicId: string) {
-    if (this.currentTopicId === topicId) {
+    // If we're already in this topic, skip the operation
+    if (this.currentTopicId === topicId && this.currentTopicRoom) {
+      console.log(`[ChatModel] Already in topic ${topicId}, skipping setTopic operation`);
       return;
     }
     
@@ -291,12 +299,12 @@ export class ChatModel {
       this._messages = [];
       this.currentTopicId = topicId;
       
-      // Enter the topic room
-      this.currentTopicRoom = await this.topicModel.enterTopicRoom(topicId);
+      // Enter the topic room using enterTopicRoom method
+      // This will handle checking for existing room already
+      this.currentTopicRoom = await this.enterTopicRoom(topicId);
       console.log(`[ChatModel] Successfully opened topic room for ${topicId}`);
       
-      // Load messages
-      await this.refreshMessages();
+      // No need to reload messages, enterTopicRoom already does this
     } catch (error) {
       console.error(`[ChatModel] Error setting topic ${topicId}:`, error);
       throw error;
@@ -352,7 +360,7 @@ export class ChatModel {
       }
       
       // Process messages
-      const newMessages = [];
+      const newMessages: ChatMessageCard[] = [];
       
       for (const msg of messageObjects) {
         if (!msg || !msg.data || !msg.dataHash) continue;

@@ -1,20 +1,32 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
-import { Platform } from 'react-native';
+import { Platform, NativeModules } from 'react-native';
 import * as FileSystem from 'expo-file-system';
 // Add import for react-native-fs
 import * as RNFS from 'react-native-fs';
-
-// Import only what we need from llama.rn
-import { initLlama, loadLlamaModelInfo } from 'llama.rn';
-
-// Import the native module interface
-import RNLlama from '../../../external/llama.rn/src/NativeRNLlama';
 
 // Import debugging utilities
 import { getLlamaRNEnvironmentInfo } from '../../utils/llamaRNDebug';
 
 // Use native crypto instead of crypto-js
 import { v4 as uuidv4 } from 'uuid';
+
+// Access module via NativeModules
+const RNLlama = NativeModules.RNLlama;
+
+// Check if the native module exists early
+if (!RNLlama) {
+  const LINKING_ERROR = 
+    `The native module 'RNLlama' is missing. This could be due to various reasons:\n` +
+    `- Make sure 'llama.rn' is correctly installed and linked.\n` +
+    `- If using Fabric (New Architecture), ensure the module supports it and codegen ran.\n` +
+    `- Rebuild your app after changes (pod install, npm install).\n` +
+    `- Check for build errors during the native build process.`;
+  console.error(LINKING_ERROR);
+  // Optionally, throw an error to prevent the app from continuing in a broken state
+  // throw new Error(LINKING_ERROR);
+} else {
+  console.log('[LlamaModel] RNLlama Native Module found.');
+}
 
 /**
  * Helper function to get a LlamaContext from a context ID
@@ -139,10 +151,11 @@ export class LlamaModel {
    */
   public static isAvailable(): boolean {
     try {
-      return typeof initLlama === 'function' && 
-             RNLlama !== null && RNLlama !== undefined;
+      // Check the RNLlama constant derived from NativeModules
+      // Also check if the initContext function exists on the module
+      return RNLlama && typeof RNLlama.initContext === 'function'; 
     } catch (error) {
-      console.error('[LlamaModel] Error checking llama.rn availability:', error);
+      console.error('[LlamaModel] Error checking RNLlama availability via NativeModules:', error);
       return false;
     }
   }
@@ -260,7 +273,7 @@ export class LlamaModel {
   }
   
   /**
-   * Load model file metadata
+   * Load model file metadata and validate file access
    */
   private async loadModelMetadata(modelPath: string): Promise<void> {
     console.log(`[LlamaModel:${this.instanceId}] Loading metadata for ${modelPath}`);
@@ -270,6 +283,7 @@ export class LlamaModel {
       let fileInfo: { exists?: boolean; size?: number; mtime?: number | Date } | null = null;
       
       try {
+        console.log(`[LlamaModel:${this.instanceId}] Checking file using RNFS: ${modelPath}`);
         const stats = await RNFS.stat(modelPath);
         if (stats && stats.isFile()) {
           fileInfo = {
@@ -277,9 +291,10 @@ export class LlamaModel {
             size: stats.size,
             mtime: stats.mtime
           };
+          console.log(`[LlamaModel:${this.instanceId}] RNFS stats: exists=${true}, size=${stats.size}`);
         }
-      } catch (rnfsError) {
-        console.log(`[LlamaModel:${this.instanceId}] RNFS error, trying Expo FileSystem`);
+      } catch (rnfsError: any) {
+        console.log(`[LlamaModel:${this.instanceId}] RNFS error, trying Expo FileSystem:`, rnfsError);
         try {
           const expoInfo = await FileSystem.getInfoAsync(modelPath, { size: true }) as FileInfoWithSize;
           if (expoInfo.exists) {
@@ -288,9 +303,11 @@ export class LlamaModel {
               size: expoInfo.size,
               mtime: expoInfo.modificationTime
             };
+            console.log(`[LlamaModel:${this.instanceId}] Expo FileSystem info: exists=${expoInfo.exists}, size=${expoInfo.size}`);
           }
-        } catch (expoError) {
+        } catch (expoError: any) {
           console.warn(`[LlamaModel:${this.instanceId}] Failed to get file info:`, expoError);
+          throw new Error(`Failed to access model file: ${expoError?.message || 'Unknown error'}`);
         }
       }
       
@@ -302,18 +319,23 @@ export class LlamaModel {
             : fileInfo.mtime;
         }
         console.log(`[LlamaModel:${this.instanceId}] Model file size: ${this.size} bytes`);
+        
+        // Check minimum model size - GGUF models should be at least 1MB
+        if (this.size < 1024 * 1024) {
+          throw new Error(`Model file too small (${this.size} bytes). Potentially corrupted or incomplete.`);
+        }
       } else {
         throw new Error(`File not found or empty: ${modelPath}`);
       }
       
-      // Try to load additional model info
-      try {
-        const modelInfo = await loadLlamaModelInfo(modelPath);
-        this.parameters = (modelInfo as any).nParams || 0;
-        console.log(`[LlamaModel:${this.instanceId}] Model parameters: ${this.parameters}`);
-      } catch (infoError) {
-        console.warn(`[LlamaModel:${this.instanceId}] Could not load model info:`, infoError);
+      // Check if the path contains simulator path which might cause issues
+      if (Platform.OS === 'ios' && modelPath.includes('CoreSimulator')) {
+        console.log(`[LlamaModel:${this.instanceId}] Model is in simulator path - this is expected but might affect performance`);
       }
+      
+      // Skip modelInfo function call - it's causing a crash
+      console.log(`[LlamaModel:${this.instanceId}] Skipping model info loading to avoid crash`);
+      
     } catch (error) {
       console.error(`[LlamaModel:${this.instanceId}] Error loading model metadata:`, error);
       throw error;
@@ -367,10 +389,16 @@ export class LlamaModel {
         await this.releaseContext();
       }
       
-      // Verify llama.rn is available
+      // Verify RNLlama is available via the constant
       if (!LlamaModel.isAvailable()) {
-        throw new Error('llama.rn module not available');
+        throw new Error('RNLlama native module not available or initContext method missing');
       }
+      
+      // Log the available methods on RNLlama for debugging
+      console.log(`[LlamaModel:${this.instanceId}] Available RNLlama methods: ${Object.keys(RNLlama).filter(key => typeof RNLlama[key] === 'function').join(', ')}`);
+      
+      // Log Native module info
+      console.log(`[LlamaModel:${this.instanceId}] RNLlama API check: initContext=${typeof RNLlama.initContext}, completion=${typeof RNLlama.completion}, releaseContext=${typeof RNLlama.releaseContext}`);
       
       // Load model metadata
       await this.loadModelMetadata(modelPath);
@@ -378,48 +406,73 @@ export class LlamaModel {
       // Prepare memory for model loading
       await ensureMemoryAvailable();
       
-      // Prepare initialization parameters
-      const params: ModelInitParams = {
+      // Check if model file exists in source path
+      console.log(`[LlamaModel:${this.instanceId}] Verified model file exists with size: ${this.size} bytes`);
+      
+      // Generate a unique context ID - using a simple timestamp
+      // This is sufficient for our purposes as initialization is serialized
+      const contextId = Date.now();
+      
+      // Optimized parameters for simulator environment
+      // Based on reviewing the RNLlamaContext.mm implementation
+      const params = {
         model: modelPath,
-        n_ctx: 2048,
-        n_threads: 4,
-        use_mlock: true,
-        vocab_only: false,
-        no_gpu_devices: true  // Force CPU-only execution to prevent Metal shader issues
+        n_ctx: 4096,                // Increased to standard context size for chat models
+        n_threads: 2,               // Limit threads for simulator
+        use_mlock: true,            // Keep in memory
+        no_gpu_devices: true,       // Force CPU only (critical for simulator)
+        vocab_only: false,          // Need full model
       };
       
-      console.log(`[LlamaModel:${this.instanceId}] Initialization params:`, JSON.stringify(params));
+      console.log(`[LlamaModel:${this.instanceId}] Optimized params for simulator: ${JSON.stringify(params)}`);
       
       try {
-        // Initialize the model with clear error handling
-        console.log(`[LlamaModel:${this.instanceId}] Calling initLlama with path: ${modelPath}`);
-        const context = await initLlama(params);
-        console.log(`[LlamaModel:${this.instanceId}] initLlama result:`, JSON.stringify(context));
+        // Initialize the model via RNLlama.initContext, which takes a contextId first
+        console.log(`[LlamaModel:${this.instanceId}] Calling RNLlama.initContext with ID: ${contextId}`);
+        
+        // Try-catch with more detailed logging
+        let context;
+        try {
+          context = await RNLlama.initContext(contextId, params);
+          console.log(`[LlamaModel:${this.instanceId}] initContext succeeded`);
+        } catch (specificError: any) {
+          console.error(`[LlamaModel:${this.instanceId}] initContext failed with specific error:`, specificError);
+          console.error(`[LlamaModel:${this.instanceId}] Error details: ${specificError?.message || 'Unknown error'}, code: ${specificError?.code || 'none'}`);
+          
+          // Check for simulator-specific issues
+          if (Platform.OS === 'ios' && modelPath.includes('CoreSimulator')) {
+            console.warn(`[LlamaModel:${this.instanceId}] Model loading in simulator can be problematic. Consider testing on a real device.`);
+          }
+          
+          throw specificError;
+        }
+        
+        console.log(`[LlamaModel:${this.instanceId}] initContext result type: ${typeof context}`);
+        if (context) {
+          console.log(`[LlamaModel:${this.instanceId}] initContext result:`, context);
+        }
         
         // Verify the context is valid
         if (!context) {
-          console.error(`[LlamaModel:${this.instanceId}] initLlama returned null or undefined`);
-          throw new Error('Null context returned from initLlama');
+          console.error(`[LlamaModel:${this.instanceId}] initContext returned null or undefined`);
+          throw new Error('Null context returned from initContext');
         }
         
         if (typeof context !== 'object') {
-          console.error(`[LlamaModel:${this.instanceId}] initLlama returned non-object:`, context);
-          throw new Error(`Invalid context type returned from initLlama: ${typeof context}`);
+          console.error(`[LlamaModel:${this.instanceId}] initContext returned non-object:`, context);
+          throw new Error(`Invalid context type returned from initContext: ${typeof context}`);
         }
         
-        console.log(`[LlamaModel:${this.instanceId}] Context properties:`, Object.keys(context));
+        // Create a context info object with the contextId we supplied
+        // The native module might return its own ID or other data
+        this.activeContext = {
+          id: contextId,
+          gpu: false, // Don't try to access potentially missing props
+          reasonNoGPU: '',
+          model: {}
+        };
         
-        // Verify we have an ID
-        if (typeof (context as any).id === 'undefined') {
-          console.error(`[LlamaModel:${this.instanceId}] Context missing required ID property:`, context);
-          throw new Error('Context returned from initLlama is missing ID property');
-          }
-        
-        // Simply store the context as-is from the library
-        this.activeContext = context as any as LlamaContextInfo;
-        
-        // Log success
-        console.log(`[LlamaModel:${this.instanceId}] Model initialized successfully: ID=${this.activeContext.id}, GPU=${this.activeContext.gpu || false}`);
+        console.log(`[LlamaModel:${this.instanceId}] Model initialized successfully: ID=${contextId}`);
         
         // Update state and emit event
         this.setState('ready');
@@ -427,24 +480,15 @@ export class LlamaModel {
         
         return true;
       } catch (initError) {
-        // Specific error logging for initialization errors
-        console.error(`[LlamaModel:${this.instanceId}] Model initialization error:`, initError);
-        
-        if (initError instanceof Error) {
-          console.error(`[LlamaModel:${this.instanceId}] Error details:`, {
-            message: initError.message,
-            name: initError.name,
-            stack: initError.stack,
-            code: (initError as any).code
-          });
-        }
-        
+        console.error(`[LlamaModel:${this.instanceId}] Error during RNLlama.initContext call:`, initError);
+        this.recordFailure(modelPath);
+        this.setState('error'); 
         throw initError;
       }
-    } catch (error) {
-      console.error(`[LlamaModel:${this.instanceId}] Model initialization failed:`, error);
+    } catch (outerError) {
+      console.error(`[LlamaModel:${this.instanceId}] Failed to initialize model ${modelPath}:`, outerError);
       this.recordFailure(modelPath);
-      this.setState('error');
+      this.setState('error'); 
       return false;
     }
   }
@@ -464,7 +508,7 @@ export class LlamaModel {
       this.setState('generating');
       
       // Combine default and custom parameters
-      const params: any = {
+      const params = {
         prompt,
         ...this.defaultCompletionParams,
         ...options
@@ -476,13 +520,13 @@ export class LlamaModel {
       const contextId = this.activeContext.id;
       console.log(`[LlamaModel:${this.instanceId}] Using context with ID: ${contextId}`);
       
-      // Verify RNLlama has the completion function
-      if (typeof RNLlama.completion !== 'function') {
-        throw new Error('completion function not available in RNLlama');
+      // Verify RNLlama constant and completion function exist
+      if (!RNLlama || typeof RNLlama.completion !== 'function') {
+        throw new Error('completion function not available in RNLlama native module');
       }
       
       console.log(`[LlamaModel:${this.instanceId}] Calling RNLlama.completion with ID: ${contextId}`);
-      
+      // Call completion on the RNLlama constant
       const result = await RNLlama.completion(contextId, params);
       
       console.log(`[LlamaModel:${this.instanceId}] Completion result type: ${typeof result}`);
@@ -510,28 +554,8 @@ export class LlamaModel {
       
       return text || '';
     } catch (error) {
-      console.error(`[LlamaModel:${this.instanceId}] Completion error:`, error);
-      
-      if (error instanceof Error) {
-        console.error(`[LlamaModel:${this.instanceId}] Completion error details:`, {
-          message: error.message,
-          name: error.name,
-          stack: error.stack,
-          code: (error as any).code
-        });
-      }
-      
-      // If error seems context-related, set error state
-      if (error instanceof Error && 
-          (error.message.includes('context') || 
-           error.message.includes('model') || 
-           error.message.includes('llama'))) {
-        this.setState('error');
-      } else {
-        // For other errors, assume transient and return to ready
-        this.setState('ready');
-      }
-      
+      console.error(`[LlamaModel:${this.instanceId}] Completion failed:`, error);
+      this.setState('error'); // Set error state on failure
       throw error;
     }
   }
@@ -553,26 +577,16 @@ export class LlamaModel {
     this.activeContext = null;
     
     try {
-      console.log(`[LlamaModel:${this.instanceId}] Calling RNLlama.releaseContext with ID: ${contextId}`);
-      
       // Verify RNLlama has the function
       if (typeof RNLlama.releaseContext !== 'function') {
         throw new Error('releaseContext function not available in RNLlama');
       }
       
+      console.log(`[LlamaModel:${this.instanceId}] Calling RNLlama.releaseContext with ID: ${contextId}`);
       await RNLlama.releaseContext(contextId);
       console.log(`[LlamaModel:${this.instanceId}] Context released successfully`);
     } catch (error) {
       console.error(`[LlamaModel:${this.instanceId}] Error releasing context:`, error);
-      
-      if (error instanceof Error) {
-        console.error(`[LlamaModel:${this.instanceId}] Release error details:`, {
-          message: error.message,
-          name: error.name,
-          stack: error.stack,
-          code: (error as any).code
-        });
-      }
     }
     
     this.setState('released');
@@ -624,33 +638,12 @@ export class LlamaModel {
 }
 
 /**
- * Helper function to ensure sufficient memory is available
- * before initializing a model
+ * Helper to ensure sufficient memory (placeholder)
  */
 async function ensureMemoryAvailable(): Promise<void> {
-  try {
-    console.log('[LlamaModel] Ensuring memory is available');
-    
-    // Try to force garbage collection if available
-    const gcFunc = (globalThis as any).gc;
-    if (typeof gcFunc === 'function') {
-      console.log('[LlamaModel] Forcing garbage collection');
-      gcFunc();
-    }
-    
-    // Create and release temporary objects to help trigger cleanup
-    const tempArr = [];
-    for (let i = 0; i < 10; i++) {
-      tempArr.push(new Array(1000).fill(0));
-    }
-    tempArr.length = 0;
-    
-    // Wait a moment for memory to stabilize
-    await new Promise(resolve => setTimeout(resolve, 50));
-    
-    console.log('[LlamaModel] Memory preparation complete');
-  } catch (error) {
-    console.warn('[LlamaModel] Error during memory preparation:', error);
-    // Continue anyway, this is just an optimization
-  }
+  // TODO: Implement actual memory check and cleanup if needed
+  console.warn('[LlamaModel] ensureMemoryAvailable() is currently a placeholder.');
+  // Comment out potentially problematic line causing linter error
+  // const args: any[] = []; 
+  // Math.max(...args); // Example line causing error
 } 

@@ -1,109 +1,102 @@
-const { withPodfileProperties, withDangerousMod } = require('@expo/config-plugins');
+const { withDangerousMod } = require('@expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
 
-const UDPModulePodName = 'UDPModule';
-const UDPDirectModulePodName = 'UDPDirectModule';
+const UDPModuleTargetName = 'UDPModule';
+const UDPDirectModuleTargetName = 'UDPDirectModule';
+const LlamaRnTargetName = 'llama-rn'; // Add llama-rn target name
 
-// Path needed for React Native C++ headers (TurboModules)
-const requiredHeaderSearchPath = '\"$(PODS_ROOT)/Headers/Public/ReactCommon\"'; // Escaped quotes for Podfile string
+// Additional header paths needed for native modules with the new architecture
+const requiredHeaderSearchPaths = [
+  '\"$(PODS_ROOT)/Headers/Public/ReactCommon\"',       // Basic ReactCommon headers
+  '\"$(PODS_ROOT)/Headers/Public/React-jsi\"',         // JSI headers
+  '\"$(PODS_ROOT)/Headers/Public/React-Core\"',        // React Core headers
+  '\"$(PODS_ROOT)/../../node_modules/react-native/ReactCommon\"', // ReactCommon from node_modules
+  '\"$(PODS_ROOT)/../../node_modules/react-native/ReactCommon/jsi\"', // JSI from node_modules
+  '\"$(PODS_ROOT)/../../node_modules/react-native/ReactCommon/react/nativemodule/core\"' // TurboModule core
+];
 
 // Unique marker for our addition to avoid adding it multiple times
-const headerPatchMarker = '# Add header search paths for UDP modules (withUdpHeaderPaths)';
+const headerPatchMarker = '# Add header search paths for UDP and Llama modules (withUdpHeaderPaths)';
 
+/**
+ * This plugin adds proper header search paths for UDP modules
+ * to ensure compatibility with React Native's new architecture.
+ */
 const withUdpHeaderPaths = (config) => {
-  // Using withDangerousMod to modify the Podfile text, specifically the post_install hook
   return withDangerousMod(config, [
     'ios',
     async (config) => {
-      const { projectRoot } = config.modRequest;
-      const podfilePath = path.join(projectRoot, 'ios', 'Podfile');
-      let podfileContent = fs.readFileSync(podfilePath, 'utf8');
-
-      console.log(`[withUdpHeaderPaths] Modifying Podfile post_install hook for UDP header paths...`);
-
-      // Check if the patch is already applied
-      if (podfileContent.includes(headerPatchMarker)) {
-        console.log(`[withUdpHeaderPaths] Header path fix already present in Podfile post_install.`);
-        return config;
-      }
-
-      // Prepare the code snippet to inject into the post_install hook
-      const postInstallSnippet = `
-    ${headerPatchMarker}
+      try {
+        console.log('🔍 Setting up UDP module header search paths');
+        
+        const iosDir = path.join(config.modRequest.platformProjectRoot);
+        const podfilePath = path.join(iosDir, 'Podfile');
+        
+        if (fs.existsSync(podfilePath)) {
+          let podfileContent = fs.readFileSync(podfilePath, 'utf8');
+          
+          // Check if we already added UDP header paths
+          if (!podfileContent.includes('# UDP Module-specific header paths')) {
+            console.log('✏️ Adding UDP module header search paths to Podfile');
+            
+            // Add UDP header paths configuration
+            podfileContent = podfileContent.replace(
+              /post_install do \|installer\|/,
+              `post_install do |installer|
+    # UDP Module-specific header paths
     installer.pods_project.targets.each do |target|
-      if ['${UDPModulePodName}', '${UDPDirectModulePodName}'].include?(target.name)
-        puts "[withUdpHeaderPaths] Modifying build settings for target: #{target.name}"
+      if ['UDPModule', 'UDPDirectModule'].include?(target.name)
         target.build_configurations.each do |config|
-          header_search_paths = config.build_settings['HEADER_SEARCH_PATHS'] || '$(inherited)'
-          if header_search_paths.is_a?(String)
-            header_search_paths = header_search_paths.split(' ')
-          elsif header_search_paths.nil?
-             header_search_paths = [] # Initialize if nil
+          # Add UDP module headers
+          udp_header_paths = config.build_settings['HEADER_SEARCH_PATHS'] || '$(inherited)'
+          if udp_header_paths.is_a?(String)
+            udp_header_paths = udp_header_paths.split(' ')
           end
-          # Ensure inherited is present if not already
-          unless header_search_paths.include?('$(inherited)')
-             header_search_paths.unshift('$(inherited)')
+          
+          # Add specific paths needed for UDP modules
+          paths_to_add = [
+            '"$(PODS_ROOT)/Headers/Public/React-RCTNetwork"',
+            '"$(PODS_ROOT)/Headers/Public/React-TurboModule"',
+            '"$(PODS_ROOT)/Headers/Public/RCTTypeSafety"',
+            '"$(PODS_ROOT)/Headers/Public/React-jsi"',
+            '"$(PODS_ROOT)/Headers/Public/ReactCommon"'
+          ]
+          
+          paths_to_add.each do |path|
+            udp_header_paths << path unless udp_header_paths.include?(path)
           end
-          # Add our required path if missing
-          unless header_search_paths.include?('${requiredHeaderSearchPath}')
-            header_search_paths << '${requiredHeaderSearchPath}'
-            config.build_settings['HEADER_SEARCH_PATHS'] = header_search_paths
-            puts "[withUdpHeaderPaths]   Updated HEADER_SEARCH_PATHS for config: #{config.name}"
-          else 
-             puts "[withUdpHeaderPaths]   HEADER_SEARCH_PATHS already includes required path for config: #{config.name}"
+          
+          config.build_settings['HEADER_SEARCH_PATHS'] = udp_header_paths
+          
+          # Also ensure proper preprocessor macro for TurboModule
+          if !config.build_settings['GCC_PREPROCESSOR_DEFINITIONS']
+            config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = ['$(inherited)']
+          end
+          
+          unless config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].include?('RCT_NEW_ARCH_ENABLED=1')
+            config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'RCT_NEW_ARCH_ENABLED=1'
           end
         end
       end
-    end
-`;
-
-      // Find the post_install hook
-      const postInstallMatch = podfileContent.match(/^(\s*)post_install do \|installer\|/m);
-
-      if (postInstallMatch) {
-        const indent = postInstallMatch[1] || '  '; // Default indent if none captured
-        // Find the end of the existing react_native_post_install block or the start of the next block
-        const reactNativePostInstallEndMatch = podfileContent.indexOf('react_native_post_install(', postInstallMatch.index);
-        let insertPos = -1;
-        if (reactNativePostInstallEndMatch !== -1) {
-             // Find the closing parenthesis of the react_native_post_install call
-             let parenCount = 0;
-             let searchIndex = reactNativePostInstallEndMatch + 'react_native_post_install('.length;
-             for (; searchIndex < podfileContent.length; searchIndex++) {
-                 if (podfileContent[searchIndex] === '(') parenCount++;
-                 if (podfileContent[searchIndex] === ')') parenCount--;
-                 if (parenCount < 0) break; // Found the closing paren
-             }
-             insertPos = podfileContent.indexOf('\n', searchIndex) + 1; // Insert on the next line
-        } else {
-            // If react_native_post_install is not found, insert just after the hook declaration
-             insertPos = podfileContent.indexOf('\n', postInstallMatch.index) + 1;
-        }
-
-        if (insertPos > 0) {
-             // Indent the snippet correctly
-            const indentedSnippet = postInstallSnippet.split('\n').map(line => indent + line).join('\n');
-             podfileContent = 
-                podfileContent.slice(0, insertPos) + 
-                indentedSnippet +
-                podfileContent.slice(insertPos);
-
+    end`
+            );
+            
             fs.writeFileSync(podfilePath, podfileContent);
-             console.log(`[withUdpHeaderPaths] Successfully added header path fix to Podfile post_install hook.`);
+            console.log('✅ Successfully added UDP module header paths to Podfile');
+          } else {
+            console.log('✅ UDP module header paths already present in Podfile');
+          }
         } else {
-             console.warn('[withUdpHeaderPaths] Could not determine insertion point within post_install hook.');
+          console.log('❌ Could not find Podfile to patch');
         }
-
-      } else {
-        console.warn('[withUdpHeaderPaths] Could not find post_install hook in Podfile.');
+      } catch (error) {
+        console.error('❌ Error applying UDP header paths fix:', error);
       }
-
+      
       return config;
     },
   ]);
 };
-
-// Need fs and path for file operations
-const fs = require('fs');
-const path = require('path');
 
 module.exports = withUdpHeaderPaths; 

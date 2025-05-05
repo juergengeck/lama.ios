@@ -158,6 +158,12 @@ export async function clearModel(): Promise<void> {
  * This happens BEFORE login - minimal setup only
  */
 export async function createInstance(): Promise<MultiUser> {
+  // Check if instance already exists
+  if (authInstance) {
+    console.log('[Initialization] Reusing existing authenticator instance');
+    return authInstance;
+  }
+
   console.log('[Initialization] Creating minimal authenticator instance');
   
   try {
@@ -184,9 +190,49 @@ export async function createInstance(): Promise<MultiUser> {
       ]) as unknown as Map<keyof OneVersionedObjectInterfaces, Set<string>>
     });
     
+    // Log the state to confirm it's properly initialized by the constructor
+    console.log(`[Initialization] Auth state after creation: ${authInstance.authState?.currentState || 'undefined'}`);
+    
+    // Attach handlers once - only the first time we create the instance
+    await attachAuthHandlers(authInstance);
+    
+    console.log('[Initialization] Authenticator instance created');
+    return authInstance;
+  } catch (error) {
+    console.error('[Initialization] Error creating authenticator instance:', error);
+    throw error;
+  }
+}
+
+// Track if handlers have been attached to prevent multiple attachments
+let handlersAttached = false;
+
+/**
+ * Attach login/logout handlers to the authenticator
+ * This is separated to ensure we only attach handlers once
+ */
+async function attachAuthHandlers(auth: MultiUser): Promise<void> {
+  if (handlersAttached) {
+    console.log('[Initialization] Auth handlers already attached, skipping');
+    return;
+  }
+  
+  console.log('[Initialization] Attaching auth handlers...');
+  
+  try {
+    // Add debug log for initial state
+    console.log(`[Initialization] Auth state before handler attachment: ${auth.authState?.currentState}`);
+    
+    // Log listener attachment
+    console.log('[Initialization] Adding auth state change listener for debugging');
+    const debugUnsubscribe = auth.authState.onStateChange.listen((fromState, toState) => {
+      console.log(`[Initialization] AUTH STATE CHANGE: ${fromState} -> ${toState}`);
+    });
+    
     // Set up login/logout handlers
-    authInstance.onLogin(async (instanceName, _secret) => {
-      console.log(`[Initialization] Login successful for instance: ${instanceName}`);
+    console.log('[Initialization] Attaching onLogin handler');
+    auth.onLogin(async (instanceName, _secret) => {
+      console.log(`[Initialization] Login handler triggered for instance: ${instanceName}`);
       isLoggedIn = true;
       
       // A. Initialize storage *after* login, *before* model initialization
@@ -215,7 +261,7 @@ export async function createInstance(): Promise<MultiUser> {
       // B. Initialize model after storage is ready
       try {
         console.log('[Initialization] Initializing model after successful login and storage setup');
-        await initModel(authInstance);
+        await initModel(auth);
         console.log('[Initialization] Model initialized successfully after login');
       } catch (error: any) { // Use any or unknown
         console.error('[Initialization] Failed to initialize model after login:', error);
@@ -225,8 +271,9 @@ export async function createInstance(): Promise<MultiUser> {
       }
     });
     
-    authInstance.onLogout(async () => {
-      console.log('[Initialization] Logout detected');
+    console.log('[Initialization] Attaching onLogout handler');
+    auth.onLogout(async () => {
+      console.log('[Initialization] Logout handler triggered');
       const wasLoggedIn = isLoggedIn; // Store previous state
       isLoggedIn = false; // Update state immediately
       
@@ -258,10 +305,21 @@ export async function createInstance(): Promise<MultiUser> {
       }
     });
     
-    console.log('[Initialization] Authenticator instance created');
-    return authInstance;
+    // Add additional test trigger to verify handlers are working
+    setTimeout(() => {
+      console.log('[Initialization] Testing auth state listener responsiveness...');
+      try {
+        // Just log current state to verify listener is alive
+        console.log(`[Initialization] Current auth state: ${auth.authState?.currentState}`);
+      } catch (error) {
+        console.error('[Initialization] Error in auth state listener test:', error);
+      }
+    }, 3000);
+    
+    handlersAttached = true;
+    console.log('[Initialization] Auth handlers attached successfully');
   } catch (error) {
-    console.error('[Initialization] Error creating authenticator instance:', error);
+    console.error('[Initialization] Error attaching auth handlers:', error);
     throw error;
   }
 }
@@ -295,10 +353,11 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
     throw new Error('[initModel] Authenticator instance is required');
   }
   
-  // Check if already initialized
-  if (ModelService.getModel()) {
-     console.warn('[initModel] Model already exists. Returning existing instance.');
-     return ModelService.getModel()!;
+  // Check if already initialized - return existing model if available
+  const existingModel = ModelService.getModel();
+  if (existingModel) {
+     console.log('[initModel] Model already initialized. Returning existing instance.');
+     return existingModel;
   }
 
   try {
@@ -333,14 +392,22 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
     model.setAuth(auth);
     console.log('[initModel] Authenticator set on AppModel.');
 
+    // Register model with the service *before* init to prevent race conditions
+    // where other code might try to get the model during initialization
+    console.log('[initModel] Registering model with ModelService (before init)');
+    ModelService.setModel(model);
+
     // Perform asynchronous initialization within AppModel (this likely uses ChannelManager)
     console.log('[initModel] Calling model.init()...');
-    await model.init();
-    console.log('[initModel] model.init() completed.');
-
-    // Register model with the service *after* successful init
-    ModelService.setModel(model);
-    console.log('[initModel] Model initialization successful. Model set in ModelService.');
+    try {
+      await model.init();
+      console.log('[initModel] model.init() completed.');
+    } catch (error) {
+      // If init fails, remove from ModelService to allow retry
+      console.error('[initModel] model.init() failed, clearing from ModelService:', error);
+      ModelService.clearModel(); 
+      throw error;
+    }
     
     // Additional setup like service registration
     console.log('[initModel] Registering services...');

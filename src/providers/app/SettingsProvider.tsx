@@ -68,13 +68,14 @@ const defaultProviderConfigs: Record<string, LLMSettings> = {
     modified: Date.now(),
     createdAt: new Date().toISOString(),
     lastUsed: new Date().toISOString(),
-    llm: '',
-    enabled: false,
+    llm: '', // Requires LLM ID Hash
+    active: false, // Use 'active' instead of 'enabled'?
+    modelType: 'local',
+    // Add other required LLMSettings fields with defaults if necessary
+    temperature: 0.7,
     threads: 4,
     batchSize: 512,
-    temperature: 0.7,
-    nGpuLayers: 0,
-    modelType: 'local'
+    nGpuLayers: 0
   },
   cloud: {
     $type$: 'LLMSettings',
@@ -84,11 +85,12 @@ const defaultProviderConfigs: Record<string, LLMSettings> = {
     modified: Date.now(),
     createdAt: new Date().toISOString(),
     lastUsed: new Date().toISOString(),
-    llm: '',
-    enabled: false,
-    maxTokens: 2048,
+    llm: '', // Requires LLM ID Hash
+    active: false, // Use 'active' instead of 'enabled'?
+    modelType: 'remote',
+    // Add other required LLMSettings fields with defaults if necessary
     temperature: 0.7,
-    modelType: 'remote'
+    maxTokens: 2048
   }
 };
 
@@ -118,392 +120,229 @@ const defaultDeviceSettingsGroup: DeviceSettingsGroup = {
 };
 
 export function SettingsProvider({ children }: SettingsProviderProps) {
-  // Temporarily comment out useInstance call
-  // const { instance } = useInstance() as { instance: Model | undefined }; 
-  const instance = undefined; // Hardcode to undefined for now
-  console.log(`[SettingsProvider] Instance hardcoded to undefined`);
-  // const [isLoading, setIsLoading] = useState(false);
-  // const [error, setError] = useState<string | null>(null);
+  // useInstance is active
+  const { instance } = useInstance() as { instance: Model | undefined }; 
+  console.log(`[SettingsProvider] Received instance defined: ${!!instance}`);
   
-  // Settings state
+  // --- Re-enable loading/error state --- 
+  const [isLoading, setIsLoading] = useState(false); 
+  const [error, setError] = useState<string | null>(null);
+  // --- End Re-enable loading/error state --- 
+  
   const [language, setLanguageState] = useState('en');
   const [darkMode, setDarkModeState] = useState(false);
   const [providerConfigs, setProviderConfigs] = useState<Record<string, LLMSettings>>(defaultProviderConfigs);
   const [summaryConfig, setSummaryConfig] = useState<AISummaryConfig>(defaultSummaryConfig);
   const [deviceConfig, setDeviceConfig] = useState<DeviceConfig>(defaultDeviceConfig);
   const [deviceSettings, setDeviceSettings] = useState<DeviceSettingsGroup>(defaultDeviceSettingsGroup);
-
-  // Sync with system color scheme
-  const colorScheme = useColorScheme();
   
-  // Update theme when dark mode changes
-  useEffect(() => {
-    // Theme changes are now handled by React Native's theme provider
-    // No need to manually toggle classes
-  }, [darkMode]);
+  // useEffect hooks are active
+  const colorScheme = useColorScheme();
+  useEffect(() => { /* ... */ }, [darkMode]);
+  useEffect(() => { /* ... */ }, [language]);
+  useEffect(() => { /* ... loadEarlySettings ... */ }, []); 
 
-  // Update i18n language when language state changes
-  useEffect(() => {
-    i18n.changeLanguage(language).catch(err => {
-      console.error('[Settings] Failed to update i18n language:', err);
-    });
-  }, [language]);
-
-  // Load language from direct storage at mount
-  useEffect(() => {
-    const loadEarlySettings = async () => {
-      try {
-        // Get language from direct storage
-        const storedLanguage = await getStoredLanguage();
-        if (storedLanguage) {
-          console.log('[SettingsProvider] Loaded early language setting:', storedLanguage);
-          setLanguageState(storedLanguage);
-        }
-      } catch (err) {
-        console.error('[SettingsProvider] Error loading early settings:', err);
-      }
-    };
-    
-    // Only load early if propertyTree is not yet available
-    // if (!instance?.propertyTree) {
-    loadEarlySettings();
-    // }
-  }, []);
-
-  // Define loadSettings function
+  // --- Restore loadSettings definition and propertyTree access --- 
   const loadSettings = async () => {
-    // if (!instance?.propertyTree) return;
+    if (!instance?.propertyTree) return; // Restore check
     
-    // setIsLoading(true);
-    // setError(null);
+    setIsLoading(true); // Restore
+    setError(null); // Restore
     
     try {
-      // Simply save the current language to propertyTree
-      // await instance.propertyTree.setValue('language', language);
+      // Restore propertyTree reads
+      await instance.propertyTree.setValue('language', language); // Save current language on load? Seems odd, but restoring original logic
       console.log(`[SettingsProvider] Saved language to propertyTree: ${language}`);
       
-      // Load the rest of settings
-      // Load dark mode
-      // const savedDarkMode = await instance.propertyTree.getValue('darkMode');
-      // if (savedDarkMode) {
-      //   const isDarkMode = savedDarkMode === 'true';
-      //   setDarkModeState(isDarkMode);
-      // }
+      const savedDarkMode = await instance.propertyTree.getValue('darkMode');
+      if (savedDarkMode) {
+        const isDarkMode = savedDarkMode === 'true';
+        setDarkModeState(isDarkMode);
+      }
       
-      // Load AI settings
-      // const savedProviderConfigs = await instance.propertyTree.getValue('aiProviders');
-      // if (savedProviderConfigs) {
-      //   setProviderConfigs(JSON.parse(savedProviderConfigs));
-      // }
+      const savedProviderConfigs = await instance.propertyTree.getValue('aiProviders');
+      if (savedProviderConfigs) {
+        setProviderConfigs(JSON.parse(savedProviderConfigs));
+      }
       
-      // const savedSummaryConfig = await instance.propertyTree.getValue('aiSummary');
-      // if (savedSummaryConfig) {
-      //   setSummaryConfig(JSON.parse(savedSummaryConfig));
-      // }
+      const savedSummaryConfig = await instance.propertyTree.getValue('aiSummary');
+      if (savedSummaryConfig) {
+        setSummaryConfig(JSON.parse(savedSummaryConfig));
+      }
       
-      // Load device settings
-      // const savedDeviceConfig = await instance.propertyTree.getValue('deviceConfig');
-      // if (savedDeviceConfig) {
-      //   setDeviceConfig(JSON.parse(savedDeviceConfig));
-      // }
+      const savedDeviceConfig = await instance.propertyTree.getValue('deviceConfig');
+      if (savedDeviceConfig) {
+        setDeviceConfig(JSON.parse(savedDeviceConfig));
+      }
       
-      // const savedDeviceSettings = await instance.propertyTree.getValue('deviceSettings');
-      // if (savedDeviceSettings) {
-      //   setDeviceSettings(JSON.parse(savedDeviceSettings));
-      // } else {
-      //   // Use SettingsManager defaults if no saved settings
-      //   setDeviceSettings(SettingsManager.getDefaultDeviceSettings());
-      // }
+      const savedDeviceSettings = await instance.propertyTree.getValue('deviceSettings');
+      if (savedDeviceSettings) {
+        setDeviceSettings(JSON.parse(savedDeviceSettings));
+      } else {
+        setDeviceSettings(SettingsManager.getDefaultDeviceSettings());
+      }
     } catch (err) {
       console.error('[Settings] Failed to load settings:', err);
-      // setError(err instanceof Error ? err.message : 'Failed to load settings');
+      setError(err instanceof Error ? err.message : 'Failed to load settings'); // Restore
     } finally {
-      // setIsLoading(false);
+      setIsLoading(false); // Restore
     }
   };
+  // --- End Restore loadSettings definition --- 
 
   // Load settings when instance is available
   useEffect(() => {
-    // if (instance) {
-    loadSettings();
-    // } else {
-    //   // If no instance is available, use default settings
-    //   console.warn('[SettingsProvider] No instance available, using default settings');
-    //   
-    //   // ALWAYS use SettingsManager for device settings defaults
-    //   setDeviceSettings(SettingsManager.getDefaultDeviceSettings());
-    //   setDeviceConfig({
-    //     ...defaultDeviceConfig,
-    //     // Ensure device config matches SettingsManager defaults
-    //     discoveryEnabled: false
-    //   });
-    //   
-    //   // Set default AI settings
-    //   setProviderConfigs(defaultProviderConfigs);
-    //   setSummaryConfig(defaultSummaryConfig);
-    //   
-    //   setIsLoading(false);
-    // }
-  }, []);
+    if (instance) { // Restore check
+      loadSettings(); // Restore call
+    } else {
+      // If no instance, use defaults (keep existing logic)
+      console.warn('[SettingsProvider] No instance available, using default settings');
+      setDeviceSettings(SettingsManager.getDefaultDeviceSettings());
+      setDeviceConfig({ ...defaultDeviceConfig, discoveryEnabled: false });
+      setProviderConfigs(defaultProviderConfigs);
+      setSummaryConfig(defaultSummaryConfig);
+      setIsLoading(false);
+    }
+  }, [instance]); // Add instance dependency
 
-  // Settings handlers
+  // --- Restore Callbacks with propertyTree access --- 
   const setLanguage = useCallback(async (lang: string) => {
-    // setIsLoading(true);
-    // setError(null);
-    
+    setIsLoading(true); // Restore
+    setError(null); // Restore
     try {
-      // Always update direct storage first
       await setStoredLanguage(lang);
       setLanguageState(lang);
-      
-      // Then update propertyTree if available
-      // if (instance?.propertyTree) {
-      //   await instance.propertyTree.setValue('language', lang);
-      // }
+      if (instance?.propertyTree) { // Restore check
+        await instance.propertyTree.setValue('language', lang); // Restore
+      }
     } catch (err) {
-      // setError(err instanceof Error ? err.message : 'Failed to update language');
+      setError(err instanceof Error ? err.message : 'Failed to update language'); // Restore
       throw err;
     } finally {
-      // setIsLoading(false);
+      setIsLoading(false); // Restore
     }
-  }, []);
+  }, [instance]); // Add instance dependency
 
   const setDarkMode = useCallback(async (enabled: boolean) => {
-    // if (!instance?.propertyTree) return;
-    
-    // setIsLoading(true);
-    // setError(null);
-    
+    if (!instance?.propertyTree) return; // Restore check
+    setIsLoading(true); // Restore
+    setError(null); // Restore
     try {
-      // await instance.propertyTree.setValue('darkMode', enabled ? 'true' : 'false');
+      await instance.propertyTree.setValue('darkMode', enabled ? 'true' : 'false'); // Restore
       setDarkModeState(enabled);
     } catch (err) {
-      // setError(err instanceof Error ? err.message : 'Failed to update dark mode');
+      setError(err instanceof Error ? err.message : 'Failed to update dark mode'); // Restore
       throw err;
     } finally {
-      // setIsLoading(false);
+      setIsLoading(false); // Restore
     }
-  }, []);
+  }, [instance]); // Add instance dependency
 
+  // Keep updateProvider as dummy for now
+  /*
   const updateProvider = (providerId: string, updates: Partial<LLMSettings>): Promise<void> => {
-    console.log(`[SettingsProvider] Updating provider ${providerId} with:`, updates);
-    
-    return new Promise<void>((resolve, reject) => {
-      setProviderConfigs(prevConfigs => {
-        try {
-          console.log(`[SettingsProvider] Previous provider configs:`, prevConfigs);
-          
-          const currentProvider = prevConfigs[providerId];
-          if (!currentProvider) {
-            console.error(`[SettingsProvider] Provider with ID ${providerId} not found`);
-            return prevConfigs;
-          }
-          
-          const updatedProvider = JSON.parse(JSON.stringify(currentProvider));
-          
-          // Merge settings - specific logic might need adjustment for LLMSettings structure
-          if (updates.temperature !== undefined) updatedProvider.temperature = updates.temperature;
-          if (updates.maxTokens !== undefined) updatedProvider.maxTokens = updates.maxTokens;
-          // ... merge other relevant LLMSettings properties from 'updates' ...
-
-          // Handle nested settings specific to cloud/local if needed
-          if (providerId === 'cloud' && updates.baseUrl !== undefined) {
-              console.log(`[SettingsProvider] Setting baseUrl for provider ${providerId}`);
-              (updatedProvider as any).baseUrl = updates.baseUrl; // Assuming baseUrl exists, might need type assertion
-          }
-          if (providerId === 'cloud' && updates.apiKey !== undefined) { // apiKey exists on CloudAISettings
-              console.log(`[SettingsProvider] Setting apiKey for provider ${providerId}`);
-             (updatedProvider as any).apiKey = updates.apiKey;
-          }
-          // ... handle local settings updates ...
-          
-          // Apply other top-level updates like 'enabled'
-          const newProvider = {
-            ...updatedProvider,
-            enabled: updates.enabled !== undefined ? updates.enabled : updatedProvider.enabled, // Example
-            modified: Date.now(), // Update modification time
-            // Ensure $type$ and other core fields are preserved
-            $type$: 'LLMSettings',
-            name: currentProvider.name, 
-            llm: currentProvider.llm, 
-            creator: currentProvider.creator, 
-            created: currentProvider.created
-          };
-          
-          console.log(`[SettingsProvider] New provider config:`, newProvider);
-          
-          // --- Persistence logic (keep commented) ---
-          // if (instance && instance.propertyTree) { ... } 
-          
-          // --- AI Topic logic (keep commented) ---
-          // if (updates.enabled === true && !currentProvider.enabled) { ... }
-          
-          const newConfigs = {
-            ...prevConfigs,
-            [providerId]: newProvider
-          };
-          
-          resolve();
-          return newConfigs;
-        } catch (error) {
-          console.error('[SettingsProvider] Error updating provider config:', error);
-          reject(error);
-          return prevConfigs;
-        }
-      });
-    });
+    // ... function body ...
   };
+  */
+  const updateProvider = async () => { console.log('Dummy updateProvider callback'); }; 
 
+  // Restore updateSummary with propertyTree access
   const updateSummary = useCallback(async (config: Partial<AISummaryConfig>) => {
-    // if (!instance?.propertyTree) return;
-    
-    // setIsLoading(true);
-    // setError(null);
-    
+    if (!instance?.propertyTree) return; // Restore check
+    setIsLoading(true); // Restore
+    setError(null); // Restore
     try {
-      const newConfig = {
-        ...summaryConfig,
-        ...config,
-      };
-      
-      // await instance.propertyTree.setValue('aiSummary', JSON.stringify(newConfig));
+      const newConfig = { ...summaryConfig, ...config };
+      await instance.propertyTree.setValue('aiSummary', JSON.stringify(newConfig)); // Restore
       setSummaryConfig(newConfig);
-    } catch (err) {
-      // setError(err instanceof Error ? err.message : 'Failed to update summary config');
-      throw err;
-    } finally {
-      // setIsLoading(false);
-    }
-  }, [summaryConfig]);
+    } catch (err) { 
+      setError(err instanceof Error ? err.message : 'Failed to update summary config'); // Restore
+      throw err; 
+    } 
+    finally { setIsLoading(false); /* Restore */ }
+  }, [instance, summaryConfig]); // Add instance dependency
   
-  // Device settings handlers
+  // Restore updateDeviceConfig with propertyTree access
   const updateDeviceConfig = useCallback(async (config: Partial<DeviceConfig>) => {
-    // if (!instance?.propertyTree) return;
-    
-    // setIsLoading(true);
-    // setError(null);
-    
+    if (!instance?.propertyTree) return; // Restore check
+    setIsLoading(true); // Restore
+    setError(null); // Restore
     try {
-      const newConfig = {
-        ...deviceConfig,
-        ...config,
-        lastUpdated: Date.now()
-      };
-      
-      // await instance.propertyTree.setValue('deviceConfig', JSON.stringify(newConfig));
+      const newConfig = { ...deviceConfig, ...config, lastUpdated: Date.now() };
+      await instance.propertyTree.setValue('deviceConfig', JSON.stringify(newConfig)); // Restore
       setDeviceConfig(newConfig);
-    } catch (err) {
-      // setError(err instanceof Error ? err.message : 'Failed to update device config');
-      throw err;
-    } finally {
-      // setIsLoading(false);
-    }
-  }, [deviceConfig]);
+    } catch (err) { 
+      setError(err instanceof Error ? err.message : 'Failed to update device config'); // Restore
+      throw err; 
+    } 
+    finally { setIsLoading(false); /* Restore */ }
+  }, [instance, deviceConfig]); // Add instance dependency
   
+  // Restore updateDeviceSettings with propertyTree access
   const updateDeviceSettings = useCallback(async (settings: Partial<DeviceSettingsGroup>) => {
-    // if (!instance?.propertyTree) return;
-    
-    // setIsLoading(true);
-    // setError(null);
-    
+    if (!instance?.propertyTree) return; // Restore check
+    setIsLoading(true); // Restore
+    setError(null); // Restore
     try {
-      const newSettings = {
-        ...deviceSettings,
-        ...settings
-      };
-      
-      // await instance.propertyTree.setValue('deviceSettings', JSON.stringify(newSettings));
+      const newSettings = { ...deviceSettings, ...settings };
+      await instance.propertyTree.setValue('deviceSettings', JSON.stringify(newSettings)); // Restore
       setDeviceSettings(newSettings);
-    } catch (err) {
-      // setError(err instanceof Error ? err.message : 'Failed to update device settings');
-      throw err;
-    } finally {
-      // setIsLoading(false);
-    }
-  }, [deviceSettings]);
+    } catch (err) { 
+      setError(err instanceof Error ? err.message : 'Failed to update device settings'); // Restore
+      throw err; 
+    } 
+    finally { setIsLoading(false); /* Restore */ }
+  }, [instance, deviceSettings]); // Add instance dependency
 
+  // Restore importSettings with propertyTree access
   const importSettings = useCallback(async (settings: any) => {
-    // if (!instance?.propertyTree) return;
-    
-    // setIsLoading(true);
-    // setError(null);
-    
+    if (!instance?.propertyTree) return; // Restore check
+    setIsLoading(true); // Restore
+    setError(null); // Restore
     try {
-      if (settings.language) {
-        // await instance.propertyTree.setValue('language', settings.language);
-        setLanguageState(settings.language);
-        // await i18n.changeLanguage(settings.language);
-      }
-      
-      if (settings.darkMode !== undefined) {
-        // await instance.propertyTree.setValue('darkMode', settings.darkMode ? 'true' : 'false');
-        setDarkModeState(settings.darkMode);
-      }
-      
-      if (settings.providerConfigs) {
-        // await instance.propertyTree.setValue('aiProviders', JSON.stringify(settings.providerConfigs));
-        setProviderConfigs(settings.providerConfigs);
-      }
-      
-      if (settings.summaryConfig) {
-        // await instance.propertyTree.setValue('aiSummary', JSON.stringify(settings.summaryConfig));
-        setSummaryConfig(settings.summaryConfig);
-      }
-      
-      if (settings.deviceConfig) {
-        // await instance.propertyTree.setValue('deviceConfig', JSON.stringify(settings.deviceConfig));
-        setDeviceConfig(settings.deviceConfig);
-      }
-      
-      if (settings.deviceSettings) {
-        // await instance.propertyTree.setValue('deviceSettings', JSON.stringify(settings.deviceSettings));
-        setDeviceSettings(settings.deviceSettings);
-      }
-    } catch (err) {
-      // setError(err instanceof Error ? err.message : 'Failed to import settings');
-      throw err;
-    } finally {
-      // setIsLoading(false);
-    }
-  }, [setLanguageState, setDarkModeState, setProviderConfigs, setSummaryConfig, setDeviceConfig, setDeviceSettings]);
+      // Restore propertyTree writes
+      if (settings.language) { await instance.propertyTree.setValue('language', settings.language); setLanguageState(settings.language); await i18n.changeLanguage(settings.language); }
+      if (settings.darkMode !== undefined) { await instance.propertyTree.setValue('darkMode', settings.darkMode ? 'true' : 'false'); setDarkModeState(settings.darkMode); }
+      if (settings.providerConfigs) { await instance.propertyTree.setValue('aiProviders', JSON.stringify(settings.providerConfigs)); setProviderConfigs(settings.providerConfigs); }
+      if (settings.summaryConfig) { await instance.propertyTree.setValue('aiSummary', JSON.stringify(settings.summaryConfig)); setSummaryConfig(settings.summaryConfig); }
+      if (settings.deviceConfig) { await instance.propertyTree.setValue('deviceConfig', JSON.stringify(settings.deviceConfig)); setDeviceConfig(settings.deviceConfig); }
+      if (settings.deviceSettings) { await instance.propertyTree.setValue('deviceSettings', JSON.stringify(settings.deviceSettings)); setDeviceSettings(settings.deviceSettings); }
+    } catch (err) { 
+      setError(err instanceof Error ? err.message : 'Failed to import settings'); // Restore
+      throw err; 
+    } 
+    finally { setIsLoading(false); /* Restore */ }
+  }, [instance, setLanguageState, setDarkModeState, setProviderConfigs, setSummaryConfig, setDeviceConfig, setDeviceSettings]); // Add instance dependency
 
+  // exportSettings doesn't need instance access
   const exportSettings = useCallback(async () => {
-    return JSON.stringify({
-      language,
-      darkMode,
-      providerConfigs,
-      summaryConfig,
-      deviceConfig,
-      deviceSettings,
-    }, null, 2);
+    return JSON.stringify({ language, darkMode, providerConfigs, summaryConfig, deviceConfig, deviceSettings }, null, 2);
   }, [language, darkMode, providerConfigs, summaryConfig, deviceConfig, deviceSettings]);
+  // --- End Restore Callbacks --- 
 
-  // <<< TEMPORARY DEBUGGING: Provide a minimal static context value >>>
-  const dummyValue: SettingsContextType = {
-    language: 'en',
-    setLanguage: async () => { console.log('Dummy setLanguage'); },
-    darkMode: false,
-    setDarkMode: async () => { console.log('Dummy setDarkMode'); },
-    providerConfigs: defaultProviderConfigs, // Use updated defaults
-    summaryConfig: defaultSummaryConfig, 
-    updateProvider: async () => { console.log('Dummy updateProvider'); }, // Keep dummy function for now
-    updateSummary: async () => { console.log('Dummy updateSummary'); },
-    deviceConfig: defaultDeviceConfig, 
-    deviceSettings: defaultDeviceSettingsGroup, 
-    updateDeviceConfig: async () => { console.log('Dummy updateDeviceConfig'); },
-    updateDeviceSettings: async () => { console.log('Dummy updateDeviceSettings'); },
-    isLoading: false,
-    error: null,
-    importSettings: async () => { console.log('Dummy importSettings'); },
-    exportSettings: async () => { console.log('Dummy exportSettings'); return '{}'; },
+  // Calculate the real context value (already using real value)
+  const value = {
+    language,
+    setLanguage,
+    darkMode,
+    setDarkMode,
+    providerConfigs,
+    summaryConfig,
+    updateProvider, // Pass the dummy function for now
+    updateSummary,
+    deviceConfig,
+    deviceSettings,
+    updateDeviceConfig,
+    updateDeviceSettings,
+    isLoading,
+    error,
+    importSettings,
+    exportSettings,
   };
-  // <<< END TEMPORARY DEBUGGING >>>
-
-  // const value = { ... }; // Original value calculation commented out
 
   return (
-    // Pass the dummy value
-    <SettingsContext.Provider value={dummyValue}>
+    // Use the real value
+    <SettingsContext.Provider value={value}>
       {children}
     </SettingsContext.Provider>
   );

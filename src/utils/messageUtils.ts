@@ -9,7 +9,10 @@ import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { addRecipeToRuntime, hasRecipe } from '@refinio/one.core/lib/object-recipes.js';
+import { OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 
 /**
  * Certificate types for different message categories
@@ -19,6 +22,55 @@ export const MessageCertificateTypes = {
   USER: 'user-message-authentication',
   AI: 'ai-message-authentication'
 };
+
+// Define the MessageSignature interface for TypeScript
+export interface MessageSignature {
+  $type$: 'MessageSignature';
+  signer: string;
+  timestamp: number;
+  certificate: string;
+}
+
+// Augment the @OneObjectInterfaces module to add MessageSignature to unversioned objects
+declare module '@OneObjectInterfaces' {
+  interface OneUnversionedObjectInterfaces {
+    MessageSignature: MessageSignature;
+  }
+}
+
+// Ensure MessageSignature recipe is registered
+function ensureMessageSignatureRecipe() {
+  // Check if recipe is already registered
+  if (!hasRecipe('MessageSignature')) {
+    console.log('[messageUtils] Registering MessageSignature recipe');
+    // Register the recipe
+    addRecipeToRuntime({
+      $type$: 'Recipe',
+      name: 'MessageSignature',
+      rule: [
+        {
+          itemprop: 'signer',
+          itemtype: { type: 'string' },
+          optional: false
+        },
+        {
+          itemprop: 'timestamp',
+          itemtype: { type: 'number' },
+          optional: false
+        },
+        {
+          itemprop: 'certificate',
+          itemtype: { type: 'string' },
+          optional: false
+        }
+      ]
+    });
+    console.log('[messageUtils] MessageSignature recipe registered successfully');
+  }
+}
+
+// Call this function at module load time to ensure the recipe is registered
+ensureMessageSignatureRecipe();
 
 /**
  * Returns true if the message has a system certificate
@@ -224,8 +276,11 @@ export async function createAIMessageWithCertificate(
     throw new Error('AI message sender ID cannot be empty');
   }
   
+  // Ensure the recipe is registered
+  ensureMessageSignatureRecipe();
+  
   // Create a proper MessageSignature certificate object
-  const messageSignature = {
+  const messageSignature: MessageSignature = {
     $type$: 'MessageSignature',
     signer: 'AI',
     timestamp: Date.now(),
@@ -233,8 +288,8 @@ export async function createAIMessageWithCertificate(
   };
   
   try {
-    // Store the certificate object and get its hash
-    const signatureResult = await storeVersionedObject(messageSignature);
+    // Store the certificate object and get its hash using storeUnversionedObject
+    const signatureResult = await storeUnversionedObject(messageSignature);
     
     if (!signatureResult || !signatureResult.hash) {
       console.error('[messageUtils] Failed to store AI message certificate');

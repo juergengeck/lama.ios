@@ -1,10 +1,10 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react';
 import { MD3DarkTheme, MD3LightTheme, Provider as PaperProvider } from 'react-native-paper';
-import { useInstance } from './useInstance';
 import { Colors } from '@src/constants/Colors';
 import { createThemedStyles } from '@src/constants/ThemeStyles';
 import type { Model as BaseModel } from '@refinio/one.models/lib/models/Model.js';
 import * as SecureStore from 'expo-secure-store';
+import { getAuthenticator, getModel } from '@src/initialization';
 
 // Define the interface for propertyTree to match actual implementation
 interface PropertyTree {
@@ -108,7 +108,58 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
   const [error, setError] = useState<string | null>(null);
   const [theme, setTheme] = useState(defaultTheme);
   const [styles, setStyles] = useState(defaultStyles);
-  const { instance } = useInstance() as { instance: Model | undefined };
+  
+  // Get model instance only when authenticated
+  const [instance, setInstance] = useState<Model | undefined>(undefined);
+  const [isLoggedIn, setIsLoggedIn] = useState(false);
+
+  // Check authentication state
+  useEffect(() => {
+    const auth = getAuthenticator();
+    if (auth) {
+      const currentState = auth.authState.currentState;
+      const loggedIn = currentState === 'logged_in';
+      setIsLoggedIn(loggedIn);
+      
+      // Listen for auth state changes
+      const unsubscribe = auth.authState.onStateChange.listen((_, newState) => {
+        setIsLoggedIn(newState === 'logged_in');
+      });
+      
+      return () => unsubscribe();
+    }
+  }, []);
+  
+  // Try to access model only when logged in
+  useEffect(() => {
+    let isMounted = true;
+    
+    const getModelIfLoggedIn = async () => {
+      if (!isLoggedIn) {
+        if (instance) setInstance(undefined);
+        return;
+      }
+      
+      try {
+        // Use getModel directly since it's imported at the top
+        const appModel = getModel();
+        
+        if (appModel && isMounted) {
+          console.log('[AppTheme] Model available after login');
+          // Cast to appropriate type with propertyTree
+          setInstance(appModel as unknown as Model);
+        }
+      } catch (error) {
+        console.error('[AppTheme] Error accessing model after login:', error);
+      }
+    };
+    
+    getModelIfLoggedIn();
+    
+    return () => {
+      isMounted = false;
+    };
+  }, [isLoggedIn, instance]);
 
   const updateTheme = useCallback((isDark: boolean) => {
     const newTheme = createCustomTheme(isDark);
@@ -133,11 +184,8 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
       }
     };
     
-    // Only load early if propertyTree is not yet available
-    if (!instance?.propertyTree) {
-      loadEarlyTheme();
-    }
-  }, [updateTheme, instance?.propertyTree]);
+    loadEarlyTheme();
+  }, [updateTheme]);
 
   /**
    * Loads theme settings from propertyTree (when available)
@@ -175,10 +223,6 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
    * Toggles between light and dark mode
    */
   const toggleTheme = useCallback(async () => {
-    if (!instance?.propertyTree) {
-      console.log('[AppTheme] No propertyTree available for toggle, using direct storage');
-    }
-    
     setIsLoading(true);
     setError(null);
     

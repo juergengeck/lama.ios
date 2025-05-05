@@ -85,6 +85,7 @@
       ],
       "./udp-direct-module-plugin.js",
       "./llama-rn-plugin.js",
+      "./plugins/withLlamaFix.js",
       "./plugins/withUdpHeaderPaths.js",
       "expo-image-picker"
     ],

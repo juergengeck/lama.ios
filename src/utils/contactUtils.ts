@@ -13,7 +13,7 @@ import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import type { Person, Recipe } from '@refinio/one.core/lib/recipes.js';
-import type { LLM } from '../@OneObjectInterfaces';
+import type { LLM } from '../types/llm';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import type { PersonDescriptionTypes, PersonStatus } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions.js';
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
@@ -25,6 +25,10 @@ import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 import { LLMManager } from '../models/ai/LLMManager';
 import type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
+import { objectEvents as oldObjectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
+import * as messageBusModule from '@refinio/one.core/lib/message-bus.js';
+import messageBusUtils, { debugLog } from '../utils/message-bus';
+import { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl';
 
 // Temporarily remove problematic imports that cause circular references or path issues
 // In a production environment, these should be properly defined using the right paths
@@ -542,6 +546,10 @@ export async function createContact(
   options: CreateContactOptions = {}
 ): Promise<CreateContactResult> {
   console.log(`[createContact] Starting for email: ${email}`);
+  
+  // Debug information about version and types
+  console.log(`[createContact] Debug - LeuteModel type: ${typeof leuteModel}, hasOwnProperty: ${Object.prototype.hasOwnProperty.call(leuteModel, 'getSomeone')}`);
+  
   if (!leuteModel) {
     throw new Error("[createContact] LeuteModel instance is required.");
   }
@@ -591,25 +599,42 @@ export async function createContact(
   console.log(`[createContact] Contact ensured for Person ${personId}. Someone: ${someone.idHash}, Profile: ${someone.mainProfile}`);
 
   // 3. Retrieve the created/existing Profile object to return
-  // Note: someone.mainProfile is the ID hash of the profile.
+  // Fix the profile retrieval by using getMainProfile helper
   let profileObj: any;
   try {
-     const profileResult = await getObjectByIdHash(someone.mainProfile);
-     profileObj = profileResult?.obj;
-     if (!profileObj) {
-       // This might happen if ensureContactExists had issues creating/retrieving profile
-       console.warn(`[createContact] Profile object not found for hash ${someone.mainProfile} after ensuring contact exists.`);
-     }
+    // Use our helper function to properly handle the case where mainProfile is a function
+    profileObj = await getMainProfile(someone);
+    if (!profileObj) {
+      console.warn(`[createContact] Profile object not found for Someone ${someone.idHash} after ensuring contact exists.`);
+    }
   } catch (e) {
-     console.error(`[createContact] Could not retrieve final Profile object ${someone.mainProfile}:`, e);
-     // Continue without the profile object if retrieval fails, but log it.
+    console.error(`[createContact] Could not retrieve final Profile object:`, e);
+    // Continue without the profile object if retrieval fails, but log it.
+  }
+
+  // 4. Get the profile ID properly - use getProfileIdFromSomeone helper
+  let profileId: string;
+  try {
+    // Use a helper to get the profile ID correctly whether mainProfile is a function or direct ID
+    if (typeof someone.mainProfile === 'function') {
+      // Call the function to get the profile and extract its ID
+      const profile = await someone.mainProfile();
+      profileId = profile.idHash.toString();
+    } else {
+      // Direct ID reference
+      profileId = someone.mainProfile.toString();
+    }
+  } catch (e) {
+    console.error(`[createContact] Error getting profile ID:`, e);
+    // Use a placeholder if we can't get the actual ID
+    profileId = "unknown";
   }
 
   // 4. Construct and return the result
   const result: CreateContactResult = {
     personId: personId,
     someoneId: someone.idHash.toString(), // Convert hash to string for easier use
-    profileId: someone.mainProfile.toString(), // Convert hash to string
+    profileId: profileId,
     profile: profileObj || null, // Return the retrieved profile object or null
   };
 
@@ -716,7 +741,7 @@ export async function createContactForLLM(
         throw new Error("[createContactForLLM] AppModel is missing topicModel or channelManager needed for topic creation.");
     }
 
-    // Linter Fix: Pass required models explicitly to the refactored getOrCreateTopicForLLM
+    // Pass required models explicitly to the getOrCreateTopicForLLM
     await getOrCreateTopicForLLM(llmObject, {
         leuteModel: appModel.leuteModel,
         topicModel: appModel.topicModel,
@@ -778,16 +803,27 @@ export async function createTopic(
       
       // Step 2: Ensure proper channel setup by creating a topic room
       try {
-        // Use enterTopicRoom instead of getRoom - which is the correct method
+        // Use enterTopicRoom to ensure access to the channel
         console.log(`[createTopic] Ensuring channel is accessible for topic ${topicId}`);
         const topicRoom = await topicModel.enterTopicRoom(topicId);
         console.log(`[createTopic] Successfully entered topic room for ${topicId}`);
         
-        // Check if topicRoom has addMember method before calling it
+        // Add the Someone as a member if needed
+        // Use type assertion to access the methods the TypeScript definition doesn't know about
         if (topicRoom && typeof (topicRoom as any).addMember === 'function') {
-          console.log(`[createTopic] Adding Someone ${someoneIdHash} as member to topic ${topicId}`);
-          await (topicRoom as any).addMember(someoneIdHash);
-          console.log(`[createTopic] Added Someone ${someoneIdHash} as member to topic ${topicId}`);
+          // Check if Someone is already a member before adding
+          const members = await (topicRoom as any).getMembers();
+          const isMember = members.some((member: any) => 
+            member.toString() === someoneIdHash.toString()
+          );
+          
+          if (!isMember) {
+            console.log(`[createTopic] Adding Someone ${someoneIdHash} as member to topic ${topicId}`);
+            await (topicRoom as any).addMember(someoneIdHash);
+            console.log(`[createTopic] Added Someone ${someoneIdHash} as member to topic ${topicId}`);
+          } else {
+            console.log(`[createTopic] Someone ${someoneIdHash} is already a member of topic ${topicId}`);
+          }
         } else {
           console.warn(`[createTopic] TopicRoom for ${topicId} doesn't have addMember method or is null`);
         }
@@ -825,7 +861,7 @@ export async function createTopic(
       const topicRoom = await topicModel.enterTopicRoom(topicId);
       console.log(`[createTopic] Successfully created topic room for ${topicId}`);
       
-      // Add the Someone to the topic - using type assertion to avoid linter errors
+      // Add the Someone to the topic
       if (topicRoom && typeof (topicRoom as any).addMember === 'function') {
         console.log(`[createTopic] Adding Someone ${someoneIdHash} as member to topic ${topicId}`);
         await (topicRoom as any).addMember(someoneIdHash);
@@ -1109,6 +1145,24 @@ async function getModelIdHash(llm: LLM, llmManager: LLMManager): Promise<SHA256I
 }
 
 /**
+ * Get the main profile from a Someone object properly
+ * This handles the case where mainProfile is a function or direct reference
+ */
+async function getMainProfile(someone: any): Promise<any> {
+  if (!someone || !someone.mainProfile) {
+    throw new Error('Invalid Someone object or missing mainProfile');
+  }
+  
+  // If mainProfile is a function, call it to get the profile
+  if (typeof someone.mainProfile === 'function') {
+    return await someone.mainProfile();
+  }
+  
+  // Otherwise, it should be a direct profile reference or ID
+  return someone.mainProfile;
+}
+
+/**
  * Detects and fixes duplicate contacts by analyzing the Someone objects that point to the same Person.
  * This is a diagnostic and repair utility for fixing contact display issues.
  * 
@@ -1217,8 +1271,8 @@ export async function detectAndFixDuplicateContacts(
     // 4. Check for and fix missing names
     for (const someone of allContacts) {
       try {
-        // Get the main profile
-        const profile = await someone.mainProfile();
+        // Get the main profile - properly handle function vs direct reference
+        const profile = await getMainProfile(someone);
         if (!profile) continue;
         
         // Check if profile has a name descriptor
@@ -1250,9 +1304,9 @@ export async function detectAndFixDuplicateContacts(
             
             try {
               // Get the person object to check email
-              // Use getObjectByIdHash instead of getIdObject
               const personResult = await getObjectByIdHash(personId);
-              const person = personResult?.obj;
+              const person = extractPerson(personResult);
+              
               if (person && person.email) {
                 const email = person.email.toLowerCase();
                 
@@ -1302,4 +1356,38 @@ export async function detectAndFixDuplicateContacts(
     console.error('[detectAndFixDuplicateContacts] Error detecting/fixing duplicates:', error);
     throw error;
   }
+}
+
+/**
+ * Detect and fix issues in the person object returned by getObjectByIdHash
+ * This handles the case where the Person object structure doesn't match expectations
+ * 
+ * @param personResult The result returned by getObjectByIdHash
+ * @returns A valid Person object with email and name properties
+ */
+function extractPerson(personResult: any): PersonWithEmail | undefined {
+  if (!personResult) return undefined;
+  
+  // Try to get the person object from different potential structures
+  let person: any = null;
+  
+  if (personResult.obj && personResult.obj.$type$ === 'Person') {
+    // Regular structure from getObjectByIdHash
+    person = personResult.obj;
+  } else if (personResult.$type$ === 'Person') {
+    // Direct Person object
+    person = personResult;
+  } else if (personResult.data && personResult.data.$type$ === 'Person') {
+    // Channel object structure
+    person = personResult.data;
+  }
+  
+  if (!person) return undefined;
+  
+  // Ensure person has email and name properties
+  return {
+    $type$: 'Person',
+    email: person.email || '',
+    name: person.name || 'Unknown Person'
+  };
 }
