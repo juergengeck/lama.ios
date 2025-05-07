@@ -69,6 +69,8 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
     
     debug('Initializing transport with options:', this.options);
     
+    let socketBound = false;
+    
     try {
       // Create socket
       const udpModel = UdpModel.getInstance();
@@ -97,6 +99,7 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
         // Wrap the socket bind in a try/catch to handle address in use errors gracefully
         try {
           await this.socket.bind(this.options.port);
+          socketBound = true; // Mark as bound for proper cleanup in case of later failures
           debug(`Socket bound to port ${this.options.port}`);
         } catch (bindError) {
           // Handle the specific case of address already in use
@@ -126,6 +129,28 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
       return true;
     } catch (error) {
       debug('Error initializing transport:', error);
+      
+      // Ensure socket cleanup if initialization fails after binding
+      if (socketBound && this.socket) {
+        console.warn(`[QuicTransport] Cleaning up bound socket on port ${this.options.port} due to initialization failure`);
+        try {
+          // Use public API to force release the port
+          if (this.options.port) {
+            console.log(`[QuicTransport] Releasing port ${this.options.port} from registry`);
+            const UdpModel = (await import('../UdpModel')).UdpModel;
+            // Use the public method to force release the port
+            UdpModel.forceReleasePort(this.options.port);
+          }
+          
+          // Close the socket
+          await this.socket.close();
+        } catch (cleanupError) {
+          console.error(`[QuicTransport] Error cleaning up socket during initialization failure:`, cleanupError);
+        }
+        this.socket = null;
+      }
+      
+      this.initialized = false;
       this.emit('error', error);
       return false;
     }

@@ -132,6 +132,18 @@ export class QuicModel extends Model {
       this._initialized = false;
       const err = error instanceof Error ? error : new Error(String(error));
       console.error('[QuicModel] Initialization failed:', err);
+      
+      // Explicitly ensure transport is closed to clean up any resources
+      // This helps ensure sockets are properly closed even if transport.init() failed midway
+      try {
+        console.log('[QuicModel] Ensuring transport resources are cleaned up after initialization failure');
+        await this._transport.close().catch(cleanupErr => {
+          console.warn('[QuicModel] Error during transport cleanup:', cleanupErr);
+        });
+      } catch (cleanupError) {
+        console.warn('[QuicModel] Exception during transport cleanup:', cleanupError);
+      }
+      
       this.onQuicError.emit(err);
       if ((this as any).onError && typeof (this as any).onError.emit === 'function') {
         (this as any).onError.emit(err);
