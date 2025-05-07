@@ -1,0 +1,312 @@
+/**
+ * QUIC Transport Implementation
+ * 
+ * Implements the IQuicTransport interface with UDP as the backing protocol.
+ * Proper separation of concerns with no discovery functionality.
+ */
+
+import { IQuicTransport, QuicTransportOptions, TransportStats } from '../interfaces';
+import { UdpModel, type UdpSocket, type UdpRemoteInfo } from '../UdpModel';
+import { EventEmitter } from 'events';
+import { Buffer } from 'buffer';
+import Debug from 'debug';
+
+// Initialize debug but don't enable it - controlled by message bus
+const debug = Debug('one:quic:transport');
+
+/**
+ * QUIC Transport implementation
+ * 
+ * Pure transport layer with no discovery functionality
+ */
+export class QuicTransport extends EventEmitter implements IQuicTransport {
+  private socket: UdpSocket | null = null;
+  private initialized: boolean = false;
+  private serviceHandlers: Map<number, (data: any, rinfo: UdpRemoteInfo) => void> = new Map();
+  private _stats: TransportStats = {
+    packetsReceived: 0,
+    packetsSent: 0,
+    bytesReceived: 0,
+    bytesSent: 0,
+    errors: 0
+  };
+  
+  constructor(private options: QuicTransportOptions = {}) {
+    super();
+    
+    // Set default options
+    this.options.port = this.options.port || 49497;
+    this.options.host = this.options.host || '0.0.0.0';
+    this.options.maxDatagramSize = this.options.maxDatagramSize || 1472;
+    
+    debug('Created QuicTransport with options:', this.options);
+  }
+  
+  /**
+   * Initialize the transport
+   * Creates socket and binds to port
+   */
+  public async init(options?: QuicTransportOptions): Promise<boolean> {
+    // Properly handle idempotent initialization to prevent port conflicts
+    if (this.initialized && this.socket) {
+      debug('Transport already initialized');
+      
+      // If new options are provided with a different port, log a warning
+      // but don't attempt to rebind the socket
+      if (options && options.port !== undefined && options.port !== this.options.port) {
+        console.warn(`[QuicTransport] Transport already initialized on port ${this.options.port}, ` +
+                     `ignoring request to rebind to port ${options.port}`);
+      }
+      
+      // Return success since we're already initialized
+      return true;
+    }
+    
+    // Update options if provided
+    if (options) {
+      this.options = { ...this.options, ...options };
+    }
+    
+    debug('Initializing transport with options:', this.options);
+    
+    try {
+      // Create socket
+      const udpModel = UdpModel.getInstance();
+      this.socket = await udpModel.createSocket({
+        type: 'udp4',
+        reuseAddr: true,
+        broadcast: true,
+        debugLabel: 'QuicTransport'
+      });
+      
+      if (!this.socket) {
+        throw new Error('Failed to create UDP socket');
+      }
+      
+      // Set up message handler
+      this.socket.on('message', this.handleMessage.bind(this));
+      
+      // Set up error handler
+      this.socket.on('error', (error) => {
+        this._stats.errors++;
+        this.emit('error', error);
+      });
+      
+      // Bind socket to port
+      if (this.options.port !== undefined) {
+        // Wrap the socket bind in a try/catch to handle address in use errors gracefully
+        try {
+          await this.socket.bind(this.options.port);
+          debug(`Socket bound to port ${this.options.port}`);
+        } catch (bindError) {
+          // Handle the specific case of address already in use
+          const errorMessage = String(bindError);
+          if (errorMessage.includes('address in use') || errorMessage.includes('EADDRINUSE')) {
+            console.error(`[QuicTransport] Failed to bind to port ${this.options.port}: already in use`);
+            // Clean up socket to prevent resource leaks
+            await this.socket.close();
+            this.socket = null;
+            throw new Error(`Port ${this.options.port} is already in use`);
+          } else {
+            // Other binding errors
+            throw bindError;
+          }
+        }
+      } else {
+        throw new Error('Port undefined during socket bind');
+      }
+      
+      // Set broadcast flag
+      await this.socket.setBroadcast(true);
+      
+      this.initialized = true;
+      this.emit('ready');
+      
+      debug('Transport initialized successfully');
+      return true;
+    } catch (error) {
+      debug('Error initializing transport:', error);
+      this.emit('error', error);
+      return false;
+    }
+  }
+  
+  /**
+   * Send data to a specific address and port
+   */
+  public async send(data: Buffer | Uint8Array | string, address: string, port: number): Promise<void> {
+    if (!this.initialized || !this.socket) {
+      throw new Error('Transport not initialized');
+    }
+    
+    debug(`Sending data to ${address}:${port}`);
+    
+    try {
+      // Convert data to Buffer if needed
+      const buffer = typeof data === 'string' 
+        ? Buffer.from(data) 
+        : (data instanceof Uint8Array && !(data instanceof Buffer))
+          ? Buffer.from(data)
+          : data as Buffer;
+      
+      // Send data
+      await this.socket.send(buffer, port, address);
+      
+      // Update stats
+      this._stats.packetsSent++;
+      this._stats.bytesSent += buffer.length;
+      
+      debug(`Sent ${buffer.length} bytes to ${address}:${port}`);
+    } catch (error) {
+      debug(`Error sending data to ${address}:${port}:`, error);
+      this._stats.errors++;
+      throw error;
+    }
+  }
+  
+  /**
+   * Close the transport
+   */
+  public async close(): Promise<void> {
+    debug('Closing transport');
+    
+    if (!this.socket) {
+      debug('No socket to close');
+      return;
+    }
+    
+    try {
+      // Close socket
+      await this.socket.close();
+      this.socket = null;
+      this.initialized = false;
+      
+      // Clear service handlers
+      this.serviceHandlers.clear();
+      
+      this.emit('close');
+      debug('Transport closed successfully');
+    } catch (error) {
+      debug('Error closing transport:', error);
+      this._stats.errors++;
+      throw error;
+    }
+  }
+  
+  /**
+   * Add a service handler for a specific service type
+   */
+  public addService(serviceType: number, handler: (data: any, rinfo: UdpRemoteInfo) => void): void {
+    debug(`Adding service handler for service type ${serviceType}`);
+    this.serviceHandlers.set(serviceType, handler);
+  }
+  
+  /**
+   * Remove a service handler for a specific service type
+   */
+  public removeService(serviceType: number): void {
+    debug(`Removing service handler for service type ${serviceType}`);
+    this.serviceHandlers.delete(serviceType);
+  }
+  
+  /**
+   * Clear all service handlers
+   */
+  public clearServices(): void {
+    debug('Clearing all service handlers');
+    this.serviceHandlers.clear();
+  }
+  
+  /**
+   * Handle incoming messages
+   * 
+   * Parses the message and routes to appropriate service handler
+   */
+  private handleMessage(msg: Buffer, rinfo: UdpRemoteInfo): void {
+    debug(`Received message from ${rinfo.address}:${rinfo.port} (${msg.length} bytes)`);
+    
+    // Update stats
+    this._stats.packetsReceived++;
+    this._stats.bytesReceived += msg.length;
+    
+    try {
+      // Parse message to get service type
+      // Format: [serviceType:1][payload:n]
+      if (msg.length < 1) {
+        debug('Message too short to contain service type');
+        return;
+      }
+      
+      const serviceType = msg[0];
+      const payload = msg.slice(1);
+      
+      // Get handler for service type
+      const handler = this.serviceHandlers.get(serviceType);
+      
+      if (handler) {
+        // Call handler with payload and remote info
+        handler(payload, rinfo);
+      } else {
+        debug(`No handler for service type ${serviceType}`);
+        
+        // Emit a generic message event for any listeners
+        this.emit('message', payload, rinfo, serviceType);
+      }
+    } catch (error) {
+      debug('Error handling message:', error);
+      this._stats.errors++;
+      this.emit('error', error);
+    }
+  }
+  
+  /**
+   * Get socket ID
+   */
+  get socketId(): string | number | undefined {
+    return this.socket?.id;
+  }
+  
+  /**
+   * Get transport statistics
+   */
+  get stats(): TransportStats {
+    return { ...this._stats };
+  }
+  
+  /**
+   * Check if the transport is initialized
+   * @returns true if the transport is initialized and ready to use
+   */
+  public isInitialized(): boolean {
+    return this.initialized && this.socket !== null;
+  }
+  
+  /**
+   * Get information about the transport
+   * @returns object containing port and other transport info
+   */
+  public getInfo(): {port: number, host: string} | null {
+    if (!this.initialized || !this.socket) {
+      return null;
+    }
+    
+    try {
+      // Try to get the bound address info
+      const addressInfo = this.socket.address();
+      if (addressInfo) {
+        return {
+          port: addressInfo.port,
+          host: addressInfo.address
+        };
+      }
+    } catch (error) {
+      debug('Error getting transport info:', error);
+    }
+    
+    // Fallback to options if socket.address() is not available
+    return {
+      port: this.options.port || 0,
+      host: this.options.host || '0.0.0.0'
+    };
+  }
+} 
