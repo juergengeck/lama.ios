@@ -115,9 +115,64 @@ RCT_EXPORT_METHOD(bind:(nonnull NSNumber *)socketId
             return;
         }
         
-        // In a full implementation, you would create a UDP listener here
-        // For this minimal implementation, we just acknowledge the request
-        resolve(@{@"success": @YES});
+        // Create a UDP listener using Network.framework
+        nw_parameters_t parameters = nw_parameters_create_udp();
+        nw_endpoint_t endpoint = NULL;
+        
+        // Configure interface and endpoint
+        if ([address isEqualToString:@"0.0.0.0"] || [address length] == 0) {
+            // Bind to all interfaces
+            endpoint = nw_endpoint_create_host("0.0.0.0", [port stringValue]);
+        } else {
+            // Bind to specific address
+            endpoint = nw_endpoint_create_host([address UTF8String], [port stringValue]);
+        }
+        
+        // Create the listener
+        socket.listener = nw_listener_create(parameters);
+        
+        // Set up listener events
+        nw_listener_set_queue(socket.listener, self->_moduleQueue);
+        nw_listener_set_state_changed_handler(socket.listener, ^(nw_listener_state_t state, nw_error_t error) {
+            if (state == nw_listener_state_ready) {
+                // Socket is now listening
+                dispatch_async(self->_moduleQueue, ^{
+                    // Emit the listening event
+                    [self sendEventWithName:@"listening" body:@{
+                        @"socketId": socketId,
+                        @"address": address,
+                        @"port": port,
+                        @"family": ([address containsString:@":"]) ? @"IPv6" : @"IPv4"
+                    }];
+                });
+            } else if (state == nw_listener_state_failed) {
+                // Socket failed to listen
+                dispatch_async(self->_moduleQueue, ^{
+                    [self sendEventWithName:@"error" body:@{
+                        @"socketId": socketId,
+                        @"error": @"Failed to listen"
+                    }];
+                });
+            }
+        });
+        
+        // Set up connection handler for incoming data
+        nw_listener_set_new_connection_handler(socket.listener, ^(nw_connection_t connection) {
+            // New connection handling would go here in a fully implemented version
+            // This is a simplified implementation
+        });
+        
+        // Start listening
+        nw_listener_start(socket.listener);
+        
+        // Return binding information immediately
+        NSDictionary *bindInfo = @{
+            @"address": address,
+            @"port": port,
+            @"family": ([address containsString:@":"]) ? @"IPv6" : @"IPv4"
+        };
+        
+        resolve(bindInfo);
     });
 }
 

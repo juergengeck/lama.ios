@@ -102,12 +102,19 @@ class UDPModule(reactContext: ReactApplicationContext) : ReactContextBaseJavaMod
                 // Start the receive thread
                 startReceiveThread(socketId, socketInfo)
                 
-                // Emit the listening event
+                // Emit the listening event with complete address info
                 val listeningEvent = Arguments.createMap()
                 listeningEvent.putInt("socketId", socketId)
+                listeningEvent.putString("address", address)
+                listeningEvent.putInt("port", socket.localPort)
                 sendEvent("udp-listening", listeningEvent)
                 
-                promise.resolve(null)
+                // Return binding information in promise resolution instead of null
+                val bindResult = Arguments.createMap()
+                bindResult.putString("address", address)
+                bindResult.putInt("port", socket.localPort)
+                bindResult.putString("family", if (socket.localAddress.address.size == 4) "IPv4" else "IPv6")
+                promise.resolve(bindResult)
             } catch (e: Exception) {
                 promise.reject("UDP_BIND_ERROR", "Failed to bind socket: ${e.message}", e)
             }

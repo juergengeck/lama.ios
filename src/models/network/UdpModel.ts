@@ -8,13 +8,16 @@
 
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import { NativeModules, NativeEventEmitter, Platform } from 'react-native';
+import { NativeEventEmitter, Platform } from 'react-native';
 import { EventEmitter } from 'events';
 import { Buffer } from 'buffer';
 import Debug from 'debug';
 import { createTrackingPromise } from '@refinio/one.core/lib/util/promise';
 import { createError } from '@refinio/one.core/lib/errors.js';
 import { DirectBuffer, isDirectBufferSupported } from './DirectBuffer';
+// Import our UDP module package
+import UDPModulePackage from '@lama/udp-module';
+
 // Define types directly in this file to avoid circular references
 export interface UdpRemoteInfo {
   address: string;
@@ -87,7 +90,7 @@ export interface UdpSocket {
   bind: (port: number, address?: string) => Promise<void>;
   addMembership: (multicastAddress: string, multicastInterface?: string) => void | Promise<void>;
   dropMembership: (multicastAddress: string, multicastInterface?: string) => void | Promise<void>;
-  setBroadcast: (flag: boolean) => void | Promise<void>;
+  setBroadcast: (flag: boolean) => Promise<void>;
   setTTL: (ttl: number) => void | Promise<void>;
   setMulticastTTL: (ttl: number) => void | Promise<void>;
   setMulticastLoopback: (flag: boolean) => void | Promise<void>;
@@ -161,56 +164,21 @@ export class UdpModel extends Model {
    */
   private constructor() {
     super();
-    try {
-      // Error prevention: First check if module exists before attempting to use it
-      if (!NativeModules.UDPModule) {
-        console.warn('[UdpModel] UDPModule native module not found - using fallback mode');
-        this._nativeModule = null;
-        this._eventEmitter = null;
-        this._usingFallbackMode = true;
-      } else {
-        console.log('[UdpModel] UDPModule native module found, initializing');
-        
-        try {
-          this._nativeModule = NativeModules.UDPModule;
-          
-          // Check if native module has required methods
-          if (!this._nativeModule.create || !this._nativeModule.bind || !this._nativeModule.send) {
-            console.warn('[UdpModel] UDPModule missing required methods - using fallback mode');
-            this._usingFallbackMode = true;
-            this._nativeModule = null;
-          } else {
-            // Set up a try/catch around event emitter creation to handle potential native errors
-            try {
-              this._eventEmitter = new NativeEventEmitter(NativeModules.UDPModule);
-              console.log('[UdpModel] Successfully created NativeEventEmitter');
-            } catch (emitterError) {
-              console.error('[UdpModel] Error creating NativeEventEmitter:', emitterError);
-              this._eventEmitter = null;
-              this._usingFallbackMode = true;
-            }
-          }
-        } catch (moduleError) {
-          console.error('[UdpModel] Error accessing UDPModule:', moduleError);
-          this._nativeModule = null;
-          this._eventEmitter = null;
-          this._usingFallbackMode = true;
-        }
-      }
-      
-      this._sockets = new Map();
-      this._debug = require('debug')('lama:udp');
     
-      // Subscribe to UDP events only if emitter is available
-      if (this._eventEmitter && !this._usingFallbackMode) {
-        this._setupNativeEventListeners();
-      } else {
-        console.warn('[UdpModel] Cannot set up event listeners - event emitter not available');
-      }
-    } catch (error) {
-      console.error('[UdpModel] ERROR during constructor initialization:', error);
-      this._usingFallbackMode = true;
-    }
+    // Initialize with UDPModule package
+    console.log('[UdpModel] Initializing UDP module');
+    this._nativeModule = UDPModulePackage;
+    
+    // Set up event emitter for native events
+    this._eventEmitter = new NativeEventEmitter(this._nativeModule as any);
+    console.log('[UdpModel] Successfully created NativeEventEmitter');
+    
+    // Initialize socket maps
+    this._sockets = new Map();
+    this._debug = require('debug')('lama:udp');
+    
+    // Set up event listeners
+    this._setupNativeEventListeners();
   }
   
   /**
@@ -227,45 +195,25 @@ export class UdpModel extends Model {
    * Initialize UDP functionality.
    * This sets up the native module and event listeners.
    */
-  public async init(): Promise<void> {
+  public async init(): Promise<boolean> {
     debug('Initializing UDP functionality');
     console.log('[UdpModel] Initializing UDP functionality');
     
     if (this._initialized) {
       debug('Already initialized');
       console.log('[UdpModel] UDP functionality already initialized');
-      return;
+      return true;
     }
     
     if (this._initializing) {
       debug('Initialization already in progress');
       console.log('[UdpModel] UDP initialization already in progress');
-      return;
+      return false;
     }
     
     this._initializing = true;
     
     try {
-      // Check if we're in fallback mode (no native module)
-      if (this._usingFallbackMode) {
-        console.log('[UdpModel] Using fallback mode - UDP functionality will be limited');
-        this._initialized = true;
-        this._initializing = false;
-        this.onUdpReady.emit();
-        return;
-      }
-      
-      // Check if the native module is available
-      if (!this._nativeModule) {
-        debug('Native module not available');
-        this._initializing = false;
-        console.warn('[UdpModel] UDP native module not available - using fallback mode');
-        this._usingFallbackMode = true;
-        this._initialized = true;
-        this.onUdpReady.emit();
-        return;
-      }
-      
       // Reset port registry to ensure clean startup
       if (UdpModel._activePortRegistry.size > 0) {
         console.log(`[UdpModel] Resetting port registry on init - clearing ${UdpModel._activePortRegistry.size} entries`);
@@ -284,18 +232,17 @@ export class UdpModel extends Model {
       
       debug('UDP functionality initialized successfully');
       console.log('[UdpModel] UDP functionality initialized successfully');
+      return true;
     } catch (error) {
       debug('Initialization failed: %o', error);
       console.error('[UdpModel] Initialization failed:', error);
       
-      // In case of error, switch to fallback mode
-      this._usingFallbackMode = true;
-      this._initialized = true; // Still mark as initialized so app can continue
       this._initializing = false;
       
-      // Emit error event but don't throw
+      // Emit error event
       const err = new Error(`Failed to initialize UDP functionality: ${error}`);
       this.onUdpError.emit(err);
+      throw err;
     }
   }
   
@@ -471,12 +418,22 @@ export class UdpModel extends Model {
         const socketId = String(standardizedEvent.socketId);
         debug('Received listening event for socket %s', socketId);
         
-        // Route the event to the appropriate socket
-        this.routeEventToSocket(socketId, 'listening', {
-          address: standardizedEvent.address,
-          port: standardizedEvent.port,
-          family: standardizedEvent.family
-        });
+        // Get the socket and update its binding information
+        const socket = this._sockets.get(socketId);
+        if (socket) {
+          socket.bound = true;
+          socket.boundAddress = standardizedEvent.address;
+          socket.port = standardizedEvent.port;
+          
+          // Log binding information
+          console.log(`[UdpModel] Socket ${socketId} bound to ${socket.boundAddress}:${socket.port}`);
+        } else {
+          // Log if socket not found during listening event
+          debug(`[UdpModel] Socket ${socketId} not found during listening event`);
+        }
+        
+        // Forward the event to registered listeners
+        this.routeEventToSocket(socketId, 'listening', standardizedEvent);
       } catch (error) {
         console.error('[UdpModel] ERROR: Exception in listening event handler:', error);
       }
@@ -508,11 +465,9 @@ export class UdpModel extends Model {
     console.log('[UdpModel] Creating socket with options:', options);
     
     // Check if native module is available
-    if (!this._nativeModule || !this._nativeModule.create) {
+    if (!this._nativeModule || !this._nativeModule.createSocket) {
       console.error('[UdpModel] UDP native module or createSocket method not available');
-      
-      // Create and return a mock socket that logs operations but doesn't crash
-      return this._createMockSocket(options);
+      throw new Error('UDP native module or createSocket method not available');
     }
     
     // Normalize options
@@ -550,10 +505,14 @@ export class UdpModel extends Model {
     
     let socketId: number;
     try {
-      socketId = await Promise.race([
+      const result = await Promise.race([
         this._nativeModule.createSocket(simplifiedOptions)
-          .then((id: number) => {
-            console.log('[UdpModel] Native createSocket operation completed successfully via promise with ID:', id);
+          .then((response: any) => {
+            // Correctly handle response which might be {socketId: number} or just number
+            const id = typeof response === 'object' && response !== null && 'socketId' in response 
+              ? response.socketId 
+              : response;
+            console.log('[UdpModel] Native createSocket operation completed successfully via promise with ID:', response);
             return id;
           })
           .catch((error: any) => {
@@ -562,11 +521,22 @@ export class UdpModel extends Model {
           }),
         timeoutPromise
       ]);
+      
+      // Ensure we have a valid numeric socket ID
+      socketId = typeof result === 'number' ? result : 
+                (typeof result === 'object' && result !== null && 'socketId' in result) ? 
+                result.socketId : 
+                Number(result);
+                
+      if (isNaN(socketId)) {
+        throw new Error(`Invalid socket ID received: ${JSON.stringify(result)}`);
+      }
     } catch (error) {
       console.error('[UdpModel] Socket creation failed:', error);
-      // Rather than throwing, return a mock socket that won't crash the app
-      return this._createMockSocket(options);
+      throw error;
     }
+    
+    console.log(`[UdpModel] Socket created with numeric ID: ${socketId}`);
     
     // Convert to string for consistent handling
     const socketIdStr = String(socketId);
@@ -628,17 +598,9 @@ export class UdpModel extends Model {
       dropMembership: (multicastAddress: string, multicastInterface?: string): void => {
         console.error('[UdpModel] dropMembership not implemented');
       },
-      setBroadcast: (flag: boolean): void => {
-        try {
-          const broadcastPromise = this.setBroadcast(socketIdStr, flag);
-          
-          // Handle the promise result without returning it
-          broadcastPromise.catch(error => {
-            console.error(`[UdpModel] Error setting broadcast for socket ${socketIdStr}:`, error);
-          });
-        } catch (error) {
-          console.error(`[UdpModel] Error in socket.setBroadcast:`, error);
-        }
+      setBroadcast: async (flag: boolean): Promise<void> => {
+        socket.options.broadcast = flag;
+        return this.setBroadcast(socketIdStr, flag);
       },
       setTTL: (ttl: number): void => {
         console.error('[UdpModel] setTTL not implemented');
@@ -677,85 +639,6 @@ export class UdpModel extends Model {
   }
   
   /**
-   * Create a mock socket that doesn't crash when native module is unavailable
-   * @param options Socket options
-   * @returns A mock UdpSocket that logs operations but doesn't crash
-   */
-  private _createMockSocket(options: UdpSocketOptions = {}): UdpSocket {
-    console.warn('[UdpModel] Creating mock socket due to native module unavailability');
-    
-    // Generate a random socket ID for the mock
-    const mockSocketId = `mock-${Math.floor(Math.random() * 10000)}`;
-    
-    // Create a mock socket that logs operations but doesn't actually do anything
-    const mockSocket: UdpSocket = {
-      id: mockSocketId,
-      created: true,
-      closed: false,
-      bound: false,
-      bindingInProgress: false,
-      boundAddress: undefined,
-      port: undefined,
-      options: options,
-      createdAt: Date.now(),
-      emit: (event: string, ...args: any[]): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} emit ${event}:`, ...args);
-      },
-      on: (event: string, listener: (...args: any[]) => void): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} on ${event} (listener registered)`);
-      },
-      removeListener: (event: string, listener: (...args: any[]) => void): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} removeListener ${event}`);
-      },
-      send: async (msg: Buffer | string | Uint8Array, port: number, address: string): Promise<void> => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} send to ${address}:${port}, length: ${Buffer.isBuffer(msg) ? msg.length : (typeof msg === 'string' ? msg.length : '?')}`);
-        return Promise.resolve();
-      },
-      close: async (): Promise<void> => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} close`);
-        return Promise.resolve();
-      },
-      bind: async (port: number, address?: string): Promise<void> => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} bind to ${address || '0.0.0.0'}:${port}`);
-        mockSocket.bound = true;
-        mockSocket.boundAddress = address || '0.0.0.0';
-        mockSocket.port = port;
-        return Promise.resolve();
-      },
-      addMembership: (multicastAddress: string, multicastInterface?: string): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} addMembership ${multicastAddress}`);
-      },
-      dropMembership: (multicastAddress: string, multicastInterface?: string): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} dropMembership ${multicastAddress}`);
-      },
-      setBroadcast: (flag: boolean): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} setBroadcast ${flag}`);
-      },
-      setTTL: (ttl: number): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} setTTL ${ttl}`);
-      },
-      setMulticastTTL: (ttl: number): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} setMulticastTTL ${ttl}`);
-      },
-      setMulticastLoopback: (flag: boolean): void => {
-        console.log(`[UdpModel] Mock socket ${mockSocketId} setMulticastLoopback ${flag}`);
-      },
-      address: (): { address: string; port: number; family: string } | null => {
-        if (mockSocket.bound && mockSocket.boundAddress && mockSocket.port) {
-          return {
-            address: mockSocket.boundAddress,
-            port: mockSocket.port,
-            family: options.type === 'udp6' ? 'IPv6' : 'IPv4'
-          };
-        }
-        return null;
-      }
-    };
-    
-    return mockSocket;
-  }
-  
-  /**
    * Bind a socket to a port
    */
   public async bind(socketId: string, port: number, address?: string): Promise<void> {
@@ -770,20 +653,7 @@ export class UdpModel extends Model {
     // Check if native module is available
     if (!this._nativeModule || !this._nativeModule.bind) {
       console.error('[UdpModel] UDP native module or bind method not available');
-      
-      // For mock sockets, simulate binding
-      if (socket) {
-        socket.bound = true;
-        socket.boundAddress = address || '0.0.0.0';
-        socket.port = port;
-        socket.emit('listening', {
-          address: socket.boundAddress,
-          port: socket.port,
-          family: socket.options.type === 'udp6' ? 'IPv6' : 'IPv4'
-        });
-      }
-      
-      return;
+      throw new Error('UDP native module or bind method not available');
     }
     
     // Verify port isn't already used by another socket
@@ -800,13 +670,19 @@ export class UdpModel extends Model {
       const bindAddress = address || '0.0.0.0';
       console.log(`[UdpModel] Binding socket ${socketId} to ${bindAddress}:${port}`);
       
-      const bindInfo = await this._nativeModule.bind(Number(socketId), port, bindAddress);
+      // Convert socketId to number when passing to native code
+      const numericSocketId = Number(socketId);
+      if (isNaN(numericSocketId)) {
+        throw new Error(`Invalid socket ID: ${socketId}`);
+      }
+      
+      const bindInfo = await this._nativeModule.bind(numericSocketId, port, bindAddress);
       console.log(`[UdpModel] Socket ${socketId} bound successfully:`, bindInfo);
       
-      // Update socket info
+      // Update socket info from the binding information
       socket.bound = true;
-      socket.boundAddress = bindInfo?.address || bindAddress;
-      socket.port = bindInfo?.port || port;
+      socket.boundAddress = bindInfo.address || bindAddress;
+      socket.port = bindInfo.port || port;
       socket.bindingInProgress = false;
       
       return bindInfo;
@@ -879,7 +755,7 @@ export class UdpModel extends Model {
     const socketId = String(event.socketId || 1);
     
     if (eventName === 'listening') {
-      console.log(`[UdpModel] Socket ${socketId} is now listening on ${event.address || 'unknown'}:${event.port || 'unknown'}`);
+      console.log(`[UdpModel] Socket ${socketId} is now listening on ${event.address}:${event.port}`);
       
       // Get the socket and update its binding information
       const socket = this._sockets.get(socketId);
@@ -887,6 +763,9 @@ export class UdpModel extends Model {
         socket.bound = true;
         socket.boundAddress = event.address;
         socket.port = event.port;
+        
+        // Log binding information
+        console.log(`[UdpModel] Socket ${socketId} bound to ${socket.boundAddress}:${socket.port}`);
       } else {
         // Log if socket not found during listening event
         debug(`[UdpModel] Socket ${socketId} not found during listening event`);
@@ -1309,8 +1188,8 @@ export class UdpModel extends Model {
   private async initDirectBufferSupport(): Promise<void> {
     try {
       // Skip if direct buffer module is not available
-      if (!NativeModules.UDPDirectModule) {
-        console.log('[UdpModel] Direct buffer support not available, skipping initialization');
+      if (!UDPModulePackage) {
+        console.log('[UdpModel] UDPDirectModule not available, skipping direct message listener setup');
         return;
       }
       
@@ -1499,6 +1378,30 @@ export class UdpModel extends Model {
   }
 
   /**
+   * Get the local IP addresses for the device
+   * This can be used for enhanced logging and debugging
+   */
+  public async getLocalIPs(): Promise<string[]> {
+    try {
+      // Check for native method first if available
+      if (this._nativeModule && typeof this._nativeModule.getLocalIPAddresses === 'function') {
+        const ips = await this._nativeModule.getLocalIPAddresses();
+        if (Array.isArray(ips)) {
+          return ips;
+        }
+        console.warn(`[UdpModel] getLocalIPAddresses returned non-array: ${JSON.stringify(ips)}`);
+        return []; // Fallback if it's not an array after awaiting
+      }
+      
+      // Fallback to empty array if not available
+      return [];
+    } catch (error) {
+      console.error('[UdpModel] Error getting local IP addresses:', error);
+      return [];
+    }
+  }
+
+  /**
    * Send data via UDP
    * @param socketId The socket ID
    * @param data The data to send
@@ -1523,10 +1426,26 @@ export class UdpModel extends Model {
     // Convert Buffer to base64 string for native transport
     const base64Data = data.toString('base64');
     
+    // Get local IPs for enhanced logging
+    let localIPs = '[unknown]';
+    try {
+      const ips = await this.getLocalIPs();
+      localIPs = ips.length > 0 ? ips.join(',') : '[unknown]';
+    } catch (e) {
+      // Ignore errors in IP detection
+    }
+    
     // Send the data
     try {
-      console.log(`[UdpModel] Sending ${data.length} bytes to ${address}:${port}`);
-      await this._nativeModule.send(Number(socketId), base64Data, port, address);
+      console.log(`[UdpModel] Sending ${data.length} bytes from ${localIPs} to ${address}:${port}`);
+      
+      // Convert socketId to number when passing to native code
+      const numericSocketId = Number(socketId);
+      if (isNaN(numericSocketId)) {
+        throw new Error(`Invalid socket ID: ${socketId}`);
+      }
+      
+      await this._nativeModule.send(numericSocketId, base64Data, port, address);
       console.log(`[UdpModel] Data sent successfully to ${address}:${port}`);
     } catch (error) {
       console.error(`[UdpModel] Error sending data to ${address}:${port}:`, error);
@@ -1576,7 +1495,14 @@ export class UdpModel extends Model {
     // Call native close method
     try {
       console.log(`[UdpModel] Closing socket ${socketId}`);
-      await this._nativeModule.close(Number(socketId));
+      
+      // Convert socketId to number when passing to native code
+      const numericSocketId = Number(socketId);
+      if (isNaN(numericSocketId)) {
+        throw new Error(`Invalid socket ID: ${socketId}`);
+      }
+      
+      await this._nativeModule.close(numericSocketId);
       console.log(`[UdpModel] Socket ${socketId} closed successfully`);
     } catch (error) {
       console.error(`[UdpModel] Error closing socket ${socketId}:`, error);
@@ -1605,8 +1531,7 @@ export class UdpModel extends Model {
     
     // Check if native module is available
     if (!this._nativeModule || !this._nativeModule.setBroadcast) {
-      console.error('[UdpModel] UDP native module or setBroadcast method not available');
-      return;
+      throw new Error('UDP native module or setBroadcast method not available');
     }
     
     // Set the broadcast flag
@@ -1633,13 +1558,13 @@ export class UdpModel extends Model {
 
     try {
       // Check if UDPDirectModule is available
-      if (!NativeModules.UDPDirectModule) {
+      if (!UDPModulePackage) {
         console.log('[UdpModel] UDPDirectModule not available, skipping direct message listener setup');
         return;
       }
 
       // Create event emitter for direct messages
-      const directEventEmitter = new NativeEventEmitter(NativeModules.UDPDirectModule);
+      const directEventEmitter = new NativeEventEmitter(UDPModulePackage as any);
       
       // Define the direct message handler
       this._directMessageListener = (event: any) => {
@@ -1731,7 +1656,7 @@ export class UdpModel extends Model {
       
       // Remove direct message listener if it exists
       if (this._directMessageListener) {
-        const directEventEmitter = new NativeEventEmitter(NativeModules.UDPDirectModule);
+        const directEventEmitter = new NativeEventEmitter(UDPModulePackage as any);
         directEventEmitter.removeAllListeners('directMessage');
         this._directMessageListener = null;
       }

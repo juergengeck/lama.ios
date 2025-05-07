@@ -82,7 +82,11 @@ export async function testUDPConnectivity(
   timeout: number = 5000
 ): Promise<any> {
   try {
-    const model = await UdpModel.ensureInitialized();
+    // Correct pattern: get instance, then call init if needed
+    const model = UdpModel.getInstance();
+    if (!model.isInitialized()) {
+      await model.init();
+    }
     
     // Create a socket for testing
     const socket = await model.createSocket({ type: 'udp4' });
@@ -149,57 +153,23 @@ export async function testUDPConnectivity(
  */
 export async function testUDPLoopback(): Promise<any> {
   try {
-    const model = await UdpModel.ensureInitialized();
+    const model = UdpModel.getInstance();
+    if (!model.isInitialized()) {
+      await model.init();
+    }
     
     // Create a socket for listening
-    let receiverSocket = await model.createSocket({ type: 'udp4' });
+    const receiverSocket = await model.createSocket({ type: 'udp4' });
     await receiverSocket.bind(0); // Bind to any available port
     
-    let port = 0;
-    try {
-      // Try using the address() method
-      console.log('[UDPSingleton] Getting socket address...');
-      const addressInfo = receiverSocket.address();
-      
-      if (addressInfo) {
-        console.log('[UDPSingleton] Socket address info:', addressInfo);
-        port = addressInfo.port;
-        console.log('[UDPSingleton] Got port from address():', port);
-      } else {
-        console.error('[UDPSingleton] Address() returned null');
-      }
-    } catch (addressError) {
-      console.error('[UDPSingleton] Error getting address info:', addressError);
-      
-      // If direct properties are available as fallback
-      if (receiverSocket.port && typeof receiverSocket.port === 'number') {
-        port = receiverSocket.port;
-        console.log('[UDPSingleton] Got port directly from socket.port:', port);
-      } else {
-        console.error('[UDPSingleton] No valid port in socket properties');
-      }
+    // Get the assigned port - this should work now that native modules return proper binding info
+    const addressInfo = receiverSocket.address();
+    if (!addressInfo) {
+      throw new Error('Failed to get socket address information');
     }
     
-    // Last resort: try binding with a specific port if we couldn't get one
-    if (!port) {
-      console.log('[UDPSingleton] Failed to get bound port, closing socket and trying with specific port');
-      try {
-        await receiverSocket.close();
-      } catch (closeError) {
-        console.error('[UDPSingleton] Error closing socket:', closeError);
-      }
-      
-      // Create a new socket and bind to a specific port
-      const newSocket = await model.createSocket({ type: 'udp4' });
-      const specificPort = 49152 + Math.floor(Math.random() * 16383); // Use a port in the dynamic range (49152-65535)
-      await newSocket.bind(specificPort);
-      console.log('[UDPSingleton] Bound to specific port:', specificPort);
-      
-      receiverSocket = newSocket;
-      port = specificPort;
-    }
-    
-    console.log('[UDPSingleton] Using port for UDP loopback test:', port);
+    const port = addressInfo.port;
+    console.log(`[UDPSingleton] Using port for UDP loopback test: ${port}`);
     
     // Set up a promise that resolves when we receive the message or timeout
     const testPromise = new Promise<any>((resolve) => {
@@ -209,7 +179,7 @@ export async function testUDPLoopback(): Promise<any> {
           error: 'UDP loopback test timed out' 
         });
         
-        // Close sockets after timeout
+        // Close socket after timeout
         try {
           await receiverSocket.close();
         } catch (e) {
@@ -228,7 +198,7 @@ export async function testUDPLoopback(): Promise<any> {
             port
           });
           
-          // Close sockets after success
+          // Close socket after success
           try {
             await receiverSocket.close();
           } catch (e) {
@@ -278,13 +248,21 @@ export async function testUDPLoopback(): Promise<any> {
  */
 export async function testUDPModule(): Promise<any> {
   try {
+    // Correct pattern: get instance, then call init if needed
+    const model = UdpModel.getInstance();
+    if (!model.isInitialized()) {
+      await model.init();
+    }
+    
+    // Create two sockets for communication
+    const socket1 = await model.createSocket({ type: 'udp4' });
+    
     // Capture start time for performance measurement
     const startTime = Date.now();
     
     console.log('[UDPModule Test] Starting comprehensive UDP module test...');
     
     // First, ensure UDP is initialized
-    const model = await UdpModel.ensureInitialized();
     console.log('[UDPModule Test] UDP manager initialized successfully');
     
     // Track test steps
