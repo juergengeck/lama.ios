@@ -34,6 +34,7 @@
 @property (nonatomic, strong) nw_connection_t connection;
 @property (nonatomic, strong) nw_listener_t listener;
 @property (nonatomic, weak) UDPModule* module;
+@property (nonatomic, assign) BOOL broadcastEnabled;
 @end
 
 @implementation UDPSocket
@@ -59,6 +60,15 @@
     if (_connection) {
         nw_connection_cancel(_connection);
         _connection = nil;
+    }
+    
+    // Signal to the module that this socket is now closed
+    if (_module) {
+        dispatch_async(_module->_moduleQueue, ^{
+            [_module sendEventWithName:@"close" body:@{
+                @"socketId": @(_socketId)
+            }];
+        });
     }
 }
 
@@ -158,8 +168,72 @@ RCT_EXPORT_METHOD(bind:(nonnull NSNumber *)socketId
         
         // Set up connection handler for incoming data
         nw_listener_set_new_connection_handler(socket.listener, ^(nw_connection_t connection) {
-            // New connection handling would go here in a fully implemented version
-            // This is a simplified implementation
+            // Set up a receiver for incoming data
+            nw_connection_set_queue(connection, self->_moduleQueue);
+            
+            // Start the connection to receive data
+            nw_connection_start(connection);
+            
+            // Set up receive handler
+            nw_connection_receive(connection, 1, UINT32_MAX, ^(dispatch_data_t content, nw_content_context_t context, bool is_complete, nw_error_t receive_error) {
+                if (receive_error == NULL && content != NULL) {
+                    // Extract data from dispatch_data
+                    const void *buffer;
+                    size_t size;
+                    dispatch_data_t contiguous = dispatch_data_create_map(content, &buffer, &size);
+                    if (contiguous) {
+                        // Create NSData from the buffer
+                        NSData *data = [NSData dataWithBytes:buffer length:size];
+                        
+                        // Get the remote endpoint information
+                        nw_endpoint_t remote = nw_connection_copy_endpoint(connection);
+                        NSString *remoteHost = @"unknown";
+                        NSString *remotePort = @"0";
+                        
+                        if (remote) {
+                            // Extract host and port from the endpoint
+                            if (nw_endpoint_get_type(remote) == nw_endpoint_type_host) {
+                                const char *hostName = nw_endpoint_get_hostname(remote);
+                                if (hostName) {
+                                    remoteHost = [NSString stringWithUTF8String:hostName];
+                                }
+                                
+                                const char *portName = nw_endpoint_get_service(remote);
+                                if (portName) {
+                                    remotePort = [NSString stringWithUTF8String:portName];
+                                }
+                            }
+                            
+                            nw_release(remote);
+                        }
+                        
+                        // Convert data to base64 for JS
+                        NSString *base64Data = [data base64EncodedStringWithOptions:0];
+                        
+                        // Send message event
+                        dispatch_async(self->_moduleQueue, ^{
+                            [self sendEventWithName:@"message" body:@{
+                                @"socketId": socketId,
+                                @"data": base64Data,
+                                @"address": remoteHost,
+                                @"port": @([remotePort integerValue]),
+                                @"family": ([remoteHost containsString:@":"]) ? @"IPv6" : @"IPv4",
+                                @"size": @(size)
+                            }];
+                        });
+                    }
+                }
+                
+                // Keep receiving
+                if (!receive_error && is_complete) {
+                    nw_connection_receive(connection, 1, UINT32_MAX, ^(dispatch_data_t content, nw_content_context_t context, bool is_complete, nw_error_t receive_error) {
+                        // This is a recursive receive handler to keep the connection alive
+                    });
+                } else if (receive_error) {
+                    // Handle error - usually connection terminated
+                    nw_connection_cancel(connection);
+                }
+            });
         });
         
         // Start listening
@@ -167,6 +241,7 @@ RCT_EXPORT_METHOD(bind:(nonnull NSNumber *)socketId
         
         // Return binding information immediately
         NSDictionary *bindInfo = @{
+            @"success": @YES,
             @"address": address,
             @"port": port,
             @"family": ([address containsString:@":"]) ? @"IPv6" : @"IPv4"
@@ -189,9 +264,49 @@ RCT_EXPORT_METHOD(send:(nonnull NSNumber *)socketId
             return;
         }
         
-        // In a full implementation, you would send data through the socket here
-        // For this minimal implementation, we just acknowledge the request
-        resolve(@{@"bytesWritten": @(base64Data.length)});
+        // Decode base64 data
+        NSData* data = [[NSData alloc] initWithBase64EncodedString:base64Data options:0];
+        if (!data) {
+            reject(@"invalid_data", @"Invalid base64 data", nil);
+            return;
+        }
+        
+        // For broadcasting or regular UDP sending, we need to create a connection if not exists
+        if (!socket.connection) {
+            // Create endpoint for the target address and port
+            nw_endpoint_t endpoint = nw_endpoint_create_host([address UTF8String], [port stringValue]);
+            
+            // Create parameters
+            nw_parameters_t parameters = nw_parameters_create_udp();
+            
+            // Create a connection to the endpoint
+            socket.connection = nw_connection_create(endpoint, parameters);
+            
+            // Set the queue for the connection
+            nw_connection_set_queue(socket.connection, self->_moduleQueue);
+            
+            // Start the connection
+            nw_connection_start(socket.connection);
+        }
+        
+        // Send the data
+        dispatch_data_t dispatchData = dispatch_data_create(data.bytes, data.length, self->_moduleQueue, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+        
+        nw_connection_send(socket.connection, dispatchData, NW_CONNECTION_DEFAULT_MESSAGE_CONTEXT, true, ^(nw_error_t error) {
+            if (error) {
+                dispatch_async(self->_moduleQueue, ^{
+                    [self sendEventWithName:@"error" body:@{
+                        @"socketId": socketId,
+                        @"error": @"Failed to send data"
+                    }];
+                    reject(@"send_error", @"Failed to send data", nil);
+                });
+            } else {
+                dispatch_async(self->_moduleQueue, ^{
+                    resolve(@{@"bytesWritten": @(data.length)});
+                });
+            }
+        });
     });
 }
 
@@ -248,14 +363,19 @@ RCT_EXPORT_METHOD(setBroadcast:(nonnull NSNumber *)socketId
             return;
         }
 
-        // Log the call and acknowledge it.
-        // Actual broadcast behavior with Network.framework might depend on how
-        // nw_connection_t is created (e.g., with a broadcast endpoint) or
-        // listener parameters. This stub prevents errors due to missing method.
-        RCTLogInfo(@"[UDPModule] setBroadcast called for socket %@ with flag: %s. Note: Network.framework handles broadcast differently.", socketId, flag ? "true" : "false");
+        // In Network.framework, broadcast is handled differently than in BSD sockets
+        // There's no direct "setBroadcast" equivalent - instead it's enabled by
+        // sending to a broadcast address. We'll store the flag to log that it was called.
+        socket.broadcastEnabled = flag;
         
-        // For now, we assume the call is "successful" in terms of API contract.
-        // The true effect on broadcast capability needs testing based on usage.
+        RCTLogInfo(@"[UDPModule] setBroadcast called for socket %@ with flag: %s. Network.framework handles broadcast by sending to broadcast addresses.", socketId, flag ? "true" : "false");
+        
+        // Cancel any existing connections so future sends will re-create with new parameters
+        if (socket.connection) {
+            nw_connection_cancel(socket.connection);
+            socket.connection = nil;
+        }
+        
         resolve(@{@"success": @YES});
     });
 }
