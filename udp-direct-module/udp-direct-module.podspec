@@ -8,9 +8,12 @@ Pod::Spec.new do |s|
   s.summary      = package['description']
   s.license      = package['license']
   s.authors      = package['author']
-  s.homepage     = 'https://github.com/refinio/lama'
+  s.homepage     = 'https://github.com/refinio/lama' # Can be updated to a local path or project URL if preferred
   s.platform     = :ios, '13.0'
-  s.source       = { :git => 'https://github.com/refinio/lama.git', :tag => "v#{s.version}" }
+
+  # Source points to the local directory where files are copied by the setup script.
+  # The :path option tells Cocoapods this is a local pod.
+  s.source       = { :path => '.' }
   
   # Source files are now within this module's ios directory
   s.source_files = 'ios/**/*.{h,m,mm,swift}'
