@@ -1,5 +1,5 @@
 {
-  "name": "udp-module",
+  "name": "@lama/udp-module",
   "version": "1.0.0",
   "description": "Modern UDP module for React Native",
   "main": "src/index.js",
