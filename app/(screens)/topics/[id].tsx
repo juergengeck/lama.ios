@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet } from 'react-native';
-import { Text, Button } from 'react-native-paper';
+import { Text, Button, IconButton } from 'react-native-paper';
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
@@ -365,19 +365,11 @@ export default function TopicScreen() {
   if (isLoading) {
     return (
       <View style={styles.container}>
-        <Stack.Screen options={{ 
-          title: "Chat",
-          headerLeft: () => (
-            <Button 
-              icon="arrow-left" 
-              onPress={() => router.back()} 
-              mode="text" 
-              compact
-            >
-              Back
-            </Button>
-          ),
-        }} />
+        <Stack.Screen 
+          options={{
+            headerShown: false // Hide the Stack header completely
+          }}
+        />
         <View style={styles.centerContent}>
           <LoadingSpinner
             message="Loading Chat"
@@ -392,7 +384,7 @@ export default function TopicScreen() {
   if (error) {
     return (
       <View style={styles.container}>
-        <Stack.Screen options={{ title: "Error" }} />
+        <Stack.Screen options={{ headerShown: false }} />
         <View style={styles.centerContent}>
           <Text style={styles.errorText}>{error}</Text>
         </View>
@@ -404,7 +396,7 @@ export default function TopicScreen() {
   if (!chatModel) {
     return (
       <View style={styles.container}>
-        <Stack.Screen options={{ title: "Error" }} />
+        <Stack.Screen options={{ headerShown: false }} />
         <View style={styles.centerContent}>
           <Text style={styles.errorText}>Chat model unavailable. Please restart the app.</Text>
         </View>
@@ -414,9 +406,9 @@ export default function TopicScreen() {
 
   return (
     <View style={styles.container}>
-      <Stack.Screen
+      <Stack.Screen 
         options={{
-          headerShown: false,
+          headerShown: false // Hide the Stack header completely
         }}
       />
       <Chat

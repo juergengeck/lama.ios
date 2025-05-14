@@ -2,19 +2,20 @@
  * i18n configuration and exports
  * 
  * This module provides:
- * - i18n instance configured for the app
+ * - i18n instance reference from root
  * - Namespace constants for type-safe translation keys
  * - Language utilities
  */
 
-import i18n from './config';
+// Import i18n directly from root to avoid circular dependencies
+import i18n from '../../i18n';
 export * from './namespaces';
 
 // Language utilities
 export const supportedLanguages = ['de', 'en', 'fr'] as const;
 export type SupportedLanguage = (typeof supportedLanguages)[number];
 
-export const defaultLanguage = 'de' as const;
+export const defaultLanguage = 'en' as const;
 
 export const getLanguageLabel = (lang: SupportedLanguage): string => {
   switch (lang) {
@@ -34,4 +35,5 @@ declare module 'i18next' {
   }
 }
 
+// Export the i18n instance from root
 export default i18n; 

@@ -26,7 +26,6 @@ import { routes } from '../../../app/routes';
 import LamaIcon from '@src/assets/images/lama.one.svg';
 import { AppModel } from '../../models/AppModel';
 import { useAppModel } from '../../hooks/useAppModel';
-import { detectAndFixDuplicateContacts } from '../../utils/contactUtils';
 import VerifiableCredentialExport from './VerifiableCredentialExport';
 
 /**
@@ -226,8 +225,6 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
   const [error, setError] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
   const [menuVisible, setMenuVisible] = useState<string | null>(null);
-  const [isFixingContacts, setIsFixingContacts] = useState(false);
-  const [diagnosisResult, setDiagnosisResult] = useState<any>(null);
   const [selectedContactForCredentials, setSelectedContactForCredentials] = useState<ExtendedSomeonePreview | null>(null);
 
   // Register for updates from LeuteModel
@@ -915,44 +912,14 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
     );
   });
 
-  /**
-   * Run contact diagnostics and fix duplicate contacts
-   */
-  const handleFixContacts = useCallback(async () => {
-    try {
-      setIsFixingContacts(true);
-      console.log('[ContactList] Running contact diagnostics and fix');
-      
-      // Run the diagnostic utility
-      const result = await detectAndFixDuplicateContacts(leuteModel);
-      console.log('[ContactList] Diagnosis complete:', result);
-      
-      // Show results to the user
-      setDiagnosisResult(result);
-      
-      // Refresh contacts list
-      await loadContacts();
-      
-      // Reset diagnosis result after a delay
-      setTimeout(() => {
-        setDiagnosisResult(null);
-      }, 5000);
-    } catch (error) {
-      console.error('[ContactList] Error fixing contacts:', error);
-      alert(`Error fixing contacts: ${error instanceof Error ? error.message : 'unknown error'}`);
-    } finally {
-      setIsFixingContacts(false);
-    }
-  }, [leuteModel, loadContacts]);
-
   return (
     <View style={styles.container}>
       <Searchbar
-        placeholder={t('list.search')}
+        placeholder={t('list.search', { defaultValue: 'Search Contacts' })}
         onChangeText={setSearchQuery}
         value={searchQuery}
         style={styles.searchBar}
-        iconColor={theme.colors.primary}
+        elevation={1}
       />
       
       {error ? (
@@ -992,31 +959,13 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
             <Button
               mode="contained"
               icon="account-plus"
+              label={t('add_contact.add', { defaultValue: 'Add Contact' })}
               onPress={handleAddContact}
-              style={styles.button}
+              style={[styles.button, styles.fullWidthButton]}
             >
               {t('add_contact.add')}
             </Button>
-            
-            <Button
-              mode="outlined"
-              icon="account-check"
-              onPress={handleFixContacts}
-              style={styles.button}
-              loading={isFixingContacts}
-              disabled={isFixingContacts}
-            >
-              {isFixingContacts ? 'Fixing...' : 'Fix Contacts'}
-            </Button>
           </View>
-          
-          {diagnosisResult && (
-            <View style={styles.diagnosisContainer}>
-              <Text style={styles.diagnosisText}>
-                Fixed {diagnosisResult.duplicatesFixed} duplicates, {diagnosisResult.namesFixed} missing names
-              </Text>
-            </View>
-          )}
           
           {selectedContactForCredentials && (
             <VerifiableCredentialExport
@@ -1072,6 +1021,9 @@ const styles = StyleSheet.create({
   button: {
     flex: 1,
     marginHorizontal: 4,
+  },
+  fullWidthButton: {
+    marginHorizontal: 0,
   },
   avatarContainer: {
     width: 40,

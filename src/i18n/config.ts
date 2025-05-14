@@ -1,6 +1,14 @@
-import i18n from 'i18next';
-import { initReactI18next } from 'react-i18next';
-import * as Localization from 'expo-localization';
+/**
+ * Enhanced i18n configuration
+ * 
+ * This is a standalone module that enhances the root i18n instance
+ * with additional resources.
+ */
+
+// Import i18n directly from i18next first, to access its methods
+import i18next from 'i18next';
+// Then import the initialized instance (should match the root i18n)
+import i18n from '../../i18n';
 import * as SecureStore from 'expo-secure-store';
 
 // Import translations
@@ -33,7 +41,11 @@ import contactsEN from '../locales/en/contacts.json';
 import contactsFR from '../locales/fr/contacts.json';
 import devicesEN from '../locales/en/devices.json';
 import devicesDE from '../locales/de/devices.json';
+import chatDE from '../locales/de/chat.json';
+import chatEN from '../locales/en/chat.json';
+import chatFR from '../locales/fr/chat.json';
 
+// All resources we want to add to i18n
 const resources = {
   de: {
     navigation: navigationDE,
@@ -45,7 +57,8 @@ const resources = {
     registration: registrationDE,
     calendar: calendarDE,
     contacts: contactsDE,
-    devices: devicesDE
+    devices: devicesDE,
+    chat: chatDE
   },
   en: {
     navigation: navigationEN,
@@ -57,7 +70,8 @@ const resources = {
     registration: registrationEN,
     calendar: calendarEN,
     contacts: contactsEN,
-    devices: devicesEN
+    devices: devicesEN,
+    chat: chatEN
   },
   fr: {
     navigation: navigationFR,
@@ -68,11 +82,12 @@ const resources = {
     buttons: buttonsFR,
     registration: registrationFR,
     calendar: calendarFR,
-    contacts: contactsFR
+    contacts: contactsFR,
+    chat: chatFR
   }
 };
 
-// Direct access to language setting via storage (available before propertyTree)
+// Function to load stored language (can be used after initialization)
 export async function getStoredLanguage(): Promise<string | null> {
   try {
     return await SecureStore.getItemAsync('app_language');
@@ -82,6 +97,7 @@ export async function getStoredLanguage(): Promise<string | null> {
   }
 }
 
+// Function to save language preference
 export async function setStoredLanguage(language: string): Promise<void> {
   try {
     await SecureStore.setItemAsync('app_language', language);
@@ -91,30 +107,26 @@ export async function setStoredLanguage(language: string): Promise<void> {
   }
 }
 
-// Get device locale
-const deviceLanguage = Localization.locale.split('-')[0];
-const supportedLanguages = ['de', 'en', 'fr'];
-const defaultLanguage = 'de';
-
-// Use device language if supported, otherwise fallback to German
-const initialLanguage = supportedLanguages.includes(deviceLanguage) ? deviceLanguage : defaultLanguage;
-
-i18n
-  .use(initReactI18next)
-  .init({
-    resources,
-    lng: initialLanguage,
-    fallbackLng: defaultLanguage,
-    defaultNS: 'common',
-    ns: ['navigation', 'settings', 'common', 'journal', 'messages', 'buttons', 'registration', 'calendar', 'contacts', 'devices'],
-    interpolation: {
-      escapeValue: false,
-    },
-    compatibilityJSON: 'v3',  // Force v3 compatibility mode
-    returnNull: false,
-    react: {
-      useSuspense: false // This helps with modal rendering
-    }
+// Add resources to the i18n instance in a safe way
+try {
+  // Use the default export from i18next as a fallback if the instance is not working
+  const i18nInstance = typeof i18n.addResourceBundle === 'function' ? i18n : i18next;
+  
+  // Add resources for each language and namespace
+  Object.keys(resources).forEach(lang => {
+    Object.keys(resources[lang]).forEach(ns => {
+      if (typeof i18nInstance.addResourceBundle === 'function') {
+        i18nInstance.addResourceBundle(lang, ns, resources[lang][ns], true, true);
+      } else {
+        console.warn(`[i18n] Unable to add resource bundle for ${lang}/${ns} - addResourceBundle not found`);
+      }
+    });
   });
+  
+  console.log('[i18n] Enhanced configuration applied successfully');
+} catch (error) {
+  console.error('[i18n] Error applying enhanced configuration:', error);
+}
 
+// Export the i18n instance from the root
 export default i18n; 

@@ -15,13 +15,13 @@ import { EventEmitter } from 'events';
  */
 export interface IQuicTransport extends EventEmitter {
   // Core functionality
-  init(options?: QuicTransportOptions): Promise<boolean>;
+  init(options?: QuicTransportOptions): Promise<void>;
   send(data: Buffer | Uint8Array | string, address: string, port: number): Promise<void>;
   close(): Promise<void>;
   
   // Status methods
   isInitialized(): boolean;
-  getInfo(): {port: number, host: string} | null;
+  getInfo(): Promise<{port: number, host: string} | null>;
   
   // Datagram service types
   addService(serviceType: number, handler: (data: any, rinfo: UdpRemoteInfo) => void): void;

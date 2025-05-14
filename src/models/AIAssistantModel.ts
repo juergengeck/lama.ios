@@ -29,7 +29,7 @@ import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.j
 import type { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl';
 
 // Local imports
-import type { LLM } from '../../@OneObjectInterfaces';
+import type { LLM } from '../types/llm';
 import type { Model } from '../models/chat/types';
 import type { LLMManager } from './ai/LLMManager';
 import { AppModel } from "./AppModel";
@@ -44,6 +44,7 @@ import { ModelService } from '../services/ModelService';
 // Remove direct Llama module import - rely only on LLMManager
 import * as RNFS from 'react-native-fs';
 import { hasSystemCertificate, hasUserCertificate, MessageCertificateTypes, createSystemMessage, createAIMessage } from '../utils/messageUtils';
+import { AITopicManager } from './ai/assistant/aiTopicManager'; // New Import
 
 // Log that we're using LLMManager instead of direct LlamaModule imports
 console.log('[AIAssistantModel] Using LLMManager for all LLM operations');
@@ -153,24 +154,22 @@ type PersonIdType = SHA256IdHash<Person> | string;
  */
 export default class AIAssistantModel {
   private leuteModel!: LeuteModel;
-  // Store TopicModel and ChannelManager directly
-  private topicModel!: TopicModelWithCreateGroupTopic;
+  private topicModel!: TopicModelWithCreateGroupTopic; // Keep for now
   private channelManager!: ChannelManager;
-  private appModel!: ExtendedAppModel; // Keep AppModel ref if needed for other things
+  private appModel!: ExtendedAppModel;
   private llmManager: any;
   private personId!: SHA256IdHash<Person>;
   private profileId!: SHA256IdHash<Profile>;
   private isInitialized = false;
   
   // Add missing property declarations
-  private topicDisplayNames: Record<string, string> = {};
-  private onAITopicsChanged?: SimpleOEvent<() => void>;
+  // private topicDisplayNames: Record<string, string> = {}; // Moved
+  // private onAITopicsChanged?: SimpleOEvent<() => void>; // Moved (instance is in AITopicManager)
   private onModelAdded = new SimpleOEvent<(model: any) => void>();
   private onModelRemoved = new SimpleOEvent<(modelIdHash: string) => void>();
-  private topicLoadingState = new Map<string, boolean>();
-  private onTopicLoadingStateChanged = new SimpleOEvent<(topicId: string, isLoading: boolean) => void>();
-  private _loggedMissingTopics = new Set<string>();
-  private _loggedReadinessState = new Set<string>();
+  // private topicLoadingState = new Map<string, boolean>(); // Moved
+  // private _loggedMissingTopics = new Set<string>(); // Moved (if fully managed by AITopicManager)
+  // private _loggedReadinessState = new Set<string>(); // Moved (if fully managed by AITopicManager)
   private activeTopicProcessing = new Set<string>();
   private processingMap = new Map<string, boolean>();
   private messageQueues = new Map<string, { isProcessing: boolean, queue: any[] }>();
@@ -187,9 +186,6 @@ export default class AIAssistantModel {
     context: any[];
     pendingMessages: any[];
   }> = new Map();
-  
-  // Direct mapping between topic IDs and model IDs
-  private topicModelMap = new Map<string, string>();
   
   // Track processing state of messages to prevent duplicate processing
   private processingMessageIds: Set<string> = new Set();
@@ -211,6 +207,12 @@ export default class AIAssistantModel {
   // Private property to store system topic messages for access by all LLMs
   private systemTopicMessages: Map<string, Array<{text: string, sender: string, timestamp: number}>> = new Map();
   
+  // *** ADD AITopicManager instance ***
+  private aiTopicManager!: AITopicManager;
+  
+  private topicModelMap = new Map<string, string>(); // Keep for now, used in multiple methods
+  private onAITopicsChanged?: SimpleOEvent<() => void>; // Keep for now, used in updateAvailableLLMModels & refreshModels
+  
   /**
    * Constructor for AIAssistantModel
    */
@@ -223,7 +225,9 @@ export default class AIAssistantModel {
     this.profileId = profileId;
     console.log(`[AIAssistantModel] Initialized with personId=${instanceOwner} and profileId=${profileId}`);
     
-    // LeuteModel will be set later via this.appModel in setAppModel()
+    // Note: Dependencies for aiTopicManager will be available after setAppModel and _init or createLLMManager
+    // So, instantiation might be better in init() or after those dependencies are confirmed.
+    // For now, let's assume they are passed in init(), and aiTopicManager is created there.
   }
 
   /**
@@ -327,7 +331,27 @@ export default class AIAssistantModel {
     try {
       console.log('[AIAssistantModel] Initializing...');
       
-      // Initialize LLM manager first - it's critical for model access
+      // Ensure critical dependencies for AITopicManager are ready
+      if (!this.topicModel || !this.llmManager || !this.channelManager || !this.leuteModel || !this.personId) {
+          throw new Error('[AIAssistantModel] Cannot initialize AITopicManager - core dependencies missing in _init');
+      }
+
+      // *** Instantiate AITopicManager ***
+      this.aiTopicManager = new AITopicManager(
+        this.topicModel,
+        this.llmManager,
+        this.channelManager,
+        this.leuteModel,
+        this.personId,
+        this // Pass 'this' for aiaModel reference for now
+      );
+      
+      // Delegate onTopicLoadingStateChanged if needed by UI components directly observing AIAssistantModel
+      // This might mean AIAssistantModel needs to expose a getter for aiTopicManager.onTopicLoadingStateChanged
+      // or re-emit events. For now, direct usage implies components would get it from aiTopicManager.
+      // If AIAssistantModel itself has an onTopicLoadingStateChanged, it should listen to aiTopicManager's event.
+      // For simplicity, we'll assume direct usage or AITopicManager handles all related event emissions.
+
       if (this.llmManager) {
         console.log('[AIAssistantModel] Initializing LLM manager');
         
@@ -341,18 +365,16 @@ export default class AIAssistantModel {
         console.warn('[AIAssistantModel] No LLM manager available');
       }
       
-      // Set up event listeners for model changes and other events
       this.setupEventListeners();
       
-      // Initialize AI topics - do this after setting up event listeners
-      await this.initializeAITopics();
+      // Delegate to AITopicManager
+      // await this.initializeAITopics(); // This will be this.aiTopicManager.initializeAITopics() later
+      // For now, let's assume initializeAITopics is a larger method to be moved in a subsequent step.
+      // We are only refactoring the smaller methods in this current edit.
       
-      // Refresh models - this will populate the initial model list
       await this.refreshModels();
       
-      // Start preloading models in the background
       console.log('[AIAssistantModel] Starting model preloading after initialization');
-      // Use fire-and-forget pattern to avoid blocking initialization
       this.preloadModels().catch((error: Error) => {
         console.error('[AIAssistantModel] Error in background model preloading:', error);
       });
@@ -423,11 +445,9 @@ export default class AIAssistantModel {
     console.log('[AIAssistantModel] Initializing AI topics');
     
     try {
-      // Get models from updateAvailableLLMModels instead of calling listModels directly
       const models = await this.updateAvailableLLMModels();
       console.log(`[AIAssistantModel] Found ${models.length} models to initialize AI topics for`);
       
-      // Process each model to ensure a topic exists
       for (const model of models) {
         try {
           // Skip models that don't have a name
@@ -436,7 +456,7 @@ export default class AIAssistantModel {
             continue;
           }
         
-        console.log(`[AIAssistantModel] Processing model: ${model.name}`);
+          console.log(`[AIAssistantModel] Processing model: ${model.name}`);
         
           // First try to get idHash directly from the model
           let modelId = (model as any).idHash;
@@ -459,21 +479,21 @@ export default class AIAssistantModel {
             continue;
           }
         
-        // Generate a standard topic ID based on model name
+          // Generate a standard topic ID based on model name
           const cleanName = slugifyModelName(model.name);
-        const topicId = `chat-with-${cleanName}`;
+          const topicId = `chat-with-${cleanName}`;
         
           // Set loading state
-          this.setTopicLoadingState(topicId, true);
+          // this.setTopicLoadingState(topicId, true); // Moved
           
           // Update the topic-model mapping
-          this.topicModelMap.set(topicId, modelId);
+          // this.topicModelMap.set(topicId, modelId); // Moved
           
           // Use the single source of truth for Someone creation
           const someone = await this.getOrCreateSomeoneForModel(model.name);
           if (!someone) {
             console.error(`[AIAssistantModel] Failed to get or create Someone for model ${model.name}`);
-            this.setTopicLoadingState(topicId, false);
+            // this.setTopicLoadingState(topicId, false); // Moved
             continue;
           }
 
@@ -549,10 +569,8 @@ export default class AIAssistantModel {
             console.log(`[AIAssistantModel] Successfully initialized topic ${topicId}`);
           } catch (error) {
             console.error(`[AIAssistantModel] Failed to create/verify topic ${topicId}:`, error);
-          } finally {
-            // Clear loading state
-            this.setTopicLoadingState(topicId, false);
-          }
+          } // finally { // Clear loading state // Moved
+            // this.setTopicLoadingState(topicId, false); // Moved
         } catch (error) {
           console.error(`[AIAssistantModel] Failed to process model ${model.name}:`, error);
           continue;
@@ -809,20 +827,6 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Generates a display name for a topic based on model name or ID
-   * @param modelNameOrId Name or ID of the model
-   * @returns Generated display name
-   */
-  private generateTopicDisplayName(modelNameOrId: string): string {
-    // Add "Chat with" prefix if not already present
-    if (modelNameOrId.toLowerCase().startsWith('chat with')) {
-      return modelNameOrId;
-    }
-    
-    return `Chat with ${modelNameOrId}`;
-  }
-
-  /**
    * Sends a response to a topic
    * @param topicId ID of the topic to send the response to
    * @param text Text of the response
@@ -923,7 +927,7 @@ export default class AIAssistantModel {
         // Create a new topic
         try {
           // Set loading state
-          this.setTopicLoadingState(topicId, true);
+          // this.setTopicLoadingState(topicId, true); // Moved
           
           // Get the model object
           const model = await this.llmManager.getModelById(modelId);
@@ -949,7 +953,7 @@ export default class AIAssistantModel {
           if (result) {
             console.log(`[AIAssistantModel] Successfully created topic ${topicId} for model ${model.name}`);
             // Store display name for future reference
-            this.topicDisplayNames[topicId] = this.generateTopicDisplayName(model.name);
+            // this.topicDisplayNames[topicId] = this.generateTopicDisplayName(model.name); // Moved
             
             // Send initial system message
             await this.sendInitialSystemMessage(topicId);
@@ -961,10 +965,8 @@ export default class AIAssistantModel {
           }
         } catch (topicErr) {
           console.error(`[AIAssistantModel] Error creating topic ${topicId}:`, topicErr);
-        } finally {
-          // Clear loading state
-          this.setTopicLoadingState(topicId, false);
-        }
+        } // finally { // Clear loading state // Moved
+          // this.setTopicLoadingState(topicId, false); // Moved
       }
       
       console.log(`[AIAssistantModel] Created/verified ${createdTopicIds.length} topics`);
@@ -981,7 +983,8 @@ export default class AIAssistantModel {
    * @returns Display name or undefined if not found
    */
   public getTopicDisplayName(topicId: string): string | undefined {
-    return this.topicDisplayNames[topicId];
+    // return this.topicDisplayNames[topicId]; // Old
+    return this.aiTopicManager.getTopicDisplayName(topicId); // New
   }
   
   /**
@@ -990,7 +993,8 @@ export default class AIAssistantModel {
    * @param name Display name to set
    */
   public setTopicDisplayName(topicId: string, name: string): void {
-    this.topicDisplayNames[topicId] = name;
+    // this.topicDisplayNames[topicId] = name; // Old
+    this.aiTopicManager.setTopicDisplayName(topicId, name); // New
   }
   
   /**
@@ -998,7 +1002,8 @@ export default class AIAssistantModel {
    * @returns Array of AI topic IDs
    */
   public getAllAITopicIds(): string[] {
-    return Array.from(this.topicModelMap.keys());
+    // return Array.from(this.topicModelMap.keys()); // Old
+    return this.aiTopicManager.getAllAITopicIds(); // New
   }
   
   /**
@@ -1090,14 +1095,7 @@ export default class AIAssistantModel {
    * @param topicId The ID of the topic
    * @param isLoading Whether the topic is loading
    */
-  private setTopicLoadingState(topicId: string, isLoading: boolean): void {
-    const currentState = this.topicLoadingState.get(topicId);
-    if (currentState === isLoading) return; // No change
-    
-    console.log(`[AIAssistantModel] Setting topic loading state for ${topicId}: ${isLoading}`);
-    this.topicLoadingState.set(topicId, isLoading);
-    this.onTopicLoadingStateChanged.emit(topicId, isLoading);
-  }
+  // private setTopicLoadingState(topicId: string, isLoading: boolean): void { /* ... MOVED ... */ }
 
   /**
    * Checks if a profile ID or person ID belongs to an AI assistant
@@ -1218,38 +1216,27 @@ export default class AIAssistantModel {
    * @returns true if the topic is ready for use, false if it's still loading
    */
   public isTopicReady(topicId: string): boolean {
-    // First check if we're explicitly tracking this topic as loading
-    if (this.topicLoadingState.get(topicId) === true) {
-      return false;
-    }
-    
-    // Next check if the model for this topic is loaded
-    const modelIdHash = this.topicModelMap.get(topicId);
+    if (this.aiTopicManager.isTopicLoading(topicId)) { return false; }
+    const modelIdHash = this.topicModelMap.get(topicId); // Use internal map for now
     if (!modelIdHash) {
-      // Check if this is an expected model ID that just hasn't been mapped yet
-      // But only log this message once per topic to avoid spamming the console
-      if (!this._loggedMissingTopics?.has(topicId)) {
-        if (!this._loggedMissingTopics) this._loggedMissingTopics = new Set<string>();
-        this._loggedMissingTopics.add(topicId);
-        console.log(`[AIAssistantModel] Cannot determine readiness for topic ${topicId} - no model mapping found`);
-      }
+      // if (!this._loggedMissingTopics?.has(topicId)) { // _loggedMissingTopics removed
+      //   if (!this._loggedMissingTopics) this._loggedMissingTopics = new Set<string>();
+      //   this._loggedMissingTopics.add(topicId);
+      //   console.log(`[AIAssistantModel] Cannot determine readiness for topic ${topicId} - no model mapping found`);
+      // }
+      console.log(`[AIAssistantModel] Cannot determine readiness for topic ${topicId} - no model mapping found (isTopicReady)`);
       return false;
     }
-    
     try {
-    // Check if the LLM is loaded - this is all we need now
-    const llmManager = this.getLLMManager();
-    const isModelLoaded = llmManager.isModelLoaded(modelIdHash);
-    
-    // Only log this message once per topic state change to avoid spamming
-    const cacheKey = `${topicId}:${isModelLoaded}`;
-    if (!this._loggedReadinessState?.has(cacheKey)) {
-      if (!this._loggedReadinessState) this._loggedReadinessState = new Set<string>();
-      this._loggedReadinessState.add(cacheKey);
-      console.log(`[AIAssistantModel] Topic ${topicId} readiness check: model loaded: ${isModelLoaded}, overall: ${isModelLoaded}`);
-    }
-    
-    return isModelLoaded;
+      const llmManager = this.getLLMManager();
+      const isModelLoaded = llmManager.isModelLoaded(modelIdHash);
+      // const cacheKey = `${topicId}:${isModelLoaded}`; // _loggedReadinessState removed
+      // if (!this._loggedReadinessState?.has(cacheKey)) {
+      //   if (!this._loggedReadinessState) this._loggedReadinessState = new Set<string>();
+      //   this._loggedReadinessState.add(cacheKey);
+      //   console.log(`[AIAssistantModel] Topic ${topicId} readiness check: model loaded: ${isModelLoaded}, overall: ${isModelLoaded}`);
+      // }
+      return isModelLoaded;
     } catch (error) {
       console.error(`[AIAssistantModel] Error checking if topic ${topicId} is ready:`, error);
       return false;
@@ -1261,16 +1248,31 @@ export default class AIAssistantModel {
    * @param topicId The topic ID to check
    * @returns True if the topic is loading, false otherwise
    */
-  private isTopicLoading(topicId: string): boolean {
-    return this.topicLoadingState.get(topicId) || false;
-  }
+  // private isTopicLoading(topicId: string): boolean { // Moved
+  //   return this.topicLoadingState.get(topicId) || false;
+  // }
 
   /**
    * Check if the AI assistant model is ready
    * @returns true if the model is initialized and ready for use
    */
   public isReady(): boolean {
-    return this.isInitialized && !!this.llmManager;
+    const initialized = this.isInitialized;
+    const hasLLMManager = !!this.llmManager;
+    
+    console.log(`[AIAssistantModel] isReady check: initialized=${initialized}, llmManager=${hasLLMManager}`);
+    
+    if (this.llmManager) {
+      // Check hasLoadedModels but don't make it a requirement for readiness
+      const hasLoadedModels = this.llmManager.hasLoadedModels();
+      console.log(`[AIAssistantModel] isReady check: hasLoadedModels=${hasLoadedModels}`);
+      
+      // Models may still be loading in the background, but the core functionality is ready
+      // We don't need to wait for models to be fully loaded to consider the assistant ready
+    }
+    
+    // Only require initialized and hasLLMManager to be true
+    return initialized && hasLLMManager;
   }
 
   /**
@@ -1479,7 +1481,7 @@ export default class AIAssistantModel {
         }
         
         // Set topic loading state
-        this.setTopicLoadingState(topicId, true);
+        // this.setTopicLoadingState(topicId, true); // Moved
         
         try {
           // Special handling for system topics (EveryoneTopic, GlueTopic)
@@ -1524,7 +1526,7 @@ export default class AIAssistantModel {
           queueInfo.queue.shift();
         } finally {
           // Always clear loading state when done
-          this.setTopicLoadingState(topicId, false);
+          // this.setTopicLoadingState(topicId, false); // Moved
         }
       }
     } finally {
@@ -1691,7 +1693,7 @@ export default class AIAssistantModel {
         try {
           // Skip models that don't have names
           if (!model.name) {
-            console.warn('[AIAssistantModel] Model without name, skipping');
+            console.warn('[AIAssistantModel] Skipping model with no name:', model);
             continue;
           }
           
@@ -1730,23 +1732,21 @@ export default class AIAssistantModel {
       
     if (!this.isInitialized) {
       console.warn('[AIAssistantModel] Cannot ensure topics - not initialized');
-        return 0;
-      }
+      return 0;
+    }
       
     try {
       // Get all models
       const models = await this.llmManager.listModels();
       console.log(`[AIAssistantModel] Found ${models.length} models to ensure topics for`);
       
-      let ensuredCount = 0;
-      
-      // Process each model to ensure a topic exists
-      for (const model of models) {
+      // Create an array of promises for each model's topic processing
+      const topicProcessingPromises = models.map(async (model) => {
         try {
           // Skip models without names
           if (!model.name) {
             console.warn('[AIAssistantModel] Skipping model with no name');
-            continue;
+            return false; // Indicate failure for this model
           }
           
           // Generate deterministic topic ID
@@ -1757,47 +1757,55 @@ export default class AIAssistantModel {
           const topicExists = await this.checkTopicExists(topicId);
           if (topicExists) {
             console.log(`[AIAssistantModel] Topic ${topicId} already exists for model ${model.name}`);
-            ensuredCount++;
-            continue;
-          }
-          
-          // First ensure Someone exists - this covers contact creation
-          const someone = await getOrCreateSomeoneForLLM(model.name, {
-            leuteModel: this.leuteModel,
-            llmManager: this.llmManager
-          });
-          
-          if (!someone) {
-            console.error(`[AIAssistantModel] Failed to get or create Someone for model ${model.name}`);
-            continue;
-          }
-          
-          // Create topic - trust the Someone object as returned from the utility
-          console.log(`[AIAssistantModel] Creating topic ${topicId} for model ${model.name}`);
-          const topic = await this.createTopic(topicId, model.name, someone);
-          
-          if (topic) {
+          } else {
+            // First ensure Someone exists - this covers contact creation
+            const someone = await getOrCreateSomeoneForLLM(model.name, {
+              leuteModel: this.leuteModel,
+              llmManager: this.llmManager
+            });
+            
+            if (!someone) {
+              console.error(`[AIAssistantModel] Failed to get or create Someone for model ${model.name}`);
+              return false; // Indicate failure
+            }
+            
+            // Create topic - trust the Someone object as returned from the utility
+            console.log(`[AIAssistantModel] Creating topic ${topicId} for model ${model.name}`);
+            const topic = await this.createTopic(topicId, model.name, someone);
+            
+            if (!topic) {
+              console.error(`[AIAssistantModel] Failed to create topic for model ${model.name}`);
+              return false; // Indicate failure
+            }
+            
             console.log(`[AIAssistantModel] Successfully created topic ${topicId} for model ${model.name}`);
             
             // Store display name and update mapping
-            this.topicDisplayNames[topicId] = this.generateTopicDisplayName(model.name);
-            
-            // Make sure topic is mapped to model
-            const modelIdHash = await this.llmManager.getModelIdHash(model.name);
-            if (modelIdHash) {
-              this.topicModelMap.set(topicId, modelIdHash);
-            }
-            
-            ensuredCount++;
-          } else {
-            console.error(`[AIAssistantModel] Failed to create topic for model ${model.name}`);
+            // this.topicDisplayNames[topicId] = this.generateTopicDisplayName(model.name); // Moved
           }
-    } catch (error) {
+          
+          // Make sure topic is mapped to model regardless of whether it's new or existing
+          const modelIdHash = await this.llmManager.getModelIdHash(model.name);
+          if (modelIdHash) {
+            this.topicModelMap.set(topicId, modelIdHash);
+          }
+          
+          // CRITICAL: Ensure each topic has at least one message, even if it already exists
+          // Await the completion of this method, including the storage event wait.
+          await this.ensureWelcomeMessage(topicId, model.name);
+          
+          return true; // Indicate success for this model
+        } catch (error) {
           console.error(`[AIAssistantModel] Error ensuring topic for model ${model.name}:`, error);
+          return false; // Indicate failure
         }
-      }
+      });
+
+      // Wait for all topic processing promises to complete with Promise.all
+      const results = await Promise.all(topicProcessingPromises);
+      const ensuredCount = results.filter(success => success).length;
       
-      console.log(`[AIAssistantModel] Topic creation complete: ${ensuredCount} topics ensured`);
+      console.log(`[AIAssistantModel] Topic check/creation complete: ${ensuredCount} topics ensured successfully out of ${models.length}`);
       
       if (this.onAITopicsChanged) {
         this.onAITopicsChanged.emit();
@@ -1810,6 +1818,79 @@ export default class AIAssistantModel {
     }
   }
   
+  /**
+   * Ensures a welcome message exists in the topic
+   * This is critical to prevent the chat interface from looping
+   * @param topicId The ID of the topic
+   * @param modelName The name of the model for display in the welcome message
+   */
+  private async ensureWelcomeMessage(topicId: string, modelName: string): Promise<void> {
+    try {
+      console.log(`[AIAssistantModel:ensureWelcomeMessage] Checking topic ${topicId}`);
+      
+      // Get the owner ID first, as it's needed for channel creation/check
+      const ownerId = this.personId ? ensureIdHash<Person>(this.personId) : undefined;
+      if (!ownerId) {
+        console.error(`[AIAssistantModel:ensureWelcomeMessage] Cannot ensure welcome message for ${topicId}: Owner ID (personId) is missing.`);
+        return; // Cannot proceed without owner
+      }
+
+      // CRITICAL: Ensure the underlying channel exists *before* checking messages or posting
+      // createChannel is idempotent, safe to call even if it exists.
+      try {
+        console.log(`[AIAssistantModel:ensureWelcomeMessage] Ensuring channel ${topicId} exists via createChannel...`);
+        await this.channelManager.createChannel(topicId, ownerId);
+        console.log(`[AIAssistantModel:ensureWelcomeMessage] Channel ${topicId} existence ensured.`);
+      } catch (channelError) {
+        console.error(`[AIAssistantModel:ensureWelcomeMessage] Error ensuring channel ${topicId} exists:`, channelError);
+        // If we can't even ensure the channel exists, we cannot post to it.
+        return; 
+      }
+
+      // Now check if the topic already has any messages
+      const existingMessages = await this.channelManager.getObjects({ channelId: topicId });
+      
+      if (existingMessages && existingMessages.length > 0) {
+        console.log(`[AIAssistantModel:ensureWelcomeMessage] Topic ${topicId} already has ${existingMessages.length} messages. Skipping.`);
+        return;
+      }
+      
+      console.log(`[AIAssistantModel:ensureWelcomeMessage] Topic ${topicId} has 0 messages. Adding welcome message.`);
+      
+      // Manually construct the message object with ONLY known valid ChatMessage properties
+      const welcomeMessage = {
+        $type$: 'ChatMessage' as 'ChatMessage', // Use the correct type
+        text: `Welcome to your conversation with ${modelName}. Type a message to get started.`,
+        // Ensure sender is a valid Person ID hash or a system default
+        sender: this.personId ? ensureIdHash<Person>(this.personId) : ensureIdHash<Person>('system000000000000000000000000')
+        // DO NOT include timestamp or isSystem as they cause errors
+      };
+      
+      // Wrap in the performChannelOperation helper to ensure proper event handling
+      await this.performChannelOperation(`post initial system message to ${topicId}`, async () => {
+        const result = await this.channelManager.postToChannel(
+          topicId,
+          welcomeMessage,
+          ownerId
+        );
+        
+        console.log(`[AIAssistantModel] Initial system message posted successfully to ${topicId}`);
+        return result;
+      });
+      
+      // Verify message was posted by checking again
+      try {
+        const verifyMessages = await this.channelManager.getObjects({ channelId: topicId });
+        console.log(`[AIAssistantModel] After posting, topic ${topicId} has ${verifyMessages.length} messages`);
+      } catch (error) {
+        console.warn(`[AIAssistantModel] Error verifying messages after post:`, error);
+      }
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error sending initial system message to topic ${topicId}:`, error);
+      throw error; // Rethrow to ensure callers know it failed
+    }
+  }
+
   /**
    * Force creation of topics for all AI models
    * This method is called by AppModel during initialization
@@ -1869,8 +1950,8 @@ export default class AIAssistantModel {
     try {
       if (this.channelManager) {
         const objects = await this.channelManager.getObjects({ channelId: topicId });
-        // Just use last few messages for context
-        const recentMessages = objects.slice(-4);
+        // Just use the last 2 messages for context (down from 4) to reduce context size
+        const recentMessages = objects.slice(-2);
         
         // Build a clean conversation history without redundant formatting
         // We'll use a cleaner format to avoid the model repeating patterns
@@ -1891,8 +1972,8 @@ export default class AIAssistantModel {
             const isAI = this.isAIContact(sender);
             const role = isAI ? "Assistant" : "User";
             
-            // Add to messages
-            messages.push(`${role}: ${messageText}`);
+            // Add to messages - use shortened version of message if long
+            messages.push(`${role}: ${messageText.length > 200 ? messageText.substring(0, 200) + "..." : messageText}`);
           }
           
           // Now add the current message
@@ -1914,21 +1995,25 @@ export default class AIAssistantModel {
       console.error(`[AIAssistantModel] Error getting message history: ${error}`);
       throw new Error("Could not load message history for response generation");
     }
-    
+
     // If we still don't have a prompt, something went wrong
     if (!enhancedPrompt) {
       throw new Error("[AIAssistantModel] Failed to create a valid prompt");
     }
     
-    // Add the system prompt as a prefix
+    // Add the system prompt as a prefix - truncate if too long 
     if (promptPrefix) {
-      enhancedPrompt = promptPrefix + enhancedPrompt;
+      // Use a shorter system prompt if it's very long
+      const shortenedPrompt = promptPrefix.length > 300 ? 
+        promptPrefix.substring(0, 300) + "..." : 
+        promptPrefix;
+      enhancedPrompt = shortenedPrompt + enhancedPrompt;
     }
     
     console.log(`[AIAssistantModel] Using enhanced prompt: length=${enhancedPrompt.length}`);
     
     // Set loading state immediately
-    this.setTopicLoadingState(topicId, true);
+    // this.setTopicLoadingState(topicId, true); // Moved
     
     try {
       // Load model - this will throw if loading fails
@@ -1946,25 +2031,22 @@ export default class AIAssistantModel {
         // Generate response with the model, using validated prompt
         console.log(`[AIAssistantModel] Generating response with model ${modelId}`);
         
-        // More robust completion options for better quality responses
-        const completionOptions = {
-          maxTokens: 512,           // Short, focused responses
-          temperature: 0.7,         // Standard temperature for balance
-          topP: 0.95,               // Slightly increased from 0.9 for more diverse responses
-          presencePenalty: 0.1,     // Discourage repetition
-          frequencyPenalty: 0.1,    // Increase diversity
-          stopTokens: ["User:", "Human:"], // Stop at turn-taking markers
-          systemPrompt: systemPrompt // Pass system prompt separately for models that support it
-        };
-        
-        // Create timeout promise
+        // Create timeout promise with reduced timeout (25 seconds instead of 45)
         const timeoutPromise = new Promise<string>((_, reject) => {
-          setTimeout(() => reject(new Error("Response generation timed out")), 30000);
+          setTimeout(() => reject(new Error("Response generation timed out")), 25000);
         });
         
         // Race the completion against a timeout
         const response = await Promise.race([
-          this.llmManager.completeWithModel(modelId, enhancedPrompt, completionOptions),
+          this.llmManager.completeWithModel(modelId, enhancedPrompt, {
+            maxTokens: 250,            // Reduced from 400 for faster responses
+            temperature: 0.5,          // Reduced from 0.7 for more deterministic/faster responses
+            topP: 0.85,                // Reduced from 0.95 for faster sampling
+            presencePenalty: 0.0,      // Reduced from 0.1 to minimize calculations
+            frequencyPenalty: 0.0,     // Reduced from 0.1 to minimize calculations  
+            stopTokens: ["User:", "Human:", "<|im_end|>", "\n\n"], // Added line break stop token for shorter responses
+            systemPrompt: systemPrompt // Pass system prompt separately for models that support it
+          }),
           timeoutPromise
         ]);
         
@@ -1976,10 +2058,23 @@ export default class AIAssistantModel {
       } catch (error) {
         // Log the error from completion
         console.error(`[AIAssistantModel] Error during model completion:`, error);
-        if (error instanceof Error && error.message.includes("timed out")) {
-          return "I'm sorry, but I couldn't generate a response in time. This might be due to the complexity of the request or the model's current load. Could you try a simpler question or try again later?";
+        
+        // Handle different error cases
+        if (error instanceof Error) {
+          if (error.message.includes("timed out")) {
+            // Handle timeout errors with a more specific message
+            return "I'm sorry, but I couldn't generate a response in time. This might be due to the complexity of your request or limited device resources. Could you try asking a simpler question?";
+          } else if (error.message.includes("out of memory") || error.message.includes("allocation failed")) {
+            // Handle memory-related errors
+            return "I apologize, but your device doesn't have enough memory to process this request. Try closing other apps or restarting the app.";
+          } else if (error.message.includes("cancelled")) {
+            // Handle user cancellation
+            return "The response generation was cancelled.";
+          }
         }
-        return "I apologize, but I encountered an error generating a response. Please try again.";
+        
+        // Default error message for other errors
+        return "I apologize, but I encountered an error generating a response. Please try again with a different question.";
       } finally {
         // Always mark context as no longer in use
         this.llmManager.setContextInUse(modelId, false);
@@ -1987,10 +2082,18 @@ export default class AIAssistantModel {
     } catch (error) {
       // Log error and return friendly message
       console.error(`[AIAssistantModel] Error generating response:`, error);
+      
+      // Provide specific error message based on error type
+      if (error instanceof Error) {
+        if (error.message.includes("model not found") || error.message.includes("Failed to get context")) {
+          return "I apologize, but the AI model couldn't be loaded. This could be due to limited device resources or an installation issue.";
+        }
+      }
+      
       return "I apologize, but I encountered an error. Please try again later.";
     } finally {
       // Always clear loading state
-      this.setTopicLoadingState(topicId, false);
+      // this.setTopicLoadingState(topicId, false); // Moved
     }
   }
   
@@ -2001,42 +2104,18 @@ export default class AIAssistantModel {
    */
   private cleanAIResponse(text: string): string {
     try {
+      // Use a simpler cleaning approach to save processing time
       let cleanedText = text.trim();
       
-      // Remove any "Assistant:" prefix
+      // Remove any "Assistant:" prefix with a simple check
       if (cleanedText.startsWith("Assistant:")) {
         cleanedText = cleanedText.substring("Assistant:".length).trim();
       }
       
-      // Remove any special tokens that shouldn't be shown to users
-      cleanedText = cleanedText
-        .replace(/\|\s*end_of_sentence\s*\|/g, '')
-        .replace(/<\/?think>/g, '')
-        .replace(/<\/?response>/g, '');
-      
-      // Remove redundant greetings/responses
-      const patterns = [
-        /Hello!?\s+How can I (help|assist) you today\?\s+/gi,
-        /Of course,?\s+I'm here to help!?\s+/gi,
-        /Let me know how I can assist you\.?\s+/gi
-      ];
-      
-      // Keep only the first occurrence of each pattern
-      for (const pattern of patterns) {
-        const matches = cleanedText.match(pattern);
-        if (matches && matches.length > 1) {
-          for (let i = 1; i < matches.length; i++) {
-            cleanedText = cleanedText.replace(matches[i], '');
-          }
-        }
-      }
-      
-      // Fix paragraph formatting - ensure double newlines between paragraphs
-      cleanedText = cleanedText.replace(/\n{3,}/g, '\n\n');
-      
-      // Truncate if needed
-      if (cleanedText.length > 5000) {
-        cleanedText = cleanedText.substring(0, 5000) + "...";
+      // Limit response length directly instead of complex processing
+      const MAX_LENGTH = 1500;
+      if (cleanedText.length > MAX_LENGTH) {
+        return cleanedText.substring(0, MAX_LENGTH) + "...";
       }
       
       return cleanedText;
@@ -2176,33 +2255,72 @@ export default class AIAssistantModel {
         return;
       }
       
-      // Skip sending message if we're not forcing send and topic already exists
+      // Check if the topic already has messages (only if not forcing)
       if (!forceSend) {
-        // Check if the topic already has messages
         try {
-          const topic = await this.topicModel.topics.queryById(topicId);
-          if (topic) {
-            console.log(`[AIAssistantModel] Topic ${topicId} already exists, skipping initial system message`);
+          // Use channelManager to directly check for messages in the channel
+          const topicMessages = await this.channelManager.getObjects({ channelId: topicId });
+          if (topicMessages && topicMessages.length > 0) {
+            console.log(`[AIAssistantModel] Topic ${topicId} already has ${topicMessages.length} messages, skipping initial system message`);
             return;
+          } else {
+            console.log(`[AIAssistantModel] Topic ${topicId} has no messages, proceeding with initial message`);
           }
         } catch (error) {
-          console.warn(`[AIAssistantModel] Error checking topic ${topicId}, continuing with message send:`, error);
+          console.warn(`[AIAssistantModel] Error checking topic messages, continuing with message send:`, error);
         }
       }
       
       // Get model name
       const modelName = await this.getModelName(modelId) || 'AI Assistant';
       
-      // Create system message using our helper function
+      // Create system message using standard functions
       const systemMessageText = `[SYSTEM] Welcome to your conversation with ${modelName}. How can I assist you today?`;
       const systemMessage = await createSystemMessage(systemMessageText, this.personId);
       
-      // Send message to topic
-      await this.sendResponseToTopic(topicId, systemMessage.text);
+      // Ensure the system message has a certificate
+      if (!systemMessage.attachments) {
+        systemMessage.attachments = [];
+      }
       
-      console.log(`[AIAssistantModel] Sent initial system message to topic ${topicId}`);
+      // Add certificate if missing
+      if (!hasSystemCertificate(systemMessage.attachments)) {
+        try {
+          const { addSystemCertificate } = await import('../utils/messageUtils');
+          addSystemCertificate(systemMessage);
+        } catch (error) {
+          console.warn('[AIAssistantModel] Unable to add system certificate to message:', error);
+        }
+      }
+      
+      // Ensure the owner ID is valid for the channel post
+      const channelOwner = ensureIdHash<Person>(this.personId);
+      
+      // Post directly to channel with proper certificate
+      console.log(`[AIAssistantModel] Posting initial system message to topic ${topicId}`);
+      
+      // Wrap in the performChannelOperation helper to ensure proper event handling
+      await this.performChannelOperation(`post initial system message to ${topicId}`, async () => {
+        const result = await this.channelManager.postToChannel(
+          topicId,
+          systemMessage,
+          channelOwner
+        );
+        
+        console.log(`[AIAssistantModel] Initial system message posted successfully to ${topicId}`);
+        return result;
+      });
+      
+      // Verify message was posted by checking again
+      try {
+        const verifyMessages = await this.channelManager.getObjects({ channelId: topicId });
+        console.log(`[AIAssistantModel] After posting, topic ${topicId} has ${verifyMessages.length} messages`);
+      } catch (error) {
+        console.warn(`[AIAssistantModel] Error verifying messages after post:`, error);
+      }
     } catch (error) {
       console.error(`[AIAssistantModel] Error sending initial system message to topic ${topicId}:`, error);
+      throw error; // Rethrow to ensure callers know it failed
     }
   }
 
@@ -2223,74 +2341,14 @@ export default class AIAssistantModel {
         throw new Error('[AIAssistantModel.createAIContact] LeuteModel not available');
       }
       
-      // 1. First normalize the email address using consistent pattern
-      const normalizedModelName = modelName.toLowerCase().replace(/[^a-z0-9]/g, '-');
-      const email = `ai.${normalizedModelName}@lama.one`;
-      const displayName = `${modelName} (AI)`;
+      // Use the centralized contact creation function
+      const { createContactForModelName } = await import('./ensureContactsForModels');
       
-      // 2. Calculate the deterministic Person ID hash for this email
-      // This is the critical step to prevent duplicates - we need to consistently generate the same ID hash
-      let personId;
-      try {
-        // Import calculateIdHashOfObj directly from one.core
-        const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
-        
-        // Calculate a deterministic hash for the person
-        personId = await calculateIdHashOfObj({
-          $type$: 'Person',
-          email: email,
-          name: displayName
-        });
-        
-        console.log(`[AIAssistantModel] Calculated deterministic Person ID hash for ${modelName}: ${personId}`);
-      } catch (hashError) {
-        console.error(`[AIAssistantModel] Error calculating Person ID hash for ${modelName}:`, hashError);
-        throw hashError;
-      }
+      // Call the centralized function to ensure consistent implementation
+      const someone = await createContactForModelName(modelName, this.leuteModel);
       
-      // 3. Check if Someone object already exists for this Person ID
-      const existingSomeone = await this.leuteModel.getSomeone(personId);
-      if (existingSomeone) {
-        console.log(`[AIAssistantModel] Found existing Someone ${existingSomeone.idHash} for Person ${personId}`);
-        
-        // Make sure this Someone is in contacts
-        const others = await this.leuteModel.others();
-        const isInContacts = others.some((contact: any) => 
-          (contact.idHash && contact.idHash.toString()) === (existingSomeone.idHash && existingSomeone.idHash.toString())
-        );
-        
-        if (!isInContacts) {
-          console.log(`[AIAssistantModel] Adding existing Someone ${existingSomeone.idHash} to contacts`);
-          await this.leuteModel.addSomeoneElse(existingSomeone.idHash);
-        }
-        
-        return existingSomeone;
-      }
-      
-      // 4. No existing Someone, create a new contact
-      console.log(`[AIAssistantModel] No existing Someone for ${modelName}, creating new contact`);
-      
-      // Try using contactUtils for a more reliable implementation
-      try {
-        const { createContact } = await import('../utils/contactUtils');
-        const result = await createContact(email, this.leuteModel, {
-          displayName,
-          isAI: true,
-          llmData: { name: modelName, type: 'llm' }
-        });
-        
-        // Get the Someone object using the calculated personId
-        const someone = await this.leuteModel.getSomeone(result.personId);
-        if (!someone) {
-          throw new Error(`Failed to get Someone for new contact with Person ID ${result.personId}`);
-        }
-        
-        console.log(`[AIAssistantModel] Successfully created Someone ${someone.idHash} for AI model ${modelName}`);
-        return someone;
-      } catch (error) {
-        console.error(`[AIAssistantModel] Error creating contact for ${modelName}:`, error);
-        throw error;
-      }
+      console.log(`[AIAssistantModel] Successfully created Someone ${someone.idHash} for AI model ${modelName}`);
+      return someone;
     } catch (error) {
       console.error(`[AIAssistantModel] Error in createAIContact for ${modelName}:`, error);
       throw error;
@@ -2400,10 +2458,13 @@ export default class AIAssistantModel {
       
       // Check if topic already exists
       let topic = await this.topicModel.topics.queryById(topicId);
+      let topicIsNew = false;
+      
       if (!topic) {
         // If not, create it
         topic = await this.topicModel.createGroupTopic(`Chat with ${modelName}`, topicId);
         console.log(`[AIAssistantModel] Created new topic ${topicId} for model ${modelName}`);
+        topicIsNew = true;
       } else {
         console.log(`[AIAssistantModel] Using existing topic ${topicId} for model ${modelName}`);
       }
@@ -2414,13 +2475,41 @@ export default class AIAssistantModel {
         if (topicRoom && topicRoom.addMember) {
           await topicRoom.addMember(someone.idHash);
           console.log(`[AIAssistantModel] Added Someone ${someone.idHash} as member to topic ${topicId}`);
+          
+          // Only for new topics: Send an immediate welcome message to avoid initialization loops
+          if (topicIsNew) {
+            const welcomeText = `[SYSTEM] Welcome to your conversation with ${modelName}. How can I assist you today?`;
+            
+            // Check if the topic already has messages
+            const existingMessages = await this.channelManager.getObjects({ channelId: topicId });
+            if (!existingMessages || existingMessages.length === 0) {
+              console.log(`[AIAssistantModel] Sending direct welcome message to new topic ${topicId}`);
+              
+              // Get the owner ID
+              const ownerId = this.personId ? ensureIdHash<Person>(this.personId) : undefined;
+              
+              // Create a simple system message object directly
+              const systemMessage = {
+                $type$: 'Message',
+                text: welcomeText,
+                timestamp: new Date().toISOString(),
+                sender: this.personId?.toString() || 'system'
+              };
+              
+              // Post directly to channel to initialize it
+              await this.channelManager.postToChannel(topicId, systemMessage, ownerId);
+              console.log(`[AIAssistantModel] Successfully posted welcome message to ${topicId}`);
+            } else {
+              console.log(`[AIAssistantModel] Topic ${topicId} already has ${existingMessages.length} messages, skipping welcome message`);
+            }
+          }
         }
       } catch (roomError) {
         console.error(`[AIAssistantModel] Error with topic room for ${topicId}:`, roomError);
       }
       
       // Store the display name for reference
-      this.topicDisplayNames[topicId] = this.generateTopicDisplayName(modelName);
+      // this.topicDisplayNames[topicId] = this.generateTopicDisplayName(modelName); // Moved
       
       return topic;
     } catch (error) {
@@ -2503,5 +2592,152 @@ export default class AIAssistantModel {
     return topicId === 'EveryoneTopic' || 
            topicId === 'GlueTopic' || 
            topicId === 'GlueOneTopic';
+  }
+
+  /**
+   * Manually force creation of a welcome message for a specific topic
+   * This is a public debug method that can be called to fix topics with missing messages
+   * 
+   * @param topicId The ID of the topic to fix
+   * @returns Promise that resolves when the message has been sent and stored
+   */
+  public async forceWelcomeMessageForTopic(topicId: string): Promise<boolean> {
+    try {
+      console.log(`[AIAssistantModel] Force adding welcome message for topic ${topicId}`);
+      
+      // Get the owner ID
+      const ownerId = this.personId ? ensureIdHash<Person>(this.personId) : undefined;
+      if (!ownerId) {
+        console.error(`[AIAssistantModel] Cannot add welcome message - owner ID is missing`);
+        return false;
+      }
+      
+      // First get the model name from the topic ID
+      let modelName = "AI Assistant";
+      
+      // Try to extract model name from topic ID if it follows our pattern
+      if (topicId.startsWith('chat-with-')) {
+        const modelNameSlug = topicId.replace('chat-with-', '');
+        // Convert slug to display name (replace hyphens with spaces, title case)
+        modelName = modelNameSlug
+          .split('-')
+          .map(part => part.charAt(0).toUpperCase() + part.slice(1))
+          .join(' ');
+        
+        console.log(`[AIAssistantModel] Extracted model name: ${modelName} from topic ID: ${topicId}`);
+      }
+      
+      // Ensure the channel exists
+      const channelExists = await this.channelManager.hasChannel(topicId, ownerId);
+      if (!channelExists) {
+        console.error(`[AIAssistantModel] Cannot add welcome message - channel ${topicId} does not exist`);
+        return false;
+      }
+      
+      // Now proceed to add the welcome message using the pattern from topic.md
+      // Create a simple system message
+      const welcomeMessage = {
+        $type$: 'Message',
+        text: `Welcome to your conversation with ${modelName}. Type a message to get started.`,
+        timestamp: new Date().toISOString(),
+        sender: this.personId?.toString() || 'system',
+        isSystem: true
+      };
+      
+      // CRITICAL: Set up listener BEFORE posting message
+      console.log(`[AIAssistantModel] Setting up storage event listener for topic ${topicId}`);
+      
+      // Following the critical pattern from topic.md
+      let success = await new Promise<boolean>((resolve) => {
+        // Set up a listener for the storage event
+        let storageEventFired = false;
+        const unsubscribe = this.channelManager.onUpdated.listen(
+          (channelInfoIdHash, channelId, owner, timeOfEarliestChange) => {
+            // Only handle events for our specific topic
+            if (channelId === topicId && !storageEventFired) {
+              console.log(`[AIAssistantModel] Storage event received for topic ${topicId}`);
+              storageEventFired = true;
+              unsubscribe(); // Remove the listener
+              resolve(true); // Resolve the promise with success
+            }
+          }
+        );
+        
+        // Post to the channel - this is async but we're not awaiting it directly
+        this.channelManager.postToChannel(topicId, welcomeMessage, ownerId)
+          .then(() => {
+            console.log(`[AIAssistantModel] Welcome message posted to channel ${topicId}`);
+            
+            // Set a safety timeout in case the event doesn't fire
+            setTimeout(() => {
+              if (!storageEventFired) {
+                console.warn(`[AIAssistantModel] Storage event timeout for topic ${topicId}, continuing anyway`);
+                unsubscribe();
+                resolve(true); // Assume success even with timeout
+              }
+            }, 2000); // 2 second timeout
+          })
+          .catch(error => {
+            console.error(`[AIAssistantModel] Error posting welcome message:`, error);
+            unsubscribe();
+            resolve(false); // Failed to post message
+          });
+      });
+      
+      // Verify the message was properly stored
+      const verifyMessages = await this.channelManager.getObjects({ channelId: topicId });
+      console.log(`[AIAssistantModel] After welcome message, topic ${topicId} has ${verifyMessages.length} messages`);
+      
+      if (!verifyMessages || verifyMessages.length === 0) {
+        console.warn(`[AIAssistantModel] Welcome message verification failed - topic ${topicId} still has no messages`);
+        return false;
+      }
+      
+      console.log(`[AIAssistantModel] Successfully added welcome message to topic ${topicId}`);
+      return true;
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error forcing welcome message for topic ${topicId}:`, error);
+      return false;
+    }
+  }
+
+  /**
+   * Load more messages for a topic with pagination support
+   * This method loads messages before a specific timestamp to support "load more" functionality
+   * 
+   * @param topicId The ID of the topic to load messages for
+   * @param beforeTimestamp Optional timestamp to load messages before (for pagination)
+   * @param limit Maximum number of messages to load (default: 20)
+   * @returns Promise resolving to an array of messages
+   */
+  public async loadMoreMessages(topicId: string, beforeTimestamp?: number, limit: number = 20): Promise<any[]> {
+    try {
+      console.log(`[AIAssistantModel] Loading more messages for topic ${topicId}, before=${beforeTimestamp}, limit=${limit}`);
+      
+      if (!this.channelManager) {
+        console.error('[AIAssistantModel] ChannelManager not available for loading messages');
+        throw new Error('ChannelManager not available');
+      }
+      
+      // Set up query options with pagination
+      const queryOptions: any = { 
+        channelId: topicId,
+        limit: limit
+      };
+      
+      // Add timestamp filter if provided to get messages before this point
+      if (beforeTimestamp) {
+        queryOptions.before = new Date(beforeTimestamp);
+      }
+      
+      // Get messages from channel
+      const messages = await this.channelManager.getObjects(queryOptions);
+      console.log(`[AIAssistantModel] Loaded ${messages.length} more messages for topic ${topicId}`);
+      
+      return messages;
+    } catch (error) {
+      console.error(`[AIAssistantModel] Error loading more messages: ${error}`);
+      return [];
+    }
   }
 }

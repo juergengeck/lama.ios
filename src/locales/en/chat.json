@@ -27,7 +27,10 @@
   },
   "input": {
     "placeholder": "Type a message...",
-    "send": "Send"
+    "send": "Send",
+    "chooseImage": "Choose Image",
+    "takePhoto": "Take Photo",
+    "chooseFile": "Choose File"
   },
   "ai": {
     "status": {

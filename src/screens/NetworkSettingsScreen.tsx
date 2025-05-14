@@ -35,10 +35,12 @@ import { useTranslation } from 'react-i18next';
 import CameraView from 'expo-camera/build/CameraView';
 import type { BarcodeScanningResult } from 'expo-camera/build/Camera.types';
 import { routes } from '../../app/routes';
+// Import UDP Diagnostics component
+import UdpDiagnostics from '../utils/UdpDiagnostics';
 
 export const NetworkSettingsScreen: React.FC = () => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'discovery' | 'connection' | 'advanced'>('discovery');
+  const [activeTab, setActiveTab] = useState<'discovery' | 'connection' | 'advanced' | 'diagnostics'>('discovery');
   const [diagnosticsResult, setDiagnosticsResult] = useState<any>(null);
   const router = useRouter();
   
@@ -597,6 +599,22 @@ export const NetworkSettingsScreen: React.FC = () => {
     </ScrollView>
   );
   
+  // Render diagnostics tab
+  const renderDiagnosticsTab = () => (
+    <ScrollView style={styles.tabContent}>
+      <SettingsSection title="UDP Packet Monitor">
+        <View style={styles.diagnosticsContainer}>
+          <Text style={styles.sectionSubtitle}>
+            Monitor raw UDP packets to diagnose network discovery issues
+          </Text>
+          <View style={styles.diagnosticsWrapper}>
+            <UdpDiagnostics maxPackets={100} />
+          </View>
+        </View>
+      </SettingsSection>
+    </ScrollView>
+  );
+  
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.navigationArea}>
@@ -640,6 +658,15 @@ export const NetworkSettingsScreen: React.FC = () => {
               Advanced
             </Text>
           </TouchableOpacity>
+          
+          <TouchableOpacity 
+            style={[styles.tab, activeTab === 'diagnostics' && styles.activeTab]}
+            onPress={() => setActiveTab('diagnostics')}
+          >
+            <Text style={[styles.tabText, activeTab === 'diagnostics' && styles.activeTabText]}>
+              Diagnostics
+            </Text>
+          </TouchableOpacity>
         </View>
       </View>
       
@@ -647,6 +674,7 @@ export const NetworkSettingsScreen: React.FC = () => {
       {activeTab === 'discovery' && renderDiscoveryTab()}
       {activeTab === 'connection' && renderConnectionTab()}
       {activeTab === 'advanced' && renderAdvancedTab()}
+      {activeTab === 'diagnostics' && renderDiagnosticsTab()}
       
       {/* QR Scanner Modal */}
       {renderQRScanner()}
@@ -1028,13 +1056,33 @@ const qrScannerStyles = StyleSheet.create({
   },
 });
 
+// Add diagnostics tab styles
+const diagnosticsStyles = StyleSheet.create({
+  diagnosticsContainer: {
+    padding: 16,
+  },
+  sectionSubtitle: {
+    fontSize: 15,
+    color: '#6d6d72',
+    marginBottom: 12,
+  },
+  diagnosticsWrapper: {
+    height: 500, // Fixed height for the diagnostics component
+    backgroundColor: '#f5f5f5',
+    borderRadius: 8,
+    marginTop: 10,
+    overflow: 'hidden',
+  }
+});
+
 // Combine all styles into one object
 const styles = {
   ...commonStyles,
   ...connectionStyles,
   ...discoveryStyles,
   ...advancedStyles,
-  ...qrScannerStyles
+  ...qrScannerStyles,
+  ...diagnosticsStyles
 };
 
 export default NetworkSettingsScreen; 

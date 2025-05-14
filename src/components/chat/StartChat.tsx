@@ -64,7 +64,7 @@ export default function StartChat({
 
   const handlePress = () => {
     if (topicId) {
-      router.push(`/chat/${topicId}`);
+      router.push(`/(screens)/chat/${topicId}`);
     }
   };
 

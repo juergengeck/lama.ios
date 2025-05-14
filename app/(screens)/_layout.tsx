@@ -1,5 +1,5 @@
 import React from 'react';
-import { Stack, useRouter } from 'expo-router';
+import { Stack, useRouter, Redirect } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useTheme, IconButton } from 'react-native-paper';
 import { View } from 'react-native';
@@ -7,7 +7,6 @@ import { SettingsProvider } from '@src/providers/app/SettingsProvider';
 import { OneProvider } from '@src/providers/app/OneProvider';
 import { getAuthenticator } from '@src/initialization';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator } from 'react-native';
 
 console.log('[ScreensLayout] Rendering screens layout');
 
@@ -44,13 +43,10 @@ export default function ScreensLayout() {
         }
     }, [router]);
     
-    // Show loading while not ready
+    // Immediately redirect to auth if not ready - no spinner
     if (!ready || !authenticator) {
-        return (
-            <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-                <ActivityIndicator size="large" color={theme.colors.primary} />
-            </View>
-        );
+        console.log('[ScreensLayout] Not ready or no authenticator, redirecting to auth');
+        return <Redirect href="/(auth)" />;
     }
     
     // Once ready, render screens with OneProvider and SettingsProvider
@@ -60,11 +56,16 @@ export default function ScreensLayout() {
                 <Stack
                     screenOptions={{
                         headerStyle: {
+                            backgroundColor: theme.colors.background,
                         },
-                        headerLargeTitle: false,
-                        headerLargeTitleShadowVisible: false,
+                        headerTitle: '',
+                        headerTitleStyle: {
+                            fontWeight: '600',
+                        },
+                        headerShadowVisible: false,
                         headerBackVisible: true,
                         contentStyle: {
+                            backgroundColor: theme.colors.background,
                         },
                         gestureEnabled: true,
                         animation: 'slide_from_right',
@@ -202,6 +203,14 @@ export default function ScreensLayout() {
                                     style={{ margin: 0 }}
                                 />
                             ),
+                        }}
+                    />
+                    
+                    {/* Chat routes with proper layout group for handling dynamic segments */}
+                    <Stack.Screen
+                        name="chat"
+                        options={{
+                            headerShown: false,
                         }}
                     />
                     

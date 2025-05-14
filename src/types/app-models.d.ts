@@ -1,4 +1,50 @@
 /**
+ * Type declarations for AppModel and related models
+ * This provides proper TypeScript typing for the models used in the application
+ */
+
+import type { Model } from '@refinio/one.models/lib/models/Model.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
+import type { LLMManager } from '@src/models/ai/LLMManager';
+import type AIAssistantModel from '@src/models/AIAssistantModel';
+import type JournalModel from '@refinio/one.models/lib/models/JournalModel.js';
+import type QuestionnaireModel from '@refinio/one.models/lib/models/QuestionnaireModel.js';
+import type { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
+import type { DeviceDiscoveryModel } from '@src/models/network/DeviceDiscoveryModel';
+import type { QuicModel } from '@src/models/network/QuicModel';
+
+/**
+ * Extended Model interface that includes all properties available on the AppModel
+ */
+declare module '@refinio/one.models/lib/models/Model.js' {
+  interface Model {
+    // Core models
+    leuteModel: LeuteModel;
+    channelManager: ChannelManager;
+    topicModel: TopicModel;
+    questionnaireModel: QuestionnaireModel;
+    journalModel: JournalModel;
+    
+    // AI/LLM models
+    llmManager: LLMManager;
+    aiAssistantModel?: AIAssistantModel;
+    
+    // Network models
+    quicModel: QuicModel;
+    deviceDiscoveryModel?: DeviceDiscoveryModel;
+    
+    // State and metadata
+    state: StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">;
+    
+    // Methods
+    shutdown(): Promise<void>;
+    init(): Promise<boolean>;
+  }
+}
+
+/**
  * Type declarations for missing modules
  */
 

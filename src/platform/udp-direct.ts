@@ -1,290 +1,372 @@
 /**
- * UDP Direct Buffer Module wrapper for React Native
+ * UDP Direct Buffer Platform Interface
+ *
+ * Provides efficient, zero-copy UDP communication using direct buffer access.
+ * This module interfaces with the native UDPDirectModule Turbo Module
+ * to enable high-performance networking.
+ */
+
+import { checkDirectBufferSupport, createDirectBuffer as createBuffer, releaseDirectBuffer as releaseBuffer, DirectBuffer } from '../models/network/DirectBuffer';
+import { NativeModules } from 'react-native';
+import Debug from 'debug';
+
+// Setup debug logging
+const debug = Debug('one:platform:udp-direct');
+
+// Get the native module - fail immediately if not available
+const UDPDirectModule = NativeModules.UDPDirectModule;
+if (!UDPDirectModule) {
+  throw new Error('UDPDirectModule native module not available - direct buffer support is required');
+}
+
+debug('UDPDirectModule loaded successfully');
+
+// Reference counting for proper lifecycle management
+let globalInstanceRefCount = 0;
+let isInitialized = false;
+let shutdownPromise: Promise<void> | null = null;
+let isShuttingDown = false;
+
+/**
+ * DirectBufferManager implementation with proper lifecycle management
  * 
- * This file provides a TypeScript wrapper for the native UDPDirectModule 
- * implementation in iOS/Android, enabling zero-copy buffer handling for UDP.
+ * This class follows the singleton pattern with reference counting
+ * to ensure resources are properly initialized and cleaned up.
  */
-import { TurboModuleRegistry, NativeModules, NativeEventEmitter } from 'react-native';
-import { Buffer } from 'buffer';
-import { DirectBuffer } from '../models/network/DirectBuffer';
-
-/**
- * Interface for the native UDPDirectModule
- */
-interface UDPDirectModuleInterface {
-  // Buffer management
-  createBuffer(size: number): any;
-  releaseBuffer(buffer: any): void;
+class DirectBufferManager {
+  private static instance: DirectBufferManager | null = null;
   
-  // Direct UDP operations
-  sendDirect(socketId: number, buffer: any, address: string, port: number): Promise<void>;
-  registerDirectSocket(socketId: number): Promise<void>;
-  unregisterDirectSocket(socketId: number): Promise<void>;
-  
-  // Event handling
-  addListener(eventName: string): void;
-  removeListeners(count: number): void;
-  
-  // Constants
-  getConstants?(): {
-    name: string;
-    version: string;
-  };
-}
-
-/**
- * Mock implementation of UDPDirectModule when the native module is not available
- */
-class MockUDPDirectModule implements UDPDirectModuleInterface {
-  private nextBufferId: number = 1;
-  private buffers: Map<number, { size: number }> = new Map();
-  private eventListeners: Set<string> = new Set();
-  
-  // Buffer management
-  createBuffer(size: number): any {
-    const bufferId = this.nextBufferId++;
-    this.buffers.set(bufferId, { size });
-    console.log(`[MockUDPDirectModule] Created buffer ${bufferId} with size ${size}`);
-    return bufferId;
-  }
-  
-  releaseBuffer(bufferId: number): void {
-    if (this.buffers.has(bufferId)) {
-      this.buffers.delete(bufferId);
-      console.log(`[MockUDPDirectModule] Released buffer ${bufferId}`);
-    } else {
-      console.warn(`[MockUDPDirectModule] Attempted to release non-existent buffer ${bufferId}`);
+  private constructor() {
+    // Verify support before allowing instantiation
+    if (!checkDirectBufferSupport()) {
+      throw new Error('Direct buffer support is not available - check native module implementation');
     }
   }
   
-  // Direct UDP operations
-  async sendDirect(socketId: number, bufferId: number, address: string, port: number): Promise<void> {
-    console.log(`[MockUDPDirectModule] Simulated sending direct buffer ${bufferId} to ${address}:${port} on socket ${socketId}`);
-    // Always succeed in mock implementation
-    return Promise.resolve();
+  /**
+   * Get the singleton instance of the DirectBufferManager
+   */
+  public static getInstance(): DirectBufferManager {
+    if (!DirectBufferManager.instance) {
+      DirectBufferManager.instance = new DirectBufferManager();
+    }
+    return DirectBufferManager.instance;
   }
   
-  async registerDirectSocket(socketId: number): Promise<void> {
-    console.log(`[MockUDPDirectModule] Registered socket ${socketId} for direct messages`);
-    return Promise.resolve();
+  /**
+   * Check if direct buffer support is available on this platform
+   */
+  public isSupported(): boolean {
+    return true; // We already checked in constructor
   }
   
-  async unregisterDirectSocket(socketId: number): Promise<void> {
-    console.log(`[MockUDPDirectModule] Unregistered socket ${socketId} from direct messages`);
-    return Promise.resolve();
+  /**
+   * Check if the manager has been initialized
+   */
+  public isInitialized(): boolean {
+    return isInitialized;
   }
   
-  // Event handling
-  addListener(eventName: string): void {
-    this.eventListeners.add(eventName);
-    console.log(`[MockUDPDirectModule] Added listener for ${eventName}`);
+  /**
+   * Initialize the direct buffer system
+   */
+  public async init(): Promise<void> {
+    if (isInitialized) {
+      debug('DirectBufferManager already initialized');
+      return;
+    }
+    
+    try {
+      debug('Initializing DirectBufferManager');
+      
+      // Call native initialization
+      if (UDPDirectModule.initialize) {
+        await UDPDirectModule.initialize();
+      }
+      
+      isInitialized = true;
+      debug('DirectBufferManager initialized successfully');
+    } catch (error) {
+      debug('DirectBufferManager initialization failed: %o', error);
+      throw error instanceof Error ? error : new Error(String(error));
+    }
   }
   
-  removeListeners(count: number): void {
-    console.log(`[MockUDPDirectModule] Removed ${count} listeners`);
+  /**
+   * Shut down the direct buffer system
+   */
+  public async shutdown(): Promise<void> {
+    if (!isInitialized) {
+      debug('DirectBufferManager not initialized, skipping shutdown');
+      return;
+    }
+    
+    try {
+      debug('Shutting down DirectBufferManager');
+      
+      // Call native shutdown
+      if (UDPDirectModule.shutdown) {
+        await UDPDirectModule.shutdown();
+      }
+      
+      isInitialized = false;
+      debug('DirectBufferManager shutdown complete');
+    } catch (error) {
+      debug('DirectBufferManager shutdown failed: %o', error);
+      throw error instanceof Error ? error : new Error(String(error));
+    }
   }
   
-  // Constants
-  getConstants(): { name: string; version: string } {
-    return {
-      name: 'MockUDPDirectModule',
-      version: '1.0.0'
-    };
+  /**
+   * Send data using a direct buffer
+   */
+  public async send(
+    buffer: DirectBuffer,
+    length: number,
+    port: number,
+    address: string
+  ): Promise<void> {
+    if (!isInitialized) {
+      throw new Error('DirectBufferManager not initialized');
+    }
+    
+    if (!UDPDirectModule.sendWithDirectBuffer) {
+      throw new Error('UDPDirectModule.sendWithDirectBuffer not available');
+    }
+    
+    debug('Sending %d bytes to %s:%d', length, address, port);
+    await UDPDirectModule.sendWithDirectBuffer(buffer.getId(), length, port, address);
+  }
+  
+  /**
+   * Receive data into a direct buffer
+   */
+  public async receive(
+    buffer: DirectBuffer,
+    timeout?: number
+  ): Promise<{ bytesRead: number; address: string; port: number }> {
+    if (!isInitialized) {
+      throw new Error('DirectBufferManager not initialized');
+    }
+    
+    if (!UDPDirectModule.receiveWithDirectBuffer) {
+      throw new Error('UDPDirectModule.receiveWithDirectBuffer not available');
+    }
+    
+    debug('Receiving into buffer with timeout %d', timeout);
+    return UDPDirectModule.receiveWithDirectBuffer(buffer.getId(), timeout);
+  }
+  
+  /**
+   * Release a buffer
+   */
+  public async releaseBuffer(buffer: DirectBuffer): Promise<boolean> {
+    return releaseBuffer(buffer);
   }
 }
-
-// Get the native module with fallback to mock implementation
-let UDPDirectModule: UDPDirectModuleInterface;
-
-try {
-  UDPDirectModule = TurboModuleRegistry.get<UDPDirectModuleInterface>('UDPDirectModule') || 
-                    NativeModules.UDPDirectModule as UDPDirectModuleInterface;
-                    
-  if (!UDPDirectModule) {
-    console.warn('Native UDPDirectModule not found, falling back to mock implementation');
-    UDPDirectModule = new MockUDPDirectModule();
-  } else {
-    console.log('Native UDPDirectModule is available.');
-  }
-} catch (error) {
-  console.warn('Error getting UDPDirectModule, falling back to mock implementation:', error);
-  UDPDirectModule = new MockUDPDirectModule();
-}
-
-// Create a native event emitter for handling all UDP direct events
-const eventEmitter = new NativeEventEmitter(UDPDirectModule as any);
 
 /**
- * Check if direct buffer support is available
+ * Get the DirectBufferManager singleton with reference counting
+ * 
+ * @returns A Promise that resolves to the DirectBufferManager instance
  */
-export function isDirectBufferSupported(): boolean {
-  return !!UDPDirectModule;
-}
-
-/**
- * Creates a direct buffer of the specified size
- */
-export function createDirectBuffer(size: number = 1500): DirectBuffer {
+export async function getDirectBufferManager(): Promise<DirectBufferManager> {
   try {
-    const nativeBuffer = UDPDirectModule.createBuffer(size);
-    
-    if (!nativeBuffer) {
-      throw new Error('Failed to create direct buffer');
+    // If we're in the process of shutting down, wait for it to complete
+    if (shutdownPromise) {
+      debug('Waiting for previous shutdown to complete before initialization');
+      await shutdownPromise;
+      shutdownPromise = null;
+      isShuttingDown = false;
     }
     
-    // Pass both bufferId and size to the DirectBuffer constructor
-    const bufferId = nativeBuffer; // Assuming nativeBuffer is the bufferId
-    return new DirectBuffer(bufferId, size);
+    debug('Getting DirectBufferManager instance (ref count: %d)', globalInstanceRefCount);
+    
+    // Get the singleton instance
+    const manager = DirectBufferManager.getInstance();
+    
+    // Initialize if needed
+    if (!manager.isInitialized()) {
+      debug('DirectBufferManager not initialized, calling init()');
+      await manager.init();
+      debug('DirectBufferManager init() complete');
+    }
+    
+    // Increment the reference count
+    globalInstanceRefCount++;
+    debug('Incremented reference count to %d', globalInstanceRefCount);
+    
+    return manager;
   } catch (error) {
-    console.error('Error creating direct buffer:', error);
-    throw error;
+    debug('DirectBufferManager initialization failed: %o', error);
+    console.error('[UDP-Direct] DirectBufferManager initialization failed:', error);
+    throw error instanceof Error ? error : new Error(String(error));
   }
 }
 
 /**
- * Releases a direct buffer back to the native pool
+ * Safely release a reference to the DirectBufferManager
+ * 
+ * @returns A Promise that resolves when the release operation is complete
  */
-export function releaseDirectBuffer(buffer: DirectBuffer): void {
-  if (!buffer) {
+export async function releaseDirectBufferManager(): Promise<void> {
+  if (globalInstanceRefCount <= 0) {
+    debug('releaseDirectBufferManager called but ref count is already 0');
     return;
   }
   
-  // Use isReleased method instead of property
-  if (buffer.isReleased()) {
-    throw new Error('Invalid or released direct buffer');
+  // Decrement the reference count
+  globalInstanceRefCount--;
+  debug('Decremented reference count to %d', globalInstanceRefCount);
+  
+  // If there are no more references, shut down
+  if (globalInstanceRefCount === 0) {
+    return resetDirectBufferManager();
+  }
+}
+
+/**
+ * Reset the DirectBufferManager singleton
+ * 
+ * @returns A Promise that resolves when shutdown is complete
+ */
+export async function resetDirectBufferManager(): Promise<void> {
+  // If already shutting down, just return the existing promise
+  if (isShuttingDown && shutdownPromise) {
+    debug('Already shutting down, returning existing promise');
+    return shutdownPromise;
   }
   
-  // Use the buffer's ID instead of the native buffer
-  return UDPDirectModule.releaseBuffer(buffer.getId());
+  debug('Resetting DirectBufferManager singleton');
+  isShuttingDown = true;
+  
+  // Create a new shutdown promise
+  shutdownPromise = (async () => {
+    try {
+      // Reset reference count to avoid multiple shutdown attempts
+      globalInstanceRefCount = 0;
+      
+      // Get manager instance
+      const manager = DirectBufferManager.getInstance();
+      
+      // Only shut down if initialized
+      if (manager.isInitialized()) {
+        debug('Shutting down DirectBufferManager...');
+        await manager.shutdown();
+        debug('DirectBufferManager shutdown completed successfully');
+      } else {
+        debug('DirectBufferManager not initialized, skipping shutdown');
+      }
+    } catch (error) {
+      // Log error but don't throw - we want to reset state even if shutdown fails
+      console.error('[UDP-Direct] Error during DirectBufferManager shutdown:', error);
+      debug('DirectBufferManager shutdown failed: %o', error);
+      // Rethrow to make failures explicit
+      throw error instanceof Error ? error : new Error(String(error));
+    } finally {
+      // Always reset state
+      isShuttingDown = false;
+      debug('DirectBufferManager reset completed');
+    }
+  })();
+  
+  return shutdownPromise;
+}
+
+/**
+ * Check if direct buffer functionality is available
+ * 
+ * @returns True since we verify availability during module load
+ */
+export function isDirectBufferSupported(): boolean {
+  return true; // We already verified this when loading the module
+}
+
+/**
+ * Create a shared buffer for efficient UDP communication
+ * 
+ * @param size Size of the buffer to create in bytes
+ * @returns A Promise that resolves to the created shared buffer
+ */
+export async function createDirectBuffer(size: number): Promise<DirectBuffer> {
+  // Ensure the manager is initialized
+  await getDirectBufferManager();
+  
+  return createBuffer(size);
 }
 
 /**
  * Send data using a direct buffer
- * @param socketId The socket ID
- * @param buffer The direct buffer containing data to send
- * @param address The destination address
- * @param port The destination port
+ * 
+ * @param buffer Shared buffer containing the data
+ * @param length Number of bytes to send from the buffer
+ * @param port Destination port
+ * @param address Destination address
+ * @returns A Promise that resolves when the data is sent
  */
-export async function sendDirect(socketId: number, buffer: DirectBuffer, address: string, port: number): Promise<void> {
-  if (!UDPDirectModule || typeof UDPDirectModule.sendDirect !== 'function') {
-    throw new Error('UDPDirectModule.sendDirect is not available');
-  }
-  
-  if (!buffer || buffer.isReleased()) {
-    throw new Error('Invalid or released direct buffer');
-  }
-  
-  // Use buffer.getId() instead of accessing private property
-  return UDPDirectModule.sendDirect(socketId, buffer.getId(), address, port);
+export async function sendWithDirectBuffer(
+  buffer: DirectBuffer,
+  length: number,
+  port: number,
+  address: string
+): Promise<void> {
+  const manager = await getDirectBufferManager();
+  return manager.send(buffer, length, port, address);
 }
 
 /**
- * Register a socket for direct buffer message events
- * @param socketId The socket ID
+ * Receive data into a direct buffer
+ * 
+ * @param buffer Shared buffer to receive data into
+ * @param timeout Optional timeout in milliseconds
+ * @returns A Promise that resolves to information about the received data
  */
-export async function registerDirectSocket(socketId: number): Promise<void> {
-  if (!UDPDirectModule || typeof UDPDirectModule.registerDirectSocket !== 'function') {
-    throw new Error('UDPDirectModule.registerDirectSocket is not available');
-  }
-  
-  return UDPDirectModule.registerDirectSocket(socketId);
+export async function receiveWithDirectBuffer(
+  buffer: DirectBuffer,
+  timeout?: number
+): Promise<{ bytesRead: number; address: string; port: number }> {
+  const manager = await getDirectBufferManager();
+  return manager.receive(buffer, timeout);
 }
 
 /**
- * Unregister a socket from direct buffer message events
- * @param socketId The socket ID
+ * Release a shared buffer
+ * 
+ * @param buffer Shared buffer to release
  */
-export async function unregisterDirectSocket(socketId: number): Promise<void> {
-  if (!UDPDirectModule || typeof UDPDirectModule.unregisterDirectSocket !== 'function') {
-    throw new Error('UDPDirectModule.unregisterDirectSocket is not available');
-  }
-  
-  return UDPDirectModule.unregisterDirectSocket(socketId);
+export async function releaseDirectBuffer(buffer: DirectBuffer): Promise<boolean> {
+  const manager = await getDirectBufferManager();
+  return manager.releaseBuffer(buffer);
 }
 
-// Track subscriptions for direct message events
-const directMessageSubscriptions: Record<number, any[]> = {};
-
 /**
- * Add a listener for direct message events
- * @param socketId The socket ID
- * @param listener The event listener function
+ * Get the current DirectBufferManager state for diagnostics
+ * 
+ * @returns Object with diagnostic information
  */
-export function addDirectMessageListener(socketId: number, listener: (buffer: DirectBuffer, remoteInfo: any) => void): () => void {
-  // Initialize subscription array for this socket if needed
-  if (!directMessageSubscriptions[socketId]) {
-    directMessageSubscriptions[socketId] = [];
-  }
+export function getDirectBufferManagerState(): Record<string, any> {
+  const manager = DirectBufferManager.getInstance();
   
-  // Register the socket for direct messages
-  registerDirectSocket(socketId).catch(error => {
-    console.error(`Failed to register socket ${socketId} for direct messages:`, error);
-  });
-  
-  // Create subscription for direct message events
-  const subscription = eventEmitter.addListener('directMessage', (event) => {
-    if (event && event.socketId === socketId) {
-      // Create a DirectBuffer from the native buffer reference
-      // Pass both bufferId and a size (using event.size if available or default)
-      const bufferId = event.buffer; // assuming buffer is the bufferId here
-      const bufferSize = event.size || 1500; // Use event size or default
-      const buffer = new DirectBuffer(bufferId, bufferSize);
-      
-      // Extract remote info
-      const remoteInfo = {
-        address: event.address || '',
-        port: event.port || 0,
-        family: event.family || 'IPv4',
-        size: buffer.getSize() // Use getSize() instead of length
-      };
-      
-      // Call the listener
-      listener(buffer, remoteInfo);
-    }
-  });
-  
-  // Store subscription for cleanup
-  directMessageSubscriptions[socketId].push(subscription);
-  
-  // Return a function to remove this specific listener
-  return () => {
-    if (directMessageSubscriptions[socketId]) {
-      const index = directMessageSubscriptions[socketId].indexOf(subscription);
-      if (index !== -1) {
-        subscription.remove();
-        directMessageSubscriptions[socketId].splice(index, 1);
-      }
-      
-      // If no more listeners, unregister the socket
-      if (directMessageSubscriptions[socketId].length === 0) {
-        unregisterDirectSocket(socketId).catch(error => {
-          console.error(`Failed to unregister socket ${socketId} from direct messages:`, error);
-        });
-        delete directMessageSubscriptions[socketId];
-      }
-    }
+  return {
+    refCount: globalInstanceRefCount,
+    initialized: manager.isInitialized(),
+    isShuttingDown,
+    hasShutdownPromise: !!shutdownPromise
   };
 }
 
-/**
- * Remove all direct message listeners for a socket
- * @param socketId The socket ID
- */
-export function removeAllDirectMessageListeners(socketId: number): void {
-  if (directMessageSubscriptions[socketId]) {
-    // Remove all subscriptions
-    directMessageSubscriptions[socketId].forEach(subscription => {
-      subscription.remove();
-    });
-    
-    // Unregister the socket
-    unregisterDirectSocket(socketId).catch(error => {
-      console.error(`Failed to unregister socket ${socketId} from direct messages:`, error);
-    });
-    
-    // Clear subscriptions
-    delete directMessageSubscriptions[socketId];
-  }
-}
+// Export types
+export type { DirectBuffer as SharedBuffer };
 
-console.log('[UDP-Direct] Native UDP Direct Module initialized'); 
+// Export API as default
+export default {
+  isDirectBufferSupported,
+  createDirectBuffer,
+  sendWithDirectBuffer,
+  receiveWithDirectBuffer,
+  releaseDirectBuffer,
+  getDirectBufferManager,
+  releaseDirectBufferManager,
+  resetDirectBufferManager,
+  getDirectBufferManagerState
+}; 

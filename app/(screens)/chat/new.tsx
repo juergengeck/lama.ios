@@ -8,10 +8,11 @@ import { useNotificationContext, NOTIFICATION } from '@/components/notification/
 import { useTheme } from '@src/providers/app/AppTheme';
 import { useTranslation } from 'react-i18next';
 import { Stack } from 'expo-router';
-import { createTopic } from '@src/utils/contactUtils';
+import { useInstance } from '@src/providers/app';
+import { v4 as uuidv4 } from 'uuid';
 
 export default function NewTopic() {
-  const { model } = useModel();
+  const { instance, models } = useInstance();
   const [name, setName] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
   const { setNotificationMessage, setNotificationType } = useNotificationContext();
@@ -23,7 +24,7 @@ export default function NewTopic() {
   
   const navigateToTopic = (topicId: string) => {
     try {
-      router.push(`/chat/${topicId}`);
+      router.push(`/(screens)/chat/${topicId}`);
     } catch (e) {
       console.error(`[ChatNewTopic] Navigation failed:`, e);
       setNotificationMessage('Navigation failed. Please use the home button.');
@@ -32,7 +33,7 @@ export default function NewTopic() {
   };
   
   const handleFormSubmit = async () => {
-    if (!model?.topicModel) {
+    if (!models?.topicModel) {
       setNotificationMessage('Error: Topic model not initialized');
       setNotificationType(NOTIFICATION.Error);
       return;
@@ -48,15 +49,15 @@ export default function NewTopic() {
     setStatusMessage('Creating topic...');
     
     try {
-      // Use the createTopic utility function
-      const topicId = await createTopic(model.topicModel, {
-        topicName: name.trim(),
-        topicId: `topic-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-        welcomeMessage: "Topic created"
-      });
+      // Generate a unique ID for the topic
+      const topicId = `topic-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`;
       
-      if (!topicId) {
-        throw new Error('Failed to create topic - no topic ID returned');
+      // Create a new topic using the TopicModel directly
+      console.log(`[ChatNewTopic] Creating topic with ID: ${topicId} and name: ${name.trim()}`);
+      const topic = await models.topicModel.createGroupTopic(name.trim(), topicId);
+      
+      if (!topic) {
+        throw new Error('Failed to create topic - no topic response');
       }
       
       // Show success state
@@ -66,7 +67,7 @@ export default function NewTopic() {
       setIsSubmitting(false);
       
       // Navigate
-      router.push(`/chat/${topicId}`);
+      router.push(`/(screens)/chat/${topicId}`);
     } catch (error) {
       console.error(`[ChatNewTopic] Error:`, error);
       setNotificationMessage(`Failed to create topic: ${error instanceof Error ? error.message : String(error)}`);

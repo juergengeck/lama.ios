@@ -1,1673 +1,460 @@
 /**
- * UdpModel - Manages UDP sockets and provides a consistent interface
+ * UdpModel - Provides UDP socket functionality for React Native
  * 
- * This model centralizes the initialization and management of UDP functionality,
- * following the one.models pattern for consistency with other models.
- * It is designed to be a standalone module that can be used independently of QuicModel.
+ * This model wraps the native UDPModule to provide a TypeScript interface
+ * for working with UDP sockets in a cross-platform way.
  */
 
-import { Model } from '@refinio/one.models/lib/models/Model.js';
-import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import { NativeEventEmitter, Platform } from 'react-native';
+import { NativeModules, NativeEventEmitter, Platform } from 'react-native';
 import { EventEmitter } from 'events';
-import { Buffer } from 'buffer';
 import Debug from 'debug';
-import { createTrackingPromise } from '@refinio/one.core/lib/util/promise';
-import { createError } from '@refinio/one.core/lib/errors.js';
-import { DirectBuffer, isDirectBufferSupported } from './DirectBuffer';
-// Import our UDP module package
-import UDPModulePackage from '@lama/udp-module';
 
-// Define types directly in this file to avoid circular references
+// Enable debug logging
+const debug = Debug('one:udp:model');
+
+// Socket options interface
+export interface UdpSocketOptions {
+  type: 'udp4' | 'udp6';
+  reuseAddr?: boolean;
+  reusePort?: boolean;
+  broadcast?: boolean;
+}
+
+// Socket binding options interface
+export interface UdpBindOptions {
+  address?: string;
+  port: number;
+}
+
+// Remote socket information
 export interface UdpRemoteInfo {
   address: string;
   port: number;
   family: string;
-  size: number;
+  size?: number;
 }
 
-// Initialize debug logger
-const debug = Debug('one:udp:model');
-
-// Debug check for Buffer implementation
-try {
-  console.log('[UdpModel] Buffer implementation check:', {
-    isBufferDefined: typeof Buffer !== 'undefined',
-    bufferFromDefined: typeof Buffer.from === 'function',
-    bufferIsBufferDefined: typeof Buffer.isBuffer === 'function'
-  });
+// UDP Socket interface
+export interface UdpSocket extends EventEmitter {
+  id: number | string;
   
-  // Test Buffer functionality
-  const testBuffer = Buffer.from('test');
-  console.log('[UdpModel] Buffer test successful:', {
-    length: testBuffer.length,
-    isBuffer: Buffer.isBuffer(testBuffer),
-    base64: testBuffer.toString('base64')
-  });
-} catch (bufferError) {
-  console.error('[UdpModel] Buffer initialization error:', bufferError);
-}
-
-/**
- * UDP Socket options
- */
-export interface UdpSocketOptions {
-  type?: 'udp4' | 'udp6';
-  reuseAddr?: boolean;
-  broadcast?: boolean;
-  debug?: boolean;
-  debugLabel?: string;
-  direct?: boolean; // Whether to use direct buffer mode
-}
-
-/**
- * UDP Socket event types
- */
-export type UdpSocketEventType = 
-  | 'listening'
-  | 'message'
-  | 'error'
-  | 'close';
-
-/**
- * UDP Socket interface that extends EventEmitter methods
- */
-export interface UdpSocket {
-  id: string;
-  created: boolean;
-  closed: boolean;
-  bound: boolean;
-  bindingInProgress?: boolean;
-  boundAddress?: string;
-  port?: number;
-  options: UdpSocketOptions;
-  createdAt?: number; // Timestamp when the socket was created
-  emit: (event: string, ...args: any[]) => void;
-  on: (event: string, listener: (...args: any[]) => void) => void;
-  removeListener: (event: string, listener: (...args: any[]) => void) => void;
-  send: (msg: Buffer | string | Uint8Array, port: number, address: string) => Promise<void>;
-  close: () => void | Promise<void>;
-  bind: (port: number, address?: string) => Promise<void>;
-  addMembership: (multicastAddress: string, multicastInterface?: string) => void | Promise<void>;
-  dropMembership: (multicastAddress: string, multicastInterface?: string) => void | Promise<void>;
-  setBroadcast: (flag: boolean) => Promise<void>;
-  setTTL: (ttl: number) => void | Promise<void>;
-  setMulticastTTL: (ttl: number) => void | Promise<void>;
-  setMulticastLoopback: (flag: boolean) => void | Promise<void>;
-  address: () => { address: string; port: number; family: string } | null;
-}
-
-/**
- * DirectUdpSocket extends UdpSocket with direct buffer support
- */
-export interface DirectUdpSocket extends UdpSocket {
-  /**
-   * Send data using a DirectBuffer for zero-copy transfer
-   */
-  sendDirect(buffer: DirectBuffer, port: number, address: string): Promise<void>;
+  // Socket operations
+  bind(port: number, address?: string): Promise<void>;
+  close(): Promise<void>;
+  send(data: Uint8Array | string, port: number, address: string): Promise<void>;
   
-  /**
-   * Register for direct buffer message events
-   * The 'directMessage' event will be emitted with a DirectBuffer and UdpRemoteInfo
-   */
-  registerDirectMessages(): Promise<void>;
+  // Socket options
+  setBroadcast(flag: boolean): Promise<void>;
+  setReuseAddr(flag: boolean): Promise<void>;
+  setReusePort?(flag: boolean): Promise<void>; // Optional for platforms that don't support it
   
-  /**
-   * Unregister from direct buffer message events
-   */
-  unregisterDirectMessages(): Promise<void>;
+  // Multicast operations - optional because not all platforms implement these
+  addMembership?(multicastAddress: string, interfaceAddress?: string): Promise<void>;
+  dropMembership?(multicastAddress: string, interfaceAddress?: string): Promise<void>;
+  setMulticastTTL?(ttl: number): Promise<void>;
+  setMulticastLoopback?(flag: boolean): Promise<void>;
+  
+  // Socket information
+  address(): { address: string; port: number; family: string } | null;
 }
 
 /**
- * UdpModel - Manages UDP sockets
+ * UdpModel provides functionality for UDP socket operations
  * 
- * This model centralizes the initialization and management of UDP functionality,
- * following the one.models pattern for consistency with other models.
+ * This is a singleton class that wraps the native UDPModule
+ * to provide UDP functionality for React Native applications.
  */
-export class UdpModel extends Model {
-  // Private properties
-  private _initialized: boolean = false;
-  private _initializing: boolean = false;
-  private _nativeModule: any = null;
-  private _eventEmitter: NativeEventEmitter | null = null;
-  private _sockets: Map<string, UdpSocket> = new Map();
-  private _socketEventHandlers: Map<string, Array<[string, (...args: any[]) => void]>> = new Map();
-  private _directMessageListener: ((event: any) => void) | null = null;
-  private _debug: any; // Debug logger instance
-  private _setupEventHandlersCalled: boolean = false; // Flag to track if event handlers were set up
-  private _usingFallbackMode: boolean = false; // Track if we're using fallback mode
-  
-  // Global socket registry to track port usage across the application
-  private static _activePortRegistry = new Map<number, string>();
-  private static _portLock = false;
-  
-  // Events
-  public readonly onUdpReady = new OEvent<() => void>();
-  public readonly onUdpError = new OEvent<(error: Error) => void>();
-  
-  // Singleton instance
-  private static _instance: UdpModel | null = null;
+export class UdpModel {
+  private static instance: UdpModel;
+  private initialized: boolean = false;
+  private socketCounter: number = 0;
+  private sockets: Map<number | string, UdpSocket> = new Map();
+  private nativeModule: any;
+  private eventEmitter: NativeEventEmitter | null = null;
   
   /**
-   * Timestamp of the last full cleanup operation
-   * Used to prevent redundant cleanups in quick succession
-   */
-  private static _lastCleanupTimestamp: number = 0;
-  
-  // Cache of recently seen unknown socket IDs to avoid log spam
-  private _recentlySeenUnknownSockets = new Set<string>();
-  private _lastUnknownSocketCleanup = 0;
-  
-  /**
-   * Private constructor to enforce singleton pattern.
-   * Use UdpModel.getInstance() instead of new UdpModel()
-   */
-  private constructor() {
-    super();
-    
-    // Initialize with UDPModule package
-    console.log('[UdpModel] Initializing UDP module');
-    this._nativeModule = UDPModulePackage;
-    
-    // Set up event emitter for native events
-    this._eventEmitter = new NativeEventEmitter(this._nativeModule as any);
-    console.log('[UdpModel] Successfully created NativeEventEmitter');
-    
-    // Initialize socket maps
-    this._sockets = new Map();
-    this._debug = require('debug')('lama:udp');
-    
-    // Set up event listeners
-    this._setupNativeEventListeners();
-  }
-  
-  /**
-   * Get the singleton instance of UdpModel
+   * Get the UdpModel singleton instance
    */
   public static getInstance(): UdpModel {
-    if (!UdpModel._instance) {
-      UdpModel._instance = new UdpModel();
+    if (!UdpModel.instance) {
+      UdpModel.instance = new UdpModel();
     }
-    return UdpModel._instance;
+    return UdpModel.instance;
   }
   
   /**
-   * Initialize UDP functionality.
-   * This sets up the native module and event listeners.
+   * Private constructor to enforce singleton pattern
+   */
+  private constructor() {
+    debug('Creating UdpModel instance');
+    this.nativeModule = NativeModules.UDPModule;
+    
+    if (this.nativeModule) {
+      // Set up event emitter if native module is available
+      try {
+        this.eventEmitter = new NativeEventEmitter(this.nativeModule);
+        debug('NativeEventEmitter for UDPModule created');
+      } catch (error) {
+        debug('Error creating NativeEventEmitter: %o', error);
+        console.error('[UdpModel] Error creating NativeEventEmitter:', error);
+  }
+    } else {
+      debug('UDPModule native module not found');
+      console.warn('[UdpModel] UDPModule native module not found. UDP functionality will not be available.');
+    }
+  }
+  
+  /**
+   * Initialize the UDP model
    */
   public async init(): Promise<boolean> {
-    debug('Initializing UDP functionality');
-    console.log('[UdpModel] Initializing UDP functionality');
+    debug('Initializing UdpModel');
     
-    if (this._initialized) {
-      debug('Already initialized');
-      console.log('[UdpModel] UDP functionality already initialized');
+    try {
+      if (this.initialized) {
+        debug('UdpModel already initialized');
       return true;
     }
     
-    if (this._initializing) {
-      debug('Initialization already in progress');
-      console.log('[UdpModel] UDP initialization already in progress');
+      // Check if the native module is available
+      if (!this.nativeModule) {
+        throw new Error('UDPModule native module not found');
+      }
+      
+      // Initialize the native module if it has an init method
+      if (typeof this.nativeModule.init === 'function') {
+        await this.nativeModule.init();
+        debug('Native UDPModule initialized');
+      }
+      
+      this.initialized = true;
+      debug('UdpModel initialization complete');
+      return true;
+    } catch (error) {
+      debug('Error initializing UdpModel: %o', error);
+      console.error('[UdpModel] Initialization error:', error);
       return false;
     }
-    
-    this._initializing = true;
-    
-    try {
-      // Reset port registry to ensure clean startup
-      if (UdpModel._activePortRegistry.size > 0) {
-        console.log(`[UdpModel] Resetting port registry on init - clearing ${UdpModel._activePortRegistry.size} entries`);
-        UdpModel.resetPortRegistry();
-      }
-      
-      // Setup event listeners for socket operations (if not already set up)
-      if (this._eventEmitter && !this._setupEventHandlersCalled) {
-        this.setupEventHandlers();
-      }
-      
-      // Mark as initialized and emit ready event
-      this._initialized = true;
-      this._initializing = false;
-      this.onUdpReady.emit();
-      
-      debug('UDP functionality initialized successfully');
-      console.log('[UdpModel] UDP functionality initialized successfully');
-      return true;
-    } catch (error) {
-      debug('Initialization failed: %o', error);
-      console.error('[UdpModel] Initialization failed:', error);
-      
-      this._initializing = false;
-      
-      // Emit error event
-      const err = new Error(`Failed to initialize UDP functionality: ${error}`);
-      this.onUdpError.emit(err);
-      throw err;
-    }
   }
   
   /**
-   * Check if UDP functionality is initialized
+   * Check if the UDP model is initialized
    */
   public isInitialized(): boolean {
-    return this._initialized;
+    return this.initialized;
   }
   
   /**
-   * Set up event handlers for UDP events
+   * Create a new UDP socket
    */
-  private setupEventHandlers(): void {
-    // Make sure we have an event emitter
-    if (!this._eventEmitter) {
-      console.error('[UdpModel] Event emitter not available, cannot set up event handlers');
-      return;
+  public async createSocket(options: UdpSocketOptions): Promise<UdpSocket> {
+    debug('Creating UDP socket with options: %o', options);
+    
+    if (!this.initialized) {
+      await this.init();
     }
     
-    debug('Setting up event handlers');
+    if (!this.nativeModule) {
+      throw new Error('UDPModule native module not found');
+    }
     
-    // Set flag to indicate that setup was called
-    this._setupEventHandlersCalled = true;
-    
-    // Define the expected field structure for UDP events to detect mismatches
-    const expectedFieldStructure: Record<string, string[]> = {
-      // Using standard event names
-      'message': ['socketId', 'address', 'port', 'data'],
-      'error': ['socketId', 'error'],
-      'close': ['socketId'],
-      'listening': ['socketId', 'port', 'address']
-    };
-    
-    // Create a helper function to validate and standardize event structures
-    const standardizeEvent = (eventName: string, event: any): any => {
-      if (!event) {
-        console.error(`[UdpModel] Received undefined ${eventName} event`);
-        return null;
-      }
+    try {
+      // Create socket in native module
+      const socketId = await this.nativeModule.create(options);
+      debug(`Socket created with ID: ${socketId}`);
       
-      // Always ensure we have a complete event object with basic fields
-      const enhancedEvent = { ...event };
+      // Create socket wrapper
+      const socket = this.createSocketWrapper(socketId, options);
       
-      // Only ensure critical fields have defaults
-      if (!enhancedEvent.socketId) enhancedEvent.socketId = 1;
-      if (!enhancedEvent.timestamp) enhancedEvent.timestamp = Date.now();
+      // Store socket in map
+      this.sockets.set(socketId, socket);
       
-      // For message events, if size is needed calculate it from data
-      if (eventName === 'message') {
-        if (!enhancedEvent.data) enhancedEvent.data = '';
+      return socket;
+    } catch (error) {
+      debug('Error creating socket: %o', error);
+      throw new Error(`Failed to create UDP socket: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  
+  /**
+   * Create a socket wrapper object
+   */
+  private createSocketWrapper(socketId: number | string, options: UdpSocketOptions): UdpSocket {
+    debug(`Creating socket wrapper for socket ID: ${socketId}`);
         
-        // Calculate size from data if needed
-        if (enhancedEvent.size === undefined) {
-          if (Buffer.isBuffer(enhancedEvent.data)) {
-            enhancedEvent.size = enhancedEvent.data.length;
-          } else if (typeof enhancedEvent.data === 'string') {
-            enhancedEvent.size = Buffer.from(enhancedEvent.data).length;
+    // Socket state
+    let addressInfo: { address: string; port: number; family: string } | null = null;
+    
+    // Create event emitter for the socket
+    const socketEmitter = new EventEmitter();
+    
+    // Listen for message events from the native module
+    if (this.eventEmitter) {
+      this.eventEmitter.addListener('message', (event) => {
+        if (event && event.socketId === socketId && event.data) {
+          try {
+            // Convert data from base64 if needed
+            let data: Uint8Array;
+            if (typeof event.data === 'string') {
+              data = Buffer.from(event.data, 'base64');
           } else {
-            enhancedEvent.size = 0;
+              data = event.data as Uint8Array;
+        }
+            
+            // Emit message event with data and remote info
+            const remoteInfo: UdpRemoteInfo = {
+              address: event.address || '0.0.0.0',
+              port: event.port || 0,
+              family: event.family || 'IPv4',
+              size: data.length
+            };
+            
+            socketEmitter.emit('message', data, remoteInfo);
+      } catch (error) {
+            debug(`Error processing message for socket ${socketId}: %o`, error);
           }
-        }
       }
+    });
+    
+      // Listen for error events
+      this.eventEmitter.addListener('error', (event) => {
+        if (event && event.socketId === socketId) {
+          socketEmitter.emit('error', new Error(event.message || 'Unknown UDP socket error'));
+      }
+    });
+    
+      // Listen for close events
+      this.eventEmitter.addListener('close', (event) => {
+        if (event && event.socketId === socketId) {
+          socketEmitter.emit('close');
+          // Clean up listeners when socket is closed
+          this.sockets.delete(socketId);
+        }
+      });
+  }
+  
+    // Create the socket wrapper object
+    const socket: UdpSocket = Object.assign(socketEmitter, {
+      id: socketId,
       
-      return enhancedEvent;
-    };
-
-    // Handle data events from all sockets
-    this._eventEmitter.addListener('message', (event) => {
-      try {
-        // Enhanced diagnostic logging for event structure
-        debug('UDP data event received: %o', event);
-        
-        // Standardize the event structure
-        const standardizedEvent = standardizeEvent('message', event);
-        if (!standardizedEvent) return;
-        
-        const socketId = String(standardizedEvent.socketId);
-        if (!socketId) {
-          console.error('[UdpModel] ERROR: Received data event without socketId');
-          return;
-        }
-        
-        debug('Received message event for socket %s', socketId);
-        
-        // Verify event.data exists before trying to create a Buffer
-        if (!standardizedEvent.data) {
-          console.error('[UdpModel] ERROR: Received message event with undefined data for socket', socketId);
-          
-          // Enhanced diagnostic logging
-          console.error('[UdpModel] Event structure was:', standardizedEvent);
-          return;
-        }
+      // Bind to a port and address
+      bind: async (port: number, address?: string): Promise<void> => {
+        debug(`Binding socket ${socketId} to ${address || '0.0.0.0'}:${port}`);
         
         try {
-          // Verify it's a valid base64 string if it's a string
-          if (typeof standardizedEvent.data === 'string') {
-            const buffer = Buffer.from(standardizedEvent.data, 'base64');
-            this.routeEventToSocket(socketId, 'message', buffer, {
-              address: standardizedEvent.address,
-              port: standardizedEvent.port,
-              family: standardizedEvent.family,
-              size: standardizedEvent.size || buffer.length
-            });
-          } else if (Buffer.isBuffer(standardizedEvent.data)) {
-            // Already a buffer, use it directly
-            this.routeEventToSocket(socketId, 'message', standardizedEvent.data, {
-              address: standardizedEvent.address,
-              port: standardizedEvent.port,
-              family: standardizedEvent.family,
-              size: standardizedEvent.size || standardizedEvent.data.length
-            });
-          } else {
-            console.error('[UdpModel] ERROR: Event data is neither string nor Buffer:', typeof standardizedEvent.data);
-          }
-        } catch (decodeError) {
-          console.error('[UdpModel] ERROR: Failed to decode base64 data:', decodeError);
-          console.error('[UdpModel] Raw data was:', standardizedEvent.data);
-        }
-      } catch (error) {
-        console.error('[UdpModel] ERROR: Exception in message event handler:', error);
-      }
-    });
-    
-    // Handle error events from all sockets
-    this._eventEmitter.addListener('error', (event) => {
-      try {
-        // Standardize the event structure
-        const standardizedEvent = standardizeEvent('error', event);
-        if (!standardizedEvent) return;
-        
-        const socketId = String(standardizedEvent.socketId);
-        debug('Received error event for socket %s: %s', socketId, standardizedEvent.error);
-        
-        // Create an error object
-        const error = new Error(standardizedEvent.error || 'Unknown UDP error');
-        
-        // Route the event to the appropriate socket
-        this.routeEventToSocket(socketId, 'error', error);
-      } catch (error) {
-        console.error('[UdpModel] ERROR: Exception in error event handler:', error);
-      }
-    });
-    
-    // Handle close events from all sockets
-    this._eventEmitter.addListener('close', (event) => {
-      try {
-        // Standardize the event structure
-        const standardizedEvent = standardizeEvent('close', event);
-        if (!standardizedEvent) return;
-        
-        const socketId = String(standardizedEvent.socketId);
-        debug('Received close event for socket %s', socketId);
-        
-        // Route the event to the appropriate socket
-        this.routeEventToSocket(socketId, 'close');
-        
-        // Clean up resources for this socket
-        this._sockets.delete(socketId);
-        this._socketEventHandlers.delete(socketId);
-      } catch (error) {
-        console.error('[UdpModel] ERROR: Exception in close event handler:', error);
-      }
-    });
-    
-    // Handle listening events from all sockets
-    this._eventEmitter.addListener('listening', (event) => {
-      try {
-        // Standardize the event structure
-        const standardizedEvent = standardizeEvent('listening', event);
-        if (!standardizedEvent) return;
-        
-        const socketId = String(standardizedEvent.socketId);
-        debug('Received listening event for socket %s', socketId);
-        
-        // Get the socket and update its binding information
-        const socket = this._sockets.get(socketId);
-        if (socket) {
-          socket.bound = true;
-          socket.boundAddress = standardizedEvent.address;
-          socket.port = standardizedEvent.port;
+          await this.nativeModule.bind(socketId, port, address || '0.0.0.0');
           
-          // Log binding information
-          console.log(`[UdpModel] Socket ${socketId} bound to ${socket.boundAddress}:${socket.port}`);
-        } else {
-          // Log if socket not found during listening event
-          debug(`[UdpModel] Socket ${socketId} not found during listening event`);
+          // Update address info after binding
+          addressInfo = {
+            address: address || '0.0.0.0',
+            port,
+            family: options.type === 'udp6' ? 'IPv6' : 'IPv4'
+          };
+          
+          debug(`Socket ${socketId} bound to ${address || '0.0.0.0'}:${port}`);
+    } catch (error) {
+          debug(`Error binding socket ${socketId}: %o`, error);
+          throw new Error(`Failed to bind UDP socket: ${error instanceof Error ? error.message : String(error)}`);
         }
+      },
         
-        // Forward the event to registered listeners
-        this.routeEventToSocket(socketId, 'listening', standardizedEvent);
-      } catch (error) {
-        console.error('[UdpModel] ERROR: Exception in listening event handler:', error);
-      }
-    });
-    
-    debug('Event handlers setup complete');
-  }
-  
-  /**
-   * Route an event to the appropriate socket
-   */
-  private routeEventToSocket(socketId: string, eventName: string, ...args: any[]): void {
-    const socket = this._sockets.get(socketId);
-    if (socket) {
-      debug('Routing %s event to socket %s', eventName, socketId);
-      socket.emit(eventName, ...args);
-    } else {
-      debug('Socket %s not found for %s event', socketId, eventName);
-    }
-  }
-  
-  /**
-   * Create a UDP socket
-   * @param options Socket options
-   * @returns A UDP socket
-   */
-  public async createSocket(options: UdpSocketOptions = {}): Promise<UdpSocket> {
-    debug('createSocket called with options %o', options);
-    console.log('[UdpModel] Creating socket with options:', options);
-    
-    // Check if native module is available
-    if (!this._nativeModule || !this._nativeModule.createSocket) {
-      console.error('[UdpModel] UDP native module or createSocket method not available');
-      throw new Error('UDP native module or createSocket method not available');
-    }
-    
-    // Normalize options
-    const normalizedOptions: UdpSocketOptions = {
-      type: options.type || 'udp4',
-      reuseAddr: options.reuseAddr !== undefined ? options.reuseAddr : true,
-      broadcast: options.broadcast !== undefined ? options.broadcast : false,
-      debug: options.debug !== undefined ? options.debug : false,
-      debugLabel: options.debugLabel || '',
-      direct: options.direct !== undefined ? options.direct : false
-    };
-    
-    // Create a simplified options object to ensure only serializable properties are passed
-    const simplifiedOptions = {
-      type: normalizedOptions.type,
-      reuseAddr: normalizedOptions.reuseAddr,
-      broadcast: normalizedOptions.broadcast,
-      debug: normalizedOptions.debug,
-      debugLabel: normalizedOptions.debugLabel,
-      direct: normalizedOptions.direct
-    };
-    
-    // Check for existing sockets that might be in a bad state
-    await this._cleanupUnusedSockets();
-    
-    const CREATE_SOCKET_TIMEOUT = 10000; // 10 seconds
-    const timeoutPromise = new Promise<number>((_, reject) => {
-      setTimeout(() => {
-        reject(new Error('Socket creation timed out after ' + CREATE_SOCKET_TIMEOUT + 'ms'));
-      }, CREATE_SOCKET_TIMEOUT);
-    });
-    
-    // Always use promise pattern
-    console.log('[UdpModel] Using promise pattern for createSocket with options:', simplifiedOptions);
-    
-    let socketId: number;
-    try {
-      const result = await Promise.race([
-        this._nativeModule.createSocket(simplifiedOptions)
-          .then((response: any) => {
-            // Correctly handle response which might be {socketId: number} or just number
-            const id = typeof response === 'object' && response !== null && 'socketId' in response 
-              ? response.socketId 
-              : response;
-            console.log('[UdpModel] Native createSocket operation completed successfully via promise with ID:', response);
-            return id;
-          })
-          .catch((error: any) => {
-            console.error('[UdpModel] Native createSocket operation failed via promise:', error);
-            throw error;
-          }),
-        timeoutPromise
-      ]);
+      // Close the socket
+      close: async (): Promise<void> => {
+        debug(`Closing socket ${socketId}`);
+        
+        try {
+          await this.nativeModule.close(socketId);
+          this.sockets.delete(socketId);
+          debug(`Socket ${socketId} closed`);
+        } catch (error) {
+          debug(`Error closing socket ${socketId}: %o`, error);
+          throw new Error(`Failed to close UDP socket: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      },
       
-      // Ensure we have a valid numeric socket ID
-      socketId = typeof result === 'number' ? result : 
-                (typeof result === 'object' && result !== null && 'socketId' in result) ? 
-                result.socketId : 
-                Number(result);
-                
-      if (isNaN(socketId)) {
-        throw new Error(`Invalid socket ID received: ${JSON.stringify(result)}`);
+      // Send data to a remote address
+      send: async (data: Uint8Array | string, port: number, address: string): Promise<void> => {
+        debug(`Sending data to ${address}:${port} from socket ${socketId}`);
+        
+        try {
+          // Convert data to base64 string if needed
+          let base64Data: string;
+          
+          if (typeof data === 'string') {
+            base64Data = Buffer.from(data).toString('base64');
+          } else {
+            base64Data = Buffer.from(data).toString('base64');
+      }
+      
+          await this.nativeModule.send(socketId, base64Data, port, address);
+          debug(`Data sent to ${address}:${port} from socket ${socketId}`);
+    } catch (error) {
+          debug(`Error sending data from socket ${socketId}: %o`, error);
+          throw new Error(`Failed to send UDP data: ${error instanceof Error ? error.message : String(error)}`);
+    }
+      },
+      
+      // Set broadcast flag
+      setBroadcast: async (flag: boolean): Promise<void> => {
+        debug(`Setting broadcast flag to ${flag} for socket ${socketId}`);
+        
+        try {
+          await this.nativeModule.setBroadcast(socketId, flag);
+          debug(`Broadcast flag set to ${flag} for socket ${socketId}`);
+    } catch (error) {
+          debug(`Error setting broadcast flag for socket ${socketId}: %o`, error);
+          throw new Error(`Failed to set broadcast flag: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      },
+      
+      // Set address reuse flag
+      setReuseAddr: async (flag: boolean): Promise<void> => {
+        debug(`Setting address reuse flag to ${flag} for socket ${socketId}`);
+        
+        try {
+          if (typeof this.nativeModule.setReuseAddr === 'function') {
+            await this.nativeModule.setReuseAddr(socketId, flag);
+            debug(`Address reuse flag set to ${flag} for socket ${socketId}`);
+      } else {
+            debug(`setReuseAddr not supported on this platform`);
       }
     } catch (error) {
-      console.error('[UdpModel] Socket creation failed:', error);
-      throw error;
-    }
-    
-    console.log(`[UdpModel] Socket created with numeric ID: ${socketId}`);
-    
-    // Convert to string for consistent handling
-    const socketIdStr = String(socketId);
-    
-    // Create socket object
-    const socket: UdpSocket = {
-      id: socketIdStr,
-      created: true,
-      closed: false,
-      bound: false,
-      bindingInProgress: false,
-      boundAddress: undefined,
-      port: undefined,
-      options: normalizedOptions,
-      createdAt: Date.now(),
-      emit: (event: string, ...args: any[]): void => {
-        this.emitSocketEvent(socketIdStr, event, ...args);
-      },
-      on: (event: string, listener: (...args: any[]) => void): void => {
-        this.addSocketListener(socketIdStr, event, listener, false);
-      },
-      removeListener: (event: string, listener: (...args: any[]) => void): void => {
-        this.removeSocketListener(socketIdStr, event, listener);
-      },
-      send: async (msg: Buffer | string | Uint8Array, port: number, address: string): Promise<void> => {
-        // Convert message to Buffer if it's not already
-        let buffer: Buffer;
-        if (Buffer.isBuffer(msg)) {
-          buffer = msg;
-        } else if (typeof msg === 'string') {
-          buffer = Buffer.from(msg);
-        } else {
-          // Handle Uint8Array - use a more compatible approach
-          buffer = Buffer.from(msg);
-        }
-        
-        // Send the buffer directly
-        return this.send(socketIdStr, buffer, port, address);
-      },
-      close: async (): Promise<void> => {
-        try {
-          return await this.close(socketIdStr);
-        } catch (error) {
-          console.error(`[UdpModel] Error closing socket ${socketIdStr}:`, error);
-          throw error;
+          debug(`Error setting address reuse flag for socket ${socketId}: %o`, error);
+          throw new Error(`Failed to set address reuse flag: ${error instanceof Error ? error.message : String(error)}`);
         }
       },
-      bind: async (port: number, address?: string): Promise<void> => {
-        try {
-          return await this.bind(socketIdStr, port, address);
-        } catch (error) {
-          console.error(`[UdpModel] Error in socket.bind:`, error);
-          throw error;
-        }
-      },
-      addMembership: (multicastAddress: string, multicastInterface?: string): void => {
-        console.error('[UdpModel] addMembership not implemented');
-      },
-      dropMembership: (multicastAddress: string, multicastInterface?: string): void => {
-        console.error('[UdpModel] dropMembership not implemented');
-      },
-      setBroadcast: async (flag: boolean): Promise<void> => {
-        socket.options.broadcast = flag;
-        return this.setBroadcast(socketIdStr, flag);
-      },
-      setTTL: (ttl: number): void => {
-        console.error('[UdpModel] setTTL not implemented');
-      },
-      setMulticastTTL: (ttl: number): void => {
-        console.error('[UdpModel] setMulticastTTL not implemented');
-      },
-      setMulticastLoopback: (flag: boolean): void => {
-        console.error('[UdpModel] setMulticastLoopback not implemented');
-      },
+      
+      // Get socket address info
       address: (): { address: string; port: number; family: string } | null => {
-        // Return the address information if the socket is bound
-        if (socket.bound && socket.boundAddress && socket.port) {
-          return {
-            address: socket.boundAddress,
-            port: socket.port,
-            family: socket.options.type === 'udp6' ? 'IPv6' : 'IPv4'
-          };
-        }
-        return null;
+        return addressInfo;
       }
-    };
-    
-    // Store socket in our map
-    this._sockets.set(socketIdStr, socket);
-    
-    // Initialize event handlers array for this socket
-    if (!this._socketEventHandlers.has(socketIdStr)) {
-      this._socketEventHandlers.set(socketIdStr, []);
+    });
+      
+    // Add port reuse method if supported on the platform
+    if (Platform.OS === 'ios' && typeof this.nativeModule.setReusePort === 'function') {
+      (socket as any).setReusePort = async (flag: boolean): Promise<void> => {
+        debug(`Setting port reuse flag to ${flag} for socket ${socketId}`);
+        
+        try {
+          await this.nativeModule.setReusePort(socketId, flag);
+          debug(`Port reuse flag set to ${flag} for socket ${socketId}`);
+    } catch (error) {
+          debug(`Error setting port reuse flag for socket ${socketId}: %o`, error);
+          throw new Error(`Failed to set port reuse flag: ${error instanceof Error ? error.message : String(error)}`);
+    }
+      };
     }
     
-    debug('Socket created with ID: %s', socketIdStr);
-    console.log('[UdpModel] Socket created with ID:', socketIdStr);
+    // Add multicast support if available in the native module
+    if (typeof this.nativeModule.addMembership === 'function') {
+      (socket as any).addMembership = async (multicastAddress: string, interfaceAddress: string = '0.0.0.0'): Promise<void> => {
+        debug(`Adding socket ${socketId} to multicast group ${multicastAddress}`);
+    
+    try {
+          await this.nativeModule.addMembership(socketId, multicastAddress, interfaceAddress);
+          debug(`Socket ${socketId} added to multicast group ${multicastAddress}`);
+    } catch (error) {
+          debug(`Error adding socket ${socketId} to multicast group: %o`, error);
+          throw new Error(`Failed to add to multicast group: ${error instanceof Error ? error.message : String(error)}`);
+    }
+      };
+  }
+
+    if (typeof this.nativeModule.dropMembership === 'function') {
+      (socket as any).dropMembership = async (multicastAddress: string, interfaceAddress: string = '0.0.0.0'): Promise<void> => {
+        debug(`Removing socket ${socketId} from multicast group ${multicastAddress}`);
+        
+        try {
+          await this.nativeModule.dropMembership(socketId, multicastAddress, interfaceAddress);
+          debug(`Socket ${socketId} removed from multicast group ${multicastAddress}`);
+        } catch (error) {
+          debug(`Error removing socket ${socketId} from multicast group: %o`, error);
+          throw new Error(`Failed to drop from multicast group: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      };
+    }
+    
+    if (typeof this.nativeModule.setMulticastTTL === 'function') {
+      (socket as any).setMulticastTTL = async (ttl: number): Promise<void> => {
+        debug(`Setting multicast TTL to ${ttl} for socket ${socketId}`);
+        
+        try {
+          await this.nativeModule.setMulticastTTL(socketId, ttl);
+          debug(`Multicast TTL set to ${ttl} for socket ${socketId}`);
+    } catch (error) {
+          debug(`Error setting multicast TTL for socket ${socketId}: %o`, error);
+          throw new Error(`Failed to set multicast TTL: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      };
+    }
+    
+    if (typeof this.nativeModule.setMulticastLoopback === 'function') {
+      (socket as any).setMulticastLoopback = async (flag: boolean): Promise<void> => {
+        debug(`Setting multicast loopback to ${flag} for socket ${socketId}`);
+        
+        try {
+          await this.nativeModule.setMulticastLoopback(socketId, flag);
+          debug(`Multicast loopback set to ${flag} for socket ${socketId}`);
+    } catch (error) {
+          debug(`Error setting multicast loopback for socket ${socketId}: %o`, error);
+          throw new Error(`Failed to set multicast loopback: ${error instanceof Error ? error.message : String(error)}`);
+        }
+      };
+      }
     
     return socket;
   }
-  
+
   /**
-   * Bind a socket to a port
+   * Get a socket by ID
    */
-  public async bind(socketId: string, port: number, address?: string): Promise<void> {
-    debug('bind called for socket %s to %s:%d', socketId, address || '0.0.0.0', port);
-    
-    // Check if the socket exists
-    const socket = this._sockets.get(socketId);
-    if (!socket) {
-      throw new Error(`Socket ${socketId} not found`);
-    }
-    
-    // Check if native module is available
-    if (!this._nativeModule || !this._nativeModule.bind) {
-      console.error('[UdpModel] UDP native module or bind method not available');
-      throw new Error('UDP native module or bind method not available');
-    }
-    
-    // Verify port isn't already used by another socket
-    if (!UdpModel.registerPort(port, socketId)) {
-      const errorMsg = `Port ${port} is already in use`;
-      console.error(`[UdpModel] ${errorMsg}`);
-      throw new Error(errorMsg);
-    }
-    
-    // Mark binding as in progress
-    socket.bindingInProgress = true;
-    
-    try {
-      const bindAddress = address || '0.0.0.0';
-      console.log(`[UdpModel] Binding socket ${socketId} to ${bindAddress}:${port}`);
-      
-      // Convert socketId to number when passing to native code
-      const numericSocketId = Number(socketId);
-      if (isNaN(numericSocketId)) {
-        throw new Error(`Invalid socket ID: ${socketId}`);
-      }
-      
-      const bindInfo = await this._nativeModule.bind(numericSocketId, port, bindAddress);
-      console.log(`[UdpModel] Socket ${socketId} bound successfully:`, bindInfo);
-      
-      // Update socket info from the binding information
-      socket.bound = true;
-      socket.boundAddress = bindInfo.address || bindAddress;
-      socket.port = bindInfo.port || port;
-      socket.bindingInProgress = false;
-      
-      return bindInfo;
-    } catch (error) {
-      // Unregister the port on failure
-      UdpModel.unregisterPort(port, socketId);
-      
-      console.error(`[UdpModel] Error binding socket ${socketId} to port ${port}:`, error);
-      socket.bindingInProgress = false;
-      throw error;
-    }
-  }
-  
-  /**
-   * Set up event listeners for the UDP native module
-   */
-  private _setupNativeEventListeners(): void {
-    try {
-      const safeAddListener = (eventName: string, handler: (event: any) => void) => {
-        if (this._eventEmitter) {
-          this._eventEmitter.addListener(eventName, handler);
-        }
-      };
-      
-      // Subscribe to standard socket events with error handling
-      safeAddListener('message', this._handleDataEvent.bind(this));
-      safeAddListener('error', this._handleErrorEvent.bind(this));
-      safeAddListener('listening', this._handleUdpEvent.bind(this));
-      safeAddListener('close', this._handleCloseEvent.bind(this));
-      
-      console.log('[UdpModel] Native event listeners setup complete');
-    } catch (error) {
-      console.error('[UdpModel] Fatal error setting up event listeners:', error);
-    }
+  public getSocket(socketId: number | string): UdpSocket | undefined {
+    return this.sockets.get(socketId);
   }
 
   /**
-   * Handle UDP events from the native module
-   * @param event The event data from the native module
-   */
-  private _handleUdpEvent(event: any): void {
-    if (!event) {
-      console.warn('[UdpModel] _handleUdpEvent: Received undefined event');
-      return;
-    }
-    
-    // Get the event name from the event object
-    const eventName = event.name || 'unknown';
-    
-    // For binding success notifications (empty data but has address/port)
-    if (eventName === 'unknown' && !event.data && event.address && event.port) {
-      // This is a binding success notification
-      const socketId = String(event.socketId || 1);
-      console.log(`[UdpModel] Socket ${socketId} successfully bound to ${event.address}:${event.port}`);
-      
-      // Get the socket and update its binding information
-      const socket = this._sockets.get(socketId);
-      if (socket) {
-        socket.bound = true;
-        socket.boundAddress = event.address;
-        socket.port = event.port;
-      } else {
-        // Log if socket not found during binding notification
-        debug(`[UdpModel] Socket ${socketId} not found during binding notification`);
-      }
-      return;
-    }
-    
-    // Extract the socket ID, defaulting to 1 if not provided
-    const socketId = String(event.socketId || 1);
-    
-    if (eventName === 'listening') {
-      console.log(`[UdpModel] Socket ${socketId} is now listening on ${event.address}:${event.port}`);
-      
-      // Get the socket and update its binding information
-      const socket = this._sockets.get(socketId);
-      if (socket) {
-        socket.bound = true;
-        socket.boundAddress = event.address;
-        socket.port = event.port;
-        
-        // Log binding information
-        console.log(`[UdpModel] Socket ${socketId} bound to ${socket.boundAddress}:${socket.port}`);
-      } else {
-        // Log if socket not found during listening event
-        debug(`[UdpModel] Socket ${socketId} not found during listening event`);
-      }
-      
-      // Forward the event to registered listeners
-      this.routeEventToSocket(socketId, 'listening', event);
-      return;
-    }
-    
-    // For all other events, let's just route them to the appropriate socket
-    debug('Routing UDP event %s to socket %s', eventName, socketId);
-    this.routeEventToSocket(socketId, eventName, event);
-  }
-
-  /**
-   * Handle data events from the native module
-   */
-  private _handleDataEvent(event: any): void {
-    try {
-      if (!event) {
-        console.error('[UdpModel] Received null or undefined data event');
-        return;
-      }
-      
-      const socketId = String(event.socketId);
-      
-      // Route the event to the appropriate socket using the standard 'message' event type
-      if (this._sockets.has(socketId)) {
-        const data = this._decodeEventData(event);
-        const remoteInfo = {
-          address: event.address,
-          port: event.port,
-          family: event.family,
-          size: event.size || (data ? data.length : 0)
-        };
-        
-        this.emitSocketEvent(socketId, 'message', data, remoteInfo);
-      } else {
-        // Handle unknown socket more gracefully
-        this._handleUnknownSocketData(socketId, event);
-      }
-    } catch (error) {
-      console.error('[UdpModel] Error handling data event:', error);
-    }
-  }
-
-  /**
-   * Handle data for unknown sockets more intelligently
-   * This prevents log spam and adds debugging context
-   */
-  private _handleUnknownSocketData(socketId: string, event: any): void {
-    // Clean up the unknown socket cache periodically (every 30 seconds)
-    const now = Date.now();
-    if (now - this._lastUnknownSocketCleanup > 30000) {
-      this._recentlySeenUnknownSockets.clear();
-      this._lastUnknownSocketCleanup = now;
-    }
-    
-    // Only log if we haven't seen this socket recently
-    if (!this._recentlySeenUnknownSockets.has(socketId)) {
-      // Add to recently seen set first to avoid potential race conditions in logging
-      this._recentlySeenUnknownSockets.add(socketId);
-      
-      // Add contextual information for debugging
-      const remoteInfo = {
-        address: event.address,
-        port: event.port,
-        family: event.family || 'unknown'
-      };
-      
-      // Try to decode the data for diagnostic purposes
-      let dataInfo = 'undecodable';
-      try {
-        const data = this._decodeEventData(event);
-        if (data) {
-          // Try to determine if it's text or binary
-          const isText = data.every(byte => byte === 0 || (byte >= 32 && byte <= 126));
-          dataInfo = isText 
-            ? `"${data.toString('utf8').substring(0, 20)}"${data.length > 20 ? '...' : ''}` 
-            : `binary (${data.length} bytes)`;
-        }
-      } catch (e) { /* Ignore decoding errors */ }
-      
-      // Combine debug logs
-      debug(`Unknown socket data: id=${socketId}, from=${remoteInfo.address}:${remoteInfo.port}, data=${dataInfo}, known=[${Array.from(this._sockets.keys()).join(', ')}]`);
-      
-      // Instead of warning on every message, only warn occasionally
-      if (this._recentlySeenUnknownSockets.size === 1) {
-        // This is the first unknown socket in this period
-        console.warn('[UdpModel] Received data for unknown socket. This may be normal during development. See debug logs.');
-      }
-    }
-  }
-
-  /**
-   * Handle error events from the native module
-   */
-  private _handleErrorEvent(event: any): void {
-    try {
-      if (!event) return;
-      
-      const socketId = String(event.socketId);
-      const error = new Error(event.error || 'Unknown UDP error');
-      
-      // Route the error to the appropriate socket using the standard 'error' event type
-      this.emitSocketEvent(socketId, 'error', error);
-    } catch (err) {
-      console.error('[UdpModel] Error handling error event:', err);
-    }
-  }
-
-  /**
-   * Handle close events from the native module
-   */
-  private _handleCloseEvent(event: any): void {
-    try {
-      if (!event) return;
-      
-      const socketId = String(event.socketId);
-      
-      // Route the event to the appropriate socket using the standard 'close' event type
-      this.emitSocketEvent(socketId, 'close');
-      
-      // Clean up resources for this socket
-      this._sockets.delete(socketId);
-      this._socketEventHandlers.delete(socketId);
-    } catch (error) {
-      console.error('[UdpModel] Error handling close event:', error);
-    }
-  }
-
-  /**
-   * Helper method to decode data from events
-   */
-  private _decodeEventData(event: any): Buffer | null {
-    if (!event.data) return null;
-    
-    try {
-      // Convert base64 string to Buffer
-      return Buffer.from(event.data, 'base64');
-    } catch (error) {
-      console.error('[UdpModel] Error decoding event data:', error);
-      return null;
-    }
-  }
-
-  /**
-   * Get the socket address and port after binding
-   * @param socketId The socket ID
-   * @returns The bound address and port
-   */
-  private getSocketAddress(socketId: string): { address: string; port: number; family: string } | null {
-    const socket = this._sockets.get(socketId);
-    if (!socket) {
-      return null;
-    }
-    
-    if (socket.bound && socket.boundAddress && socket.port) {
-      return {
-        address: socket.boundAddress,
-        port: socket.port,
-        family: socket.options.type === 'udp6' ? 'IPv6' : 'IPv4'
-      };
-    }
-    
-    return null;
-  }
-
-  /**
-   * Clean up any sockets that might be in a bad state
-   * This helps prevent "address in use" errors by closing sockets that are
-   * created but not properly bound or closed
-   */
-  private async _cleanupUnusedSockets(): Promise<void> {
-    try {
-      console.log('[UdpModel] Checking for unused sockets to clean up');
-      
-      // Find sockets that are created but not bound and not closed
-      const socketsToClean: string[] = [];
-      
-      this._sockets.forEach((socket, socketId) => {
-        if (socket.created && !socket.bound && !socket.closed) {
-          // Socket is created but not bound or closed - might be in a bad state
-          const age = Date.now() - (socket.createdAt || Date.now());
-          
-          // If socket is older than 30 seconds and not bound, it's likely abandoned
-          if (age > 30000) {
-            socketsToClean.push(socketId);
-            console.log(`[UdpModel] Found unused socket ${socketId} (age: ${age}ms) to clean up`);
-          }
-        }
-      });
-      
-      // Close any sockets that need cleaning
-      for (const socketId of socketsToClean) {
-        try {
-          console.log(`[UdpModel] Cleaning up unused socket ${socketId}`);
-          await this.close(socketId);
-          console.log(`[UdpModel] Successfully cleaned up socket ${socketId}`);
-        } catch (error) {
-          console.error(`[UdpModel] Error cleaning up socket ${socketId}:`, error);
-          // Continue with other sockets even if one fails
-        }
-      }
-      
-      console.log(`[UdpModel] Socket cleanup complete, cleaned ${socketsToClean.length} sockets`);
-    } catch (error) {
-      console.error('[UdpModel] Error in _cleanupUnusedSockets:', error);
-      // Don't throw - this is a best-effort cleanup
-    }
-  }
-
-  /**
-   * Register a port as in use by a specific socket
-   * This helps prevent conflicts across different components
-   * @param port The port number
-   * @param socketId The socket ID using this port
-   * @returns true if registration was successful, false if port is already registered
-   */
-  private static registerPort(port: number, socketId: string): boolean {
-    // Skip registration for ephemeral ports (0)
-    if (port === 0) {
-      return true;
-    }
-
-    // Wait for any ongoing registrations to complete
-    if (UdpModel._portLock) {
-      console.log(`[UdpModel] Port registry is locked, waiting for port ${port}`);
-      // Simple polling - in a real app, you'd use a proper locking mechanism
-      let attempts = 0;
-      while (UdpModel._portLock && attempts < 10) {
-        attempts++;
-      }
-      if (UdpModel._portLock) {
-        console.warn(`[UdpModel] Port registry lock timeout for port ${port}`);
-        return false;
-      }
-    }
-
-    // Set lock
-    UdpModel._portLock = true;
-    
-    try {
-      // Check if port is already registered
-      if (UdpModel._activePortRegistry.has(port)) {
-        const existingSocket = UdpModel._activePortRegistry.get(port);
-        console.warn(`[UdpModel] Port ${port} already registered by socket ${existingSocket}`);
-        return false;
-      }
-      
-      // Register the port
-      UdpModel._activePortRegistry.set(port, socketId);
-      console.log(`[UdpModel] Registered port ${port} for socket ${socketId}`);
-      return true;
-    } finally {
-      // Release lock
-      UdpModel._portLock = false;
-    }
-  }
-  
-  /**
-   * Unregister a port
-   * @param port The port to unregister
-   * @param socketId The socket ID that was using this port
-   */
-  private static unregisterPort(port: number, socketId: string): void {
-    // Skip unregistration for ephemeral ports (0)
-    if (port === 0) {
-      return;
-    }
-    
-    // Set lock
-    UdpModel._portLock = true;
-    
-    try {
-      const existingSocket = UdpModel._activePortRegistry.get(port);
-      
-      // Only unregister if this socket is the registered owner
-      if (existingSocket === socketId) {
-        UdpModel._activePortRegistry.delete(port);
-        console.log(`[UdpModel] Unregistered port ${port} for socket ${socketId}`);
-      } else if (existingSocket) {
-        console.warn(`[UdpModel] Cannot unregister port ${port} - registered to ${existingSocket}, not ${socketId}`);
-      } else {
-        console.log(`[UdpModel] Port ${port} not in registry, nothing to unregister`);
-      }
-    } finally {
-      // Release lock
-      UdpModel._portLock = false;
-    }
-  }
-  
-  /**
-   * Check if a port is available
-   * @param port The port to check
-   * @returns true if the port is available, false if it's registered
-   */
-  public static isPortAvailable(port: number): boolean {
-    // Ephemeral ports (0) are always available
-    if (port === 0) {
-      return true;
-    }
-    
-    return !UdpModel._activePortRegistry.has(port);
-  }
-  
-  /**
-   * Forcibly release a port from the registry
-   * @param port The port to forcibly release
-   */
-  public static forceReleasePort(port: number): void {
-    if (UdpModel._activePortRegistry.has(port)) {
-      const socketId = UdpModel._activePortRegistry.get(port);
-      console.warn(`[UdpModel] Forcibly releasing port ${port} from socket ${socketId}`);
-      UdpModel._activePortRegistry.delete(port);
-    }
-  }
-
-  /**
-   * Forcibly release a port at the OS level
-   * @param port The port to release
-   * @returns Promise that resolves when release attempt is complete
-   */
-  public async forciblyReleasePort(port: number): Promise<void> {
-    if (!this._nativeModule || typeof this._nativeModule.forciblyReleasePort !== 'function') {
-      console.debug(`UdpModel: Native forciblyReleasePort not available`);
-      return;
-    }
-    
-    try {
-      console.debug(`UdpModel: Attempting to forcibly release port ${port}`);
-      const result = await this._nativeModule.forciblyReleasePort(port);
-      console.debug(`UdpModel: Port ${port} release result: ${JSON.stringify(result)}`);
-    } catch (err) {
-      console.warn(`UdpModel: Error trying to release port ${port}: ${err}`);
-    }
-  }
-  
-  /**
-   * Reset the entire port registry
-   * This should only be used during application startup or in emergency cleanup
-   */
-  public static resetPortRegistry(): void {
-    console.log(`[UdpModel] Resetting port registry - clearing ${UdpModel._activePortRegistry.size} entries`);
-    UdpModel._activePortRegistry.clear();
-    UdpModel._portLock = false;
-  }
-
-  /**
-   * Verify Buffer functionality
-   * This ensures that Buffer operations work correctly
-   */
-  private verifyBufferFunctionality(): void {
-    try {
-      // Check if Buffer is defined
-      const bufferFromDefined = typeof Buffer.from === 'function';
-      const bufferIsBufferDefined = typeof Buffer.isBuffer === 'function';
-      const isBufferDefined = typeof Buffer === 'function' || typeof Buffer === 'object';
-      
-      console.log('[UdpModel] Buffer implementation check:', {
-        bufferFromDefined,
-        bufferIsBufferDefined,
-        isBufferDefined
-      });
-      
-      // Test basic Buffer operations
-      const testBuffer = Buffer.from('test');
-      console.log('[UdpModel] Buffer test successful:', {
-        isBuffer: Buffer.isBuffer(testBuffer),
-        length: testBuffer.length,
-        base64: testBuffer.toString('base64')
-      });
-    } catch (error) {
-      console.error('[UdpModel] Buffer verification failed:', error);
-      throw new Error('Buffer functionality verification failed');
-    }
-  }
-  
-  /**
-   * Verify that the native module has all required methods
-   */
-  private verifyNativeModuleMethods(): void {
-    try {
-      if (!this._nativeModule) {
-        throw new Error('Native module not available');
-      }
-      
-      // List of required methods
-      const requiredMethods = [
-        'createSocket',
-        'bind',
-        'send',
-        'close'
-      ];
-      
-      // Check if all required methods are available
-      const missingMethods = requiredMethods.filter(
-        method => typeof this._nativeModule[method] !== 'function'
-      );
-      
-      if (missingMethods.length > 0) {
-        console.error('[UdpModel] Missing required native methods:', missingMethods.join(', '));
-        throw new Error(`Missing required native methods: ${missingMethods.join(', ')}`);
-      }
-      
-      // Log all available methods for debugging
-      console.log('[UdpModel] Available native methods:', Object.keys(this._nativeModule).filter(
-        key => typeof this._nativeModule[key] === 'function'
-      ).join(', '));
-    } catch (error) {
-      console.error('[UdpModel] Native module verification failed:', error);
-      throw error;
-    }
-  }
-  
-  /**
-   * Initialize direct buffer support if available
-   */
-  private async initDirectBufferSupport(): Promise<void> {
-    try {
-      // Skip if direct buffer module is not available
-      if (!UDPModulePackage) {
-        console.log('[UdpModel] UDPDirectModule not available, skipping direct message listener setup');
-        return;
-      }
-      
-      console.log('[UdpModel] Initializing direct buffer support');
-      
-      // Initialize direct buffer support
-      this._setupDirectMessageListener();
-      
-      console.log('[UdpModel] Direct buffer support initialized successfully');
-    } catch (error) {
-      console.warn('[UdpModel] Error initializing direct buffer support:', error);
-      // Don't throw - direct buffer support is optional
-    }
-  }
-
-  /**
-   * Cleanup all UDP resources aggressively
-   * This is a last resort method to recover from socket errors
-   * @param force Set to true to force cleanup even if recently done
-   */
-  public async cleanupAllResources(force: boolean = false): Promise<void> {
-    // Prevent multiple cleanups within a short timeframe
-    const now = Date.now();
-    const minInterval = 2000; // 2 seconds between cleanups
-    
-    if (!force && now - UdpModel._lastCleanupTimestamp < minInterval) {
-      console.debug(`UdpModel: Skipping redundant cleanup - last cleanup was ${now - UdpModel._lastCleanupTimestamp}ms ago`);
-      return;
-    }
-    
-    console.debug(`UdpModel: Emergency cleanup of all socket resources`);
-    UdpModel._lastCleanupTimestamp = now;
-    
-    try {
-      // Reset port registry
-      const registrySize = UdpModel._activePortRegistry.size;
-      if (registrySize > 0) {
-        console.log(`[UdpModel] Resetting port registry - clearing ${registrySize} entries`);
-        UdpModel.resetPortRegistry();
-      }
-      
-      // Close all sockets at the native level
-      if (this._nativeModule && typeof this._nativeModule.closeAllSockets === 'function') {
-        console.debug(`UdpModel: Invoking native.closeAllSockets() for thorough cleanup`);
-        try {
-          const result = await this._nativeModule.closeAllSockets();
-          console.debug(`UdpModel: Native closeAllSockets result: ${JSON.stringify(result)}`);
-        } catch (err) {
-          console.warn(`UdpModel: Error during native closeAllSockets: ${err}`);
-        }
-      }
-      
-      // Clear the internal sockets map
-      if (this._sockets.size > 0) {
-        console.debug(`UdpModel: Clearing internal socket map (${this._sockets.size} entries)`);
-        this._sockets.clear();
-      }
-      
-      // Clear event handlers
-      if (this._socketEventHandlers.size > 0) {
-        console.debug(`UdpModel: Clearing socket event handlers (${this._socketEventHandlers.size} entries)`);
-        this._socketEventHandlers.clear();
-      }
-      
-      console.debug(`UdpModel: All resources cleanup complete`);
-    } catch (err) {
-      console.error(`UdpModel: Error during full resource cleanup: ${err}`);
-    }
-  }
-
-  /**
-   * Release a specific port at the OS level
-   * This is more targeted than cleanupAllResources and should be preferred when possible
-   * @param port The port to release
-   */
-  public async releasePort(port: number): Promise<void> {
-    // First release from registry if present
-    if (UdpModel._activePortRegistry.has(port)) {
-      console.debug(`UdpModel: Releasing port ${port} from registry`);
-      UdpModel.forceReleasePort(port);
-    }
-    
-    // Then try OS-level release
-    if (this._nativeModule && typeof this._nativeModule.forciblyReleasePort === 'function') {
-      try {
-        console.debug(`UdpModel: Attempting OS-level release of port ${port}`);
-        const result = await this._nativeModule.forciblyReleasePort(port);
-        console.debug(`UdpModel: Port ${port} OS-level release result: ${JSON.stringify(result)}`);
-      } catch (err) {
-        console.warn(`UdpModel: Error during OS-level port ${port} release: ${err}`);
-      }
-    }
-  }
-
-  /**
-   * Release a set of common ports
-   * Useful for ensuring discovery ports are available
-   */
-  public async releaseCommonPorts(): Promise<void> {
-    // Release the typical discovery port range
-    await this.releasePort(49497);
-    
-    // Also release common fallback ports
-    await this.releasePort(49496);
-    await this.releasePort(49498);
-    await this.releasePort(49495);
-    await this.releasePort(49499);
-  }
-
-  /**
-   * Add an event listener to a socket
-   * @param socketId The socket ID
-   * @param event The event name
-   * @param listener The event listener function
-   * @param once Whether to remove the listener after it's called once
-   */
-  private addSocketListener(socketId: string, event: string, listener: (...args: any[]) => void, once: boolean = false): void {
-    debug('Adding %s listener for socket %s', event, socketId);
-    
-    // Initialize handlers array if it doesn't exist
-    if (!this._socketEventHandlers.has(socketId)) {
-      this._socketEventHandlers.set(socketId, []);
-    }
-    
-    // Store the listener
-    const handlers = this._socketEventHandlers.get(socketId);
-    if (handlers) {
-      handlers.push([event, listener]);
-    }
-    
-    // If once is true, create a wrapper that removes itself after being called
-    if (once) {
-      const originalListener = listener;
-      listener = (...args: any[]) => {
-        originalListener(...args);
-        this.removeSocketListener(socketId, event, originalListener);
-      };
-    }
-  }
-
-  /**
-   * Remove an event listener from a socket
-   * @param socketId The socket ID
-   * @param event The event name
-   * @param listener The event listener function to remove
-   */
-  private removeSocketListener(socketId: string, event: string, listener: (...args: any[]) => void): void {
-    debug('Removing %s listener for socket %s', event, socketId);
-    
-    // Get the handlers for this socket
-    const handlers = this._socketEventHandlers.get(socketId);
-    if (!handlers) return;
-    
-    // Filter out the specified listener
-    const filteredHandlers = handlers.filter(
-      ([e, l]) => !(e === event && l === listener)
-    );
-    
-    // Update the handlers array
-    this._socketEventHandlers.set(socketId, filteredHandlers);
-  }
-
-  /**
-   * Emit an event to a socket
-   * @param socketId The socket ID
-   * @param event The event name
-   * @param args The event arguments
-   */
-  private emitSocketEvent(socketId: string, event: string, ...args: any[]): void {
-    debug('Emitting %s event for socket %s', event, socketId);
-    
-    // Get the handlers for this socket
-    const handlers = this._socketEventHandlers.get(socketId);
-    if (!handlers) return;
-    
-    // Call all matching handlers
-    for (const [e, listener] of handlers) {
-      if (e === event) {
-        try {
-          listener(...args);
-        } catch (error) {
-          console.error(`[UdpModel] Error in ${event} event handler for socket ${socketId}:`, error);
-        }
-      }
-    }
-  }
-
-  /**
-   * Get the local IP addresses for the device
-   * This can be used for enhanced logging and debugging
-   */
-  public async getLocalIPs(): Promise<string[]> {
-    try {
-      // Check for native method first if available
-      if (this._nativeModule && typeof this._nativeModule.getLocalIPAddresses === 'function') {
-        const ips = await this._nativeModule.getLocalIPAddresses();
-        if (Array.isArray(ips)) {
-          return ips;
-        }
-        console.warn(`[UdpModel] getLocalIPAddresses returned non-array: ${JSON.stringify(ips)}`);
-        return []; // Fallback if it's not an array after awaiting
-      }
-      
-      // Fallback to empty array if not available
-      return [];
-    } catch (error) {
-      console.error('[UdpModel] Error getting local IP addresses:', error);
-      return [];
-    }
-  }
-
-  /**
-   * Send data via UDP
-   * @param socketId The socket ID
-   * @param data The data to send
-   * @param port The destination port
-   * @param address The destination address
-   */
-  private async send(socketId: string, data: Buffer, port: number, address: string): Promise<void> {
-    debug('send called for socket %s to %s:%d, %d bytes', socketId, address, port, data.length);
-    
-    // Check if the socket exists
-    const socket = this._sockets.get(socketId);
-    if (!socket) {
-      throw new Error(`Socket ${socketId} not found`);
-    }
-    
-    // Check if native module is available
-    if (!this._nativeModule || !this._nativeModule.send) {
-      console.error('[UdpModel] UDP native module or send method not available');
-      return;
-    }
-    
-    // Convert Buffer to base64 string for native transport
-    const base64Data = data.toString('base64');
-    
-    // Get local IPs for enhanced logging
-    let localIPs = '[unknown]';
-    try {
-      const ips = await this.getLocalIPs();
-      localIPs = ips.length > 0 ? ips.join(',') : '[unknown]';
-    } catch (e) {
-      // Ignore errors in IP detection
-    }
-    
-    // Send the data
-    try {
-      console.log(`[UdpModel] Sending ${data.length} bytes from ${localIPs} to ${address}:${port}`);
-      
-      // Convert socketId to number when passing to native code
-      const numericSocketId = Number(socketId);
-      if (isNaN(numericSocketId)) {
-        throw new Error(`Invalid socket ID: ${socketId}`);
-      }
-      
-      await this._nativeModule.send(numericSocketId, base64Data, port, address);
-      console.log(`[UdpModel] Data sent successfully to ${address}:${port}`);
-    } catch (error) {
-      console.error(`[UdpModel] Error sending data to ${address}:${port}:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * Close a socket
-   * @param socketId The socket ID
-   */
-  private async close(socketId: string): Promise<void> {
-    debug('close called for socket %s', socketId);
-    
-    // Check if the socket exists
-    const socket = this._sockets.get(socketId);
-    if (!socket) {
-      return; // Socket already closed or doesn't exist
-    }
-    
-    // Get port to unregister if the socket is bound
-    let port: number | undefined;
-    if (socket.bound && socket.port) {
-      port = socket.port;
-    }
-    
-    // Mark socket as closed before calling native method to prevent race conditions
-    socket.closed = true;
-    socket.bound = false;
-    
-    // Unregister the port if it was bound
-    if (port !== undefined) {
-      UdpModel.unregisterPort(port, socketId);
-    }
-    
-    // Check if native module is available
-    if (!this._nativeModule || !this._nativeModule.close) {
-      console.error('[UdpModel] UDP native module or close method not available');
-      
-      // Clean up local resources even if native close fails
-      this._sockets.delete(socketId);
-      this._socketEventHandlers.delete(socketId);
-      
-      return;
-    }
-    
-    // Call native close method
-    try {
-      console.log(`[UdpModel] Closing socket ${socketId}`);
-      
-      // Convert socketId to number when passing to native code
-      const numericSocketId = Number(socketId);
-      if (isNaN(numericSocketId)) {
-        throw new Error(`Invalid socket ID: ${socketId}`);
-      }
-      
-      await this._nativeModule.close(numericSocketId);
-      console.log(`[UdpModel] Socket ${socketId} closed successfully`);
-    } catch (error) {
-      console.error(`[UdpModel] Error closing socket ${socketId}:`, error);
-      
-      // Don't throw - just log the error and continue with cleanup
-    } finally {
-      // Clean up local resources
-      this._sockets.delete(socketId);
-      this._socketEventHandlers.delete(socketId);
-    }
-  }
-
-  /**
-   * Set broadcast flag for a socket
-   * @param socketId The socket ID
-   * @param flag The broadcast flag value
-   */
-  private async setBroadcast(socketId: string, flag: boolean): Promise<void> {
-    debug('setBroadcast called for socket %s: %s', socketId, flag);
-    
-    // Check if the socket exists
-    const socket = this._sockets.get(socketId);
-    if (!socket) {
-      throw new Error(`Socket ${socketId} not found`);
-    }
-    
-    // Check if native module is available
-    if (!this._nativeModule || !this._nativeModule.setBroadcast) {
-      throw new Error('UDP native module or setBroadcast method not available');
-    }
-    
-    // Set the broadcast flag
-    try {
-      console.log(`[UdpModel] Setting broadcast=${flag} for socket ${socketId}`);
-      await this._nativeModule.setBroadcast(Number(socketId), flag);
-      console.log(`[UdpModel] Broadcast flag set successfully for socket ${socketId}`);
-    } catch (error) {
-      console.error(`[UdpModel] Error setting broadcast flag for socket ${socketId}:`, error);
-      throw error;
-    }
-  }
-
-  /**
-   * Set up direct message listener for high-performance UDP communication
-   * This is used for direct buffer transfer with zero-copy when possible
-   */
-  private _setupDirectMessageListener(): void {
-    // Skip if direct message listener is already set up
-    if (this._directMessageListener) {
-      debug('Direct message listener already set up');
-      return;
-    }
-
-    try {
-      // Check if UDPDirectModule is available
-      if (!UDPModulePackage) {
-        console.log('[UdpModel] UDPDirectModule not available, skipping direct message listener setup');
-        return;
-      }
-
-      // Create event emitter for direct messages
-      const directEventEmitter = new NativeEventEmitter(UDPModulePackage as any);
-      
-      // Define the direct message handler
-      this._directMessageListener = (event: any) => {
-        try {
-          if (!event) {
-            console.warn('[UdpModel] Received empty direct message event');
-            return;
-          }
-          
-          // Extract socket ID
-          const socketId = String(event.socketId || 1);
-          
-          // Check if we have a socket for this ID
-          const socket = this._sockets.get(socketId);
-          if (!socket) {
-            debug('Received direct message for unknown socket %s', socketId);
-            return;
-          }
-          
-          debug('Received direct message for socket %s', socketId);
-          
-          // Create remote info object
-          const remoteInfo: UdpRemoteInfo = {
-            address: event.address,
-            port: event.port,
-            family: event.family || 'IPv4',
-            size: event.size || 0
-          };
-          
-          // Emit the directMessage event on the socket
-          this.emitSocketEvent(socketId, 'directMessage', event.buffer, remoteInfo);
-        } catch (error) {
-          console.error('[UdpModel] Error handling direct message:', error);
-        }
-      };
-      
-      // Add listener for directMessage events
-      directEventEmitter.addListener('directMessage', this._directMessageListener);
-      
-      console.log('[UdpModel] Direct message listener set up successfully');
-    } catch (error) {
-      console.error('[UdpModel] Error setting up direct message listener:', error);
-      this._directMessageListener = null;
-    }
-  }
-
-  /**
-   * Shut down the UDP functionality
-   * This is required to implement the abstract method from Model
+   * Shutdown the UDP model
+   * Closes all open sockets and releases resources
    */
   public async shutdown(): Promise<void> {
-    debug('Shutting down UDP functionality');
-    console.log('[UdpModel] Shutting down UDP functionality');
+    debug('Shutting down UdpModel');
     
     try {
-      // Close all sockets
-      const socketIds = Array.from(this._sockets.keys());
+      // Close all open sockets
+      const socketIds = Array.from(this.sockets.keys());
       
-      if (socketIds.length > 0) {
-        console.log(`[UdpModel] Closing ${socketIds.length} open sockets during shutdown`);
-        
-        // Close each socket
-        for (const socketId of socketIds) {
-          try {
-            await this.close(socketId);
-            console.log(`[UdpModel] Socket ${socketId} closed during shutdown`);
-          } catch (error) {
-            console.error(`[UdpModel] Error closing socket ${socketId} during shutdown:`, error);
-            // Continue with other sockets even if one fails
+      for (const socketId of socketIds) {
+    try {
+          const socket = this.sockets.get(socketId);
+          if (socket) {
+            await socket.close();
           }
-        }
-      }
-      
-      // Remove all event listeners
-      if (this._eventEmitter) {
-        // Remove listeners for specific event types used in UDP
-        this._eventEmitter.removeAllListeners('message');
-        this._eventEmitter.removeAllListeners('error');
-        this._eventEmitter.removeAllListeners('listening');
-        this._eventEmitter.removeAllListeners('close');
-      }
-      
-      // Reset the port registry
-      UdpModel.resetPortRegistry();
-      
-      // Clear all maps
-      this._sockets.clear();
-      this._socketEventHandlers.clear();
-      
-      // Remove direct message listener if it exists
-      if (this._directMessageListener) {
-        const directEventEmitter = new NativeEventEmitter(UDPModulePackage as any);
-        directEventEmitter.removeAllListeners('directMessage');
-        this._directMessageListener = null;
-      }
-      
-      // Reset initialization flags
-      this._initialized = false;
-      this._initializing = false;
-      
-      console.log('[UdpModel] UDP functionality shut down successfully');
     } catch (error) {
-      console.error('[UdpModel] Error during shutdown:', error);
+          debug(`Error closing socket ${socketId} during shutdown: %o`, error);
+        }
+    }
+    
+      // Clear socket map
+      this.sockets.clear();
+    
+      // Reset initialized flag
+      this.initialized = false;
+      
+      debug('UdpModel shutdown complete');
+    } catch (error) {
+      debug('Error during UdpModel shutdown: %o', error);
+      console.error('[UdpModel] Shutdown error:', error);
+      throw error;
     }
   }
-} 
+
+  /**
+   * Get the count of active sockets
+   */
+  public getSocketCount(): number {
+    return this.sockets.size;
+        }
+}
+
+// Export singleton instance accessor
+export default UdpModel.getInstance; 

@@ -7,6 +7,7 @@ type Routes = {
     signup: string;
   };
   tabs: {
+    index: string;
     journal: string;
     profile: string;
     settings: string;
@@ -40,6 +41,7 @@ export const routes: Routes = {
     signup: '/(auth)/signup',
   },
   tabs: {
+    index: '/(tabs)',
     journal: '/(tabs)/journal',
     profile: '/(tabs)/profile',
     settings: '/(screens)/settings',
@@ -82,7 +84,7 @@ export default function Root() {
   }
   
   // Show welcome page if not authenticated
-  const targetRoute = isAuthenticated ? routes.tabs.journal : routes.screens.welcome;
+  const targetRoute = isAuthenticated ? routes.tabs.index : routes.screens.welcome;
   console.log('[Routes] Redirecting to:', targetRoute);
   
   return <Redirect href={targetRoute} />;

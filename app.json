@@ -17,7 +17,11 @@
       "newArchEnabled": true,
       "icon": "./src/assets/images/lama.one.square.png",
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing",
+        "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing and device discovery",
+        "NSBonjourServices": [
+          "_lama-discovery._udp",
+          "_lama-discovery._tcp"
+        ],
         "NSMicrophoneUsageDescription": "lama.one uses microphone for voice interactions",
         "UIBackgroundModes": [
           "fetch",
@@ -63,16 +67,6 @@
           "ios": {
             "deploymentTarget": "16.0",
             "enableBitcode": false,
-            "extraPods": [
-              {
-                "name": "UDPModule",
-                "path": "./UDPModule"
-              },
-              {
-                "name": "UDPDirectModule",
-                "path": "./UDPDirectModule"
-              }
-            ],
             "newArchitectureEnabled": true
           },
           "android": {
@@ -83,10 +77,8 @@
           }
         }
       ],
-      "./udp-direct-module-plugin.js",
       "./llama-rn-plugin.js",
       "./plugins/withLlamaFix.js",
-      "./plugins/withUdpHeaderPaths.js",
       "expo-image-picker"
     ],
     "scheme": "lama.one",

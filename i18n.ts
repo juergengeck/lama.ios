@@ -1,75 +1,54 @@
+// Primary, simplified i18n initialization with no dependencies on other modules
 import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import * as Localization from 'expo-localization';
 
-// Import translations
-import navigationDE from './src/locales/de/navigation.json';
-import navigationEN from './src/locales/en/navigation.json';
-import navigationFR from './src/locales/fr/navigation.json';
-import settingsDE from './src/locales/de/settings.json';
-import settingsEN from './src/locales/en/settings.json';
-import settingsFR from './src/locales/fr/settings.json';
-import commonDE from './src/locales/digionko/de/digionko_common.json';
-import commonEN from './src/locales/digionko/en/digionko_common.json';
-import commonFR from './src/locales/digionko/fr/digionko_common.json';
-
-// Import digionko translations
-import digionkoQuestionnairesDE from './src/locales/digionko/de/digionko_questionnaires.json';
-import digionkoQuestionnairesEN from './src/locales/digionko/en/digionko_questionnaires.json';
-import digionkoQuestionnairesFR from './src/locales/digionko/fr/digionko_questionnaires.json';
-import digionkoRegistrationDE from './src/locales/digionko/de/digionko_registration.json';
-import digionkoRegistrationEN from './src/locales/digionko/en/digionko_registration.json';
-import digionkoRegistrationFR from './src/locales/digionko/fr/digionko_registration.json';
-import digionkoInquiriesDE from './src/locales/digionko/de/digionko_inquiriesAndStudies.json';
-import digionkoInquiriesEN from './src/locales/digionko/en/digionko_inquiriesAndStudies.json';
-import digionkoInquiriesFR from './src/locales/digionko/fr/digionko_inquiriesAndStudies.json';
-
-const resources = {
-  de: {
-    navigation: navigationDE,
-    settings: settingsDE,
-    questionnaire: digionkoQuestionnairesDE,
-    registration: digionkoRegistrationDE,
-    inquiries: digionkoInquiriesDE,
-    common: commonDE
-  },
-  en: {
-    navigation: navigationEN,
-    settings: settingsEN,
-    questionnaire: digionkoQuestionnairesEN,
-    registration: digionkoRegistrationEN,
-    inquiries: digionkoInquiriesEN,
-    common: commonEN
-  },
-  fr: {
-    navigation: navigationFR,
-    settings: settingsFR,
-    questionnaire: digionkoQuestionnairesFR,
-    registration: digionkoRegistrationFR,
-    inquiries: digionkoInquiriesFR,
-    common: commonFR
-  }
-};
-
-// Get device locale
+// Use device locale in a synchronous way
 const deviceLanguage = Localization.locale.split('-')[0];
 const supportedLanguages = ['de', 'en', 'fr'];
-const defaultLanguage = 'de';
-
-// Use device language if supported, otherwise fallback to German
+const defaultLanguage = 'en';
 const initialLanguage = supportedLanguages.includes(deviceLanguage) ? deviceLanguage : defaultLanguage;
 
+// IMPORTANT: This is a minimal synchronous configuration
+// The full resources will be loaded in src/i18n/config.ts later
 i18n
   .use(initReactI18next)
   .init({
-    resources,
+    compatibilityJSON: 'v3',
     lng: initialLanguage,
     fallbackLng: defaultLanguage,
-    defaultNS: 'questionnaire',
+    resources: {
+      en: {
+        common: {
+          loading: 'Loading...',
+          error: 'Error',
+          retry: 'Retry'
+        }
+      },
+      de: {
+        common: {
+          loading: 'Wird geladen...',
+          error: 'Fehler',
+          retry: 'Wiederholen'
+        }
+      },
+      fr: {
+        common: {
+          loading: 'Chargement...',
+          error: 'Erreur',
+          retry: 'Réessayer'
+        }
+      }
+    },
+    defaultNS: 'common',
     interpolation: {
       escapeValue: false,
     },
-    returnNull: false,
+    react: {
+      useSuspense: false,
+    }
   });
+
+console.log('[i18n] Basic initialization complete, language:', i18n.language);
 
 export default i18n; 

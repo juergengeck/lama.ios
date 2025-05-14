@@ -1,20 +1,27 @@
 // @ts-check
 
 const { withPlugins } = require("expo/config-plugins");
-const withLlamaRnFix = require('./ios-custom-modules/llama-rn-plugin');
-const withLlamaFix = require('./plugins/withLlamaFix');
+const { 
+  withPodfileFixForFrameworkIssues,
+  withUdpHeaderPaths,
+  withLlamaRnFabricBuildSettings
+} = require('./plugins');
 
-/** @type {import('expo/config-plugins').ConfigPlugin} */
+/**
+ * Additional plugin configuration for specialized tasks
+ * Most core plugins are applied directly in app.config.js
+ * @type {import('expo/config-plugins').ConfigPlugin}
+ */
 const config = (config) => {
   return withPlugins(config, [
-    // First apply our llama-rn fix to remove tvOS directories
-    withLlamaRnFix,
+    // Fix iOS framework issues
+    withPodfileFixForFrameworkIssues,
     
-    // Apply withLlamaFix plugin to fix header issues
-    withLlamaFix,
+    // Add UDP header paths
+    withUdpHeaderPaths,
     
-    // Then apply any other plugins
-    // ... existing code ...
+    // Add Llama RN fabric build settings
+    withLlamaRnFabricBuildSettings
   ]);
 };
 

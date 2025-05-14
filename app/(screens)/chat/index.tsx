@@ -1,6 +1,6 @@
 import React from 'react';
-import { View, StyleSheet, FlatList } from 'react-native';
-import { Text, FAB, useTheme, TouchableRipple, Button } from 'react-native-paper';
+import { View, StyleSheet, ScrollView } from 'react-native';
+import { Text, FAB, useTheme, TouchableRipple, Button, Card } from 'react-native-paper';
 import { useRouter, Stack } from 'expo-router';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +9,7 @@ import { useTopics } from '@src/hooks/chat/topicHooks';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
 
 export default function ChatList() {
-  const { instance, isAuthenticated } = useInstance();
+  const { instance, isAuthenticated, models } = useInstance();
   const [isLoading, setIsLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const router = useRouter();
@@ -18,13 +18,27 @@ export default function ChatList() {
   const theme = useTheme();
 
   // Use the useTopics hook to get topics with last messages and participant counts
-  const topics = useTopics(instance?.topicModel, instance?.channelManager);
+  const topics = useTopics(models?.topicModel, models?.channelManager);
 
   React.useEffect(() => {
-    if (isAuthenticated && instance?.topicModel) {
-      setIsLoading(false);
+    // Check if all required models are available
+    if (isAuthenticated) {
+      if (models?.topicModel && models?.channelManager) {
+        setIsLoading(false);
+      } else {
+        setError('Required models not available. Please try again later.');
+        setIsLoading(false);
+      }
     }
-  }, [instance?.topicModel, isAuthenticated]);
+  }, [models, isAuthenticated]);
+
+  // Check if LLMManager is missing specifically for chat initialization
+  React.useEffect(() => {
+    if (!isLoading && isAuthenticated && !models?.llmManager) {
+      console.warn('[ChatList] LLMManager is missing but required for chat functionality');
+      setError('AI Model Manager not initialized. Some chat features may be limited.');
+    }
+  }, [models?.llmManager, isLoading, isAuthenticated]);
 
   if (!isAuthenticated) {
     return (
@@ -64,14 +78,42 @@ export default function ChatList() {
   if (error) {
     return (
       <View style={styles.container}>
-        <Text style={styles.errorText}>{error}</Text>
+        <Stack.Screen 
+          options={{
+            title: t('chat.title', { defaultValue: 'Chat' }),
+            headerLeft: () => (
+              <Button 
+                icon="arrow-left" 
+                onPress={() => router.push('/(tabs)')} 
+                mode="text" 
+                compact
+              >
+                Back
+              </Button>
+            ),
+          }}
+        />
+        <Card style={styles.errorCard}>
+          <Card.Content>
+            <Text style={styles.errorText}>{error}</Text>
+            <Text style={styles.errorDescription}>
+              {!models?.llmManager 
+                ? 'The AI system is not properly initialized. This is required for chat functionality.'
+                : 'Some models required for chat are not available.'}
+            </Text>
+          </Card.Content>
+          <Card.Actions>
+            <Button onPress={() => router.push('/(tabs)')}>Go Home</Button>
+            <Button onPress={() => router.push('/(tabs)/messages')}>Messages</Button>
+          </Card.Actions>
+        </Card>
       </View>
     );
   }
 
   const renderItem = ({ item }: { item: any }) => (
     <TouchableRipple
-      onPress={() => router.push(`/chat/${item.id}`)}
+      onPress={() => router.push(`/(screens)/chat/${item.id}`)}
       style={styles.topicItem}
     >
       <View>
@@ -89,24 +131,39 @@ export default function ChatList() {
   );
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <FlatList
-        data={topics}
-        renderItem={renderItem}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        ListEmptyComponent={() => (
+    <ScrollView style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <Stack.Screen 
+        options={{
+          title: t('chat.title', { defaultValue: 'Chat' }),
+          headerLeft: () => (
+            <Button 
+              icon="arrow-left" 
+              onPress={() => router.push('/(tabs)')} 
+              mode="text" 
+              compact
+            >
+              Back
+            </Button>
+          ),
+        }}
+      />
+      
+      <View style={styles.listContent}>
+        {topics.length > 0 ? (
+          topics.map((item) => renderItem({ item }))
+        ) : (
           <View style={styles.emptyContainer}>
             <Text>{t('chat.noTopics')}</Text>
           </View>
         )}
-      />
+      </View>
+      
       <FAB
         icon="plus"
-        onPress={() => router.push('/chat/new')}
+        onPress={() => router.push('/(screens)/chat/new')}
         style={[styles.fab, { bottom: bottom + 16 }]}
       />
-    </View>
+    </ScrollView>
   );
 }
 
@@ -147,6 +204,17 @@ const styles = StyleSheet.create({
   errorText: {
     color: '#d32f2f',
     textAlign: 'center',
+    fontSize: 16,
+    marginBottom: 8,
+  },
+  errorDescription: {
+    color: '#666',
+    textAlign: 'center',
+    fontSize: 14,
+  },
+  errorCard: {
+    margin: 16,
+    padding: 8,
   },
   fab: {
     position: 'absolute',

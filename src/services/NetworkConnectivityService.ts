@@ -9,7 +9,6 @@ import { Platform } from 'react-native';
 import NetInfo from '@react-native-community/netinfo';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import Debug from 'debug';
-import { getUDPManager, testUDPConnectivity, testUDPLoopback } from '../models/network/UDPSingleton';
 
 // Enable debug logging
 const debug = Debug('one:network:connectivity');
@@ -188,8 +187,8 @@ export class NetworkConnectivityService {
     this.diagnosisInProgress = true;
     
     try {
-      // Test UDP loopback connectivity
-      await this.testUDPLoopback();
+      // Test basic network connectivity
+      await this.testNetworkInfo();
       
       debug('Background connectivity check complete');
     } catch (error) {
@@ -214,7 +213,7 @@ export class NetworkConnectivityService {
    * to help troubleshoot connectivity issues.
    */
   public async runNetworkDiagnostics(): Promise<Map<string, DiagnosticResult>> {
-    debug('Running full network diagnostics');
+    debug('Running network diagnostics');
     
     if (this.diagnosisInProgress) {
       debug('Diagnosis already in progress, returning previous results');
@@ -227,12 +226,8 @@ export class NetworkConnectivityService {
       // Clear previous results
       this.diagnosticResults.clear();
       
-      // Run tests in sequence
+      // Run network info test
       await this.testNetworkInfo();
-      await this.testUDPManager();
-      await this.testUDPLoopback();
-      
-      // Add server-specific tests if needed
       
       debug('Network diagnostics complete');
       
@@ -272,113 +267,6 @@ export class NetworkConnectivityService {
     } catch (error) {
       debug('Network info test error: %o', error);
       result.error = `Network info test failed: ${error instanceof Error ? error.message : String(error)}`;
-      result.success = false;
-    }
-    
-    // Store and emit result
-    this.diagnosticResults.set(testName, result);
-    this.onDiagnosticComplete.emit(testName, result);
-    
-    return result;
-  }
-  
-  /**
-   * Test UDP manager
-   */
-  private async testUDPManager(): Promise<DiagnosticResult> {
-    debug('Testing UDP manager');
-    
-    const testName = 'udpManager';
-    const result: DiagnosticResult = {
-      success: false,
-      timestamp: Date.now()
-    };
-    
-    try {
-      // Try to get the UDP manager
-      const manager = await getUDPManager();
-      
-      // If we get here, the manager was created successfully
-      result.success = true;
-      result.details = {
-        initialized: true,
-        socketCount: manager ? (manager as any).sockets?.size || 0 : 0
-      };
-      
-      debug('UDP manager test complete: %o', result);
-    } catch (error) {
-      debug('UDP manager test error: %o', error);
-      result.error = `UDP manager test failed: ${error instanceof Error ? error.message : String(error)}`;
-      result.success = false;
-    }
-    
-    // Store and emit result
-    this.diagnosticResults.set(testName, result);
-    this.onDiagnosticComplete.emit(testName, result);
-    
-    return result;
-  }
-  
-  /**
-   * Test UDP loopback
-   */
-  private async testUDPLoopback(): Promise<DiagnosticResult> {
-    debug('Testing UDP loopback');
-    
-    const testName = 'udpLoopback';
-    const result: DiagnosticResult = {
-      success: false,
-      timestamp: Date.now()
-    };
-    
-    try {
-      // Test UDP loopback connectivity
-      const loopbackResult = await testUDPLoopback();
-      
-      result.success = loopbackResult.success;
-      result.details = loopbackResult;
-      
-      debug('UDP loopback test complete: %o', result);
-    } catch (error) {
-      debug('UDP loopback test error: %o', error);
-      result.error = `UDP loopback test failed: ${error instanceof Error ? error.message : String(error)}`;
-      result.success = false;
-    }
-    
-    // Store and emit result
-    this.diagnosticResults.set(testName, result);
-    this.onDiagnosticComplete.emit(testName, result);
-    
-    return result;
-  }
-  
-  /**
-   * Test UDP connectivity to a specific server
-   */
-  public async testServerConnectivity(
-    address: string, 
-    port: number, 
-    timeout: number = 5000
-  ): Promise<DiagnosticResult> {
-    debug(`Testing server connectivity to ${address}:${port}`);
-    
-    const testName = `server_${address}_${port}`;
-    const result: DiagnosticResult = {
-      success: false,
-      timestamp: Date.now()
-    };
-    
-    try {
-      // Test UDP connectivity to server
-      const connectivityResult = await testUDPConnectivity(address, port, timeout);
-      
-      result.success = connectivityResult.success;
-      result.details = connectivityResult;
-      
-      debug('Server connectivity test complete: %o', result);
-    } catch (error) {
-      debug('Server connectivity test error: %o', error);
-      result.error = `Server connectivity test failed: ${error instanceof Error ? error.message : String(error)}`;
       result.success = false;
     }
     

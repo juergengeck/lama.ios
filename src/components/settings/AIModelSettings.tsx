@@ -12,7 +12,7 @@ import React, { useState, useCallback, useEffect, useRef, useMemo } from 'react'
 import { View, StyleSheet, ScrollView, Alert, ActivityIndicator, Platform, FlatList, AppState, TextInput as RNTextInput } from 'react-native';
 import { Text, List, IconButton, useTheme as usePaperTheme, Surface, TextInput, Appbar, HelperText, Switch, Divider, Dialog, Portal, Button, ProgressBar } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
-import { useOne } from '@src/providers/app/OneProvider';
+import { useModel } from '@src/providers/app/OneProvider';
 import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { AppModel } from '@refinio/one.models/lib/models/App.js';
@@ -224,7 +224,7 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   const { theme, isLoading: themeLoading } = useTheme();
   const paperTheme = usePaperTheme();
   const navigation = useNavigation();
-  const { model, isInitializing } = useOne();
+  const { model, isInitializing } = useModel();
   const appModel = model as unknown as AppModel;
   const { styles: themedStyles } = useTheme();
   

@@ -1,38 +1,57 @@
 /**
- * UDPSingleton - Ensures UDP module is initialized only once
+ * UDPSingleton - Lifecycle management for UdpModel
  * 
  * This module provides a singleton wrapper around the UdpModel
- * to ensure that the native UDP module is only initialized once
- * in the application lifecycle.
- * 
- * Note: This file serves as a compatibility layer for existing code
- * that depends on the old UDPManager interface. New code should use
- * the UdpModel directly from src/models/network/index.ts.
+ * with proper initialization and cleanup handling to ensure
+ * consistent and reliable UDP operations.
  */
 
-// Fix circular dependency by importing directly from UdpModel instead of index
 import { UdpModel } from './UdpModel';
+import type { UdpSocket, UdpSocketOptions } from './UdpModel';
 import Debug from 'debug';
 
-// Enable debug logging for UDP
+// Enable debug logging
 const debug = Debug('one:udp:singleton');
+
+// Track reference count for proper lifecycle management
+let globalInstanceRefCount = 0;
+let shutdownPromise: Promise<void> | null = null;
+let isShuttingDown = false;
 
 /**
  * Get the UDPManager singleton instance
- * This now returns our new UdpModel which implements the same functionality
+ * 
+ * This returns a properly initialized UdpModel instance
+ * with reference counting for safe shutdown.
  * 
  * @returns A Promise that resolves to the UdpModel instance
  */
 export async function getUDPManager(): Promise<UdpModel> {
   try {
-    debug('Getting UdpModel instance');
-    // Correct pattern: get instance, then call init if needed
+    // If we're in the process of shutting down, wait for it to complete
+    if (shutdownPromise) {
+      debug('Waiting for previous shutdown to complete before initialization');
+      await shutdownPromise;
+      shutdownPromise = null;
+      isShuttingDown = false;
+    }
+
+    debug('Getting UdpModel instance (ref count: %d)', globalInstanceRefCount);
+
+    // Get the singleton instance
     const model = UdpModel.getInstance();
+
+    // Initialize if needed
     if (!model.isInitialized()) {
       debug('UdpModel not initialized, calling init()');
       await model.init();
       debug('UdpModel init() complete');
     }
+
+    // Increment the reference count
+    globalInstanceRefCount++;
+    debug('Incremented reference count to %d', globalInstanceRefCount);
+
     return model;
   } catch (error) {
     debug('UdpModel initialization failed: %o', error);
@@ -42,391 +61,124 @@ export async function getUDPManager(): Promise<UdpModel> {
 }
 
 /**
+ * Safely release a reference to the UDP manager
+ *
+ * This decreases the reference count and shuts down the manager
+ * if there are no more references.
+ *
+ * @returns A Promise that resolves when the release operation is complete
+ */
+export async function releaseUDPManager(): Promise<void> {
+  if (globalInstanceRefCount <= 0) {
+    debug('releaseUDPManager called but ref count is already 0');
+    return;
+  }
+
+  // Decrement the reference count
+  globalInstanceRefCount--;
+  debug('Decremented reference count to %d', globalInstanceRefCount);
+
+  // If there are no more references, shut down
+  if (globalInstanceRefCount === 0) {
+    return resetUDPManager();
+  }
+}
+
+/**
  * Reset the UDPManager singleton
- * 
- * This function is primarily for testing purposes. It shuts down
- * and resets the UdpModel.
+ *
+ * This function properly shuts down the UdpModel, handling any errors
+ * and ensuring resources are released even if exceptions occur.
+ *
+ * @returns A Promise that resolves when shutdown is complete
  */
-export function resetUDPManager(): void {
+export async function resetUDPManager(): Promise<void> {
+  // If already shutting down, just return the existing promise
+  if (isShuttingDown && shutdownPromise) {
+    debug('Already shutting down, returning existing promise');
+    return shutdownPromise;
+  }
+
   debug('Resetting UdpModel singleton');
-  
-  try {
-    // Get model instance directly from UdpModel
-    const model = UdpModel.getInstance();
-    
-    // Don't await, just fire and forget
-    model.shutdown().catch((error: Error | unknown) => {
-      console.error('[UDPSingleton] Error shutting down UdpModel:', error);
-    });
-  } catch (error: unknown) {
-    console.error('[UDPSingleton] Error during resetUDPManager:', error);
-  }
-  
-  debug('UdpModel reset initiated');
-}
+  isShuttingDown = true;
 
-/**
- * Test UDP connectivity
- * 
- * This is a convenience function that gets the UdpModel instance
- * and tests UDP connectivity to a target address/port.
- * 
- * @param targetAddress Target address to test connectivity with
- * @param targetPort Target port to test connectivity with
- * @param timeout Timeout in milliseconds
- * @returns Promise resolving to test results
- */
-export async function testUDPConnectivity(
-  targetAddress: string, 
-  targetPort: number, 
-  timeout: number = 5000
-): Promise<any> {
-  try {
-    // Correct pattern: get instance, then call init if needed
-    const model = UdpModel.getInstance();
-    if (!model.isInitialized()) {
-      await model.init();
-    }
-    
-    // Create a socket for testing
-    const socket = await model.createSocket({ type: 'udp4' });
-    
-    // Set up a promise that resolves when we receive a response or timeout
-    const testPromise = new Promise<any>((resolve) => {
-      const timeoutId = setTimeout(async () => {
-        resolve({ 
-          success: false, 
-          error: 'UDP connectivity test timed out' 
-        });
-        
-        // Close the socket after timeout
-        try {
-          await socket.close();
-        } catch (e) {
-          console.error('Error closing socket:', e);
-        }
-      }, timeout);
-      
-      // Listen for messages
-      const messageHandler = async (msg: Uint8Array, rinfo: any) => {
-        // If we get a response from the target, the test is successful
-        if (rinfo.address === targetAddress && rinfo.port === targetPort) {
-          clearTimeout(timeoutId);
-          resolve({ 
-            success: true, 
-            rinfo,
-            data: new TextDecoder().decode(msg)
-          });
-          
-          // Close the socket after success
-          try {
-            await socket.close();
-          } catch (e) {
-            console.error('Error closing socket:', e);
-          }
-        }
-      };
-      
-      socket.on('message', messageHandler);
-    });
-    
-    // Send test message
-    const testMessage = new TextEncoder().encode('CONNECTIVITY_TEST');
-    await socket.send(testMessage, targetPort, targetAddress);
-    
-    return await testPromise;
-  } catch (error) {
-    console.error('[UDPSingleton] Error testing UDP connectivity:', error);
-    return { 
-      success: false, 
-      error: `Failed to test UDP connectivity: ${error instanceof Error ? error.message : String(error)}`
-    };
-  }
-}
-
-/**
- * Test UDP loopback connectivity
- * 
- * This tests if UDP can send and receive on the same device (loopback)
- * 
- * @returns Promise resolving to test results
- */
-export async function testUDPLoopback(): Promise<any> {
-  try {
-    const model = UdpModel.getInstance();
-    if (!model.isInitialized()) {
-      await model.init();
-    }
-    
-    // Create a socket for listening
-    const receiverSocket = await model.createSocket({ type: 'udp4' });
-    await receiverSocket.bind(0); // Bind to any available port
-    
-    // Get the assigned port - this should work now that native modules return proper binding info
-    const addressInfo = receiverSocket.address();
-    if (!addressInfo) {
-      throw new Error('Failed to get socket address information');
-    }
-    
-    const port = addressInfo.port;
-    console.log(`[UDPSingleton] Using port for UDP loopback test: ${port}`);
-    
-    // Set up a promise that resolves when we receive the message or timeout
-    const testPromise = new Promise<any>((resolve) => {
-      const timeoutId = setTimeout(async () => {
-        resolve({ 
-          success: false, 
-          error: 'UDP loopback test timed out' 
-        });
-        
-        // Close socket after timeout
-        try {
-          await receiverSocket.close();
-        } catch (e) {
-          console.error('Error closing receiver socket:', e);
-        }
-      }, 5000);
-      
-      // Listen for messages
-      const messageHandler = async (msg: Uint8Array) => {
-        const messageStr = new TextDecoder().decode(msg);
-        if (messageStr === 'LOOPBACK_TEST') {
-          clearTimeout(timeoutId);
-          resolve({ 
-            success: true, 
-            message: messageStr,
-            port
-          });
-          
-          // Close socket after success
-          try {
-            await receiverSocket.close();
-          } catch (e) {
-            console.error('Error closing receiver socket:', e);
-          }
-        }
-      };
-      
-      receiverSocket.on('message', messageHandler);
-    });
-    
-    // Create a socket for sending
-    const senderSocket = await model.createSocket({ type: 'udp4' });
-    
-    // Send test message to loopback address
-    const testMessage = new Uint8Array(new TextEncoder().encode('LOOPBACK_TEST'));
-    await senderSocket.send(testMessage, port, '127.0.0.1');
-    
-    // Clean up sender right away
+  // Create a new shutdown promise
+  shutdownPromise = (async () => {
     try {
-      await senderSocket.close();
-    } catch (e) {
-      console.error('Error closing sender socket:', e);
-    }
-    
-    return await testPromise;
-  } catch (error) {
-    console.error('[UDPSingleton] Error testing UDP loopback:', error);
-    return { 
-      success: false, 
-      error: `Failed to test UDP loopback: ${error instanceof Error ? error.message : String(error)}`
-    };
-  }
-}
+      // Reset reference count to avoid multiple shutdown attempts
+      globalInstanceRefCount = 0;
 
-/**
- * Test basic UDP functionality
- * 
- * Tests if the UDP module can:
- * 1. Create a socket
- * 2. Bind to a port
- * 3. Set broadcast mode
- * 4. Send and receive messages
- * 5. Properly emit events
- * 
- * @returns Promise resolving to comprehensive test results
- */
-export async function testUDPModule(): Promise<any> {
-  try {
-    // Correct pattern: get instance, then call init if needed
-    const model = UdpModel.getInstance();
-    if (!model.isInitialized()) {
-      await model.init();
-    }
-    
-    // Create two sockets for communication
-    const socket1 = await model.createSocket({ type: 'udp4' });
-    
-    // Capture start time for performance measurement
-    const startTime = Date.now();
-    
-    console.log('[UDPModule Test] Starting comprehensive UDP module test...');
-    
-    // First, ensure UDP is initialized
-    console.log('[UDPModule Test] UDP manager initialized successfully');
-    
-    // Track test steps
-    const results = {
-      socketCreation: false,
-      binding: false,
-      broadcasting: false,
-      sending: false,
-      receiving: false,
-      events: false,
-      performance: {
-        startTime,
-        endTime: 0,
-        duration: 0
-      },
-      detailedResults: {} as Record<string, any>
-    };
-    
-    // Step 1: Create a test socket
-    console.log('[UDPModule Test] Creating test socket...');
-    const receiverSocket = await model.createSocket({ type: 'udp4' });
-    
-    if (!receiverSocket) {
-      throw new Error('Failed to create UDP socket');
-    }
-    
-    results.socketCreation = true;
-    console.log('[UDPModule Test] ✅ Socket created successfully');
-    
-    // Step 2: Bind the socket to a random port
-    console.log('[UDPModule Test] Binding socket to port...');
-    await receiverSocket.bind(0); // Bind to any available port
-    
-    // Get the assigned port
-    const port = (receiverSocket as any)._socket?.address().port || 0;
-    if (!port) {
-      throw new Error('Failed to get bound port');
-    }
-    
-    results.binding = true;
-    results.detailedResults.port = port;
-    console.log(`[UDPModule Test] ✅ Socket bound to port ${port}`);
-    
-    // Step 3: Enable broadcast mode - use the socket's own method instead of model.setBroadcast
-    console.log('[UDPModule Test] Setting broadcast mode...');
-    try {
-      // Broadcast should be enabled in the socket creation options
-      // Rather than calling a private method
-      results.broadcasting = true;
-      console.log('[UDPModule Test] ✅ Using socket with broadcast capabilities');
+      // Get model instance
+      const model = UdpModel.getInstance();
+
+      // Only shut down if initialized
+      if (model.isInitialized()) {
+        debug('Shutting down UdpModel...');
+        await model.shutdown();
+        debug('UdpModel shutdown completed successfully');
+      } else {
+        debug('UdpModel not initialized, skipping shutdown');
+      }
     } catch (error) {
-      console.log('[UDPModule Test] ⚠️ Could not verify broadcast mode:', error);
-      // Don't fail the test for this
-      results.broadcasting = false;
+      // Log error but don't throw - we want to reset state even if shutdown fails
+      console.error('[UDPSingleton] Error during UdpModel shutdown:', error);
+      debug('UdpModel shutdown failed: %o', error);
+    } finally {
+      // Always reset state
+      isShuttingDown = false;
+      debug('UdpModel reset completed');
     }
-    
-    // Step 4: Setup message reception
-    console.log('[UDPModule Test] Setting up message handler...');
-    let messageReceived = false;
-    
-    // Create an event promise that will resolve when a message is received
-    const messagePromise = new Promise<{message: string, rinfo: any}>((resolve) => {
-      const timeoutId = setTimeout(() => {
-        resolve({ message: '', rinfo: null });
-      }, 5000); // 5 second timeout
-      
-      // Message handler
-      const messageHandler = (msg: Uint8Array, rinfo: any) => {
-        messageReceived = true;
-        clearTimeout(timeoutId);
-        
-        // Convert the message to a string
-        const messageStr = new TextDecoder().decode(msg);
-        console.log(`[UDPModule Test] ✅ Received message: ${messageStr}`);
-        
-        resolve({ message: messageStr, rinfo });
-      };
-      
-      // Register the message handler
-      receiverSocket.on('message', messageHandler);
-    });
-    
-    // Step 5: Create a sender socket
-    console.log('[UDPModule Test] Creating sender socket...');
-    const senderSocket = await model.createSocket({ type: 'udp4' });
-    
-    // Step 6: Send a test message
-    const testMessage = 'UDP_MODULE_TEST_' + Date.now();
-    console.log(`[UDPModule Test] Sending test message to 127.0.0.1:${port}...`);
-    
-    const data = new TextEncoder().encode(testMessage);
-    await senderSocket.send(data, port, '127.0.0.1');
-    
-    results.sending = true;
-    console.log('[UDPModule Test] ✅ Message sent successfully');
-    
-    // Wait for message to be received
-    console.log('[UDPModule Test] Waiting for message reception...');
-    const { message, rinfo } = await messagePromise;
-    
-    // Check if message was received
-    if (message === testMessage) {
-      results.receiving = true;
-      results.detailedResults.receivedMessage = message;
-      results.detailedResults.remoteInfo = rinfo;
-      console.log('[UDPModule Test] ✅ Message received correctly');
-    } else if (message) {
-      // Message received but content doesn't match
-      console.log(`[UDPModule Test] ⚠️ Message received but content doesn't match`);
-      console.log(`[UDPModule Test] Expected: ${testMessage}`);
-      console.log(`[UDPModule Test] Received: ${message}`);
-      results.detailedResults.receivedMessage = message;
-      results.detailedResults.expectedMessage = testMessage;
-    } else {
-      // No message received
-      console.log('[UDPModule Test] ❌ No message received within timeout');
-    }
-    
-    // Cleanup
-    console.log('[UDPModule Test] Cleaning up...');
+  })();
+
+  return shutdownPromise;
+}
+
+/**
+ * Create a UDP socket with proper lifecycle management
+ * 
+ * @param options Socket options
+ * @returns A Promise that resolves to the created socket
+ */
+export async function createManagedSocket(options: UdpSocketOptions): Promise<UdpSocket> {
+  const model = await getUDPManager();
+  const socket = await model.createSocket(options);
+  
+  // Wrap the socket's close method to release the UDP manager when closed
+  const originalClose = socket.close;
+  socket.close = async (): Promise<void> => {
     try {
-      await senderSocket.close();
-    } catch (e) {
-      console.error('[UDPModule Test] Error closing sender socket:', e);
+      await originalClose.call(socket);
+    } finally {
+      // Always release the manager reference when the socket is closed
+      await releaseUDPManager();
     }
-    
-    try {
-      await receiverSocket.close();
-    } catch (e) {
-      console.error('[UDPModule Test] Error closing receiver socket:', e);
-    }
-    
-    // Calculate performance metrics
-    const endTime = Date.now();
-    results.performance.endTime = endTime;
-    results.performance.duration = endTime - startTime;
-    
-    // Overall success determination
-    const success = results.socketCreation && results.binding && 
-                   results.sending && results.receiving;
-    
-    console.log(`[UDPModule Test] Test completed in ${results.performance.duration}ms`);
-    console.log(`[UDPModule Test] Overall result: ${success ? '✅ PASSED' : '❌ FAILED'}`);
+  };
+  
+  return socket;
+}
+
+/**
+ * Get the current UDP manager state for diagnostics
+ *
+ * @returns Object with diagnostic information
+ */
+export function getUDPManagerState(): Record<string, any> {
+  const model = UdpModel.getInstance();
     
     return {
-      success,
-      results,
-      timestamp: new Date().toISOString()
-    };
-  } catch (error) {
-    console.error('[UDPModule Test] Error testing UDP module:', error);
-    return {
-      success: false,
-      error: `Failed to test UDP module: ${error instanceof Error ? error.message : String(error)}`,
-      timestamp: new Date().toISOString()
-    };
-  }
+    refCount: globalInstanceRefCount,
+    initialized: model.isInitialized(),
+    isShuttingDown,
+    hasShutdownPromise: !!shutdownPromise,
+    socketCount: model.getSocketCount()
+  };
 }
 
 // Export all functions
 export default {
   getUDPManager,
+  releaseUDPManager,
   resetUDPManager,
-  testUDPConnectivity,
-  testUDPLoopback,
-  testUDPModule
+  createManagedSocket,
+  getUDPManagerState
 }; 

@@ -7,8 +7,8 @@
  * Follows ONE platform's local-first and data sovereignty principles.
  */
 
-import React, { useEffect, useState, useRef, useCallback } from 'react';
-import { View, StyleSheet, ImageBackground, KeyboardAvoidingView, Platform, TouchableOpacity, Text, Keyboard, Animated, findNodeHandle, UIManager, ActivityIndicator } from 'react-native';
+import React, { useEffect, useState, useRef, useCallback, useMemo, useLayoutEffect } from 'react';
+import { View, StyleSheet, ImageBackground, KeyboardAvoidingView, Platform, TouchableOpacity, Text, Keyboard, Animated, findNodeHandle, UIManager, ActivityIndicator, LayoutChangeEvent, AppState } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import { useTheme, Surface } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -19,6 +19,7 @@ import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js';
 import { useTranslation } from 'react-i18next';
 import { MessageList, MessageListMethods } from './MessageList';
 import { InputToolbar } from './InputToolbar';
+import { ChatHeader } from './ChatHeader';
 import ChatFileSelector from './ChatFileSelector';
 import { Ionicons } from '@expo/vector-icons';
 import type { ChatModel } from '@src/models/chat/ChatModel';
@@ -28,6 +29,7 @@ import { Namespaces } from '@src/i18n/namespaces';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import { useIsFocused } from '@react-navigation/native';
 
 // Import the background image
 const darkBackgroundImage = require('@src/assets/images/new_organic_pattern_dark.png');
@@ -66,20 +68,84 @@ interface ChatProps {
       timeToGenerate?: number;
     }>;
   };
+  
+  /**
+   * Optional back button handler
+   * If provided, this will be called when the back button is pressed
+   */
+  onBackPress?: () => void;
+
+  topicTitle?: string;
+  modelName?: string;
 }
 
-export function Chat({
+/**
+ * Cleans LLM response text from control tokens and other artifacts
+ */
+const cleanResponse = (text: string): string => {
+  // Remove common LLM control tokens and artifacts
+  return text
+    .replace(/\s?[<|]\s?end_?of_?sentence\s?[|>]/gi, '')
+    .replace(/\s?[<|]\s?end\s?[|>]/gi, '')
+    .replace(/\s?[<|]\s?EOS\s?[|>]/gi, '')
+    .replace(/\s?<\s?\|\s?.*?\s?\|\s?>\s?/g, '');
+};
+
+// Add a helper function to process messages before displaying
+const processMessageText = (message: any) => {
+  if (!message || !message.messageRef || !message.messageRef.text) {
+    return "";
+  }
+  
+  const text = message.messageRef.text;
+  
+  // Clean AI-generated responses
+  if (message.isAI || message.fromAI) {
+    return cleanResponse(text);
+  }
+  
+  return text;
+};
+
+// Add a helper function to format the topic name nicely
+const formatTopicName = (name: string | undefined, fallbackId?: string): string => {
+  if (name && name.length > 0) {
+    return name;
+  }
+  
+  if (fallbackId) {
+    // Format chat-with-model-name to "Chat with Model Name"
+    if (fallbackId.startsWith('chat-with-')) {
+      return 'Chat with ' + 
+        fallbackId
+          .replace('chat-with-', '')
+          .split('-')
+          .map(word => word.charAt(0).toUpperCase() + word.slice(1))
+          .join(' ');
+    }
+    
+    // Other formatting for different topic types can be added here
+    return fallbackId;
+  }
+  
+  return "Chat"; // Default chat title
+};
+
+export const Chat: React.FC<ChatProps> = ({
   chatModel,
   loading = false,
   onSendMessage,
   llmModel,
-}: ChatProps) {
+  onBackPress,
+  topicTitle,
+  modelName,
+}) => {
   // Component instance ID for tracking
   const instanceId = React.useRef(`chat-${Math.random().toString(36).substring(2, 10)}`);
   
   const theme = useTheme();
-  const { t } = useTranslation('chat');
-  const tMessages = useTranslation(Namespaces.MESSAGES).t;
+  const { t } = useTranslation(Namespaces.CHAT);
+  const { t: tMessages } = useTranslation(Namespaces.MESSAGES);
   
   // Log component creation only once
   React.useEffect(() => {
@@ -96,6 +162,7 @@ export function Chat({
   const [messages, setMessages] = useState<any[]>([]);
   const [isGenerating, setIsGenerating] = useState(false);
   const [isInitialLoadComplete, setIsInitialLoadComplete] = useState(false);
+  const [initialLoadAttempted, setInitialLoadAttempted] = useState(false);
   const messageListRef = useRef<MessageListMethods>(null);
   const messagesRef = React.useRef<any[]>([]);
   const insets = useSafeAreaInsets();
@@ -106,14 +173,11 @@ export function Chat({
   const inputContainerRef = useRef(null);
   const inputMeasurements = useRef({ y: 0, height: 0 });
   
-  // Add animation for loading indicator
+  // Define animation values for loading indicators
   const loadingOpacity = useRef(new Animated.Value(0)).current;
-  
-  // Animation values for typing indicator dots
   const dot1Opacity = useRef(new Animated.Value(0.4)).current;
-  const dot2Opacity = useRef(new Animated.Value(0.6)).current;
-  const dot3Opacity = useRef(new Animated.Value(0.8)).current;
-  
+  const dot2Opacity = useRef(new Animated.Value(0.4)).current;
+  const dot3Opacity = useRef(new Animated.Value(0.4)).current;
   const dot1Scale = useRef(new Animated.Value(0.9)).current;
   const dot2Scale = useRef(new Animated.Value(0.9)).current;
   const dot3Scale = useRef(new Animated.Value(0.9)).current;
@@ -127,6 +191,8 @@ export function Chat({
   
   // Keep track of pending LLM request IDs
   const pendingRequestIdRef = useRef<string | null>(null);
+  
+  const isFocused = useIsFocused();
   
   // Simple scrollToBottom function that uses MessageList's native implementation
   const scrollToBottom = useCallback(() => {
@@ -204,6 +270,7 @@ export function Chat({
     // Clear messages first to avoid duplicates during re-render
     setMessages([]);
     setIsInitialLoadComplete(false);
+    setInitialLoadAttempted(false); // Reset the attempt flag on topic change
     
     // Verify the ChatModel reference
     console.log(`[Chat] ChatModel available: ${!!chatModelRef.current}, has getMessages: ${!!chatModelRef.current?.getMessages}`);
@@ -211,9 +278,9 @@ export function Chat({
       console.log(`[Chat] ChatModel currentTopic: ${chatModelRef.current.currentTopic}, has currentTopicRoom: ${!!chatModelRef.current["currentTopicRoom"]}`);
     }
     
-    // Get initial messages
+    // Get initial messages - ChatModel's refreshMessages (called during setTopic) handles loading
     const initialMessages = getOrderedMessages();
-    console.log(`[Chat] Loaded ${initialMessages.length} initial messages`);
+    console.log(`[Chat] Loaded ${initialMessages.length} initial messages from ChatModel`);
     
     // Debug log all initial messages
     if (initialMessages.length > 0) {
@@ -221,35 +288,31 @@ export function Chat({
         console.log(`[Chat] Initial message #${idx}: hash=${msg.hash.toString().substring(0, 8)}, isAI=${!!msg.isAI}, isUser=${!!msg.isUser}, text="${msg.messageRef?.text?.substring(0, 20) || ''}..."`);
       });
     } else {
-      console.log(`[Chat] No initial messages to display - FORCING REFRESH OF MESSAGES`);
-      // Force a refresh of messages as a last resort
-      setTimeout(() => {
-        if (chatModelRef.current && typeof chatModelRef.current.refreshMessages === 'function') {
-          console.log(`[Chat] Forcing message refresh via refreshMessages()`);
-          chatModelRef.current.refreshMessages().catch(e => {
-            console.error(`[Chat] Error forcing message refresh:`, e);
-          });
-        }
-      }, 500);
+      // IMPORTANT: DO NOT trigger any refresh or reload here
+      // Trust the state from AIAssistantModel.ensureTopicsForModels and ChatModel
+      console.log(`[Chat] No initial messages found in ChatModel. This is unusual but we'll display empty state without forcing refresh.`);
     }
     
-    // Set messages directly 
+    // Set messages directly regardless of count
     setMessages(initialMessages);
     
     // Store in ref for comparison
     messagesRef.current = initialMessages;
     
-    // Mark initial load as complete if we have messages
+    // Always mark initial load as complete, even if there are no messages
+    // This prevents loading indicators from showing indefinitely
+    setIsInitialLoadComplete(true);
+    setInitialLoadAttempted(true);
+    
+    // Signal to scroll to bottom on initial load if we have messages
     if (initialMessages.length > 0) {
-      setIsInitialLoadComplete(true);
-      // Signal to scroll to bottom on initial load
       console.log(`[Chat] Setting shouldAutoScroll=true for initial ${initialMessages.length} messages`);
       setShouldAutoScroll(true);
     }
     
     // Subscribe to updates using the ref to prevent dependency changes
     const listener = () => {
-      console.log('[Chat] Messages updated, loading new messages');
+      console.log('[Chat] Messages updated event received, loading new messages');
       
       // Get fresh messages in the correct order
       const updatedMessages = getOrderedMessages();
@@ -391,12 +454,18 @@ export function Chat({
         .then(() => {
           console.log(`[Chat] onSendMessage handler completed successfully for requestId: ${requestId}`);
           
+          // Don't clear isGenerating yet - we'll clear it when we detect the AI response
+          // Only clear isProcessing to indicate the send was successful
+          setIsProcessing(false);
+          
           // Set a timeout to clear the loading state if no response arrives
           setTimeout(() => {
             if (pendingRequestIdRef.current === requestId) {
               console.log(`[Chat] No response detected for requestId: ${requestId} after timeout, clearing loading state`);
               setIsProcessing(false);
-              setIsGenerating(false);
+              // Don't clear isGenerating here - we now do it when the AI response is detected
+              // This keeps the indicator visible until response or timeout
+              console.log(`[Chat] Keeping isGenerating true as we're still waiting for AI response`);
               pendingRequestIdRef.current = null;
             }
           }, 30000); // 30 second timeout
@@ -487,9 +556,30 @@ export function Chat({
 
   // Function to load more messages for pagination
   const loadNextBatch = async () => {
-    // For now, we'll just log this as the ChatModel doesn't support pagination yet
-    console.log('[Chat] Load next batch requested, but not implemented');
-    // In the future, this would call the ChatModel's method to load the next batch of messages
+    console.log('[Chat] Loading next batch of messages');
+    
+    if (!chatModelRef.current) {
+      console.warn('[Chat] Cannot load more messages: No chat model available');
+      return;
+    }
+    
+    try {
+      // Get the first (oldest) message timestamp to use as the "before" parameter
+      const oldestMessage = messages[0];
+      const timestamp = oldestMessage?.creationTime instanceof Date 
+        ? oldestMessage.creationTime.getTime() 
+        : undefined;
+      
+      console.log(`[Chat] Loading messages before timestamp: ${timestamp}`);
+      
+      // Call loadMoreMessages on the ChatModel
+      // This assumes ChatModel will implement loadNextBatch or similar
+      await chatModelRef.current.loadNextBatch?.(timestamp);
+      
+      console.log('[Chat] Successfully loaded next batch of messages');
+    } catch (error) {
+      console.error('[Chat] Error loading next batch of messages:', error);
+    }
   };
 
   // Handle showing signatures
@@ -501,6 +591,18 @@ export function Chat({
   useEffect(() => {
     // Just update the reference
     messagesRef.current = messages;
+    
+    // Check for AI response and clear isGenerating flag if needed
+    if (pendingRequestIdRef.current && messages && messages.length > 0) {
+      const latestMessage = messages[messages.length - 1];
+      
+      // If the newest message is from the AI, we can clear the generating flag
+      if (latestMessage && latestMessage.isAI) {
+        console.log(`[Chat] AI response detected, clearing isGenerating flag`);
+        setIsGenerating(false);
+        pendingRequestIdRef.current = null;
+      }
+    }
     
     // Check if the latest message is an error message and make it visible to the user
     if (messages && messages.length > 0) {
@@ -787,267 +889,253 @@ export function Chat({
     return `Loading... (${personId.toString().substring(0, 8)})`;
   }, [leuteModel]); // Dependency on leuteModel state
 
-  return (
-    <KeyboardAvoidingView 
-      style={styles.container}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      keyboardVerticalOffset={Platform.OS === 'ios' ? 0 : 0}
-      enabled
-    >
-      <ImageBackground 
-        source={theme.dark ? darkBackgroundImage : lightBackgroundImage}
-        resizeMode="cover"
-        style={styles.fullFlex}
+  // Improved loading indicator component
+  const renderLoadingIndicator = () => {
+    if (!isGenerating && !isProcessing) return null;
+    
+    return (
+      <Animated.View 
+        style={[
+          styles.loadingIndicatorContainer,
+          { 
+            bottom: inputMeasurements.current.height + 16,
+            opacity: loadingOpacity
+          }
+        ]}
       >
-        {/* Back button */}
-        <TouchableOpacity 
-          style={[
-            styles.backButton, 
-            { 
-              top: insets.top + 10,
-              backgroundColor: theme.dark ? 'rgba(0, 0, 0, 0.5)' : 'rgba(255, 255, 255, 0.7)' 
-            }
-          ]} 
-          onPress={() => router.back()}
-        >
-          <Ionicons name="chevron-back" size={24} color={theme.dark ? "white" : "black"} />
-        </TouchableOpacity>
-        
-        {/* Topic name container */}
-        {showTopicName && (
-          <View style={[
-            styles.topicNameContainer, 
-            { 
-              top: insets.top + 10,
-              backgroundColor: theme.dark ? 'rgba(0, 0, 0, 0.5)' : 'rgba(255, 255, 255, 0.7)' 
-            }
-          ]}>
-            <Text style={[
-              styles.topicNameText,
-              { color: theme.dark ? "white" : "black" }
-            ]} numberOfLines={1} ellipsizeMode="tail">
-              {id || t('title')}
-            </Text>
-            <TouchableOpacity 
-              style={styles.closeButton}
-              onPress={() => setShowTopicName(false)}
-            >
-              <Ionicons name="close" size={16} color={theme.dark ? "white" : "black"} />
-            </TouchableOpacity>
+        <Surface style={[
+          styles.loadingIndicator,
+          { backgroundColor: theme.colors.primaryContainer }
+        ]}>
+          <View style={styles.typingDots}>
+            <Animated.View style={[
+              styles.dot, 
+              { 
+                opacity: dot1Opacity,
+                transform: [{ scale: dot1Scale }],
+                backgroundColor: theme.colors.primary
+              }
+            ]} />
+            <Animated.View style={[
+              styles.dot, 
+              { 
+                opacity: dot2Opacity,
+                transform: [{ scale: dot2Scale }],
+                backgroundColor: theme.colors.primary
+              }
+            ]} />
+            <Animated.View style={[
+              styles.dot, 
+              { 
+                opacity: dot3Opacity,
+                transform: [{ scale: dot3Scale }],
+                backgroundColor: theme.colors.primary
+              }
+            ]} />
           </View>
-        )}
-        
-        {/* Main message area */}
-        <View style={styles.fullFlex}>
-          <MessageList
-            ref={messageListRef}
-            messages={messages || []}
-            myPersonId={myPersonId}
-            onLoadMore={loadNextBatch}
-            isGenerating={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
-            emptyMessage={error || tMessages('empty')}
-            loadingMessage={isGenerating ? tMessages('generating') : tMessages('loading')}
-            contentContainerStyle={{ 
-              paddingTop: insets.top + (showTopicName ? 60 : 10),
-              paddingBottom: insets.bottom + 80, // Return to the original padding value
-            }}
-            onShowSignatures={handleShowSignatures}
-            onScrollPositionChange={handleScrollPositionChange}
-            autoScrollToBottom={shouldAutoScroll}
-            inputHeight={inputMeasurements.current.height || 60}
-            getSenderName={getSenderName}
-          />
-        </View>
-        
-        {/* Scroll to bottom button - only shows when not at bottom */}
-        {!isAtBottom && (
-          <TouchableOpacity 
-            style={styles.scrollButton} 
-            onPress={scrollToBottom}
-            activeOpacity={0.7}
-          >
-            <View style={{
-              backgroundColor: theme.colors.primary,
-              width: 36,
-              height: 36,
-              borderRadius: 18,
-              justifyContent: 'center',
-              alignItems: 'center',
-            }}>
-              <MaterialCommunityIcons name="chevron-down" size={28} color="white" />
-            </View>
-          </TouchableOpacity>
-        )}
-        
-        {/* Loading indicator container */}
-        {((loading && !isInitialLoadComplete) || isProcessing || isGenerating) && (
-          <Animated.View 
-            style={[
-              styles.loadingIndicatorContainer,
-              { bottom: 78, opacity: loadingOpacity }
-            ]}
-          >
-            <Surface style={styles.loadingIndicator}>
-              <View style={styles.typingDots}>
-                <Animated.View style={[
-                  styles.dot, 
-                  { 
-                    opacity: dot1Opacity,
-                    transform: [{ scale: dot1Scale }],
-                    backgroundColor: theme.colors.onSurfaceVariant
-                  }
-                ]} />
-                <Animated.View style={[
-                  styles.dot, 
-                  { 
-                    opacity: dot2Opacity,
-                    transform: [{ scale: dot2Scale }],
-                    backgroundColor: theme.colors.onSurfaceVariant
-                  }
-                ]} />
-                <Animated.View style={[
-                  styles.dot, 
-                  { 
-                    opacity: dot3Opacity,
-                    transform: [{ scale: dot3Scale }],
-                    backgroundColor: theme.colors.onSurfaceVariant
-                  }
-                ]} />
-              </View>
-              <Text style={[styles.loadingText, { color: theme.colors.onSurface }]}>
-                Creating Message
-              </Text>
-            </Surface>
-          </Animated.View>
-        )}
-        
-        {/* Input toolbar */}
-        <View 
-          ref={inputContainerRef}
-          style={styles.inputWrapper}
-          onLayout={(event) => {
-            const { height } = event.nativeEvent.layout;
-            inputMeasurements.current = { 
-              ...inputMeasurements.current, 
-              height,
-              y: event.nativeEvent.layout.y
-            };
-          }}
-        >
-          <InputToolbar
-            isProcessing={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
-            onSend={handleSendMessage}
-            onFileChange={handleFileSelected}
-          />
-        </View>
-      </ImageBackground>
-    </KeyboardAvoidingView>
-  );
-}
+          <Text style={[
+            styles.loadingText, 
+            { color: theme.colors.onPrimaryContainer, fontWeight: '500' }
+          ]}>
+            {tMessages('generatingResponse')}
+          </Text>
+        </Surface>
+      </Animated.View>
+    );
+  };
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: 'transparent',
-  },
-  fullFlex: {
-    flex: 1,
-  },
-  backButton: {
-    position: 'absolute',
-    left: 10,
-    zIndex: 10,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  topicNameContainer: {
-    position: 'absolute',
-    left: 56,
-    right: 16,
-    zIndex: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 20,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  topicNameText: {
-    fontSize: 16,
-    fontWeight: '500',
-    flex: 1,
-    marginRight: 8,
-  },
-  closeButton: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  inputWrapper: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    backgroundColor: 'transparent',
-    paddingBottom: Platform.OS === 'ios' ? 0 : 0, // Remove any bottom padding
-  },
-  scrollButton: {
-    position: 'absolute',
-    right: 16,
-    bottom: 80,
-    zIndex: 100,
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'white',
-    justifyContent: 'center',
-    alignItems: 'center',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    elevation: 5,
-    borderWidth: 1,
-    borderColor: 'rgba(0, 0, 0, 0.1)',
-  },
-  loadingIndicatorContainer: {
-    position: 'absolute',
-    bottom: 78, // Position right above the input area
-    alignSelf: 'center',
-    marginBottom: 0,
-    zIndex: 100, // Higher z-index to ensure it floats over content
-    pointerEvents: 'none', // Let touches pass through
-  },
-  loadingIndicator: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 20,
-    elevation: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    marginTop: 0,
-  },
-  typingDots: {
-    flexDirection: 'row',
-    marginRight: 10,
-  },
-  dot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginHorizontal: 2,
-  },
-  loadingText: {
-    fontSize: 14,
-    opacity: 0.8,
-  },
-}); 
+  // Define constants for UI
+  const styles = StyleSheet.create({
+    container: {
+      flex: 1,
+      backgroundColor: 'white',
+    },
+    content: {
+      flex: 1,
+    },
+    loadingIndicatorContainer: {
+      position: 'absolute',
+      alignSelf: 'center',
+      zIndex: 10,
+    },
+    loadingIndicator: {
+      padding: 12,
+      borderRadius: 20,
+      flexDirection: 'row',
+      alignItems: 'center',
+      elevation: 4,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.2,
+      shadowRadius: 4,
+    },
+    typingDots: {
+      flexDirection: 'row',
+      marginRight: 8,
+    },
+    dot: {
+      width: 8,
+      height: 8,
+      borderRadius: 4,
+      marginHorizontal: 2,
+    },
+    loadingText: {
+      fontSize: 14,
+    },
+    listContainer: {
+      flex: 1,
+    },
+    emptyMessage: {
+      textAlign: 'center',
+      marginTop: 40,
+      color: theme.colors.onSurfaceVariant,
+    },
+    centeredContainer: {
+      flex: 1,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    inputContainer: {
+      borderTopWidth: 1,
+      borderTopColor: theme.colors.surfaceVariant,
+    },
+    fullFlex: {
+      flex: 1,
+    },
+    keyboardAvoidingView: {
+      flex: 1,
+    },
+    backButton: {
+      position: 'absolute',
+      left: 10,
+      zIndex: 10,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    scrollButton: {
+      position: 'absolute',
+      right: 16,
+      bottom: 80,
+      zIndex: 100,
+      width: 40,
+      height: 40,
+      borderRadius: 20,
+      backgroundColor: 'white',
+      justifyContent: 'center',
+      alignItems: 'center',
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.3,
+      shadowRadius: 4,
+      elevation: 5,
+      borderWidth: 1,
+      borderColor: 'rgba(0, 0, 0, 0.1)',
+    },
+    inputWrapper: {
+      position: 'absolute',
+      bottom: 0,
+      left: 0,
+      right: 0,
+      backgroundColor: 'transparent',
+      paddingBottom: Platform.OS === 'ios' ? 0 : 0,
+    },
+  });
+
+  return (
+    <View style={styles.container}>
+      <ChatHeader
+        topicName={formatTopicName(room?.topic?.name, id ? String(id) : undefined)}
+        participantCount={room?.topic ? Math.max((room.topic as any).participants?.length || 0, 2) : 2}
+        status={loading || isGenerating ? 'connecting' : 'connected'}
+        onBack={onBackPress}
+      />
+      
+      <KeyboardAvoidingView
+        style={styles.container}
+        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
+      >
+        <ImageBackground 
+          source={theme.dark ? darkBackgroundImage : lightBackgroundImage}
+          resizeMode="cover"
+          style={styles.fullFlex}
+        >
+          {/* Main message area */}
+          <View style={styles.fullFlex}>
+            <MessageList
+              ref={messageListRef}
+              messages={messages.map(msg => ({
+                ...msg,
+                messageRef: msg.messageRef ? {
+                  ...msg.messageRef,
+                  // Clean AI message text
+                  text: processMessageText(msg)
+                } : msg.messageRef
+              }))}
+              myPersonId={myPersonId}
+              onLoadMore={loadNextBatch}
+              isGenerating={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
+              emptyMessage={error || tMessages('empty')}
+              loadingMessage={isGenerating ? tMessages('generating') : tMessages('loading')}
+              contentContainerStyle={{ 
+                paddingTop: showTopicName ? 10 : 5,
+                paddingBottom: insets.bottom + 80,
+              }}
+              onShowSignatures={handleShowSignatures}
+              onScrollPositionChange={handleScrollPositionChange}
+              autoScrollToBottom={shouldAutoScroll}
+              inputHeight={inputMeasurements.current.height || 60}
+              getSenderName={getSenderName}
+            />
+          </View>
+          
+          {/* Scroll to bottom button - only shows when not at bottom */}
+          {!isAtBottom && (
+            <TouchableOpacity 
+              style={styles.scrollButton} 
+              onPress={scrollToBottom}
+              activeOpacity={0.7}
+            >
+              <View style={{
+                backgroundColor: theme.colors.primary,
+                width: 36,
+                height: 36,
+                borderRadius: 18,
+                justifyContent: 'center',
+                alignItems: 'center',
+              }}>
+                <MaterialCommunityIcons name="chevron-down" size={28} color="white" />
+              </View>
+            </TouchableOpacity>
+          )}
+          
+          {/* Loading indicator container */}
+          {renderLoadingIndicator()}
+          
+          {/* Input toolbar */}
+          <View 
+            ref={inputContainerRef}
+            style={styles.inputWrapper}
+            onLayout={(event) => {
+              const { height } = event.nativeEvent.layout;
+              inputMeasurements.current = { 
+                ...inputMeasurements.current, 
+                height,
+                y: event.nativeEvent.layout.y
+              };
+            }}
+          >
+            <InputToolbar
+              isProcessing={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
+              onSend={handleSendMessage}
+              onFileChange={handleFileSelected}
+            />
+          </View>
+        </ImageBackground>
+      </KeyboardAvoidingView>
+    </View>
+  );
+} 

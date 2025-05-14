@@ -331,7 +331,16 @@ export class ChatModel {
       return;
     }
 
-    console.log(`[ChatModel] Refreshing messages for topic: ${this.currentTopicId}`);
+    // Skip if already refreshing to prevent multiple concurrent refreshes
+    if (this.isRefreshing) {
+      console.log(`[ChatModel] Already refreshing messages for topic ${this.currentTopicId}, skipping duplicate refresh`);
+      return;
+    }
+
+    console.log(`[ChatModel:refreshMessages] Refreshing topic: ${this.currentTopicId}`);
+    
+    // Set refreshing flag
+    this.isRefreshing = true;
     
     try {
       // Set loading state
@@ -341,20 +350,21 @@ export class ChatModel {
       const myId = await this.leuteModel.myMainIdentity();
       
       // Get all messages for the current topic/channel
+      console.log(`[ChatModel:refreshMessages] Calling channelManager.getObjectsWithType for topic ${this.currentTopicId}`);
       const messageObjects = await this.channelManager.getObjectsWithType('ChatMessage' as any, {
         channelId: this.currentTopicId,
         orderBy: Order.Descending,
         limit: 50  // Get a reasonable batch size
       } as any);
       
-      console.log(`[ChatModel] Retrieved ${messageObjects.length} messages for topic ${this.currentTopicId}`);
+      console.log(`[ChatModel:refreshMessages] Retrieved ${messageObjects.length} raw message objects for topic ${this.currentTopicId}`);
       
       // Debug log message hash IDs to help diagnose issues
       if (messageObjects.length > 0) {
-        console.log('[ChatModel] Message IDs in channel:');
+        console.log('[ChatModel:refreshMessages] Message IDs in channel:');
         messageObjects.forEach((msg, idx) => {
           if (msg.dataHash) {
-            console.log(`[ChatModel] Message #${idx}: ${msg.dataHash.substring(0, 8)}, time: ${msg.creationTime}`);
+            console.log(`[ChatModel:refreshMessages] Message #${idx}: ${msg.dataHash.substring(0, 8)}, time: ${msg.creationTime}`);
           }
         });
       }
@@ -448,8 +458,9 @@ export class ChatModel {
     } catch (error) {
       console.error('[ChatModel] Error refreshing messages:', error);
     } finally {
-      // Reset loading state
+      // Reset flags
       this._isLoading = false;
+      this.isRefreshing = false;
       this.onLoadingStateChanged.emit(false);
     }
   }
@@ -588,6 +599,88 @@ export class ChatModel {
   }
 
   /**
+   * Load the next batch of older messages for pagination
+   * @param beforeTimestamp Optional timestamp to load messages before
+   * @param limit Number of messages to load per batch
+   */
+  async loadNextBatch(beforeTimestamp?: number, limit: number = 20): Promise<boolean> {
+    if (!this.currentTopicId) {
+      console.warn('[ChatModel] Cannot load next batch: No current topic ID');
+      return false;
+    }
+
+    console.log(`[ChatModel] Loading next batch of messages for topic ${this.currentTopicId}`);
+    
+    if (this._isLoading) {
+      console.log('[ChatModel] Already loading messages, skipping duplicate load');
+      return false;
+    }
+    
+    try {
+      this._isLoading = true;
+      this.onLoadingStateChanged.emit(true);
+      
+      // Check if we have the aiAssistantModel reference
+      if (!this.aiAssistantModel) {
+        console.warn('[ChatModel] AIAssistantModel not available, falling back to regular channelManager query');
+        
+        // Use channelManager directly as fallback
+        const messageObjects = await this.channelManager.getObjectsWithType('ChatMessage' as any, {
+          channelId: this.currentTopicId,
+          orderBy: Order.Descending,
+          limit: limit,
+          before: beforeTimestamp ? new Date(beforeTimestamp) : undefined
+        } as any);
+        
+        console.log(`[ChatModel] Loaded ${messageObjects.length} additional messages directly from channelManager`);
+        
+        // Process and add these messages
+        if (messageObjects.length > 0) {
+          await this.refreshMessages(); // Use existing refresh logic
+          return true;
+        }
+        
+        return false;
+      }
+      
+      // Use AIAssistantModel's loadMoreMessages method if available
+      if (typeof this.aiAssistantModel.loadMoreMessages === 'function') {
+        console.log(`[ChatModel] Using AIAssistantModel.loadMoreMessages for pagination`);
+        
+        const additionalMessages = await this.aiAssistantModel.loadMoreMessages(
+          this.currentTopicId,
+          beforeTimestamp,
+          limit
+        );
+        
+        console.log(`[ChatModel] Loaded ${additionalMessages.length} additional messages from AIAssistantModel`);
+        
+        if (additionalMessages.length > 0) {
+          // Refresh messages to incorporate the new ones
+          await this.refreshMessages();
+          return true;
+        }
+        
+        // No more messages
+        this._hasMoreMessages = false;
+        return false;
+      } else {
+        console.warn('[ChatModel] AIAssistantModel does not have loadMoreMessages method');
+        
+        // Fallback to refreshMessages
+        await this.refreshMessages();
+        return true;
+      }
+    } catch (error) {
+      console.error('[ChatModel] Error loading next batch of messages:', error);
+      return false;
+    } finally {
+      this._isLoading = false;
+      this.onLoadingStateChanged.emit(false);
+    }
+  }
+
+  /**
    * Check if a sender is an AI model by using AIAssistantModel
    * @param senderId - The ID of the sender to check
    * @returns true if the sender is an AI model (LLM)
@@ -703,16 +796,12 @@ export class ChatModel {
     // Check for system certificate in attachments
     if (message.attachments) {
       if (hasSystemCertificate(message.attachments)) {
+        // Set the isSystem property when certificate is found
+        (message as any).isSystem = true;
         return true;
       }
     } else {
       console.warn(`[ChatModel] Message missing attachments property for system message validation`);
-    }
-    
-    // Text-based heuristic for system messages (fallback if no certificate)
-    const text = message.text || '';
-    if (text.startsWith('[SYSTEM]') || text.startsWith('System:')) {
-      return true;
     }
     
     // All validations failed

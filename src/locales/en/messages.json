@@ -19,5 +19,7 @@
   },
   "empty": "No messages yet",
   "loading": "Loading messages...",
+  "generating": "Generating response...",
+  "creatingMessage": "Creating Message",
   "error": "Failed to load messages"
 } 

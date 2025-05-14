@@ -32,7 +32,7 @@ export interface LLM {
   createdAt: string;
   lastUsed: string;
   size: number;
-  capabilities: Array<'chat' | 'inference'>;
+  capabilities: Array<'chat' | 'inference' | 'embedding' | 'functions' | 'tools' | 'rag' | 'vision' | 'multimodal'>;
   lastInitialized: number;
   usageCount: number;
   
@@ -53,13 +53,14 @@ export interface LLM {
   thinkingSeparatorTokens?: string[];  // Custom tokens that mark thinking sections
   
   // Optional properties
-  personId?: SHA256IdHash<Person>;
+  personId?: string | SHA256IdHash<Person>; // Accept both string and SHA256IdHash for personId
   architecture?: string;
   contextLength?: number;
   quantization?: string;
   checksum?: string;
   provider?: string;
   downloadUrl?: string;
+  modelPath?: string;                  // Path to the model file
   $versionHash$?: string;
 }
 

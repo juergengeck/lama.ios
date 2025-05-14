@@ -5,6 +5,8 @@ import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
+import { useTranslation } from 'react-i18next';
+import { Namespaces } from '@src/i18n/namespaces';
 
 export interface InputToolbarProps {
   /**
@@ -31,11 +33,14 @@ export interface InputToolbarProps {
 export function InputToolbar({ 
   onSend, 
   isProcessing = false,
-  placeholder = 'Type a message...',
+  placeholder,
   onFileChange
 }: InputToolbarProps) {
   // Component instance ID for tracking (stable across renders)
   const instanceId = React.useRef(`input-${Math.random().toString(36).substring(2, 10)}`);
+  
+  // Get translations
+  const { t } = useTranslation(Namespaces.CHAT);
   
   // Log creation only once
   React.useEffect(() => {
@@ -229,17 +234,17 @@ export function InputToolbar({
           <Menu.Item
             leadingIcon="image"
             onPress={handleImagePick}
-            title="Choose Image"
+            title={t('input.chooseImage')}
           />
           <Menu.Item
             leadingIcon="camera"
             onPress={handleCameraCapture}
-            title="Take Photo"
+            title={t('input.takePhoto')}
           />
           <Menu.Item
             leadingIcon="file"
             onPress={handleDocumentPick}
-            title="Choose File"
+            title={t('input.chooseFile')}
           />
         </Menu>
       )}
@@ -248,7 +253,7 @@ export function InputToolbar({
         <TextInput
           ref={inputRef}
           style={styles.input}
-          placeholder={placeholder}
+          placeholder={placeholder || t('input.placeholder')}
           placeholderTextColor={theme.colors.onSurfaceVariant}
           value={message}
           onChangeText={setMessage}

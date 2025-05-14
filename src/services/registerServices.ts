@@ -5,7 +5,6 @@
  */
 
 import { NetworkConnectivityService } from './NetworkConnectivityService';
-import { getUDPManager } from '../models/network/UDPSingleton';
 import Debug from 'debug';
 import { createDeviceSettingsService, createDefaultDeviceSettingsService } from './createDeviceSettingsService';
 import { ModelService } from './ModelService';
@@ -41,11 +40,6 @@ export function registerServices(appModel: any, customDeviceSettingsService?: an
       
       debug('NetworkConnectivityService created');
     }
-    
-    // Initialize UDP manager in the background
-    getUDPManager().catch(error => {
-      console.error('[Services] Failed to initialize UDPManager:', error);
-    });
     
     // Handle device settings service
     let deviceSettingsService = customDeviceSettingsService;

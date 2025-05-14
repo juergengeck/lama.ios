@@ -101,7 +101,7 @@ declare module '@refinio/one.core' {
             setValue(key: string, value: string): Promise<void>;
         };
     }
-    export function useOne(): {
+    export function useModel(): {
         model: Model;
     };
 }

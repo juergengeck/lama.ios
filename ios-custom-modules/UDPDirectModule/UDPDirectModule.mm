@@ -1,3 +1,12 @@
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+// IMPORTANT: UDPModuleCompat.h must be imported before any other headers
+// that might include C++ standard library headers with different settings.
+#import "../UDPModule/UDPModuleCompat.h"
+
+#include "UDPDirectModuleCompat.h"
+
 /**
  * ========================================================================
  * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
@@ -16,9 +25,7 @@
  * 
  * ========================================================================
  * 
- * UDPDirectModule.mm - Implementation of the UDPDirect native module
- * This file implements the UDPDirectModule class that provides direct access
- * to UDP sockets with minimal overhead for high-performance applications.
+ * UDPDirectModule.mm - Implementation of the JSI-based UDP module for direct memory access
  */
 
 #import "UDPDirectModule.h"
@@ -28,39 +35,50 @@
 #import <React/RCTUtils.h>
 #import <Network/Network.h>
 
+// C++ system headers
+#include <cstring> // For memset
+#include <sys/socket.h> // For socket() and friends
+#include <netinet/in.h> // For sockaddr_in, htons, IPPROTO_UDP
+#include <arpa/inet.h>  // For inet_pton
+#include <unistd.h>     // For close() in destructor
+#include <functional>   // For std::function
+#include <string>       // For std::string
+#include <unordered_map> // For std::unordered_map
+#include <memory>       // For std::shared_ptr
+
 // CRITICAL FIX: Forward declare RCTCallableJSModules instead of importing it
 @class RCTCallableJSModules;
 
 // Add these JSI-related includes
 #import <jsi/jsi.h>
-#import <ReactCommon/RCTTurboModule.h>
-
-// Ensure the C++ function is properly exposed for the linker
-extern "C" {
-  void installUDPDirectModule(facebook::jsi::Runtime& rt);
-}
+#import <React-NativeModulesApple/ReactCommon/RCTTurboModule.h>
 
 // Simple buffer management without BufferPoolManager
-@interface UDPDirectModule()
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSMutableData *> *buffers;
-@property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *directSockets;
-@property (nonatomic, assign) int nextBufferId;
-@property (nonatomic, assign) BOOL hasListeners;
-@end
+@implementation UDPDirectModuleObjC
+{
+    NSMutableDictionary<NSNumber *, NSMutableData *> *_buffers;
+    BOOL _hasListeners;
+}
 
-@implementation UDPDirectModule
+// Note: We're using explicit module registration via RCTModuleProvider instead of RCT_EXPORT_MODULE
+// RCT_EXPORT_MODULE();
 
-RCT_EXPORT_MODULE();
+// Add RCTModuleProvider protocol implementation
++ (Class)moduleClass {
+  return [UDPDirectModuleObjC class];
+}
+
++ (NSString *)moduleName {
+  return @"UDPDirectModule";
+}
 
 - (instancetype)init {
-  if (self = [super init]) {
-    _buffers = [NSMutableDictionary dictionary];
-    _directSockets = [NSMutableDictionary dictionary];
-    _nextBufferId = 1;
-    _hasListeners = NO;
-    RCTLogInfo(@"UDPDirectModule initialized");
-  }
-  return self;
+    self = [super init];
+    if (self) {
+        _buffers = [NSMutableDictionary dictionary];
+        _hasListeners = NO;
+    }
+    return self;
 }
 
 + (BOOL)requiresMainQueueSetup {
@@ -69,34 +87,19 @@ RCT_EXPORT_MODULE();
 
 - (void)startObserving {
   [super startObserving];
-  self.hasListeners = YES;
+  _hasListeners = YES;
   RCTLogInfo(@"UDPDirectModule: startObserving called, listeners registered");
-  
-  // Don't automatically send a test event - this is causing crashes
-  // dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-  //   NSDictionary *testEvent = [self createEventWithType:@"test" 
-  //                                             socketId:@1 
-  //                                             address:@"127.0.0.1" 
-  //                                                port:@0 
-  //                                               extra:@{@"isTest": @YES}];
-  //   [self sendEventWithName:@"udpDirect" body:testEvent];
-  //   RCTLogInfo(@"UDPDirectModule: Sent test event: %@", testEvent);
-  // });
 }
 
 - (void)stopObserving {
   [super stopObserving];
-  self.hasListeners = NO;
+  _hasListeners = NO;
   RCTLogInfo(@"UDPDirectModule: stopObserving called, no more listeners");
 }
 
 // Fix event structure with consistent field sizes
 - (NSArray<NSString *> *)supportedEvents {
-  return @[
-    @"udpDirect", 
-    @"directMessage", 
-    @"directMessage-1"
-  ];
+  return @[@"udp-direct-message", @"udp-direct-error"];
 }
 
 // Improved helper method to create consistent event structure with required fields
@@ -134,8 +137,8 @@ RCT_EXPORT_MODULE();
 - (void)emitEvent:(NSString *)eventType 
         withSocketId:(NSNumber *)socketId 
         andPayload:(NSDictionary *)payload {
-  if (!self.hasListeners) {
-    RCTLogInfo(@"UDPDirectModule: No listeners registered, skipping event emission");
+  if (!_hasListeners) {
+    RCTLogInfo(@"UDPDirectModule: No listeners registered, skipping event emission (_hasListeners is false)");
     return;
   }
   
@@ -201,97 +204,127 @@ RCT_EXPORT_MODULE();
   return event;
 }
 
-#pragma mark - Buffer Management
-
-RCT_EXPORT_METHOD(createBuffer:(nonnull NSNumber *)size
-                  resolver:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject) {
-  @synchronized (self) {
-    if ([size intValue] <= 0) {
-      reject(@"invalid_size", @"Buffer size must be greater than 0", nil);
-      return;
-    }
-    
+// Buffer management methods
+- (nonnull NSNumber *)createBufferWithSize:(nonnull NSNumber *)size {
+    uint32_t bufferId = (uint32_t)_buffers.count + 1;
     NSMutableData *buffer = [NSMutableData dataWithLength:[size unsignedIntegerValue]];
+    _buffers[@(bufferId)] = buffer;
+    RCTLogInfo(@"UDPDirectModule: Created buffer %@ with size %@", @(bufferId), size);
+    return @(bufferId);
+}
+
+- (void)releaseBufferWithId:(nonnull NSNumber *)bufferId {
+    [_buffers removeObjectForKey:bufferId];
+    RCTLogInfo(@"UDPDirectModule: Released buffer %@", bufferId);
+}
+
+- (nonnull NSNumber *)getBufferSizeWithId:(nonnull NSNumber *)bufferId {
+    NSMutableData *buffer = _buffers[bufferId];
     if (!buffer) {
-      reject(@"allocation_failed", @"Failed to allocate buffer", nil);
-      return;
+        RCTLogError(@"UDPDirectModule: Buffer %@ not found", bufferId);
+        return @(0);
     }
-    
-    NSNumber *bufferId = @(self.nextBufferId++);
-    self.buffers[bufferId] = buffer;
-    
-    RCTLogInfo(@"Created buffer %@ with size %@", bufferId, size);
-    resolve(bufferId);
-  }
+    return @(buffer.length);
 }
 
-RCT_EXPORT_METHOD(releaseBuffer:(nonnull NSNumber *)bufferId
-                  resolver:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject) {
-  @synchronized (self) {
-    if (self.buffers[bufferId]) {
-      [self.buffers removeObjectForKey:bufferId];
-      RCTLogInfo(@"Released buffer %@", bufferId);
-      resolve(@YES);
+- (void)resizeBufferWithId:(nonnull NSNumber *)bufferId toSize:(nonnull NSNumber *)newSize {
+    NSMutableData *buffer = _buffers[bufferId];
+    if (!buffer) {
+        RCTLogError(@"UDPDirectModule: Buffer %@ not found", bufferId);
+        return;
+    }
+    [buffer setLength:[newSize unsignedIntegerValue]];
+    RCTLogInfo(@"UDPDirectModule: Resized buffer %@ to %@", bufferId, newSize);
+}
+
+- (nullable NSData *)getBufferDataWithId:(nonnull NSNumber *)bufferId {
+    NSMutableData *buffer = _buffers[bufferId];
+    if (!buffer) {
+        RCTLogError(@"UDPDirectModule: Buffer %@ not found", bufferId);
+        return nil;
+    }
+    return [buffer copy];
+}
+
+- (void)updateBufferWithId:(nonnull NSNumber *)bufferId withData:(nonnull NSData *)data {
+    NSMutableData *buffer = _buffers[bufferId];
+    if (!buffer) {
+        RCTLogError(@"UDPDirectModule: Buffer %@ not found", bufferId);
+        return;
+    }
+    
+    if (data.length <= buffer.length) {
+        [buffer replaceBytesInRange:NSMakeRange(0, data.length) withBytes:data.bytes];
     } else {
-      RCTLogWarn(@"Attempted to release non-existent buffer %@", bufferId);
-      reject(@"invalid_buffer", @"Buffer does not exist", nil);
+        [buffer setLength:0];
+        [buffer appendData:data];
     }
-  }
+    
+    RCTLogInfo(@"UDPDirectModule: Updated buffer %@ with %lu bytes", bufferId, (unsigned long)data.length);
 }
 
-#pragma mark - UDP Direct Operations
-
-RCT_EXPORT_METHOD(sendDirect:(nonnull NSNumber *)socketId
-                  bufferId:(nonnull NSNumber *)bufferId
-                  length:(nonnull NSNumber *)length
-                  host:(nonnull NSString *)host
-                  port:(nonnull NSNumber *)port
-                  resolver:(nonnull RCTPromiseResolveBlock)resolve
-                  rejecter:(nonnull RCTPromiseRejectBlock)reject) {
-  // This is a stub implementation - in a real implementation, you would send the UDP packet
-  RCTLogInfo(@"sendDirect called with socketId: %@, bufferId: %@, length: %@, host: %@, port: %@",
-             socketId, bufferId, length, host, port);
-  
-  // Check if buffer exists
-  NSMutableData *buffer = self.buffers[bufferId];
-  if (!buffer) {
-    reject(@"invalid_buffer", @"Buffer does not exist", nil);
-    return;
-  }
-  
-  // Check if socket is registered
-  if (!self.directSockets[socketId]) {
-    reject(@"invalid_socket", @"Socket is not registered for direct messages", nil);
-    return;
-  }
-  
-  // In a real implementation, you would send the UDP packet here
-  // For now, we'll just resolve with success
-  resolve(@YES);
+// Direct UDP operations
+- (void)sendDirect:(nonnull NSNumber *)socketId
+          bufferId:(nonnull NSNumber *)bufferId
+            length:(nonnull NSNumber *)length
+             host:(nonnull NSString *)host
+             port:(nonnull NSNumber *)port
+         resolver:(nonnull RCTPromiseResolveBlock)resolve
+         rejecter:(nonnull RCTPromiseRejectBlock)reject {
+    RCTLogInfo(@"UDPDirectModule: sendDirect called for socket %@ to %@:%@", socketId, host, port);
+    
+    // Get the buffer data
+    NSMutableData *buffer = _buffers[bufferId];
+    if (!buffer) {
+        reject(@"ERR_BUFFER_NOT_FOUND", 
+               [NSString stringWithFormat:@"Buffer %@ not found", bufferId], 
+               nil);
+        return;
+    }
+    
+    // Limit the length to the buffer size
+    NSUInteger dataLength = MIN([length unsignedIntegerValue], buffer.length);
+    
+    // TODO: Implementation of direct sending will go here in Phase 2
+    // For now, just mock it with a success response
+    resolve(@(dataLength));
 }
 
-#pragma mark - Socket Registration
-
-RCT_EXPORT_METHOD(registerDirectMessages:(nonnull NSNumber *)socketId
-                  resolver:(nonnull RCTPromiseResolveBlock)resolve
-                  rejecter:(nonnull RCTPromiseRejectBlock)reject) {
-  @synchronized (self) {
-    self.directSockets[socketId] = @YES;
-    RCTLogInfo(@"Registered socket %@ for direct messages", socketId);
+// Socket registration for direct messages
+- (void)registerDirectMessages:(nonnull NSNumber *)socketId
+                      resolver:(nonnull RCTPromiseResolveBlock)resolve
+                      rejecter:(nonnull RCTPromiseRejectBlock)reject {
+    RCTLogInfo(@"UDPDirectModule: registerDirectMessages called for socket %@", socketId);
+    
+    // TODO: Implementation of direct socket registration will go here in Phase 2
     resolve(@YES);
-  }
 }
 
-RCT_EXPORT_METHOD(unregisterDirectMessages:(nonnull NSNumber *)socketId
-                  resolver:(nonnull RCTPromiseResolveBlock)resolve
-                  rejecter:(nonnull RCTPromiseRejectBlock)reject) {
-  @synchronized (self) {
-    [self.directSockets removeObjectForKey:socketId];
-    RCTLogInfo(@"Unregistered socket %@ from direct messages", socketId);
+- (void)unregisterDirectMessages:(nonnull NSNumber *)socketId
+                        resolver:(nonnull RCTPromiseResolveBlock)resolve
+                        rejecter:(nonnull RCTPromiseRejectBlock)reject {
+    RCTLogInfo(@"UDPDirectModule: unregisterDirectMessages called for socket %@", socketId);
+    
+    // TODO: Implementation of direct socket unregistration will go here in Phase 2
     resolve(@YES);
-  }
+}
+
+#pragma mark - RCTTurboModuleWithJSIBindings (for RN >= 0.75)
+
+- (void)installJSIBindingsWithRuntime:(facebook::jsi::Runtime &)runtime {
+    RCTLogInfo(@"UDPDirectModule (ObjC): installJSIBindingsWithRuntime called. Calling extern C installUDPDirectModule.");
+    installUDPDirectModule(runtime, self); // Pass self
+}
+
+#pragma mark - RCTTurboModule
+
+// This links the Objective-C class to the C++ TurboModule binding
+- (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:
+    (const facebook::react::ObjCTurboModule::InitParams &)params {
+    // For direct JSI modules like this one, we don't need a TurboModule implementation
+    // since our installJSIBindingsWithRuntime method handles the JSI setup directly.
+    // Return nullptr in this case.
+    return nullptr;
 }
 
 @end
@@ -299,79 +332,153 @@ RCT_EXPORT_METHOD(unregisterDirectMessages:(nonnull NSNumber *)socketId
 #pragma mark - C++ Implementation
 
 // C++ implementation of UDPDirectModuleImpl
-UDPDirectModuleImpl::UDPDirectModuleImpl(facebook::jsi::Runtime& rt) : runtime_(rt) {
+UDPDirectModuleImpl::UDPDirectModuleImpl(facebook::jsi::Runtime& rt, UDPDirectModuleObjCPointer objcModule)
+    : runtime_(rt), objcModuleInstance_(objcModule) {
   RCTLogInfo(@"UDPDirectModuleImpl initialized");
+  // Initialize directSockets_ and socketFds_ maps as empty
 }
 
 UDPDirectModuleImpl::~UDPDirectModuleImpl() {
   RCTLogInfo(@"UDPDirectModuleImpl destroyed");
+  // Cleanup: Close any managed sockets in socketFds_
+  for (auto const& [jsiSocketId, nativeFd] : socketFds_) {
+    if (nativeFd >= 0) {
+      close(nativeFd);
+    }
+  }
+  socketFds_.clear();
+  directSockets_.clear();
 }
 
 std::shared_ptr<SharedBufferHostObject> UDPDirectModuleImpl::createBuffer(size_t size) {
   RCTLogInfo(@"UDPDirectModuleImpl::createBuffer called with size %zu", size);
-  
-  // Create a new buffer directly without using BufferPoolManager
-  void* data = malloc(size);
-  if (!data) {
-    RCTLogError(@"Failed to allocate buffer of size %zu", size);
-    return nullptr;
+  if (!objcModuleInstance_) {
+    throw facebook::jsi::JSError(runtime_, "UDPDirectModuleImpl::createBuffer: Objective-C module instance is null.");
   }
-  
-  // Initialize buffer with zeros
-  memset(data, 0, size);
-  
-  // Create and return a SharedBufferHostObject
-  return std::make_shared<SharedBufferHostObject>(data, size, size);
+  NSNumber* bufferIdObjC = [objcModuleInstance_ createBufferWithSize:@(size)];
+  int bufferId = [bufferIdObjC intValue];
+  // Pass the objcModuleInstance_ to SharedBufferHostObject so it can call back for buffer operations
+  return std::make_shared<SharedBufferHostObject>(runtime_, objcModuleInstance_, bufferId);
 }
 
 void UDPDirectModuleImpl::releaseBuffer(std::shared_ptr<SharedBufferHostObject> buffer) {
-  if (buffer) {
-    RCTLogInfo(@"UDPDirectModuleImpl::releaseBuffer called");
-    // The SharedBufferHostObject will handle freeing the memory in its destructor
-  }
-}
-
-void UDPDirectModuleImpl::sendDirect(int socketId, std::shared_ptr<SharedBufferHostObject> buffer, 
-                                    const std::string& address, int port) {
-  RCTLogInfo(@"UDPDirectModuleImpl::sendDirect called with socketId %d, address %s, port %d", 
-             socketId, address.c_str(), port);
-  
-  // Check if socket is registered
-  auto it = directSockets_.find(socketId);
-  if (it == directSockets_.end()) {
-    RCTLogError(@"Socket %d is not registered for direct messages", socketId);
+  if (!buffer) {
+    RCTLogError(@"UDPDirectModuleImpl::releaseBuffer called with null buffer");
     return;
   }
   
-  // In a real implementation, you would send the UDP packet here
+  if (!objcModuleInstance_) {
+    RCTLogError(@"UDPDirectModuleImpl::releaseBuffer: Objective-C module instance is null");
+    return;
+  }
+  
+  int bufferId = buffer->getBufferId();
+  [objcModuleInstance_ releaseBufferWithId:@(bufferId)];
+  RCTLogInfo(@"UDPDirectModuleImpl::releaseBuffer called for buffer %d", bufferId);
 }
 
-void UDPDirectModuleImpl::registerDirectSocket(int socketId) {
-  RCTLogInfo(@"UDPDirectModuleImpl::registerDirectSocket called with socketId %d", socketId);
-  directSockets_[socketId] = true;
+// Create a native socket for direct use
+int UDPDirectModuleImpl::createAndStoreSocket() {
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        throw facebook::jsi::JSError(runtime_, "Failed to create native socket for direct use.");
+    }
+    // Make socket non-blocking
+    int flags = fcntl(fd, F_GETFL, 0);
+    fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    
+    return fd;
 }
 
-void UDPDirectModuleImpl::unregisterDirectSocket(int socketId) {
-  RCTLogInfo(@"UDPDirectModuleImpl::unregisterDirectSocket called with socketId %d", socketId);
-  directSockets_.erase(socketId);
+void UDPDirectModuleImpl::sendDirect(int jsiSocketId, std::shared_ptr<SharedBufferHostObject> bufferHostObject, 
+                                    const std::string& address, int port) {
+  RCTLogInfo(@"UDPDirectModuleImpl::sendDirect called with JSI socketId %d, address %s, port %d", 
+             jsiSocketId, address.c_str(), port);
+  
+  if (!objcModuleInstance_) {
+    throw facebook::jsi::JSError(runtime_, "UDPDirectModuleImpl::sendDirect: Objective-C module instance is null.");
+  }
+  if (!bufferHostObject) {
+    throw facebook::jsi::JSError(runtime_, "UDPDirectModuleImpl::sendDirect: SharedBufferHostObject is null.");
+  }
+
+  // Get the native file descriptor for the given JSI socket ID
+  auto it = socketFds_.find(jsiSocketId);
+  if (it == socketFds_.end() || it->second < 0) {
+    RCTLogError(@"UDPDirectModuleImpl::sendDirect: JSI Socket ID %d is not registered or invalid.", jsiSocketId);
+    throw facebook::jsi::JSError(runtime_, "sendDirect: Invalid or unregistered JSI socket ID.");
+  }
+  int nativeFd = it->second;
+
+  // Get NSData from SharedBufferHostObject via the Objective-C module
+  NSData* data = [objcModuleInstance_ getBufferDataWithId:@(bufferHostObject->getBufferId())];
+  if (!data) {
+      throw facebook::jsi::JSError(runtime_, "UDPDirectModuleImpl::sendDirect: Failed to get data from buffer ID.");
+  }
+
+  struct sockaddr_in serverAddr;
+  memset(&serverAddr, 0, sizeof(serverAddr));
+  serverAddr.sin_family = AF_INET;
+  serverAddr.sin_port = htons(port);
+  if (inet_pton(AF_INET, address.c_str(), &serverAddr.sin_addr) <= 0) {
+      throw facebook::jsi::JSError(runtime_, "Invalid address for sendDirect");
+  }
+
+  ssize_t bytesSent = sendto(nativeFd, [data bytes], [data length], 0, (struct sockaddr *)&serverAddr, sizeof(serverAddr));
+  if (bytesSent < 0) {
+      RCTLogError(@"UDPDirectModuleImpl::sendDirect: sendto failed with errno %d", errno);
+      throw facebook::jsi::JSError(runtime_, "sendDirect: sendto failed.");
+  }
+  RCTLogInfo(@"UDPDirectModuleImpl::sendDirect: Sent %zd bytes to %s:%d from fd %d", bytesSent, address.c_str(), port, nativeFd);
+}
+
+void UDPDirectModuleImpl::registerDirectSocket(int jsiSocketId) {
+  RCTLogInfo(@"UDPDirectModuleImpl::registerDirectSocket called with JSI socketId %d", jsiSocketId);
+  if (socketFds_.count(jsiSocketId)) {
+      // Already registered, close existing socket first
+      int existingFd = socketFds_[jsiSocketId];
+      if (existingFd >= 0) {
+          close(existingFd);
+      }
+  }
+  
+  int nativeFd = createAndStoreSocket();
+  socketFds_[jsiSocketId] = nativeFd;
+  directSockets_[jsiSocketId] = true;
+  RCTLogInfo(@"UDPDirectModuleImpl::registerDirectSocket: Registered JSI Socket ID %d with native fd %d", jsiSocketId, nativeFd);
+}
+
+void UDPDirectModuleImpl::unregisterDirectSocket(int jsiSocketId) {
+  RCTLogInfo(@"UDPDirectModuleImpl::unregisterDirectSocket called with JSI socketId %d", jsiSocketId);
+  auto it = socketFds_.find(jsiSocketId);
+  if (it != socketFds_.end()) {
+    if (it->second >= 0) {
+      close(it->second);
+      RCTLogInfo(@"UDPDirectModuleImpl::unregisterDirectSocket: Closed native fd %d for JSI Socket ID %d", it->second, jsiSocketId);
+    }
+    socketFds_.erase(it);
+  } else {
+      RCTLogWarn(@"UDPDirectModuleImpl::unregisterDirectSocket: JSI Socket ID %d not found.", jsiSocketId);
+  }
+  directSockets_.erase(jsiSocketId);
 }
 
 #pragma mark - JSI Installation
 
-extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
-  auto udpDirectModule = std::make_shared<UDPDirectModuleImpl>(rt);
+extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt, UDPDirectModuleObjCPointer objcModule) {
+  auto udpDirectModuleImplShared = std::make_shared<UDPDirectModuleImpl>(rt, objcModule);
   
   auto createBufferFunc = facebook::jsi::Function::createFromHostFunction(
     rt,
     facebook::jsi::PropNameID::forAscii(rt, "createBuffer"),
     1,  // size
-    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
+    [udpDirectModuleImplShared](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 1 || !args[0].isNumber()) {
         throw facebook::jsi::JSError(rt, "createBuffer requires a size parameter");
       }
       
       size_t size = static_cast<size_t>(args[0].asNumber());
-      auto buffer = udpDirectModule->createBuffer(size);
+      auto buffer = udpDirectModuleImplShared->createBuffer(size);
       
       if (!buffer) {
         throw facebook::jsi::JSError(rt, "Failed to create buffer");
@@ -385,7 +492,7 @@ extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
     rt,
     facebook::jsi::PropNameID::forAscii(rt, "releaseBuffer"),
     1,  // buffer
-    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
+    [udpDirectModuleImplShared](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 1 || !args[0].isObject()) {
         throw facebook::jsi::JSError(rt, "releaseBuffer requires a buffer parameter");
       }
@@ -397,7 +504,7 @@ extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
         throw facebook::jsi::JSError(rt, "Invalid buffer object");
       }
       
-      udpDirectModule->releaseBuffer(buffer);
+      udpDirectModuleImplShared->releaseBuffer(buffer);
       return facebook::jsi::Value(true);
     }
   );
@@ -406,7 +513,7 @@ extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
     rt,
     facebook::jsi::PropNameID::forAscii(rt, "sendDirect"),
     4,  // socketId, buffer, address, port
-    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
+    [udpDirectModuleImplShared](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 4 || !args[0].isNumber() || !args[1].isObject() || 
           !args[2].isString() || !args[3].isNumber()) {
         throw facebook::jsi::JSError(rt, "sendDirect requires socketId, buffer, address, and port parameters");
@@ -422,7 +529,7 @@ extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
         throw facebook::jsi::JSError(rt, "Invalid buffer object");
       }
       
-      udpDirectModule->sendDirect(socketId, buffer, address, port);
+      udpDirectModuleImplShared->sendDirect(socketId, buffer, address, port);
       return facebook::jsi::Value(true);
     }
   );
@@ -431,13 +538,13 @@ extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
     rt,
     facebook::jsi::PropNameID::forAscii(rt, "registerDirectSocket"),
     1,  // socketId
-    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
+    [udpDirectModuleImplShared](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 1 || !args[0].isNumber()) {
         throw facebook::jsi::JSError(rt, "registerDirectSocket requires a socketId parameter");
       }
       
       int socketId = static_cast<int>(args[0].asNumber());
-      udpDirectModule->registerDirectSocket(socketId);
+      udpDirectModuleImplShared->registerDirectSocket(socketId);
       return facebook::jsi::Value(true);
     }
   );
@@ -446,13 +553,13 @@ extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
     rt,
     facebook::jsi::PropNameID::forAscii(rt, "unregisterDirectSocket"),
     1,  // socketId
-    [udpDirectModule](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
+    [udpDirectModuleImplShared](facebook::jsi::Runtime& rt, const facebook::jsi::Value& thisVal, const facebook::jsi::Value* args, size_t count) -> facebook::jsi::Value {
       if (count < 1 || !args[0].isNumber()) {
         throw facebook::jsi::JSError(rt, "unregisterDirectSocket requires a socketId parameter");
       }
       
       int socketId = static_cast<int>(args[0].asNumber());
-      udpDirectModule->unregisterDirectSocket(socketId);
+      udpDirectModuleImplShared->unregisterDirectSocket(socketId);
       return facebook::jsi::Value(true);
     }
   );
@@ -468,3 +575,6 @@ extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt) {
   // Install on global object
   rt.global().setProperty(rt, "UDPDirect", udpDirectObj);
 } 
+
+#pragma clang diagnostic pop  // Close the pragma directive opened at the top 
+#pragma clang diagnostic pop  // Close the pragma directive opened at the top 

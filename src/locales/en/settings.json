@@ -35,6 +35,7 @@
       "import": {
         "title": "Import Data",
         "description": "Import your data from a backup file",
+        "placeholder": "Select a file to import",
         "success": "Data imported successfully",
         "error": {
           "failed": "Failed to import data",
@@ -120,7 +121,16 @@
             "invalidFile": "Invalid model file",
             "noFile": "No file selected"
           }
-        }
+        },
+        "importFromFile": "Import from File",
+        "importFromFileDescription": "Select a local file to import the model",
+        "importFromUrl": "Import from URL",
+        "importFromUrlDescription": "Download a model from a remote location",
+        "modelUrl": "Model URL",
+        "noModelsTitle": "No AI Models",
+        "noModelsDescription": "You have no AI models installed. Import a model to get started.",
+        "deleteConfirmTitle": "Delete Model",
+        "deleteConfirmMessage": "Are you sure you want to delete this model? This action cannot be undone."
       },
       "recommended": "Recommended Models",
       "contact": {

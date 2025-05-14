@@ -3,22 +3,32 @@
  */
 import '@src/global/references';
 import '@src/initialization/preload';
+// Import i18n configuration
+import '../i18n';
+// Import enhanced i18n config separately to load all translations
+import '@src/i18n/config';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useCallback } from 'react';
 import { View, StyleSheet, ActivityIndicator } from 'react-native';
-import { Slot, SplashScreen } from 'expo-router';
-import { initializePlatform, createInstance } from '@src/initialization';
+import * as SplashScreen from 'expo-splash-screen';
+import { initializePlatform, createInstance, getAuthenticator } from '@src/initialization';
 import { AppThemeProvider } from '@src/providers/app/AppTheme';
 import { Text } from 'react-native-paper';
 import { Stack } from 'expo-router';
+import { AppModelProvider } from '@src/providers/app/AppModelProvider';
+import { ErrorBoundary } from '@src/components/ErrorBoundary';
+import { OneProvider } from '@src/providers/app/OneProvider';
 
 // Prevent splash screen from auto-hiding
-SplashScreen.preventAutoHideAsync();
+SplashScreen.preventAutoHideAsync().catch(e => {
+  console.warn('[RootLayout] Error preventing splash screen from hiding:', e);
+});
 
 // Track initialization at module level to prevent loops
 let isInitializing = false;
 let initPromise: Promise<any> | null = null;
 
+// This function gets the init promise or creates it if it doesn't exist
 function getInitPromise() {
   if (!initPromise) {
     console.log('[App] Creating initialization promise');
@@ -26,17 +36,22 @@ function getInitPromise() {
     initPromise = (async () => {
       console.log('[App] Starting one-time system initialization...');
       
-      // Initialize platform first
-      await initializePlatform();
-      
-      // Then create authenticator (will reuse if exists)
-      const auth = await createInstance();
-      
-      // Check auth state
-      console.log(`[App] Auth state after creation: ${auth.authState?.currentState || 'undefined'}`);
-      
-      // Return auth for later use - model initialization happens after login
-      return { auth };
+      try {
+        // Initialize platform first
+        await initializePlatform();
+        
+        // Then create authenticator (will reuse if exists)
+        const auth = await createInstance();
+        
+        // Check auth state
+        console.log(`[App] Auth state after creation: ${auth.authState?.currentState || 'undefined'}`);
+        
+        // Return auth for later use - model initialization happens after login
+        return { auth };
+      } catch (error) {
+        console.error('[App] Initialization error:', error);
+        throw error; // Re-throw to be caught by the caller
+      }
     })();
   }
   return initPromise;
@@ -47,7 +62,8 @@ export default function RootLayout() {
   const [authState, setAuthState] = useState<string | null>(null);
   const [initialized, setInitialized] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-
+  const [auth, setAuth] = useState<any>(null);
+  
   // Single initialization effect - ONLY runs once 
   useEffect(() => {
     // Guard against multiple initializations
@@ -75,19 +91,19 @@ export default function RootLayout() {
         const initialState = auth.authState.currentState;
         console.log('[RootLayout] Setting initial auth state:', initialState);
         
+        // Set auth instance for OneProvider
+        setAuth(auth);
+        
         // Set auth state in component
         setAuthState(initialState);
         
         // Set up listener for future auth state changes
-        unsubscribe = auth.authState.onStateChange((_, toState) => {
+        unsubscribe = auth.authState.onStateChange.listen((_, toState) => {
           console.log(`[RootLayout] Auth state changed to: ${toState}`);
           if (isMounted) {
             setAuthState(toState);
           }
         });
-        
-        // Hide splash screen
-        await SplashScreen.hideAsync();
         
         // Mark initialization as complete
         if (isMounted) {
@@ -99,6 +115,10 @@ export default function RootLayout() {
         console.error('[RootLayout] Initialization error:', err);
         if (isMounted) {
           setError(err as Error);
+        }
+      } finally {
+        // Always try to hide the splash screen
+        if (isMounted) {
           SplashScreen.hideAsync().catch(console.error);
         }
       }
@@ -123,36 +143,55 @@ export default function RootLayout() {
   }
   
   // Show loading state until initialization completes
-  if (!initialized) {
+  if (!initialized || !auth) {
     return (
       <View style={styles.container}>
         <ActivityIndicator size="large" />
+        <Text style={styles.loadingText}>Initializing...</Text>
       </View>
     );
   }
-  
-  // Once initialized, render the app with the AppThemeProvider
-  // We're NOT initializing models here - that happens after login in the auth routes
+
+  // Log the rendering of the main app structure
+  console.log('[RootLayout] Rendering app with auth state:', authState);
+
   return (
-    <AppThemeProvider>
-      <Stack>
-        <Stack.Screen 
-          name="index" 
-          redirect={true} 
-          options={{ headerShown: false }} 
-        />
-        <Stack.Screen 
-          name="(tabs)" 
-          redirect={!authState || authState !== 'logged_in'} 
-          options={{ headerShown: false }} 
-        />
-        <Stack.Screen 
-          name="(auth)" 
-          redirect={authState === 'logged_in'} 
-          options={{ headerShown: false }} 
-        />
-      </Stack>
-    </AppThemeProvider>
+    <ErrorBoundary>
+      <OneProvider authenticator={auth}>
+        <AppModelProvider>
+          <AppThemeProvider>
+            <Stack screenOptions={{ headerShown: false }}>
+              <Stack.Screen
+                name="index"
+                options={{
+                  headerShown: false,
+                }}
+              />
+              <Stack.Screen
+                name="(tabs)"
+                options={{
+                  headerShown: false,
+                }}
+              />
+              <Stack.Screen
+                name="(auth)"
+                options={{
+                  headerShown: false,
+                  animation: 'fade',
+                }}
+              />
+              <Stack.Screen
+                name="(screens)"
+                options={{
+                  headerShown: false,
+                  animation: 'slide_from_right',
+                }}
+              />
+            </Stack>
+          </AppThemeProvider>
+        </AppModelProvider>
+      </OneProvider>
+    </ErrorBoundary>
   );
 }
 
@@ -161,6 +200,11 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 16
+    padding: 16,
+    gap: 12
+  },
+  loadingText: {
+    marginTop: 8,
+    fontSize: 16
   }
 });

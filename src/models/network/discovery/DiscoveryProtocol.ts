@@ -15,6 +15,9 @@ import Debug from 'debug';
 // Initialize debug but don't enable it - controlled by message bus
 const debug = Debug('one:discovery:protocol');
 
+// Force enable debug for troubleshooting
+debug.enabled = true;
+
 /**
  * Discovery protocol configuration
  */
@@ -86,56 +89,169 @@ export class DiscoveryProtocol {
   }
   
   /**
+   * Create a fresh transport with proper error handling and diagnostics
+   * This method is used to create or recreate the transport when needed
+   * @param options Transport options to use
+   * @param retryCount Current retry count (for internal use)
+   * @returns true if successful, false otherwise
+   */
+  private async createFreshTransport(options?: QuicTransportOptions, retryCount = 0): Promise<boolean> {
+    // Maximum number of retries
+    const MAX_RETRIES = 1; // Only one retry to avoid infinite loops
+    
+    try {
+      console.log(`[DiscoveryProtocol] Creating fresh transport (retry ${retryCount}/${MAX_RETRIES})...`);
+      
+      // Create new transport instance
+      this.transport = new QuicTransport({
+        port: this.config.discoveryPort,
+        ...options
+      });
+      
+      // Initialize the transport
+      await this.transport.init();
+      
+      // Re-register handlers
+      this.transport.addService(NetworkServiceType.DISCOVERY_SERVICE, this.handleDiscoveryMessage.bind(this));
+      
+      this.transport.on('message', (data, rinfo, serviceType) => {
+        console.log(`[DiscoveryProtocol] Received unhandled message: serviceType=${serviceType}, from=${rinfo.address}:${rinfo.port}, size=${data.length}`);
+      });
+      
+      this.transport.on('error', (error) => {
+        debug('Transport error:', error);
+        console.error(`[DiscoveryProtocol] Transport error:`, error);
+        this.onError.emit(error instanceof Error ? error : new Error(String(error)));
+      });
+      
+      console.log(`[DiscoveryProtocol] Fresh transport created and initialized successfully`);
+      return true;
+    } catch (error: any) {
+      console.error(`[DiscoveryProtocol] Error creating fresh transport:`, error);
+      
+      // If we haven't exceeded the maximum number of retries, try with a different port
+      if (retryCount < MAX_RETRIES) {
+        const newPort = this.config.discoveryPort + 1 + retryCount;
+        console.log(`[DiscoveryProtocol] Retrying with port ${newPort}...`);
+        
+        // Update config to use new port
+        this.config.discoveryPort = newPort;
+        
+        // Retry with new port
+        return this.createFreshTransport({
+          port: newPort,
+          host: '0.0.0.0'
+        }, retryCount + 1);
+      }
+      
+      return false;
+    }
+  }
+
+  /**
    * Initialize the discovery protocol
    */
   public async init(): Promise<boolean> {
     debug('Initializing discovery protocol');
+    console.log(`[DiscoveryProtocol] Initializing with config: port=${this.config.discoveryPort}, broadcastAddress=${this.config.broadcastAddress}`);
     
     try {
-      // The port conflict occurs when a transport is already initialized but we try to initialize it again
-      // Since IQuicTransport doesn't expose an isInitialized() method, we'll use a safer approach
-      
-      // We'll attempt to initialize the transport with proper error handling
-      console.log(`[DiscoveryProtocol] Initializing transport with port ${this.config.discoveryPort}`);
-      
-      try {
-        // The transport's init() method should be idempotent and safely handle repeated calls
-        // If it's already initialized, it should return true without attempting to rebind
-        if (!await this.transport.init({
-          port: this.config.discoveryPort
-        })) {
-          throw new Error('Failed to initialize transport');
+      // Initialize transport if needed
+      if (!this.transport.isInitialized()) {
+        debug('Transport not initialized, initializing now');
+        console.log('[DiscoveryProtocol] Transport not initialized, initializing now');
+        
+        const initOptions: QuicTransportOptions = {
+          port: this.config.discoveryPort,
+          host: '0.0.0.0' // Force binding to all interfaces
+        };
+        
+        console.log(`[DiscoveryProtocol] Initializing transport with options: port=${initOptions.port}, host=${initOptions.host}`);
+        
+        try {
+          await this.transport.init(initOptions);
+          console.log('[DiscoveryProtocol] Transport initialized successfully');
+        } catch (transportError: any) {
+          console.error('[DiscoveryProtocol] Failed to initialize transport:', transportError);
+          
+          // Check if this is a socket-related error
+          if (transportError.message && (
+              transportError.message.includes('Socket not found') || 
+              transportError.message.includes('bind') || 
+              transportError.message.includes('socket')
+          )) {
+            console.error('[DiscoveryProtocol] Socket-related error detected during initialization');
+            
+            // Try to diagnose the socket using UdpModel (if available)
+            try {
+              const UdpModel = (await import('../UdpModel')).UdpModel;
+              const udpModel = UdpModel.getInstance();
+              
+              // Check if the transport has a valid socket ID
+              const socketId = this.transport.socketId;
+              if (socketId) {
+                console.log(`[DiscoveryProtocol] Running socket diagnostics for transport socketId: ${socketId}`);
+                await udpModel.diagnoseSocket(String(socketId));
+              } else {
+                console.log(`[DiscoveryProtocol] Transport has no socketId, skipping diagnostics`);
+              }
+            } catch (diagError) {
+              console.error('[DiscoveryProtocol] Error running socket diagnostics:', diagError);
+            }
+            
+            // Try creating a fresh transport as a last resort
+            console.log('[DiscoveryProtocol] Attempting to create a fresh transport...');
+            const freshTransportSuccess = await this.createFreshTransport(initOptions);
+            
+            if (freshTransportSuccess) {
+              console.log('[DiscoveryProtocol] Fresh transport created successfully');
+              // Continue with initialization
+            } else {
+              throw new Error(`Failed to initialize transport after retry: ${transportError.message || String(transportError)}`);
+            }
+          } else {
+            throw new Error(`Failed to initialize transport: ${transportError.message || String(transportError)}`);
+          }
         }
-        console.log(`[DiscoveryProtocol] Transport successfully initialized for port ${this.config.discoveryPort}`);
-      } catch (transportError) {
-        // If we get a specific "address in use" error, the transport might already be initialized
-        // This is especially important on iOS where rebinding can cause issues
-        const errorMsg = String(transportError);
-        if (errorMsg.includes('address in use') || errorMsg.includes('EADDRINUSE')) {
-          console.warn(`[DiscoveryProtocol] Port ${this.config.discoveryPort} already in use, transport might already be initialized`);
-          console.log(`[DiscoveryProtocol] Will proceed with service registration assuming transport is ready`);
-          // We'll continue with service registration, assuming the transport is already set up
-        } else {
-          // For other errors, we should fail the initialization
-          console.error(`[DiscoveryProtocol] Transport initialization failed:`, transportError);
-          throw transportError;
+      } else {
+        console.log('[DiscoveryProtocol] Transport already initialized');
+        // Verify the port matches
+        try {
+          const info = await this.transport.getInfo();
+          if (info) {
+            console.log(`[DiscoveryProtocol] Transport info: port=${info.port}, host=${info.host}`);
+            if (info.port !== this.config.discoveryPort) {
+              console.warn(`[DiscoveryProtocol] Transport port ${info.port} does not match configured port ${this.config.discoveryPort}`);
+            }
+          }
+        } catch (error) {
+          console.warn('[DiscoveryProtocol] Failed to get transport info:', error);
         }
       }
       
       // Register discovery service handler using NetworkServiceType
-      console.log(`[DiscoveryProtocol] Registering discovery service handler`);
+      console.log(`[DiscoveryProtocol] Registering discovery service handler for service type ${NetworkServiceType.DISCOVERY_SERVICE}`);
       this.transport.addService(NetworkServiceType.DISCOVERY_SERVICE, this.handleDiscoveryMessage.bind(this));
+      console.log(`[DiscoveryProtocol] Discovery service handler registered`);
+      
+      // Add generic message listener for debugging
+      this.transport.on('message', (data, rinfo, serviceType) => {
+        console.log(`[DiscoveryProtocol] Received unhandled message: serviceType=${serviceType}, from=${rinfo.address}:${rinfo.port}, size=${data.length}`);
+      });
       
       // Register error handler
       this.transport.on('error', (error) => {
         debug('Transport error:', error);
+        console.error(`[DiscoveryProtocol] Transport error:`, error);
         this.onError.emit(error instanceof Error ? error : new Error(String(error)));
       });
       
       debug('Discovery protocol initialized successfully');
+      console.log('[DiscoveryProtocol] Discovery protocol initialized successfully');
       return true;
     } catch (error) {
       debug('Error initializing discovery protocol:', error);
+      console.error('[DiscoveryProtocol] Error initializing discovery protocol:', error);
       this.onError.emit(error instanceof Error ? error : new Error(String(error)));
       return false;
     }
@@ -264,11 +380,14 @@ export class DiscoveryProtocol {
    */
   private handleDiscoveryMessage(data: Buffer, rinfo: UdpRemoteInfo): void {
     debug(`Received discovery message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
-    console.log(`[DiscoveryProtocol] Received raw message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
+    console.log(`[DiscoveryProtocol] Received discovery message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
     
     try {
       // Parse message
-      const message = JSON.parse(data.toString()) as DiscoveryMessage;
+      const messageText = data.toString();
+      console.log(`[DiscoveryProtocol] Raw message content: ${messageText.substring(0, 100)}${messageText.length > 100 ? '...' : ''}`);
+      
+      const message = JSON.parse(messageText) as DiscoveryMessage;
       
       // Validate message
       if (!message.deviceId || !message.type) {
@@ -286,9 +405,11 @@ export class DiscoveryProtocol {
         this.handleDiscoveryResponse(message, rinfo);
       } else {
         debug(`Unknown discovery message type: ${message.type}`);
+        console.warn(`[DiscoveryProtocol] Unknown discovery message type: ${message.type}`);
       }
     } catch (error) {
       debug('Error handling discovery message:', error);
+      console.error(`[DiscoveryProtocol] Error handling discovery message:`, error);
     }
   }
   

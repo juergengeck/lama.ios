@@ -12,7 +12,7 @@ import messageBusUtils, { debugLog } from '../utils/message-bus';
 // Import getChannelManager to avoid duplicate initialization
 import { getChannelManager, getLeuteModel, getTopicModel, getQuestionnaireModel } from '../initialization';
 // Import StorageStreams for LLMManager
-import { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl';
+import { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl.js';
 
 // Import setupDiagnostics instead of just monitorChannelEvents
 import { setupDiagnostics } from '../utils/channelEventDiagnostics';
@@ -184,6 +184,7 @@ export class AppModel implements Model {
     public readonly questionnaireModel!: QuestionnaireModel;
     public readonly connections!: ConnectionsModel;
     public aiAssistantModel?: AIAssistantModel;
+    public llmManager!: LLMManager;
     
     // Person/Profile/Someone models are all accessed through LeuteModel
     // We keep only profileModel reference as a convenience but it's also available through LeuteModel
@@ -456,11 +457,88 @@ export class AppModel implements Model {
         this._deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
         // Ensure QuicModel is passed to DeviceDiscoveryModel
         this._deviceDiscoveryModel.setQuicModel(this.quicModel);
+        
+        // Set the device identity based on current user profile before initialization
+        await this.setDeviceDiscoveryIdentity();
+        
         // Initialize DeviceDiscoveryModel (it will handle settings service connection internally if needed)
         await this._deviceDiscoveryModel.init();
         console.log('[AppModel] DeviceDiscoveryModel initialized and linked');
         
         return true;
+    }
+    
+    /**
+     * Set the device identity credentials for DeviceDiscoveryModel
+     * This is required for proper credential verification with other devices
+     */
+    private async setDeviceDiscoveryIdentity(): Promise<void> {
+        if (!this._deviceDiscoveryModel) {
+            console.error('[AppModel] DeviceDiscoveryModel not available for setting identity');
+            return;
+        }
+        
+        try {
+            // Get the current user's profile
+            const me = await this.leuteModel.me();
+            if (!me) {
+                throw new Error('Cannot get current user profile');
+            }
+            
+            const profile = await me.mainProfile();
+            if (!profile) {
+                throw new Error('Cannot get main profile for current user');
+            }
+            
+            // Use the profile ID as the device ID
+            const deviceId = profile.idHash;
+            
+            // Generate a consistent key pair based on the profile
+            // In a real implementation, you would retrieve or generate proper keys
+            // from secure storage, using one.core's secure storage mechanisms
+            const { secretKey, publicKey } = await this.generateDeviceCredentials(profile);
+            
+            console.log('[AppModel] Setting device identity for DeviceDiscoveryModel');
+            this._deviceDiscoveryModel.setOwnIdentity(deviceId, secretKey, publicKey);
+        } catch (error) {
+            console.error('[AppModel] Error setting device identity:', error);
+        }
+    }
+    
+    /**
+     * Generate device credentials (for demonstration/development only)
+     * In production, these should come from secure storage via one.core
+     */
+    private async generateDeviceCredentials(profile: any): Promise<{ secretKey: string, publicKey: string }> {
+        try {
+            // Import tweetnacl for consistent key generation
+            const tweetnacl = require('tweetnacl');
+            
+            // Import Buffer from buffer module
+            const { Buffer } = require('buffer');
+            
+            // Generate a deterministic seed based on profile ID (NOT SECURE - DEMO ONLY)
+            // In production, use proper key management from one.core
+            const seed = new Uint8Array(32);
+            const profileIdBytes = Buffer.from(profile.idHash, 'utf8');
+            
+            // Fill seed with profile ID bytes (with repetition if needed)
+            for (let i = 0; i < 32; i++) {
+                seed[i] = profileIdBytes[i % profileIdBytes.length];
+            }
+            
+            // Generate key pair from seed
+            const keyPair = tweetnacl.sign.keyPair.fromSeed(seed);
+            
+            // Convert to hex strings
+            const secretKey = Buffer.from(keyPair.secretKey).toString('hex');
+            const publicKey = Buffer.from(keyPair.publicKey).toString('hex');
+            
+            return { secretKey, publicKey };
+        } catch (error) {
+            console.error('[AppModel] Error generating device credentials:', error);
+            throw new Error('Failed to generate device credentials');
+        }
     }
     
     /**
@@ -548,11 +626,46 @@ export class AppModel implements Model {
                 profileId
             });
 
+            // Create a minimal implementation of the StorageStreams interface
+            const dummyStorageStreams = {
+                // Add empty implementations of commonly used methods
+                type: "StorageStreams" as const, // Use const assertion for literal type
+                createFileReadStream: () => ({}),
+                createFileWriteStream: () => ({}),
+                init: async () => {},
+                cleanup: async () => {}
+            };
+
+            // First initialize the LLMManager
+            console.log("[AppModel] Initializing LLMManager...");
+            
+            // Import required modules from one.core that LLMManager expects
+            // This avoids passing a null/improper StorageStreams
+            const { STORAGE } = await import('@refinio/one.core/lib/storage-base-common');
+            
+            this.llmManager = await LLMManager.getInstance({
+                channelManager: this.channelManager,
+                // Import and use the proper StorageStreams implementation from one.core
+                fs: await import('@refinio/one.core/lib/system/expo/storage-streams-impl.js'),
+                leuteModel: this.leuteModel
+            });
+            
+            if (!this.llmManager) {
+                throw new Error("[AppModel] Failed to initialize LLMManager");
+            }
+            
+            console.log("[AppModel] LLMManager initialized successfully");
+
             // Create AIAssistantModel with the correct parameters: instanceOwner, profileId
             this.aiAssistantModel = new AIAssistantModel(
                 instanceOwner, // Pass the correct first argument
                 profileId      // Pass the correct second argument
             );
+            
+            // Connect AIAssistantModel to LLMManager
+            if (this.llmManager && this.aiAssistantModel) {
+                this.llmManager.setAIAssistantModel(this.aiAssistantModel);
+            }
             
             // Set up the AIAssistantModel with reference to AppModel
             if (typeof this.aiAssistantModel.setAppModel === 'function') {
@@ -562,6 +675,11 @@ export class AppModel implements Model {
             // Initialize the AIAssistantModel
             await this.aiAssistantModel.init();
             console.log("[AppModel] AI Assistant Model initialized successfully");
+            
+            // Mark LLMManager as ready
+            this._isModelManagerReady = true;
+            this.onModelManagerReady.emit();
+            
         } catch (error) {
             console.error("[AppModel] Failed to initialize AI Assistant Model:", error);
             throw error; // Rethrow to let higher levels handle it
@@ -737,6 +855,10 @@ export class AppModel implements Model {
      * Get the LLMManager instance by accessing it through AIAssistantModel
      */
     getModelManager(): LLMManager | undefined {
+        if (this.llmManager) {
+            return this.llmManager;
+        }
+        
         if (!this.aiAssistantModel) {
             console.warn('[AppModel] AIAssistantModel not initialized, cannot get LLMManager');
             return undefined;

@@ -2,10 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Tabs, useRouter } from 'expo-router';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useTranslation } from 'react-i18next';
-import { useTheme } from 'react-native-paper';
+import { useTheme, IconButton } from 'react-native-paper';
 import { Namespaces } from '@src/i18n/namespaces';
 import { View } from 'react-native';
-import { IconButton } from 'react-native-paper';
 import { OneProvider } from '@src/providers/app/OneProvider';
 import { getAuthenticator } from '@src/initialization';
 import { ActivityIndicator } from 'react-native';
@@ -16,6 +15,7 @@ export default function TabsLayout() {
   const { t } = useTranslation(Namespaces.NAVIGATION);
   const theme = useTheme();
   const router = useRouter();
+  
   const [authenticator, setAuthenticator] = useState(getAuthenticator());
   const [ready, setReady] = useState(false);
   
@@ -28,12 +28,14 @@ export default function TabsLayout() {
       
       // Check if already logged in
       if (auth.authState.currentState === 'logged_in') {
+        console.log('[TabsLayout] Auth state is logged_in, setting ready to true');
         setReady(true);
       }
       
       // Listen for auth state changes
       const unsubscribe = auth.authState.onStateChange.listen((_, newState) => {
         console.log(`[TabsLayout] Auth state changed to: ${newState}`);
+        console.log(`[TabsLayout] Setting ready state to: ${newState === 'logged_in'}`);
         setReady(newState === 'logged_in');
       });
       
@@ -60,7 +62,16 @@ export default function TabsLayout() {
       <Tabs 
         screenOptions={{ 
           headerStyle: {
+            backgroundColor: theme.colors.background,
+            elevation: 0,
+            shadowOpacity: 0,
+            borderBottomWidth: 0,
           },
+          headerTitleStyle: {
+            fontWeight: '600',
+            color: theme.colors.onBackground,
+          },
+          headerShadowVisible: false,
           headerRight: () => (
             <MaterialCommunityIcons
               name="cog"
@@ -79,8 +90,7 @@ export default function TabsLayout() {
         <Tabs.Screen 
           name="index" 
           options={{
-            title: t('tabs.home'),
-            tabBarLabel: t('tabs.home'),
+            tabBarLabel: 'Home',
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="home" size={size} color={color} />
             ),
@@ -89,18 +99,34 @@ export default function TabsLayout() {
         <Tabs.Screen 
           name="messages" 
           options={{
-            title: t('tabs.messages'),
-            tabBarLabel: t('tabs.messages'),
+            tabBarLabel: 'Messages',
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="message" size={size} color={color} />
+            ),
+            title: t('navigation:messages.title', { defaultValue: 'Messages' }),
+            headerRight: () => (
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <IconButton
+                  icon="plus"
+                  size={24}
+                  onPress={() => router.push('/(screens)/chat/new')}
+                  iconColor={theme.colors.primary}
+                />
+                <IconButton
+                  icon="cog"
+                  size={24}
+                  onPress={() => router.push('/(screens)/settings')}
+                  iconColor={theme.colors.primary}
+                  style={{ marginLeft: 8, marginRight: 8 }}
+                />
+              </View>
             ),
           }}
         />
         <Tabs.Screen 
           name="journal" 
           options={{
-            title: t('tabs.journal'),
-            tabBarLabel: t('tabs.journal'),
+            tabBarLabel: 'Journal',
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="notebook" size={size} color={color} />
             ),
@@ -127,8 +153,7 @@ export default function TabsLayout() {
         <Tabs.Screen 
           name="contacts" 
           options={{
-            title: t('tabs.contacts'),
-            tabBarLabel: t('tabs.contacts'),
+            tabBarLabel: 'Contacts',
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="account-group" size={size} color={color} />
             ),

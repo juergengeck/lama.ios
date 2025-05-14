@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useOne } from '@src/providers/app/OneProvider';
+import { useModel } from '@src/providers/app/OneProvider';
 import { llmSettingsManager, GlobalLLMSettings, DEFAULT_LLM_SETTINGS } from '@src/models/ai/LLMSettingsManager';
 import type { LLM } from '@src/types/llm';
 import type { AppModel } from '@src/models/AppModel';
@@ -15,7 +15,7 @@ import { hasRecipe } from '@refinio/one.core/lib/object-recipes';
  * This avoids the complexity of the previous AIModelSettings approach.
  */
 export function useLLMSettings() {
-  const { model } = useOne();
+  const { model } = useModel();
   const [globalSettings, setGlobalSettings] = useState<GlobalLLMSettings | null>(null);
   const [models, setModels] = useState<LLM[]>([]);
   const [loading, setLoading] = useState(true);

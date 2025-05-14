@@ -8,10 +8,13 @@ import type { JournalEntry } from '@src/recipes/JournalRecipes';
 import ErrorView from '@src/components/ErrorView';
 import CalendarScreen from '../(screens)/calendar';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
+import { Namespaces } from '@src/i18n/namespaces';
+import { routes } from '@app/routes';
 
 export default function JournalScreen() {
     const { instance, isAuthenticated } = useInstance();
-    const { t } = useTranslation('journal');
+    const { t: tJournal } = useTranslation(Namespaces.JOURNAL);
+    const { t: tNav } = useTranslation(Namespaces.NAVIGATION);
     const theme = useTheme();
     const router = useRouter();
 
@@ -186,10 +189,48 @@ export default function JournalScreen() {
     }, [instance?.journalModel, loadJournalData, handleError]);
 
     const renderItem = useCallback(({ item }: { item: JournalEntry }) => {
+        // Extract text or create a summary from the data object
+        let titleText = 'Journal Entry';
+        let dataObj = item.data;
+
+        // Check if data is a string or object
+        if (typeof dataObj === 'string') {
+            titleText = dataObj;
+        } else if (typeof dataObj === 'object' && dataObj !== null) {
+            // If it's an object, look for common text properties or stringify
+            if ('text' in dataObj && typeof dataObj.text === 'string') {
+                titleText = dataObj.text;
+            } else if ('title' in dataObj && typeof dataObj.title === 'string') {
+                titleText = dataObj.title;
+            } else if ('summary' in dataObj && typeof dataObj.summary === 'string') {
+                titleText = dataObj.summary;
+            } else {
+                // Fallback to stringifying the object, but keep it concise
+                try {
+                    titleText = JSON.stringify(dataObj);
+                    // Limit length to avoid huge strings
+                    if (titleText.length > 100) {
+                        titleText = titleText.substring(0, 97) + '...';
+                    }
+                } catch {
+                    titleText = '[Complex Object]';
+                }
+            }
+        } else {
+            // Fallback for other types (null, undefined, etc.)
+            titleText = `Entry Type: ${item.type || 'Unknown'}`;
+        }
+        
+        // Ensure titleText is never empty
+        if (!titleText) {
+          titleText = `Entry ID: ${item.id.substring(0, 8)}...`;
+        }
+
         return (
             <Card style={styles.card}>
                 <Card.Title 
-                    title={String(item.data).substring(0, 30)}
+                    title={titleText}
+                    titleNumberOfLines={2} // Allow title to wrap
                     subtitle={new Date(item.timestamp).toLocaleString()}
                 />
             </Card>
@@ -208,8 +249,29 @@ export default function JournalScreen() {
         setEntries(current => [...current, newEntry].sort((a, b) => b.timestamp - a.timestamp));
     }, []);
 
-    if (!isAuthenticated) {
-        return <Text style={{ padding: 20 }}>Please log in to access journal</Text>;
+    // Check if we can access the model
+    if (!isAuthenticated || !instance) {
+        console.log('[JournalScreen] Not authenticated or no instance available, redirecting to login');
+        
+        // Use effect to redirect to login
+        useEffect(() => {
+            router.replace(routes.auth.login);
+        }, [router]);
+        
+        return (
+            <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+                <Stack.Screen options={{ 
+                    title: tNav('tabs.journal', { defaultValue: 'Journal' })
+                }} />
+                <View style={styles.centerContent}>
+                    <LoadingSpinner
+                        message={tJournal('loading.title', { defaultValue: 'Loading' })}
+                        subtitle={tJournal('loading.description', { defaultValue: 'Please wait...' })}
+                        size="large"
+                    />
+                </View>
+            </View>
+        );
     }
 
     if (modelState === 'error' && error) {
@@ -220,7 +282,7 @@ export default function JournalScreen() {
         return (
             <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
                 <Stack.Screen options={{ 
-                    title: t('title', { defaultValue: 'Journal' }),
+                    title: tNav('tabs.journal', { defaultValue: 'Journal' }),
                     headerLeft: () => (
                         <Button 
                             icon="arrow-left" 
@@ -234,8 +296,8 @@ export default function JournalScreen() {
                 }} />
                 <View style={styles.centerContent}>
                     <LoadingSpinner
-                        message={t('loading.title', { defaultValue: 'Loading Journal' })}
-                        subtitle={t('loading.description', { defaultValue: 'Getting your entries...' })}
+                        message={tJournal('loading.title', { defaultValue: 'Loading Journal' })}
+                        subtitle={tJournal('loading.description', { defaultValue: 'Getting your entries...' })}
                         size="large"
                     />
                 </View>
@@ -245,21 +307,11 @@ export default function JournalScreen() {
 
     return (
         <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-            <View style={styles.header}>
-                <Text style={styles.title}>{t('title')}</Text>
-                <View style={styles.viewToggle}>
-                    <IconButton 
-                        icon="format-list-bulleted" 
-                        size={24}
-                        onPress={() => setViewMode('list')}
-                    />
-                    <IconButton 
-                        icon="calendar" 
-                        size={24}
-                        onPress={() => setViewMode('calendar')}
-                    />
-                </View>
-            </View>
+            <Stack.Screen 
+              options={{ 
+                title: tNav('tabs.journal', { defaultValue: 'Journal' })
+              }} 
+            />
             
             {viewMode === 'list' ? (
                 <>
@@ -268,11 +320,11 @@ export default function JournalScreen() {
                         onPress={handleAddEntry}
                         style={styles.addButton}
                     >
-                        Add Test Entry
+                        {tJournal('addEntry', { defaultValue: 'Add Entry' })}
                     </Button>
                     {entries.length === 0 ? (
                         <View style={styles.emptyState}>
-                            <Text>{t('no_entries')}</Text>
+                            <Text>{tJournal('no_entries')}</Text>
                         </View>
                     ) : (
                         <FlatList
@@ -293,19 +345,6 @@ export default function JournalScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
-    },
-    header: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        padding: 16,
-    },
-    title: {
-        fontSize: 24,
-        fontWeight: 'bold',
-    },
-    viewToggle: {
-        flexDirection: 'row',
     },
     list: {
         padding: 16,

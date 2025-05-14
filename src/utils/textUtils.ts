@@ -63,4 +63,14 @@ export function getTruncatedText(text: string, maxLength: number = 150): string 
   
   // Otherwise truncate to maxLength chars with ellipsis
   return sanitizedText.substring(0, maxLength).trim() + '...';
+}
+
+/**
+ * Helper function to get name without extension
+ * @param filename The full filename
+ * @returns The filename without the extension
+ */
+export function getNameWithoutExtension(filename: string): string {
+  const dotIndex = filename.lastIndexOf('.');
+  return dotIndex === -1 ? filename : filename.substring(0, dotIndex);
 } 

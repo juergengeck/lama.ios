@@ -9,7 +9,7 @@ import { View, StyleSheet, Platform, TouchableOpacity } from 'react-native';
 import { Appbar, Text, Menu, Surface, useTheme, Avatar, IconButton } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useTranslation } from 'react-i18next';
-import type { LLMUIModel } from '@src/types/ai';
+import type { LLMUIModel } from '@src/types/llm';
 
 export type ConnectionStatus = 'connected' | 'connecting' | 'disconnected';
 
@@ -95,10 +95,15 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   };
 
   return (
-    <Surface style={[styles.header, { paddingTop: insets.top }]} elevation={1}>
+    <Surface style={[styles.header, { paddingTop: insets.top * 0.2 }]} elevation={0}>
       <Appbar.Header style={styles.appbar} mode="center-aligned">
         {onBack && (
-          <Appbar.BackAction onPress={onBack} />
+          <IconButton
+            icon="arrow-left"
+            size={22}
+            onPress={onBack}
+            style={styles.backButton}
+          />
         )}
         
         <TouchableOpacity 
@@ -117,7 +122,9 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
             )}
             {participantCount !== undefined && (
               <Text variant="labelSmall" style={styles.participants}>
-                {participantCount} participants
+                {participantCount === 1 
+                  ? tChat('participantCount_one', { count: 1, defaultValue: '1 participant' }) 
+                  : tChat('participantCount_other', { count: participantCount, defaultValue: `${participantCount} participants` })}
               </Text>
             )}
           </View>
@@ -131,7 +138,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               <TouchableOpacity onPress={() => setMenuVisible(true)}>
                 <View style={styles.modelStatus}>
                   <Text variant="bodySmall" style={styles.modelName}>
-                    {selectedModel?.name}
+                    {selectedModel?.displayName}
                   </Text>
                   <IconButton
                     icon={getStatusIcon(status)}
@@ -168,12 +175,11 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 const styles = StyleSheet.create({
   header: {
     width: '100%',
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(0,0,0,0.1)',
+    borderBottomWidth: 0,
   },
   appbar: {
     backgroundColor: 'transparent',
-    height: 56,
+    height: 40,
   },
   topicInfo: {
     flex: 1,
@@ -181,23 +187,27 @@ const styles = StyleSheet.create({
   },
   topicContainer: {
     justifyContent: 'center',
-    height: 40,
+    height: 'auto',
+    paddingVertical: 0,
   },
   topicName: {
     fontWeight: '600',
     fontSize: 16,
+    marginTop: -3,
   },
   topicDescription: {
     opacity: 0.7,
     fontSize: 12,
   },
   participants: {
-    display: 'none',
+    fontSize: 10,
+    opacity: 0.6,
+    marginTop: -1,
   },
   actions: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   modelStatus: {
     flexDirection: 'row',
@@ -212,5 +222,9 @@ const styles = StyleSheet.create({
   statusIcon: {
     margin: 0,
     padding: 0,
-  }
+  },
+  backButton: {
+    margin: 0,
+    padding: 0,
+  },
 });

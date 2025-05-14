@@ -15,122 +15,40 @@ import { EventEmitter } from 'events';
 // Initialize debug but don't enable it - controlled by message bus
 const debug = Debug('one:quic:transport');
 
-/**
- * Create a minimal QUIC transport implementation
- * This is used when the native implementation is not available
- */
-export function createBasicTransport(): QuicTransport {
-  // Create a basic event emitter
-  const emitter = new EventEmitter();
-  const dummyConnId = 9999;
-  
-  // Create basic stats object
-  const stats = {
-    bytesSent: 0,
-    bytesReceived: 0,
-    requests: 0,
-    requestsInProgress: 0,
-    requestsSentTotal: 0,
-    requestsReceivedTotal: 0,
-    requestsReceivedInvalid: 0
-  };
-  
-  console.log('[QUIC Setup] Creating fallback transport implementation');
-  
-  // Create minimal transport implementation
-  const transport: QuicTransport = {
-    type: 'quic-transport',
-    promise: Promise.resolve(stats),
-    connId: dummyConnId,
-    
-    // Basic no-op methods
-    addService: () => {},
-    removeService: () => {},
-    clearServices: () => {},
-    
-    // Simple promise-based methods
-    send: () => Promise.resolve(undefined),
-    close: () => {
-      emitter.emit('close', { code: 1000, reason: 'Fallback transport closed' });
-      return Promise.resolve();
-    },
-    
-    get stats() { return stats; },
-    
-    // QUIC-specific methods
-    listen: () => Promise.resolve(),
-    connect: (config: QuicConfig) => {
-      return Promise.resolve({
-        id: `fallback-connection`,
-        remoteAddress: config.host || '127.0.0.1',
-        remotePort: config.port || 0
-      });
-    },
-    
-    createStream: (connection: QuicConnection) => {
-      return Promise.resolve({
-        id: 0,
-        connection,
-        write: () => Promise.resolve(),
-        read: () => Promise.resolve(new Uint8Array(0)),
-        close: () => Promise.resolve()
-      });
-    },
-    
-    // EventEmitter methods
-    on: (event, listener) => { emitter.on(event, listener); return transport; },
-    once: (event, listener) => { emitter.once(event, listener); return transport; },
-    off: (event, listener) => { emitter.off(event, listener); return transport; },
-    emit: (event, ...args) => emitter.emit(event, ...args),
-    listenerCount: (event) => emitter.listenerCount(event),
-    listeners: (event) => emitter.listeners(event),
-    removeAllListeners: (event) => { emitter.removeAllListeners(event); return transport; },
-    setMaxListeners: (n) => { emitter.setMaxListeners(n); return transport; },
-    getMaxListeners: () => emitter.getMaxListeners(),
-    eventNames: () => emitter.eventNames(),
-    prependListener: (event, listener) => { emitter.prependListener(event, listener); return transport; },
-    prependOnceListener: (event, listener) => { emitter.prependOnceListener(event, listener); return transport; },
-    rawListeners: (event) => emitter.rawListeners(event)
-  };
-  
-  return transport;
-}
+// Discovery service type
+export const DISCOVERY_SERVICE_TYPE = 1;
 
 /**
  * Initialize QUIC transport
- * Provides a fallback implementation if native initialization fails
+ * Always sets the Expo implementation
  */
 export function initializeQuicTransport(): boolean {
   try {
-    console.log('[QUIC Setup] Initializing QUIC transport on platform:', Platform.OS);
+    console.log('[QUIC Setup] Setting Expo QUIC transport on platform:', Platform.OS);
     
-    // Check if already initialized
-    if (isQuicTransportInitialized()) {
-      console.log('[QUIC Setup] Transport already initialized');
-      return true;
+    // Always set the Expo implementation
+    setPlatformForQt(quicTransportImplementation);
+    
+    // Verify the transport is available
+    const transport = getQuicTransport();
+    if (!transport) {
+      console.error('[QUIC Setup] Failed to get QUIC transport after initialization');
+      return false;
     }
     
-    try {
-      // Try to use the actual implementation
-      setPlatformForQt(quicTransportImplementation);
-      
-      // Verify the transport is available
-      if (!getQuicTransport()) {
-        throw new Error('QUIC transport not available after initialization');
-      }
-      
-      console.log('[QUIC Setup] Transport successfully initialized');
-      return true;
-    } catch (error) {
-      // Use fallback implementation
-      console.warn('[QUIC Setup] Using fallback transport:', error);
-      setPlatformForQt(createBasicTransport());
-      return true;
+    // Verify the transport has the expected methods
+    if (typeof (transport as any).start === 'function') {
+      console.log('[QUIC Setup] QUIC transport has start() method');
+    } else {
+      console.warn('[QUIC Setup] QUIC transport does not have start() method');
     }
+    
+    console.log('[QUIC Setup] QUIC transport successfully initialized');
+    return true;
   } catch (error) {
-    console.error('[QUIC Setup] Failed to initialize transport:', error);
+    console.error('[QUIC Setup] Critical error during QUIC transport initialization:', error);
     return false;
   }
 }
 
-export default { initializeQuicTransport }; 
+export default { initializeQuicTransport, DISCOVERY_SERVICE_TYPE }; 

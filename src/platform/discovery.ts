@@ -107,6 +107,7 @@ export class ESP32DiscoveryListener extends EventEmitter {
    * Listen on the ESP32 discovery port
    */
   private listenOnPort(): Promise<void> {
+    let localSocket: any = null; // Keep a local reference for logging within this scope
     console.log(`ESP32DiscoveryListener: Creating socket for port ${ESP32_DISCOVERY_PORT}`);
     
     // Create a UDP socket with special configuration for iOS
@@ -116,65 +117,84 @@ export class ESP32DiscoveryListener extends EventEmitter {
       reuseAddr: true,
       debugLabel: `ESP32Discovery:${ESP32_DISCOVERY_PORT}` 
     }).then(socket => {
-      console.log(`ESP32DiscoveryListener: Socket created for port ${ESP32_DISCOVERY_PORT}`);
+      localSocket = socket;
+      const socketAddressInfo = localSocket.address(); // Get address info early for logging
+      const logPrefix = `ESP32DiscoveryListener (Port ${ESP32_DISCOVERY_PORT}, Socket @ ${socketAddressInfo ? socketAddressInfo.address + ':' + socketAddressInfo.port : 'N/A'}):`;
+      console.log(`${logPrefix} Socket created.`);
       
       // Store the socket
-      this.socket = socket;
+      this.socket = localSocket;
       
       // Listen for discovery packets with better logging
-      socket.addListener('message', (message: Buffer, rinfo: { address: string, port: number }) => {
-        console.log(`ESP32DiscoveryListener: RECEIVED PACKET from ${rinfo.address}:${rinfo.port} (${message.length} bytes)`);
+      localSocket.addListener('message', (message: Buffer, rinfo: { address: string, port: number }) => {
+        console.log(`${logPrefix} [+] MESSAGE from ${rinfo.address}:${rinfo.port} (${message.length} bytes)`);
         
         // Log raw data for debugging in HEX 
         try {
           const previewHex = Array.from(message.slice(0, Math.min(32, message.length)))
             .map(b => b.toString(16).padStart(2, '0'))
             .join(' ');
-          console.log(`ESP32DiscoveryListener: Packet HEX: ${previewHex}`);
+          console.log(`${logPrefix}     HEX: ${previewHex}`);
           
           // Also try to log as UTF-8
-          const previewStr = message.toString('utf8').replace(/[^\x20-\x7E]/g, '.');
-          console.log(`ESP32DiscoveryListener: Packet STR: ${previewStr.substring(0, 100)}`);
+          const previewStr = message.toString('utf8').replace(/[\x00-\x1F\x7F-\xFF]/g, '.');
+          console.log(`${logPrefix}     STR: ${previewStr.substring(0, 100)}`);
         } catch (e) {
-          console.log(`ESP32DiscoveryListener: Could not log packet content:`, e);
+          console.log(`${logPrefix}     Could not log packet content:`, e);
         }
         
         this.handleDiscoveryPacket(message, rinfo);
       });
       
       // Add explicit error handler
-      socket.addListener('error', (error: Error) => {
-        console.error(`ESP32DiscoveryListener: Socket error on port ${ESP32_DISCOVERY_PORT}:`, error);
+      localSocket.addListener('error', (error: Error) => {
+        console.error(`${logPrefix} [-] ERROR:`, error);
       });
       
       // Add explicit close handler
-      socket.addListener('close', () => {
-        console.log(`ESP32DiscoveryListener: Socket closed for port ${ESP32_DISCOVERY_PORT}`);
+      localSocket.addListener('close', () => {
+        console.log(`${logPrefix} [x] CLOSE`);
+        if (this.socket === localSocket) { // Check if it's the current active socket
         this.socket = null;
         this.isListening = false;
+        }
       });
       
-      // Bind to the port with improved error handling
-      console.log(`ESP32DiscoveryListener: Binding to port ${ESP32_DISCOVERY_PORT}`);
+      console.log(`${logPrefix} All event listeners attached.`);
       
-      return socket.bind(ESP32_DISCOVERY_PORT, '0.0.0.0')
+      // Bind to the port with improved error handling
+      console.log(`${logPrefix} Binding to 0.0.0.0:${ESP32_DISCOVERY_PORT}`);
+      
+      return localSocket.bind(ESP32_DISCOVERY_PORT, '0.0.0.0')
         .then(() => {
-          console.log(`ESP32DiscoveryListener: Successfully bound to port ${ESP32_DISCOVERY_PORT}`);
+          const boundAddress = localSocket.address(); // Get address after binding
+          console.log(`${logPrefix} Successfully bound to ${boundAddress?.address}:${boundAddress?.port}`);
           
           // Enable broadcast reception
-          return socket.setBroadcast(true)
+          console.log(`${logPrefix} Setting broadcast true`);
+          return localSocket.setBroadcast(true)
             .then(() => {
-              console.log(`ESP32DiscoveryListener: Broadcast reception enabled`);
+              console.log(`${logPrefix} Broadcast reception enabled`);
+              
+              // Send a dummy broadcast packet to trigger local network permission prompt on iOS
+              if (Platform.OS === 'ios') {
+                console.log(`${logPrefix} Sending dummy broadcast to trigger iOS permission prompt...`);
+                const dummyPacket = Buffer.from('dummy_permission_trigger');
+                // Send to a common broadcast address, port doesn't matter much here
+                localSocket.send(dummyPacket, '255.255.255.255', ESP32_DISCOVERY_PORT + 1) // Use a different port
+                  .then(() => console.log(`${logPrefix} Dummy broadcast sent.`))
+                  .catch((dummyErr: Error) => console.warn(`${logPrefix} Failed to send dummy broadcast:`, dummyErr));
+              }
             })
             .catch(broadcastErr => {
-              console.error(`ESP32DiscoveryListener: Failed to enable broadcast:`, broadcastErr);
+              console.error(`${logPrefix} Failed to enable broadcast:`, broadcastErr);
               // Non-fatal, continue
             });
         })
         .catch(err => {
           console.error(`ESP32DiscoveryListener: FAILED to bind to port ${ESP32_DISCOVERY_PORT}:`, err);
           // Clean up the socket
-          return socket.close()
+          return localSocket.close()
             .catch(closeErr => {
               console.error(`ESP32DiscoveryListener: Error closing failed socket:`, closeErr);
             })
@@ -199,13 +219,43 @@ export class ESP32DiscoveryListener extends EventEmitter {
       // Log the raw packet for debugging
       console.log(`ESP32DiscoveryListener: Processing packet from ${rinfo.address}:${rinfo.port}`);
       
+      if (Buffer.isBuffer(message)) {
+        console.log(`ESP32DiscoveryListener: RAW PACKET (hex) from ${rinfo.address}:${rinfo.port} - ${message.length} bytes: ${message.toString('hex')}`);
+        try {
+          const utf8String = message.toString('utf-8');
+          console.log(`ESP32DiscoveryListener: RAW PACKET (utf-8 attempt) from ${rinfo.address}:${rinfo.port}: ${utf8String}`);
+        } catch (e) {
+          console.log(`ESP32DiscoveryListener: RAW PACKET (utf-8 attempt failed) from ${rinfo.address}:${rinfo.port}: Not a valid UTF-8 string.`);
+        }
+      } else {
+        console.log(`ESP32DiscoveryListener: Received non-buffer message from ${rinfo.address}:${rinfo.port}:`, message);
+        // If it's not a buffer, we probably can't process it further in the current logic.
+        // Depending on expected non-buffer messages, you might add handling here.
+        return; 
+      }
+      
       // Basic approach - try to parse as JSON first
       let data: any;
       let deviceId: string = `esp32-${rinfo.address}`;
       
       if (Buffer.isBuffer(message)) {
         try {
-          // Try to decode as JSON by converting buffer to string
+          // Check for ESP32 QuicVC protocol format: service type byte (0x01) + JSON payload
+          if (message.length > 1 && message[0] === 0x01) {
+            console.log('ESP32DiscoveryListener: Detected QuicVC protocol format with service type byte');
+            // Remove the service type byte before parsing as JSON
+            const jsonPayload = message.slice(1);
+            const jsonString = jsonPayload.toString('utf8');
+            data = JSON.parse(jsonString);
+            console.log(`ESP32DiscoveryListener: Successfully parsed QuicVC JSON packet:`, data);
+            
+            if (data.deviceId) {
+              deviceId = data.deviceId;
+            } else if (data.mac) {
+              deviceId = `esp32-${data.mac.replace(/:/g, '')}`;
+            }
+          } else {
+            // Try to decode as standard JSON by converting buffer to string
           const jsonString = message.toString('utf8');
           data = JSON.parse(jsonString);
           console.log(`ESP32DiscoveryListener: Successfully parsed JSON packet:`, data);
@@ -214,6 +264,7 @@ export class ESP32DiscoveryListener extends EventEmitter {
             deviceId = data.deviceId;
           } else if (data.mac) {
             deviceId = `esp32-${data.mac.replace(/:/g, '')}`;
+            }
           }
         } catch (e) {
           // Not JSON, check for binary ESP32 discovery packet format
@@ -393,14 +444,25 @@ export class ESP32DiscoveryListener extends EventEmitter {
     }
     
     // Create a JSON discovery packet similar to what the ESP32 sends
-    const packet = JSON.stringify({
+    const jsonData = {
+      type: "discovery_request",
       deviceId: 'mobile-client',
-      mac: '00:00:00:00:00:00',
-      type: 'Mobile',
+      deviceName: 'Mobile Client',
+      deviceType: 'Mobile',
       version: '1.0.0',
-      capabilities: ['wifi', 'ble'],
-      timestamp: Date.now()
-    });
+      timestamp: Date.now(),
+      capabilities: ['discovery', 'control']
+    };
+    
+    const jsonStr = JSON.stringify(jsonData);
+    
+    // Format: [Service Type Byte (0x01)] + [JSON Payload]
+    // The first byte 0x01 indicates this is a discovery service packet
+    const serviceTypeByte = Buffer.from([0x01]);
+    const jsonBuffer = Buffer.from(jsonStr);
+    const packet = Buffer.concat([serviceTypeByte, jsonBuffer]);
+    
+    console.log(`ESP32DiscoveryListener: Sending formatted discovery packet to ${address}:${port}`, jsonData);
     
     // Send the packet with correct parameter order: (message, host, port)
     return new Promise<void>((resolve, reject) => {
@@ -415,6 +477,48 @@ export class ESP32DiscoveryListener extends EventEmitter {
           console.error(`ESP32DiscoveryListener: Failed to send JSON discovery packet:`, err);
           reject(err);
         });
+    });
+  }
+  
+  /**
+   * Broadcast a discovery packet to the entire network or send unicast to a specific IP
+   * 
+   * @param targetIp Optional IP address for unicast send. If omitted, broadcasts to 255.255.255.255.
+   * @returns Promise that resolves when the packet is sent
+   */
+  public async broadcastDiscovery(targetIp?: string): Promise<void> {
+    if (!this.isListening || !this.socket) {
+      throw new Error('Discovery listener is not running. Call start() first.');
+    }
+    
+    const destination = targetIp || '255.255.255.255';
+    const isBroadcast = !targetIp;
+    
+    console.log(`ESP32DiscoveryListener: Sending discovery packet to ${destination}`);
+    
+    if (isBroadcast) {
+      // Make sure broadcast is enabled 
+      await this.socket.setBroadcast(true)
+        .catch((err: Error) => {
+          console.warn('ESP32DiscoveryListener: Could not enable broadcast mode:', err);
+          // Continue anyway
+        });
+    } else {
+       // Disable broadcast for unicast (might not be strictly necessary, but cleaner)
+       await this.socket.setBroadcast(false)
+        .catch((err: Error) => {
+          console.warn('ESP32DiscoveryListener: Could not disable broadcast mode for unicast:', err);
+        });
+    }
+    
+    // Send to broadcast or specific address 
+    return this.sendJsonDiscoveryPacket(destination, ESP32_DISCOVERY_PORT)
+      .then(() => {
+        console.log(`ESP32DiscoveryListener: Discovery packet sent successfully to ${destination}`);
+      })
+      .catch((err: Error) => {
+        console.error(`ESP32DiscoveryListener: Failed to send discovery packet to ${destination}:`, err);
+        throw err;
     });
   }
 }

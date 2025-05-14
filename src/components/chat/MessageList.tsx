@@ -1,6 +1,6 @@
 import React, { forwardRef, useImperativeHandle, useEffect, memo, useState, useRef, useCallback } from 'react';
-import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform, Clipboard, Modal, ScrollView, Dimensions, Animated } from 'react-native';
-import { Text, Surface, useTheme, TouchableRipple, Menu, Button, IconButton } from 'react-native-paper';
+import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform, Clipboard, Modal, ScrollView, Dimensions, Animated, TouchableOpacity, Text, ActivityIndicator, StyleProp, ViewStyle } from 'react-native';
+import { Text as PaperText, Surface, useTheme, TouchableRipple, Menu, Button, IconButton } from 'react-native-paper';
 import Markdown from 'react-native-markdown-display';
 import type { ChatMessageCard } from '@src/models/chat/types';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
@@ -9,6 +9,7 @@ import { ChatMessageItem } from './ChatMessageItem';
 import { useTranslation } from 'react-i18next';
 import { Namespaces } from '@src/i18n/namespaces';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
+import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
 
 // Define simpler methods interface
 export interface MessageListMethods {
@@ -21,18 +22,26 @@ export interface MessageListMethods {
 
 export interface MessageListProps {
   messages: ChatMessageCard[];
-  myPersonId?: SHA256IdHash<Person>;
-  onLoadMore?: () => Promise<void>;
-  contentContainerStyle?: any;
+  isAIChat?: boolean;
+  showSenderNames?: boolean;
+  keyboardHeight?: number;
+  contentContainerStyle?: StyleProp<ViewStyle>;
+  onResendMessage?: (messageId: string) => void;
+  onCopyMessage?: (message: string) => void;
+  emptyMessage?: string;
+  onInputLayoutChange?: (measurements: { height: number }) => void;
+  inputHeight?: number;
+  onLoadMore?: () => void | Promise<void>;
+  isAtBottom?: boolean;
+  setIsAtBottom?: (isAtBottom: boolean) => void;
+  autoScrollToBottom?: boolean;
+  loadingMessage?: string;
+  isLoading?: boolean;
   isGenerating?: boolean;
-  emptyMessage: string;
-  loadingMessage: string;
+  myPersonId?: SHA256IdHash<Person>;
   onShowSignatures?: (messageHash: string) => void;
   onScrollPositionChange?: (isAtBottom: boolean) => void;
-  // New prop to give parent direct control over whether to auto-scroll
-  autoScrollToBottom?: boolean;
-  inputHeight?: number;
-  getSenderName: (personId: SHA256IdHash<Person>) => string;
+  getSenderName?: (personId: SHA256IdHash<Person>) => string;
 }
 
 export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({ 
@@ -41,13 +50,13 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
   onLoadMore,
   contentContainerStyle, 
   isGenerating = false,
-  emptyMessage,
-  loadingMessage,
+  emptyMessage = "No messages yet",
+  loadingMessage = "Loading messages...",
   onShowSignatures,
   onScrollPositionChange,
   autoScrollToBottom = false,
   inputHeight = 60,
-  getSenderName
+  getSenderName = (personId) => `User ${personId.toString().substring(0, 8)}`
 }, ref) => {
   const theme = useTheme();
   const [isRefreshing, setIsRefreshing] = React.useState(false);
@@ -255,6 +264,7 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     if (!onLoadMore) return;
     setIsRefreshing(true);
     try {
+      console.log('[MessageList] Triggered refresh to load older messages');
       await onLoadMore();
     } finally {
       setIsRefreshing(false);
@@ -342,9 +352,9 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
           ]}
           elevation={1}
         >
-          <Text style={{ color: theme.colors.onErrorContainer, fontWeight: 'bold' }}>
+          <PaperText style={{ color: theme.colors.onErrorContainer, fontWeight: 'bold' }}>
             {item.messageRef?.text || 'An error occurred'}
-          </Text>
+          </PaperText>
         </Surface>
       );
     }
@@ -402,42 +412,73 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     }
   }, [onScrollPositionChange]);
 
+  // Add a TypingIndicator component at the end of the list
+  const TypingIndicator = () => {
+    return (
+      <View style={styles.typingIndicatorContainer}>
+        <View style={[styles.typingIndicatorBubble, { backgroundColor: theme.colors.primaryContainer }]}>
+          <PaperText style={[styles.typingIndicatorText, { color: theme.colors.onPrimaryContainer }]}>
+            AI is thinking
+          </PaperText>
+          <ActivityIndicator 
+            size="small" 
+            color={theme.colors.primary}
+            style={styles.typingIndicatorSpinner} 
+          />
+        </View>
+      </View>
+    );
+  };
+
   return (
     <View style={styles.container}>
-      <FlatList
-        ref={flatListRef}
-        data={messages}
-        keyExtractor={keyExtractor}
-        renderItem={renderItem}
-        inverted={false}  // Changed to false to have newest messages at the bottom
-        onScroll={handleScroll}
-        scrollEventThrottle={500} // Increase throttle to reduce scroll events
-        removeClippedSubviews={true} // Enable this optimization for better performance
-        maxToRenderPerBatch={6} // Reduce batch size to improve rendering performance
-        initialNumToRender={10}
-        windowSize={10} // Reduce window size to render fewer items at once
-        updateCellsBatchingPeriod={100} // Increase batching period for better performance
-        ItemSeparatorComponent={null} // Remove separators
-        ListHeaderComponent={null} // Hide "Load More" button but keep pagination infrastructure
-        ListFooterComponent={null}
-        onContentSizeChange={(width, height) => {
-          if (autoScrollToBottom && messages.length > 0) {
-            scrollToBottom(true);
+      {messages.length === 0 && !isGenerating ? (
+        <View style={styles.emptyContainer}>
+          <PaperText style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}>
+            {emptyMessage || "No messages yet"}
+          </PaperText>
+        </View>
+      ) : (
+        <FlatList
+          ref={flatListRef}
+          data={messages}
+          keyExtractor={keyExtractor}
+          renderItem={renderItem}
+          contentContainerStyle={[
+            styles.messageList,
+            contentContainerStyle,
+            { paddingBottom: inputHeight + 20 } // Add padding for input
+          ]}
+          onScroll={handleScroll}
+          scrollEventThrottle={16}
+          onEndReached={onLoadMore}
+          onEndReachedThreshold={0.1}
+          ListFooterComponent={isGenerating ? <TypingIndicator /> : null}
+          ListHeaderComponent={
+            <View style={styles.headerContainer}>
+              {isGenerating && (
+                <View style={styles.loadingContainer}>
+                  <ActivityIndicator size="large" color={theme.colors.primary} />
+                  <PaperText style={[styles.loadingText, { color: theme.colors.onSurfaceVariant }]}>
+                    {loadingMessage || "Loading messages..."}
+                  </PaperText>
+                </View>
+              )}
+            </View>
           }
-        }}
-        ListEmptyComponent={
-          <View style={styles.centerContainer}>
-            <Text style={{ color: theme.colors.onSurface }}>
-              {emptyMessage} (Messages: {messages?.length || 0})
-            </Text>
-          </View>
-        }
-        contentContainerStyle={[
-          styles.list,
-          contentContainerStyle
-        ]}
-        style={{ flex: 1 }}
-      />
+          refreshControl={
+            onLoadMore ? (
+              <RefreshControl
+                refreshing={isRefreshing}
+                onRefresh={handleRefresh}
+                colors={[theme.colors.primary]}
+                tintColor={theme.colors.primary}
+              />
+            ) : undefined
+          }
+          inverted={false}
+        />
+      )}
     </View>
   );
 });
@@ -472,13 +513,11 @@ const styles = StyleSheet.create({
     marginRight: 10,
     justifyContent: 'center',
     alignItems: 'center',
-    marginTop: 8,
   },
   dot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#666',
     marginHorizontal: 2,
   },
   typingText: {
@@ -507,10 +546,65 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     padding: 10,
   },
-  header: {
+  headerContainer: {
+    width: '100%',
+    alignItems: 'center',
+    paddingVertical: 6,
+  },
+  typingIndicatorContainer: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    alignItems: 'flex-start',
+  },
+  typingIndicatorBubble: {
     flexDirection: 'row',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 18,
+    marginBottom: 8,
+    maxWidth: '80%',
+  },
+  typingIndicatorText: {
+    fontSize: 14,
+    marginRight: 8,
+  },
+  typingIndicatorSpinner: {
+    marginLeft: 4,
+  },
+  emptyContainer: {
+    flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 20,
+    backgroundColor: 'transparent',
+  },
+  emptyText: {
+    fontSize: 16,
+    fontWeight: 'bold',
+  },
+  messageList: {
+    flexGrow: 1,
+    padding: 10, 
+    paddingBottom: 120,
+    backgroundColor: 'transparent',
+  },
+  loadingContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
     padding: 10,
-  }
+  },
+  loadingText: {
+    marginLeft: 10,
+  },
+  loadMoreButton: {
+    paddingVertical: 6,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+    alignSelf: 'center',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: 'auto',
+  },
 }); 

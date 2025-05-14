@@ -27,6 +27,74 @@ const withLlamaRnFix = (config) => {
         return config;
       }
       
+      // Create prefix header to handle missing dependencies
+      const prefixHeaderDir = path.join(config.modRequest.platformProjectRoot, 'prefix-headers');
+      if (!fs.existsSync(prefixHeaderDir)) {
+        fs.mkdirSync(prefixHeaderDir, { recursive: true });
+      }
+      
+      // Create prefix header content
+      const llamaPrefixHeader = path.join(prefixHeaderDir, 'RNLlama-prefix.pch');
+      const prefixContent = `
+// RNLlama-prefix.pch
+// Prefix header to handle missing dependencies
+
+#ifndef RNLlama_prefix_pch
+#define RNLlama_prefix_pch
+
+// Handle missing RCTDeprecation.h - define empty macros
+#ifndef RCT_DEPRECATED
+#define RCT_DEPRECATED(...)
+#endif
+
+#ifndef RCT_EXTERN_MODULE
+#define RCT_EXTERN_MODULE(...)
+#endif
+
+// Standard C++ headers
+#ifdef __cplusplus
+#include <functional>
+#include <cassert>
+#include <memory>
+#include <vector>
+#include <string>
+#endif
+
+#endif /* RNLlama_prefix_pch */
+`;
+      fs.writeFileSync(llamaPrefixHeader, prefixContent);
+      console.log(`✅ Created prefix header at ${llamaPrefixHeader}`);
+      
+      // Create RCTDeprecation.h to fix missing header issue
+      const rctDeprecationHeader = path.join(prefixHeaderDir, 'RCTDeprecation.h');
+      const deprecationContent = `
+/**
+ * RCTDeprecation.h
+ * Custom implementation of deprecation macros for React Native
+ * This file is used to fix missing header issues in the llama-rn integration
+ */
+
+#ifndef RCTDeprecation_h
+#define RCTDeprecation_h
+
+// Define the missing macros
+#ifndef RCT_DEPRECATED
+#define RCT_DEPRECATED(...) __attribute__((deprecated(__VA_ARGS__)))
+#endif
+
+#ifndef RCT_DEPRECATED_WITH_REPLACEMENT
+#define RCT_DEPRECATED_WITH_REPLACEMENT(replacement) RCT_DEPRECATED(replacement)
+#endif 
+
+#ifndef RCT_EXTERN_MODULE
+#define RCT_EXTERN_MODULE(...)
+#endif
+
+#endif /* RCTDeprecation_h */
+`;
+      fs.writeFileSync(rctDeprecationHeader, deprecationContent);
+      console.log(`✅ Created RCTDeprecation.h at ${rctDeprecationHeader}`);
+      
       // Add TurboModule registration hooks to the bridging header
       const projectName = path.basename(config.modRequest.platformProjectRoot);
       const bridgingHeaderPath = path.join(
@@ -107,7 +175,8 @@ post_install do |installer|
           '${PODS_ROOT}/Headers/Public/React-jsi',
           '${PODS_ROOT}/Headers/Public/ReactCommon',
           '${PODS_ROOT}/Headers/Public/React-callinvoker',
-          '${PODS_ROOT}/Headers/Public/React-runtimeexecutor'
+          '${PODS_ROOT}/Headers/Public/React-runtimeexecutor',
+          '${PODS_ROOT}/../../prefix-headers' # Add our custom headers directory
         ]
         
         paths_to_add.each do |path|
@@ -117,6 +186,12 @@ post_install do |installer|
         end
         
         config.build_settings['HEADER_SEARCH_PATHS'] = header_search_paths
+        
+        # Add prefix header for llama-rn to handle missing headers
+        if target.name == 'llama-rn'
+          config.build_settings['GCC_PREFIX_HEADER'] = '${PODS_ROOT}/../../prefix-headers/RNLlama-prefix.pch'
+          config.build_settings['GCC_PRECOMPILE_PREFIX_HEADER'] = 'YES'
+        end
       end
     end
   end

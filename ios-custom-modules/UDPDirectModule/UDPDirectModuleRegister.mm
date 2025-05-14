@@ -1,3 +1,20 @@
+#ifndef _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES
+#define _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES 1
+#endif
+
+// Add support for newer allocator_traits implementation
+#ifndef _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
+#define _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
+#endif
+
+#ifndef _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
+#define _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
+#endif
+
+// Silence warnings about std::allocator members being deprecated in C++17
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
 /**
  * ========================================================================
  * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
@@ -16,69 +33,48 @@
  * 
  * ========================================================================
  * 
- * This file registers the UDPDirectModule with the React Native runtime.
- * It uses the TurboModule system in React Native 0.76.
+ * UDPDirectModuleRegister.mm - JSI Registration for UDPDirectModule
+ * This file is responsible for registering the UDPDirectModule with the
+ * React Native JavaScript Interface (JSI).
  */
 
 #import <Foundation/Foundation.h>
 #import <React/RCTBridgeModule.h>
-#import <React/RCTEventEmitter.h>
 #import <React/RCTLog.h>
-#import <React/RCTBridge.h>
-// Remove this line and use forward declaration instead
-// #import <React/RCTCallableJSModules.h>
 
-// Forward declare the RCTCallableJSModules class
-@class RCTCallableJSModules;
+// Removing JSI and UDPDirectModule imports as this module will be simplified
+// #import <jsi/jsi.h>
+// #import "UDPDirectModule.h"
+// #if __has_include(<React/RCTBridge+Private.h>)
+// #import <React/RCTBridge+Private.h>
+// #elif __has_include(<React/RCTBridge.h>)
+// #import <React/RCTBridge.h>
+// #endif
 
-// For New Architecture - conditionally include TurboModule headers
-#if RCT_NEW_ARCH_ENABLED
-#import <ReactCommon/RCTTurboModule.h>
-#endif
-
-// Forward declare the installation function
-extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt);
-
-@interface RCT_EXTERN_MODULE(UDPDirectModule, RCTEventEmitter)
-RCT_EXTERN_METHOD(createBuffer:(nonnull NSNumber *)size
-                  resolver:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(releaseBuffer:(nonnull NSNumber *)bufferId
-                  resolver:(RCTPromiseResolveBlock)resolve
-                  rejecter:(RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(sendDirect:(nonnull NSNumber *)socketId
-                  bufferId:(nonnull NSNumber *)bufferId
-                  length:(nonnull NSNumber *)length
-                  host:(nonnull NSString *)host
-                  port:(nonnull NSNumber *)port
-                  resolver:(nonnull RCTPromiseResolveBlock)resolve
-                  rejecter:(nonnull RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(registerDirectMessages:(nonnull NSNumber *)socketId
-                  resolver:(nonnull RCTPromiseResolveBlock)resolve
-                  rejecter:(nonnull RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(unregisterDirectMessages:(nonnull NSNumber *)socketId
-                  resolver:(nonnull RCTPromiseResolveBlock)resolve
-                  rejecter:(nonnull RCTPromiseRejectBlock)reject)
-RCT_EXTERN_METHOD(addListener:(NSString *)eventName)
-RCT_EXTERN_METHOD(removeListeners:(double)count)
+@interface UDPDirectModuleRegister : NSObject <RCTBridgeModule>
 @end
 
-// Register the module provider for the New Architecture
-extern "C" {
-  __attribute__((visibility("default")))
-  void UDPDirectModuleRegisterProviders() {
-    NSLog(@"🎯 Registering UDPDirectModule provider with native system...");
-  }
+@implementation UDPDirectModuleRegister
+
+RCT_EXPORT_MODULE(UDPDirectModuleRegister);
+
+// @synthesize bridge = _bridge; // No longer needed if not accessing bridge
+
+// Stubbing out registerModule as its JSI setup role is now handled by UDPDirectModule itself
+RCT_EXPORT_METHOD(registerModule:(nonnull NSNumber *)bridgePtr) {
+  RCTLogInfo(@"UDPDirectModuleRegister: registerModule called (now a stub). JSI setup handled by UDPDirectModule directly via RCTTurboModuleWithJSIBindings.");
   
-  // This will be called on app startup
-  __attribute__((constructor))
-  static void UDPDirectModuleInitializeOnStartup(void) {
-    NSLog(@"🚀 Initializing UDPDirectModule on startup");
-    
-    // Additional startup initialization can go here
-    // This is also a good place to log the module's availability
-    dispatch_async(dispatch_get_main_queue(), ^{
-      NSLog(@"📱 UDPDirectModule is ready for use");
-    });
-  }
-} 
+  // It might still be responsible for instantiating the ObjC part if nothing else does and it's needed by JS traditional bridge calls.
+  // However, if UDPDirectModule is purely a TurboModule with JSI, even this might be redundant.
+  // For now, let's keep the instantiation to see if it was depended upon.
+  // UDPDirectModuleObjC *directModule = [[UDPDirectModuleObjC alloc] init]; // Let's comment this out to simplify
+  // if (directModule == nil) {
+  //   RCTLogError(@"UDPDirectModuleRegister: Failed to create UDPDirectModule (Objective-C part).");
+  //   return;
+  // }
+  // RCTLogInfo(@"UDPDirectModuleRegister: Successfully instantiated UDPDirectModule (Objective-C part - STUBBED).");
+}
+
+@end 
+
+#pragma clang diagnostic pop  // Close the pragma directive opened at the top 

@@ -116,22 +116,20 @@ export class QuicModel extends Model {
     console.log('[QuicModel] Initializing...');
 
     try {
-      const transportInitialized = await this._transport.init(options);
-      if (transportInitialized) {
-        this._initialized = true;
+      await this._transport.init(options); // MODIFIED: Now throws on error, no boolean returned
+      
+      this._initialized = true; // If _transport.init() succeeds, we mark this model as having started init
         // _ready will be set by the 'ready' event from the transport
-        console.log('[QuicModel] Underlying transport init() called. Waiting for ready event.');
-      } else {
-        throw new Error('Underlying transport failed to initialize.');
-      }
-      this._initializing = false;
-      return this._initialized && this._ready; // Returns true if ready event fired synchronously
+      console.log('[QuicModel] Underlying transport init() successfully called. Waiting for ready event from transport.');
+      // The init method now indicates if the initialization *process* started successfully.
+      // Actual readiness is tracked by _ready and onQuicReady event.
+      return true; 
     } catch (error) {
       this._initializing = false;
       this._ready = false;
       this._initialized = false;
       const err = error instanceof Error ? error : new Error(String(error));
-      console.error('[QuicModel] Initialization failed:', err);
+      console.error('[QuicModel] Initialization failed:', err); // MODIFIED: err should now be the original error
       
       // Explicitly ensure transport is closed to clean up any resources
       // This helps ensure sockets are properly closed even if transport.init() failed midway

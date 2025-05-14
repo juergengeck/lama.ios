@@ -156,11 +156,11 @@ export class DeviceDiscoveryModel extends Model {
 
     try {
       // First get or initialize the QuicModel for transport
-      if (!this._transport) {
-        if (!this._quicModel) {
+    if (!this._transport) {
+      if (!this._quicModel) {
           console.log('[DeviceDiscoveryModel] Getting QuicModel instance');
-          this._quicModel = QuicModel.getInstance(); 
-        }
+        this._quicModel = QuicModel.getInstance(); 
+      }
         
         // Check if QuicModel is already initialized before attempting to initialize it
         if (!this._quicModel.isInitialized()) {
@@ -173,44 +173,44 @@ export class DeviceDiscoveryModel extends Model {
           console.log('[DeviceDiscoveryModel] QuicModel is already initialized');
         }
         
-        this._transport = this._quicModel.getTransport();
-        if (!this._transport) {
-          this._initializing = false;
-          const err = new Error('Failed to obtain QUIC transport for DeviceDiscoveryModel');
-          this.onError.emit(err);
-          console.error('[DeviceDiscoveryModel]', err.message);
-          return false;
-        }
+      this._transport = this._quicModel.getTransport();
+      if (!this._transport) {
+        this._initializing = false;
+        const err = new Error('Failed to obtain QUIC transport for DeviceDiscoveryModel');
+        this.onError.emit(err);
+        console.error('[DeviceDiscoveryModel]', err.message);
+        return false;
       }
+    }
 
       // Validate identity data
-      if (!this._appOwnDeviceId || !this._appOwnHexSecretKey || !this._appOwnHexPublicKey) {
+    if (!this._appOwnDeviceId || !this._appOwnHexSecretKey || !this._appOwnHexPublicKey) {
         console.warn('[DeviceDiscoveryModel] Own identity (deviceId, secretKey, publicKey) not fully set. Credential Verifier will use placeholders or fail.');
-      }
+    }
 
       // Create discovery protocol with validated transport
-      const discoveryProtocolConfig: DiscoveryConfig = {
-        deviceId: this._appOwnDeviceId,
-        deviceName: this._config.ownDeviceName!,
-        deviceType: this._config.ownDeviceType!,
-        capabilities: this._config.ownCapabilities!,
-        version: this._config.ownVersion!,
-        discoveryPort: this._config.discoveryPort!,
-        discoveryInterval: this._config.discoveryInterval!,
-        maxAge: this._config.maxAge!,
-        broadcastAddress: this._config.broadcastAddress!,
-      };
-      this._discoveryProtocol = new DiscoveryProtocol(discoveryProtocolConfig, this._transport);
-      
+    const discoveryProtocolConfig: DiscoveryConfig = {
+      deviceId: this._appOwnDeviceId,
+      deviceName: this._config.ownDeviceName!,
+      deviceType: this._config.ownDeviceType!,
+      capabilities: this._config.ownCapabilities!,
+      version: this._config.ownVersion!,
+      discoveryPort: this._config.discoveryPort!,
+      discoveryInterval: this._config.discoveryInterval!,
+      maxAge: this._config.maxAge!,
+      broadcastAddress: this._config.broadcastAddress!,
+    };
+    this._discoveryProtocol = new DiscoveryProtocol(discoveryProtocolConfig, this._transport);
+    
       // Create credential verifier with validated transport
-      const credentialVerifierConfig: CredentialVerifierConfig = {
-        deviceId: this._appOwnDeviceId, 
-        secretKey: this._appOwnHexSecretKey, 
-        publicKey: this._appOwnHexPublicKey, 
-        challengeTimeout: this._config.challengeTimeout!, 
-        credentialTtl: this._config.credentialTtl!, 
-      };
-      this._credentialVerifier = new CredentialVerifier(credentialVerifierConfig, this._transport);
+    const credentialVerifierConfig: CredentialVerifierConfig = {
+      deviceId: this._appOwnDeviceId, 
+      secretKey: this._appOwnHexSecretKey, 
+      publicKey: this._appOwnHexPublicKey, 
+      challengeTimeout: this._config.challengeTimeout!, 
+      credentialTtl: this._config.credentialTtl!, 
+    };
+    this._credentialVerifier = new CredentialVerifier(credentialVerifierConfig, this._transport);
 
       // Initialize components with proper error handling
       console.log('[DeviceDiscoveryModel] Initializing DiscoveryProtocol');
@@ -227,7 +227,7 @@ export class DeviceDiscoveryModel extends Model {
 
       console.log('[DeviceDiscoveryModel] Initializing CredentialVerifier');
       try {
-        await this._credentialVerifier.init();
+      await this._credentialVerifier.init();
       } catch (credentialError) {
         console.error('[DeviceDiscoveryModel] Failed to initialize CredentialVerifier:', credentialError);
         throw credentialError;
@@ -244,7 +244,7 @@ export class DeviceDiscoveryModel extends Model {
       this._credentialVerifier.onError.listen((err) => this.onError.emit(err));
 
       this._initialized = true;
-      this._initializing = false;
+          this._initializing = false;
       debug('DeviceDiscoveryModel initialized successfully.');
       
       if (!this._forciblyDisabled) {

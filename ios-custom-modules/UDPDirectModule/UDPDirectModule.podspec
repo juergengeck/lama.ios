@@ -1,47 +1,51 @@
 require 'json'
 
-# Use absolute path to project root
-package_path = File.join(File.dirname(__dir__), '..', 'package.json')
+# Use the workspace root package.json
+package_path = File.join(__dir__, '../../package.json')
 package = JSON.parse(File.read(package_path))
 
 Pod::Spec.new do |s|
-  s.name           = 'UDPDirectModule'
-  s.version        = '1.0.0'  # Set explicit version instead of using package['version']
-  s.summary        = 'Direct buffer UDP module for high-performance network operations'
-  s.description    = 'Direct buffer UDP module for Lama that provides high-performance network operations with minimal copying'
-  s.author         = { 'Refinio' => 'info@refinio.com' }
-  s.homepage       = 'https://github.com/refinio/lama'
-  s.license        = { :type => 'MIT', :file => File.join(File.dirname(__dir__), '..', 'LICENSE') }
-  s.platform       = :ios, '15.1'
+  s.name         = "UDPDirectModule"
+  s.version      = "0.1.0"
+  s.summary      = "Direct UDP socket implementation for React Native on iOS"
+  s.description  = <<-DESC
+                   Direct UDP socket module providing lower-level access for React Native
+                   DESC
+  s.homepage     = "https://github.com/refinio"
+  s.license      = "MIT"
+  s.author       = { "Refinio" => "hello@refinio.com" }
+  s.platform     = :ios, "12.0"
+  s.source       = { :git => "https://github.com/refinio/react-native-udp-direct.git", :tag => "#{s.version}" }
+  s.source_files = "*.{h,m,mm}"
+  s.requires_arc = true
   
-  s.source         = { :git => 'https://github.com/refinio/lama.git', :tag => "v#{s.version}" }
-  s.source_files   = ['UDPDirectModule.h', 
-                      'UDPDirectModule.mm',
-                      'SharedBufferHostObject.h', 
-                      'SharedBufferHostObject.mm']
+  # React Native dependencies
+  s.dependency "React-Core"
+  s.dependency "React-jsi"
+  s.dependency "ReactCommon"
+  s.dependency "UDPModule"
   
-  # Dependencies
-  s.dependency 'React-Core'
-  s.dependency 'React-RCTAppDelegate'
-  s.dependency 'React-RCTNetwork'
-  s.dependency 'React-jsi'
-  s.dependency 'ReactCommon/turbomodule/core'
-  
-  # Include C++ libraries for handling direct buffers
-  s.libraries = 'stdc++'
-  
-  # Set up C++ standard and compiler flags
+  # C++ specific settings to fix compilation issues
+  s.compiler_flags = '-std=c++17'
   s.pod_target_xcconfig = {
     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
     'CLANG_CXX_LIBRARY' => 'libc++',
-    'OTHER_LDFLAGS' => '-ObjC -all_load',  # Force load all Objective-C classes and categories
-    'DEFINES_MODULE' => 'YES',
-    'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) COCOAPODS=1',
-    'GCC_SYMBOLS_PRIVATE_EXTERN' => 'NO',  # Make symbols public
-    'CLANG_ENABLE_OBJC_ARC' => 'YES',
-    'HEADER_SEARCH_PATHS' => '"$(PODS_ROOT)/Headers/Private/React-Core" "$(PODS_ROOT)/Headers/Public/ReactCommon" "$(PODS_ROOT)/Headers/Public/React-cxxreact" "$(PODS_ROOT)/Headers/Public/React-jsi" "$(PODS_ROOT)/Headers/Public/ReactCommon/react/nativemodule/core" "$(PODS_ROOT)/Headers/Public" "$(PODS_ROOT)/Headers/Private/ReactCommon"'
+    'GCC_PREPROCESSOR_DEFINITIONS' => '$(inherited) _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES=1 _LIBCPP_HAS_NO_INCOMPLETE_FORMAT=1',
+    'OTHER_CPLUSPLUSFLAGS' => '$(inherited) -DDEPRECATED_DISABLE_LAUNCH_PACKAGER=1',
+    'HEADER_SEARCH_PATHS' => '$(PODS_ROOT)/boost $(PODS_ROOT)/boost-for-react-native $(PODS_ROOT)/RCT-Folly $(PODS_ROOT)/Headers/Private/React-Core $(PODS_ROOT)/Headers/Public/ReactCommon'
   }
   
-  # Compile with visibility to ensure proper symbol exports
-  s.compiler_flags = '-fvisibility=default'
+  # This prefix header is important for C++ compatibility
+  s.prefix_header_contents = <<-PREFIX_HEADER
+#ifdef __cplusplus
+#include <vector>
+#include <string>
+#include <map>
+#include <unordered_map>
+#include <memory>
+#include <functional>
+#include <cassert>
+#include <iostream>
+#endif
+  PREFIX_HEADER
 end 

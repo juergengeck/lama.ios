@@ -5,150 +5,161 @@
  * Uses centralized model management from initialization module.
  */
 
-import React, { useState, useEffect, useMemo, useContext } from 'react';
-import type MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
-import type { Model } from '@refinio/one.models/lib/models/Model.js';
-import { getModel, initModel } from '@src/initialization'; // Ensure initModel is exported from here
-import { ActivityIndicator, View } from 'react-native'; // For loading state
+import React, { createContext, useContext, useEffect, useState } from 'react';
+import type { PropsWithChildren } from 'react';
+import { getModel } from '@src/initialization';
+import type { AppModel as Model } from '@src/models/AppModel';
+import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
+import { StyleSheet, ActivityIndicator, View, Text } from 'react-native';
 
-interface OneContextType {
-  authenticator: MultiUser;
-  model: Model | undefined;
-  // isInitializing: boolean; // We'll derive this or handle it internally
+/**
+ * Context for sharing the model with child components
+ */
+export interface OneContext {
+  model: Model;
 }
 
-const OneContext = React.createContext<OneContextType | null>(null);
+export const OneContext = createContext<OneContext | null>(null);
 
-export const useOne = () => {
-  const context = useContext(OneContext);
-  if (!context) {
-    throw new Error('useOne must be used within OneProvider');
-  }
-  return context;
-};
-
-interface OneProviderProps {
-  authenticator: MultiUser;
-  children: React.ReactNode;
+/**
+ * Props for OneProvider
+ */
+interface OneProviderProps extends PropsWithChildren {
+  authenticator: Authenticator;
 }
 
+/**
+ * OneProvider component - provides access to the app model
+ * 
+ * IMPORTANT: The model is ONLY available after login, as it requires
+ * access to user storage which is encrypted until login completes.
+ */
 export function OneProvider({ authenticator, children }: OneProviderProps) {
-  // Initialize model state to undefined initially
+  // Initialize model state to undefined
   const [model, setModel] = useState<Model | undefined>(undefined);
-  // Track if the *initial* model setup (post-login) is complete
-  const [isModelReady, setIsModelReady] = useState(false);
-
-  useEffect(() => {
-    let isMounted = true;
-    let unsubscribe: (() => void) | undefined;
-
-    const handleLogin = async () => {
-      console.log('[OneProvider] Auth state changed, attempting to initialize model...');
-      setIsModelReady(false); // Mark as not ready while initializing
-      try {
-        // Directly use the passed authenticator
-        // initModel should handle storage initialization internally or be called after storage is ready
-        // We assume the onLogin handler in initialization/index.ts handles storage
-        const initializedModel = await initModel(authenticator);
-        if (isMounted) {
-          setModel(initializedModel);
-          setIsModelReady(true);
-          console.log('[OneProvider] Model initialized successfully.');
-        }
-      } catch (error) {
-        console.error('[OneProvider] Failed to initialize model after auth change:', error);
-        if (isMounted) {
-          setModel(undefined); // Ensure model is undefined on error
-          setIsModelReady(false); // Stay not ready
-          // TODO: Handle initialization error appropriately (e.g., show error message)
-        }
-      }
-    };
-
-    const handleLogout = () => {
-      console.log('[OneProvider] Auth state changed to logged out.');
-       if (isMounted) {
-           setModel(undefined);
-           setIsModelReady(false); // Reset readiness on logout
-       }
-    };
-
-    // Subscribe to auth state changes
-    unsubscribe = authenticator.authState.onStateChange((newState) => {
-      if (newState === 'logged_in') {
-        // Check if model is already set (might happen on initial load if already logged in)
-        const currentModel = getModel(); // Check synchronous state first
-        if (currentModel) {
-             if (isMounted) {
-                setModel(currentModel);
-                setIsModelReady(true);
-                console.log('[OneProvider] Model already available on auth state change to logged_in.');
-            }
-        } else {
-            handleLogin(); // Initialize if not already available
-        }
-      } else {
-        handleLogout();
-      }
-    });
-
-    // Initial check: if already logged in, try to initialize immediately
-    const initialState = authenticator.authState.currentState;
-    if (initialState === 'logged_in') {
-        const currentModel = getModel(); // Check synchronous state first
-        if (currentModel) {
-             setModel(currentModel);
-             setIsModelReady(true);
-             console.log('[OneProvider] Initial state is logged_in, model already available.');
-        } else {
-            console.log('[OneProvider] Initial state is logged_in, initializing model...');
-            handleLogin();
-        }
-    } else {
-         setIsModelReady(false); // Not logged in initially, so not ready
-    }
-
-    return () => {
-      isMounted = false;
-      if (unsubscribe) {
-        unsubscribe();
-      }
-    };
-  }, [authenticator]); // Rerun if authenticator instance changes
-
-  const value = useMemo(() => ({
-    authenticator,
-    model,
-    // isInitializing: !isModelReady // Expose if needed, but better to block rendering
-  }), [authenticator, model]);
-
-  // Add log before returning Provider
-  console.log(`[OneProvider] Rendering Provider. isModelReady: ${isModelReady}, model defined: ${!!model}`);
-
-  // Render children only when the model is ready
-  if (!isModelReady && authenticator.authState.currentState === 'logged_in') {
-     // Show a loading indicator while initializing after login
-     console.log('[OneProvider] Waiting for model initialization...');
-     return (
-       <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-         <ActivityIndicator size="large" />
-       </View>
-     );
-   }
   
-   if (!model && authenticator.authState.currentState === 'logged_in') {
-        // This case might indicate an initialization error occurred
-        console.error('[OneProvider] Logged in but model is not available. Check initialization logs.');
-        // Render an error state or null? For now, null to prevent crash.
-        return null; 
-   }
-
-  // If not logged in, or if model is ready, render children
+  // Log authentication state for debugging
+  useEffect(() => {
+    if (!authenticator || !authenticator.authState) return;
+    
+    console.log(`[OneProvider] Auth state: ${authenticator.authState.currentState}`);
+    
+    // Listen for auth state changes
+    const unsubscribe = authenticator.authState.onStateChange.listen((_, newState) => {
+      console.log(`[OneProvider] Auth state changed to: ${newState}`);
+    });
+    
+    return () => {
+      unsubscribe();
+    };
+  }, [authenticator]);
+  
+  // Try to get the model only when we're logged in
+  useEffect(() => {
+    // Skip if we already have a model
+    if (model) return;
+    
+    // Skip if auth state is not ready or not logged in
+    if (!authenticator || !authenticator.authState || authenticator.authState.currentState !== 'logged_in') {
+      console.log('[OneProvider] Not logged in or no auth state, cannot access model');
+      return;
+    }
+    
+    console.log('[OneProvider] User is logged in, checking for model');
+    
+    // Check if model is available - it should be available after login completes
+    // because the auth handler triggers model initialization
+    const appModel = getModel();
+    
+    if (appModel) {
+      console.log('[OneProvider] Model found after login, using it');
+      setModel(appModel);
+    } else {
+      console.log('[OneProvider] No model available yet after login');
+    }
+  }, [authenticator, authenticator?.authState?.currentState, model]);
+  
+  // If not logged in, render children without context to allow login flow
+  if (authenticator.authState?.currentState !== 'logged_in') {
+    console.log('[OneProvider] Not logged in, rendering children without model context');
+    return <>{children}</>;
+  }
+  
+  // If logged in but no model, show loading (should be brief or non-existent)
+  if (!model) {
+    console.log('[OneProvider] Logged in but model not yet available, showing loading state');
+    return (
+      <View style={styles.container}>
+        <ActivityIndicator size="large" />
+        <Text style={styles.text}>Accessing user data...</Text>
+      </View>
+    );
+  }
+  
+  // Render children with model context when everything is ready
+  console.log('[OneProvider] Fully logged in with model, rendering with context');
   return (
-    <OneContext.Provider value={value}>
+    <OneContext.Provider value={{ model }}>
       {children}
     </OneContext.Provider>
   );
 }
 
-export default OneProvider; 
+// Hook for child components to get the model from context
+export function useModel(): OneContext {
+  const context = useContext(OneContext);
+  if (!context) {
+    throw new Error('No model available - you may be trying to access the model before login is complete');
+  }
+  return context;
+}
+
+// Error boundary component for catching errors in child components
+class ModelErrorWrapper extends React.Component<PropsWithChildren, { hasError: boolean }> {
+  constructor(props: PropsWithChildren) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(error: Error) {
+    // Update state so the next render will show the fallback UI
+    return { hasError: true };
+  }
+
+  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
+    // Log the error to the console
+    console.error('[ModelErrorWrapper] Error in child component:', error, errorInfo);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      // Fallback UI when an error occurs
+      return (
+        <View style={styles.container}>
+          <Text style={styles.text}>Component Error</Text>
+          <Text style={styles.debug}>Error accessing model in logged out state</Text>
+        </View>
+      );
+    }
+
+    return this.props.children;
+  }
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 16
+  },
+  text: {
+    marginTop: 16,
+    fontSize: 16
+  },
+  debug: {
+    marginTop: 8,
+    fontSize: 12,
+    color: '#888'
+  }
+}); 

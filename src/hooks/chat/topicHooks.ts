@@ -266,7 +266,7 @@ export function useTopics(
                   name: topic.name || topic.id,
                   lastMessage: '',
                   participants: [],
-                  participantCount: 1  // Default to 1, will be updated below
+                  participantCount: 2  // Default to 2 for LLM chats (user + LLM)
                 };
                 
                 // Add unique topic to the list (no duplicates)
@@ -294,7 +294,16 @@ export function useTopics(
                 // may have different methods
                 const participants = await (room as any).getParticipants?.();
                 if (participants && Array.isArray(participants)) {
-                  topicItems[i].participantCount = participants.length || 1;
+                  // For LLM chats, ensure we count at least 2 participants (user + LLM)
+                  const isLLMChat = topic.id.startsWith('chat-with-') || 
+                                    topic.name.includes('DeepSeek') || 
+                                    topic.name.includes('LLM') ||
+                                    topic.name.includes('AI');
+                                      
+                  topicItems[i].participantCount = isLLMChat 
+                    ? Math.max(participants.length, 2)  // At least 2 for LLM chats
+                    : Math.max(participants.length, 1); // At least 1 for other chats
+                    
                   topicItems[i].participants = participants;
                 }
               } catch (err) {

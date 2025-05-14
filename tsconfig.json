@@ -21,7 +21,7 @@
     },
     "resolveJsonModule": true,
     "esModuleInterop": true,
-    "moduleResolution": "node",
+    "moduleResolution": "bundler",
     "types": ["react", "react-native", "node"],
     "typeRoots": ["./node_modules/@types"],
     "skipLibCheck": true,

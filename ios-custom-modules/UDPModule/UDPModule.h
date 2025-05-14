@@ -1,111 +1,79 @@
-/**
- * ========================================================================
- * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
- * ========================================================================
- * 
- * This file is part of the ios-custom-modules directory which serves as a 
- * STAGING AREA for Expo prebuild process. 
- * 
- * During the Expo prebuild process, files from this directory will be copied 
- * into the generated iOS project. This allows us to maintain custom native 
- * modules separately from the auto-generated iOS code.
- * 
- * DO NOT modify files directly in the generated iOS project as those changes
- * will be overwritten on subsequent prebuilds. Instead, make changes here
- * and then run the prebuild process again.
- * 
- * ========================================================================
- * 
- * UDPModule.h - UDP module header
- * This file defines the UDPModule class interface that implements UDP socket functionality.
- */
+#pragma once
 
-#ifndef UDPModule_h
-#define UDPModule_h
+// Include our header fix at the very top to ensure C++ standard library headers are available
+// #import "UDPHeaderFix.h"
 
+#import <Foundation/Foundation.h>
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
-#import <Network/Network.h>
+#import <React-NativeModulesApple/ReactCommon/RCTTurboModule.h>
+// #import "UDPSocketManager.h" // Moved to UDPModule.m
+#import "UDPSocketManagerDelegate.h" // Import delegate protocol directly
+
+// Import our shared protocol definition
+#import "RCTModuleProviderProtocol.h"
+// Import our custom registry macro compatibility file
+#import "RCTNativeModuleRegistryMacro.h"
+
+// Forward declaration of UDPModuleBridge and UDPSocketManager
+@class UDPModuleBridge;
+@class UDPSocketManager; // Added forward declaration
 
 NS_ASSUME_NONNULL_BEGIN
 
 /**
- * UDPModule - Provides UDP socket functionality to React Native
+ * UDPModule - React Native bridge for UDPSocketManager
  * 
- * This module implements UDP socket operations using Apple's Network.framework
- * and exposes them to JavaScript through React Native's module system.
- * It inherits from RCTEventEmitter to support event-based data reception.
+ * This module acts as a bridge between React Native and the native
+ * UDPSocketManager which handles the actual UDP socket operations.
  */
-@interface UDPModule : RCTEventEmitter <RCTBridgeModule>
+@interface UDPModule : RCTEventEmitter <RCTBridgeModule, UDPSocketManagerDelegate>
+
+// Add class methods required by the RCTModuleProvider protocol
++ (Class)moduleClass;
++ (NSString *)moduleName;
 
 /**
- * Create a new UDP socket
- * @param options Dictionary of socket options
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
+ * Get the shared instance of the UDPModule
  */
-- (void)createSocket:(NSDictionary *)options
-             resolve:(RCTPromiseResolveBlock)resolve
-              reject:(RCTPromiseRejectBlock)reject;
++ (instancetype)shared;
 
 /**
- * Bind a socket to a port and address
- * @param socketId The socket ID to bind
+ * Create a UDP socket
+ * @return The socket ID
+ */
+- (NSNumber *)createSocket;
+
+/**
+ * Bind a socket to a port
+ * @param socketId The socket ID
  * @param port The port to bind to
- * @param address The address to bind to
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
+ * @return YES if the socket was bound successfully, NO otherwise
  */
-- (void)bind:(nonnull NSNumber *)socketId
-        port:(nonnull NSNumber *)port
-     address:(nonnull NSString *)address
-     resolve:(RCTPromiseResolveBlock)resolve
-      reject:(RCTPromiseRejectBlock)reject;
-
-/**
- * Send data through a socket
- * @param socketId The socket ID to send through
- * @param data The data to send
- * @param port The destination port
- * @param address The destination address
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
- */
-- (void)send:(nonnull NSNumber *)socketId
-        data:(nonnull NSString *)data
-        port:(nonnull NSNumber *)port
-     address:(nonnull NSString *)address
-     resolve:(RCTPromiseResolveBlock)resolve
-      reject:(RCTPromiseRejectBlock)reject;
+- (BOOL)bindSocket:(NSNumber *)socketId toPort:(NSNumber *)port;
 
 /**
  * Close a socket
- * @param socketId The socket ID to close
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
+ * @param socketId The socket ID
+ * @return YES if the socket was closed successfully, NO otherwise
  */
-- (void)close:(nonnull NSNumber *)socketId
-      resolve:(RCTPromiseResolveBlock)resolve
-       reject:(RCTPromiseRejectBlock)reject;
+- (BOOL)closeSocket:(NSNumber *)socketId;
+
+#pragma mark - UDPSocketManagerDelegate Methods
 
 /**
- * Test event emission system
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
+ * Called when data is received on a socket
  */
-- (void)testEventEmission:(RCTPromiseResolveBlock)resolve
-                   reject:(RCTPromiseRejectBlock)reject;
+- (void)didReceiveData:(nonnull NSData *)data
+          fromAddress:(nonnull NSString *)address
+                 port:(uint16_t)port
+           onSocketId:(NSInteger)socketId;
 
 /**
- * Run diagnostic tests on the UDP system
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
+ * Called when an error occurs on a socket
  */
-- (void)diagnosticTest:(RCTPromiseResolveBlock)resolve
-                reject:(RCTPromiseRejectBlock)reject;
+- (void)didEncounterError:(nonnull NSError *)error onSocketId:(NSInteger)socketId;
 
 @end
 
-NS_ASSUME_NONNULL_END
-
-#endif /* UDPModule_h */ 
+NS_ASSUME_NONNULL_END 

@@ -5,11 +5,15 @@ import { useTheme } from 'react-native-paper';
 import ContactList from '@src/components/contacts/ContactList';
 import { useAppModel } from '@src/hooks/useAppModel';
 import type AIAssistantModel from '@src/models/AIAssistantModel';
+import { useTranslation } from 'react-i18next';
+import { Stack } from 'expo-router';
+import { Namespaces } from '@src/i18n/namespaces';
 
 export default function ContactsTab() {
   const { instance } = useInstance();
   const { appModel } = useAppModel();
   const theme = useTheme();
+  const { t } = useTranslation(Namespaces.NAVIGATION);
   
   // Try to get AIAssistantModel safely with more robust error handling
   const aiAssistantModel = React.useMemo<AIAssistantModel | undefined>(() => {
@@ -49,6 +53,11 @@ export default function ContactsTab() {
 
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+      <Stack.Screen 
+        options={{ 
+          title: t('tabs.contacts', { defaultValue: 'Contacts' })
+        }} 
+      />
       <ContactList 
         leuteModel={instance.leuteModel} 
         channelManager={instance.channelManager}

@@ -30,12 +30,17 @@ interface ThinkingViewProps {
    * Optional callback when user closes the view
    */
   onClose?: () => void;
+
+  /**
+   * Optional raw thinking content extracted from message text
+   */
+  rawThinkingContent?: string;
 }
 
 /**
  * Component to display AI thinking process from CLOB attachments
  */
-export function ThinkingView({ attachments, onClose }: ThinkingViewProps) {
+export function ThinkingView({ attachments, onClose, rawThinkingContent }: ThinkingViewProps) {
   const theme = useTheme();
   const [segments, setSegments] = useState<ThinkingSegment[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -49,6 +54,22 @@ export function ThinkingView({ attachments, onClose }: ThinkingViewProps) {
         setError(null);
         
         const loadedSegments: ThinkingSegment[] = [];
+
+        // Add raw thinking content if available
+        if (rawThinkingContent) {
+          loadedSegments.push({
+            $type$: 'ThinkingSegment',
+            id: 'raw-thinking-content',
+            type: 'thinking',
+            content: rawThinkingContent,
+            metadata: {
+              $type$: 'ThinkingSegmentMetadata',
+              partIndex: -1, // Place at the beginning
+              timestamp: Date.now(),
+              visible: true
+            }
+          });
+        }
         
         // Process each attachment
         for (const attachmentHash of attachments) {
@@ -119,7 +140,7 @@ export function ThinkingView({ attachments, onClose }: ThinkingViewProps) {
     };
     
     loadAttachments();
-  }, [attachments]);
+  }, [attachments, rawThinkingContent]);
   
   // Render each segment
   const renderSegment = (segment: ThinkingSegment, index: number) => {

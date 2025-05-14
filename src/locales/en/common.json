@@ -1,4 +1,42 @@
 {
+  "app": {
+    "name": "Lama",
+    "tagline": "Your personal assistant"
+  },
+  "common": {
+    "back": "Back",
+    "cancel": "Cancel",
+    "save": "Save",
+    "delete": "Delete",
+    "edit": "Edit",
+    "loading": "Loading...",
+    "retry": "Retry",
+    "search": "Search",
+    "settings": "Settings",
+    "submit": "Submit",
+    "next": "Next",
+    "previous": "Previous",
+    "success": "Success",
+    "error": "Error",
+    "ok": "OK"
+  },
+  "errors": {
+    "generic": "Something went wrong",
+    "network": "Network error",
+    "unauthorized": "You are not authorized",
+    "notFound": "Not found"
+  },
+  "status": {
+    "connecting": "Connecting...",
+    "connected": "Connected",
+    "disconnected": "Disconnected",
+    "redirecting": "Redirecting..."
+  },
+  "actions": {
+    "backToHome": "Back to Home",
+    "backToChat": "Back to Chat",
+    "seeAll": "See All"
+  },
   "buttons": {
     "submit": "Submit",
     "cancel": "Cancel",
@@ -8,7 +46,8 @@
     "close": "Close",
     "back": "Back",
     "next": "Next",
-    "finish": "Finish"
+    "finish": "Finish",
+    "import": "Import"
   },
   "messages": {
     "loading": "Loading...",
@@ -23,12 +62,6 @@
     "yesterday": "Yesterday",
     "tomorrow": "Tomorrow"
   },
-  "status": {
-    "active": "Active",
-    "inactive": "Inactive",
-    "pending": "Pending",
-    "completed": "Completed"
-  },
   "screens": {
     "journal": {
       "title": "Journal",
@@ -42,34 +75,12 @@
       "tab": "Settings"
     }
   },
-  "actions": {
-    "add": "Add",
-    "remove": "Remove",
-    "edit": "Edit",
-    "delete": "Delete",
-    "cancel": "Cancel",
-    "save": "Save",
-    "continue": "Continue",
-    "back": "Back",
-    "next": "Next",
-    "submit": "Submit",
-    "sync": "Sync",
-    "close": "Close"
-  },
   "validation": {
     "required": "This field is required",
     "minLength": "Must be at least {{length}} characters",
     "maxLength": "Must be no more than {{length}} characters",
     "email": "Must be a valid email address",
     "match": "Fields must match"
-  },
-  "errors": {
-    "title": "Error",
-    "unknown": "An unknown error occurred",
-    "network": "Network error",
-    "timeout": "Request timed out",
-    "server": "Server error",
-    "validation": "Validation error"
   },
   "success": {
     "title": "Success",

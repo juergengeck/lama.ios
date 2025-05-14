@@ -1,7 +1,7 @@
 import React from 'react';
-import { View, StyleSheet } from 'react-native';
-import { useTheme, Text, List, FAB, TouchableRipple, Menu, Button } from 'react-native-paper';
-import { useRouter, Stack } from 'expo-router';
+import { View, StyleSheet, ScrollView } from 'react-native';
+import { useTheme, Text, List, FAB, TouchableRipple, Menu, Button, Divider, Card, IconButton } from 'react-native-paper';
+import { useRouter } from 'expo-router';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
 import { Namespaces } from '@src/i18n/namespaces';
@@ -12,16 +12,18 @@ import { LoadingSpinner } from '@src/components/LoadingSpinner';
 export default function MessagesScreen() {
   const theme = useTheme();
   const router = useRouter();
-  const { instance, isAuthenticated } = useInstance();
-  const { t } = useTranslation(Namespaces.MESSAGES);
+  const { instance, isAuthenticated, authState, models } = useInstance();
+  const { t: tMessages } = useTranslation(Namespaces.MESSAGES);
+  const { t: tNav } = useTranslation(Namespaces.NAVIGATION);
   const [isLoading, setIsLoading] = React.useState(true);
   const [menuVisible, setMenuVisible] = React.useState<string | null>(null);
   const [menuPosition, setMenuPosition] = React.useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [showDebug, setShowDebug] = React.useState(false);
 
-  // Get topics with last messages and participant counts
+  // Get topics with last messages and participant counts using properly typed models
   const topics = useTopics(
-    instance?.topicModel, 
-    instance?.channelManager, 
+    models?.topicModel, 
+    models?.channelManager, 
     10, // Limit to 10 topics
     true // Include system topics
   );
@@ -32,24 +34,26 @@ export default function MessagesScreen() {
       count: topics.length,
       topicIds: topics.map(t => t.id),
       hasInstance: !!instance,
-      hasTopicModel: !!instance?.topicModel,
-      hasChannelManager: !!instance?.channelManager,
-      isAuthenticated
+      hasModels: !!models,
+      hasTopicModel: !!models?.topicModel,
+      hasChannelManager: !!models?.channelManager,
+      isAuthenticated,
+      authState
     });
-  }, [topics, instance, isAuthenticated]);
+  }, [topics, instance, models, isAuthenticated, authState]);
 
   React.useEffect(() => {
-    if (isAuthenticated && instance?.topicModel) {
+    if (isAuthenticated && models?.topicModel) {
       setIsLoading(false);
     }
-  }, [instance?.topicModel, isAuthenticated]);
+  }, [models?.topicModel, isAuthenticated]);
 
   const handleAddTopic = () => {
-    router.push('/(screens)/topics/new');
+    router.push('/(screens)/chat/new');
   };
 
   const handleTopicPress = (topicId: string) => {
-    router.push(`/(screens)/topics/${topicId}`);
+    router.push(`/(screens)/chat/${topicId}`);
   };
 
   const handleShowSignatures = (messageHash: string) => {
@@ -63,10 +67,124 @@ export default function MessagesScreen() {
     setMenuVisible(topicId);
   };
 
+  const handleSettingsPress = () => {
+    router.push('/(screens)/settings');
+  };
+
+  // Debug section helpers
+  const toggleDebug = () => {
+    setShowDebug(!showDebug);
+  };
+
+  // Render the model status debug info
+  const renderModelDebugStatus = () => {
+    if (!instance) return null;
+    
+    const modelNames = [
+      'leuteModel', 
+      'topicModel', 
+      'channelManager', 
+      'llmManager',
+      'aiAssistantModel',
+      'journalModel'
+    ];
+    
+    return (
+      <Card style={styles.debugCard}>
+        <Card.Title title="Model Status" subtitle={`App State: ${instance.state?.currentState || 'Unknown'}`} />
+        <Card.Content>
+          <List.Section>
+            {models ? (
+              <>
+                <List.Item
+                  title="topicModel"
+                  description={models.topicModel ? 'Available' : 'Missing'}
+                  left={(props) => (
+                    <List.Icon
+                      {...props}
+                      icon={models.topicModel ? 'check-circle' : 'alert-circle'}
+                      color={models.topicModel ? theme.colors.primary : theme.colors.error}
+                    />
+                  )}
+                />
+                <List.Item
+                  title="channelManager"
+                  description={models.channelManager ? 'Available' : 'Missing'}
+                  left={(props) => (
+                    <List.Icon
+                      {...props}
+                      icon={models.channelManager ? 'check-circle' : 'alert-circle'}
+                      color={models.channelManager ? theme.colors.primary : theme.colors.error}
+                    />
+                  )}
+                />
+                <List.Item
+                  title="leuteModel"
+                  description={models.leuteModel ? 'Available' : 'Missing'}
+                  left={(props) => (
+                    <List.Icon
+                      {...props}
+                      icon={models.leuteModel ? 'check-circle' : 'alert-circle'}
+                      color={models.leuteModel ? theme.colors.primary : theme.colors.error}
+                    />
+                  )}
+                />
+                <List.Item
+                  title="llmManager"
+                  description={models.llmManager ? 'Available' : 'Missing'}
+                  left={(props) => (
+                    <List.Icon
+                      {...props}
+                      icon={models.llmManager ? 'check-circle' : 'alert-circle'}
+                      color={models.llmManager ? theme.colors.primary : theme.colors.error}
+                    />
+                  )}
+                />
+                <List.Item
+                  title="aiAssistantModel"
+                  description={models.aiAssistantModel ? 'Available' : 'Optional'}
+                  left={(props) => (
+                    <List.Icon
+                      {...props}
+                      icon={models.aiAssistantModel ? 'check-circle' : 'information'}
+                      color={models.aiAssistantModel ? theme.colors.primary : theme.colors.secondary}
+                    />
+                  )}
+                />
+              </>
+            ) : (
+              modelNames.map((name) => (
+                <List.Item
+                  key={name}
+                  title={name}
+                  description="Unknown"
+                  left={(props) => (
+                    <List.Icon
+                      {...props}
+                      icon="help-circle"
+                      color={theme.colors.secondary}
+                    />
+                  )}
+                />
+              ))
+            )}
+          </List.Section>
+          <Divider style={{ marginVertical: 8 }} />
+          <Text variant="bodySmall">Auth State: {authState}</Text>
+          <Text variant="bodySmall">Models from hook: {models ? 'Available' : 'Not Available'}</Text>
+        </Card.Content>
+        <Card.Actions>
+          <Button onPress={() => router.push('/(screens)/chat/new')}>New Topic</Button>
+          <Button onPress={() => router.push('/')}>Home</Button>
+        </Card.Actions>
+      </Card>
+    );
+  };
+
   if (!isAuthenticated) {
     return (
       <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-        <Text>{t('error.unauthorized')}</Text>
+        <Text>{tMessages('error.unauthorized')}</Text>
       </View>
     );
   }
@@ -74,25 +192,9 @@ export default function MessagesScreen() {
   if (isLoading) {
     return (
       <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-        <Stack.Screen 
-          options={{
-            title: t('title'),
-            headerShadowVisible: false,
-            headerLeft: () => (
-              <Button 
-                icon="arrow-left" 
-                onPress={() => router.back()} 
-                mode="text" 
-                compact
-              >
-                Back
-              </Button>
-            ),
-          }}
-        />
         <LoadingSpinner
-          message={t('loading.title')}
-          subtitle={t('loading.topics')}
+          message={tMessages('loading.title')}
+          subtitle={tMessages('loading.topics')}
           size="large"
         />
       </View>
@@ -100,15 +202,18 @@ export default function MessagesScreen() {
   }
 
   return (
-    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Stack.Screen 
-        options={{
-          title: t('title'),
-          headerShadowVisible: false,
-        }}
-      />
-      
+    <ScrollView style={[styles.container, { backgroundColor: theme.colors.background }]}>
       <View style={styles.content}>
+        {/* Debug button */}
+        <TouchableRipple onPress={toggleDebug} style={styles.debugButton}>
+          <Text variant="labelSmall" style={{ color: theme.colors.primary }}>
+            {showDebug ? 'Hide Debug Info' : 'Show Debug Info'}
+          </Text>
+        </TouchableRipple>
+        
+        {/* Debug section */}
+        {showDebug && renderModelDebugStatus()}
+        
         <View style={styles.qrContainer}>
           <QRCode
             value="/(tabs)/messages"
@@ -122,7 +227,7 @@ export default function MessagesScreen() {
         </View>
 
         <List.Section>
-          <List.Subheader>{t('topics.title')}</List.Subheader>
+          <List.Subheader>{tMessages('topics.title', { defaultValue: 'Topics' })}</List.Subheader>
           {topics.length > 0 ? (
             <>
               {topics.map((topic) => (
@@ -145,7 +250,9 @@ export default function MessagesScreen() {
                       </View>
                       <View style={styles.rightContent}>
                         <Text style={styles.participantCount}>
-                          {topic.participantCount === 1 ? t('topics.participantCount_one', { count: 1 }) : t('topics.participantCount_other', { count: topic.participantCount })}
+                          {topic.participantCount === 1 
+                            ? tMessages('topics.participantCount_one', { count: 1, defaultValue: '1 participant' }) 
+                            : tMessages('topics.participantCount_other', { count: topic.participantCount, defaultValue: `${topic.participantCount} participants` })}
                         </Text>
                       </View>
                     </View>
@@ -157,7 +264,7 @@ export default function MessagesScreen() {
                   >
                     <Menu.Item
                       onPress={() => handleShowSignatures(topic.id)}
-                      title={t('topics.menu.signatures')}
+                      title={tMessages('topics.menu.signatures')}
                       leadingIcon="certificate"
                     />
                   </Menu>
@@ -167,20 +274,13 @@ export default function MessagesScreen() {
           ) : (
             <View style={styles.emptyContainer}>
               <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                {t('topics.empty')}
+                {tMessages('topics.empty')}
               </Text>
             </View>
           )}
         </List.Section>
       </View>
-
-      <FAB
-        icon="plus"
-        label={t('topics.add')}
-        onPress={handleAddTopic}
-        style={[styles.fab, { backgroundColor: theme.colors.primary }]}
-      />
-    </View>
+    </ScrollView>
   );
 }
 
@@ -236,5 +336,15 @@ const styles = StyleSheet.create({
     marginTop: 8,
     opacity: 0.7,
     fontSize: 12,
+  },
+  debugButton: {
+    alignSelf: 'center',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    marginTop: 8,
+  },
+  debugCard: {
+    marginHorizontal: 16,
+    marginBottom: 16,
   },
 }); 

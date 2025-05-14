@@ -1,24 +1,10 @@
 {
-  "tabs": {
-    "home": "Start",
-    "contacts": "Kontakte",
-    "journal": "Journal",
-    "messages": "Nachrichten"
-  },
-  "messages": {
-    "empty": "Noch keine Nachrichten",
-    "loading": "Nachrichten werden geladen...",
-    "error": "Fehler beim Laden der Nachrichten"
-  },
-  "journal": {
-    "noEntries": "Noch keine Einträge",
-    "addEntry": "Eintrag hinzufügen",
-    "loading": "Einträge werden geladen...",
-    "notAuthenticated": "Bitte melden Sie sich an, um Ihr Journal zu sehen"
-  },
-  "questionnaires": {
-    "noQuestionnaires": "Keine Fragebögen verfügbar",
-    "loading": "Fragebögen werden geladen...",
-    "error": "Fehler beim Laden der Fragebögen"
-  }
+  "home": "Home",
+  "journal": "Journal",
+  "messages": "Messages",
+  "settings": "Settings",
+  "contacts": "Contacts",
+  "chat": "Chat",
+  "profile": "Profile",
+  "calendar": "Calendar"
 } 

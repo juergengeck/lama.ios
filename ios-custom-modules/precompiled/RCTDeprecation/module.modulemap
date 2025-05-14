@@ -1,0 +1,4 @@
+module RCTDeprecation {
+  header "RCTDeprecation.h"
+  export *
+} 

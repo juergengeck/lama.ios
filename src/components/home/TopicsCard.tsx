@@ -1,31 +1,30 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { View, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
 import { List, Text, IconButton, useTheme } from 'react-native-paper';
-import { useNavigation } from '@react-navigation/native';
 import { router } from 'expo-router';
 import { useTopics } from '../../hooks/chat/topicHooks';
 import { useModel } from '../../hooks/model';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
-import type { Model } from '@src/models/Model';
+import { useTranslation } from 'react-i18next';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
 import { useAITopics } from '../../hooks/chat/useAITopics';
 import { format } from 'date-fns';
 import type { TopicListItem } from '@/types/chat';
 import { Alert } from 'react-native';
-import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 /**
  * Component for displaying recent topics in a collapsible card on the home screen
+ * Using the same display style as the Messages screen
  */
 export function TopicsCard() {
   const [expanded, setExpanded] = useState(true);
   const [loadingTopics, setLoadingTopics] = useState<Set<string>>(new Set());
   const theme = useTheme();
   const { styles: themedStyles } = useAppTheme();
-  const navigation = useNavigation<NativeStackNavigationProp<any>>();
+  const { t } = useTranslation();
   
   // Safely access the model with error handling
-  let model: Model | undefined;
+  let model: any;
   try {
     const oneContext = useModel();
     model = oneContext.model;
@@ -37,23 +36,31 @@ export function TopicsCard() {
   // Only get the topic model and channel manager if the model is initialized
   const isModelInitialized = model?.state?.currentState === 'Initialised';
   const topicModel = isModelInitialized ? model?.topicModel : undefined;
-  const channelManager = isModelInitialized ? (model as any)?._channelManager : undefined;
+  const channelManager = isModelInitialized ? model?._channelManager : undefined;
 
-  // Extract AI topics from useAITopics hook - this now directly uses AIAssistantModel.getAITopicsInfo()
-  const aiTopics = useAITopics();
-  console.log(`[TopicsCard] AI topics: ${aiTopics.length}`);
-    
-  // Extract all topics using the standard useTopics hook
-  const allTopics = useTopics();
-  console.log(`[TopicsCard] All topics: ${allTopics.length}`);
+  // Get topics with last messages and participant counts using properly typed models
+  const topics = useTopics(
+    topicModel, 
+    channelManager, 
+    10, // Limit to 10 topics
+    true // Include system topics
+  );
   
-  // Create the TopicLoadingState hook once
-  const { isTopicLoading } = useModel()?.model?.aiAssistantModel || { isTopicLoading: () => false };
+  // Create the isTopicLoading function using a safe approach
+  const checkAITopicLoading = useCallback((topicId: string): boolean => {
+    try {
+      if (model?.aiAssistantModel?.isTopicLoading && typeof model.aiAssistantModel.isTopicLoading === 'function') {
+        return model.aiAssistantModel.isTopicLoading(topicId);
+      }
+      return false;
+    } catch (error) {
+      return false;
+    }
+  }, [model]);
   
-  // Sort topics by type and timestamp
+  // Sort topics by type and timestamp (same as MessagesScreen)
   const sortedTopics = useMemo(() => {
-    // Apply priority scores for sorting
-    return [...allTopics].sort((a, b) => {
+    return [...topics].sort((a, b) => {
       // System topics always on top
       if (a.isSystemTopic && !b.isSystemTopic) return -1;
       if (!a.isSystemTopic && b.isSystemTopic) return 1;
@@ -63,20 +70,11 @@ export function TopicsCard() {
       if (!b.lastMessageTimestamp) return -1;
       return b.lastMessageTimestamp - a.lastMessageTimestamp;
     });
-  }, [allTopics]);
-  
-  // Check if a topic is currently loading
-  const checkTopicLoading = useCallback((topicId: string): boolean => {
-    // LLM topics may need loading state checks
-    if (topicId.startsWith('chat-with-') && isTopicLoading) {
-      return isTopicLoading(topicId);
-    }
-    return false;
-  }, [isTopicLoading]);
+  }, [topics]);
 
   const handleTopicPress = async (topicId: string) => {
     // Check if this is a loading LLM topic
-    if (checkTopicLoading(topicId)) {
+    if (checkAITopicLoading(topicId)) {
       console.log(`[TopicsCard] Topic ${topicId} is loading, showing alert`);
       Alert.alert(
         "Model Loading",
@@ -87,11 +85,11 @@ export function TopicsCard() {
     }
     
     // Regular navigation for existing topics
-    router.push(`/(screens)/topics/${topicId}`);
+    router.push(`/(screens)/chat/${topicId}`);
   };
 
   const handleAddTopic = () => {
-    router.push('/(screens)/topics/new');
+    router.push('/(screens)/chat/new');
   };
 
   // If model is not initialized, show a loading state
@@ -114,7 +112,9 @@ export function TopicsCard() {
   return (
     <View style={themedStyles.collapsibleSection}>
       <TouchableOpacity onPress={() => setExpanded(!expanded)} style={themedStyles.collapsibleHeader}>
-        <Text style={themedStyles.collapsibleHeaderText}>Topics</Text>
+        <Text style={themedStyles.collapsibleHeaderText}>
+          {t('topics.title', { defaultValue: 'Topics' })}
+        </Text>
         <IconButton
           icon={expanded ? 'chevron-up' : 'chevron-down'}
           onPress={() => setExpanded(!expanded)}
@@ -129,60 +129,54 @@ export function TopicsCard() {
               onPress={handleAddTopic}
               style={themedStyles.actionButton}
             >
-              <Text style={themedStyles.actionButtonText}>Add Topic</Text>
+              <Text style={themedStyles.actionButtonText}>
+                {t('topics.add', { defaultValue: 'Add Topic' })}
+              </Text>
             </TouchableOpacity>
           ) : (
             <View>
-              {sortedTopics.map((topic: TopicListItem, index: number) => {
-                // Determine if this is a system topic for special styling
-                const isSystemTopic = 
-                  topic.isSystemTopic || 
-                  topic.id === 'EveryoneTopic' || 
-                  topic.id === 'GlueTopic' ||
-                  topic.id === 'GlueOneTopic';
-                
-                const isLastItem = index === sortedTopics.length - 1;
-                
-                return (
-                  <TouchableOpacity
-                    key={topic.id}
-                    onPress={() => handleTopicPress(topic.id)}
-                    style={[
-                      styles.topicItem, 
-                      isSystemTopic && styles.systemTopic,
-                      isLastItem && styles.lastTopicItem,
-                      checkTopicLoading(topic.id) && styles.loadingTopicItem
-                    ]}
-                    disabled={checkTopicLoading(topic.id)}
-                  >
-                    <View style={styles.topicContent}>
-                      <Text style={[themedStyles.itemTitle, styles.topicTitle]} numberOfLines={1} ellipsizeMode="tail">
+              {sortedTopics.map((topic: TopicListItem, index: number) => (
+                <TouchableOpacity
+                  key={topic.id}
+                  onPress={() => handleTopicPress(topic.id)}
+                  style={styles.topicItem}
+                  disabled={checkAITopicLoading(topic.id)}
+                >
+                  <View style={styles.topicContent}>
+                    <View style={styles.topicMainContent}>
+                      <Text style={styles.topicTitle} numberOfLines={1} ellipsizeMode="tail">
                         {topic.name}
-                        {isSystemTopic && <Text style={styles.systemBadge}> (System)</Text>}
+                        {topic.isSystemTopic && <Text style={styles.systemBadge}> (System)</Text>}
                       </Text>
-                      <Text style={[themedStyles.itemDescription, styles.topicDescription]} numberOfLines={2} ellipsizeMode="tail">
-                        {checkTopicLoading(topic.id) ? 'Preparing model...' : topic.lastMessage}
-                      </Text>
-                    </View>
-                    <View style={styles.rightContent}>
-                      <Text style={styles.participantCount}>
-                        {topic.participantCount} {topic.participantCount === 1 ? 'participant' : 'participants'}
-                      </Text>
-                      {checkTopicLoading(topic.id) && (
-                        <ActivityIndicator size="small" style={styles.loadingIndicator} />
+                      {topic.lastMessage && (
+                        <Text style={styles.topicDescription} numberOfLines={2} ellipsizeMode="tail">
+                          {checkAITopicLoading(topic.id) ? 'Preparing model...' : topic.lastMessage}
+                        </Text>
                       )}
-                      <IconButton icon="chevron-right" size={20} />
                     </View>
-                  </TouchableOpacity>
-                );
-              })}
+                  </View>
+                  <View style={styles.rightContent}>
+                    <Text style={styles.participantCount}>
+                      {topic.participantCount === 1 
+                        ? t('topics.participantCount_one', { count: 1, defaultValue: '1 participant' }) 
+                        : t('topics.participantCount_other', { count: topic.participantCount, defaultValue: `${topic.participantCount} participants` })}
+                    </Text>
+                    {checkAITopicLoading(topic.id) && (
+                      <ActivityIndicator size="small" style={styles.loadingIndicator} />
+                    )}
+                    <IconButton icon="chevron-right" size={20} />
+                  </View>
+                </TouchableOpacity>
+              ))}
               
               {/* Add Topic button after the list */}
               <TouchableOpacity
                 onPress={handleAddTopic}
                 style={themedStyles.actionButton}
               >
-                <Text style={themedStyles.actionButtonText}>Add Topic</Text>
+                <Text style={themedStyles.actionButtonText}>
+                  {t('topics.add', { defaultValue: 'Add Topic' })}
+                </Text>
               </TouchableOpacity>
             </View>
           )}
@@ -197,28 +191,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 12,
+    paddingHorizontal: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: 'rgba(60, 60, 67, 0.29)',
   },
-  systemTopic: {
-    // Remove the gray background
-    // backgroundColor: 'rgba(60, 60, 67, 0.05)',
-  },
-  systemTopicText: {
-    fontWeight: '600',
-  },
-  systemBadge: {
-    fontSize: 12,
-    opacity: 0.7,
-    fontWeight: 'normal',
-  },
   topicContent: {
     flex: 1,
-    maxWidth: '75%', // Limit width to 75% of container
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  topicMainContent: {
+    flex: 1,
+    paddingRight: 8,
   },
   topicTitle: {
     fontSize: 16,
+    fontWeight: '500',
+    marginBottom: 4,
   },
   topicDescription: {
     fontSize: 14,
@@ -229,24 +219,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   participantCount: {
+    fontSize: 12,
     opacity: 0.6,
     marginRight: 8,
-    fontSize: 13,
-  },
-  loadingContainer: {
-    paddingVertical: 20,
-    alignItems: 'center',
   },
   loadingIndicator: {
-    marginRight: 4
+    marginRight: 8,
   },
-  addTopicButton: {
-    marginTop: 16, // Add space between the last topic and Add Topic button
+  systemBadge: {
+    fontSize: 12,
+    opacity: 0.7,
+    fontWeight: 'normal',
   },
-  lastTopicItem: {
-    borderBottomWidth: 0, // Remove border for the last topic item
-  },
-  loadingTopicItem: {
-    opacity: 0.5,
-  },
+  loadingContainer: {
+    padding: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  }
 }); 

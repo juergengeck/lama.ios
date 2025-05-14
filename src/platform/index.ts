@@ -26,10 +26,10 @@ process.env.NODE_DEBUG = ''; // Disable Node.js internal debug
  *    - QUIC transport is initialized in the root index.js file
  *    - We don't handle QUIC transport in this file to avoid initialization issues
  * 
- * 2. For UDP: We import our Turbo Module implementation with fallback
+ * 2. For UDP: We import our Turbo Module implementation
  *    - Primarily uses native UDPModule for improved performance and reliability
- *    - Falls back to a mock implementation when native module is not available
- *    - This approach ensures the app can still load even without native UDP support
+ *    - Fails fast if UDP support is not available
+ *    - No fallbacks or mock implementations are used
  * 
  * 3. For UDP Direct Buffer: We import our Turbo Module implementation
  *    - Uses native UDPDirectModule for zero-copy buffer handling
@@ -37,22 +37,85 @@ process.env.NODE_DEBUG = ''; // Disable Node.js internal debug
  *    - Works alongside the standard UDP implementation
  */
 
-// Import UDP module implementation
+// Initialize platform capabilities early
+import { NativeModules, Platform } from 'react-native';
+
+// Strict capability requirements - fail immediately if essential modules are missing
+if (!NativeModules.UDPModule) {
+  throw new Error('UDPModule not found - UDP support is required for this application');
+}
+
+console.log('[Platform] Native UDP module detected, proceeding with initialization');
+
+// Initialize UDP module implementation - must be done before any other imports
+// that might depend on UDP functionality
 import './udp';
+console.log('[Platform] UDP Module initialized');
 
-// Import UDP direct buffer module implementation
-import './udp-direct';
+// Initialize UDP Direct Buffer module if available
+if (NativeModules.UDPDirectModule) {
+  console.log('[Platform] Native UDP Direct Buffer module detected, initializing');
+  
+  try {
+    // Will throw immediately if requirements aren't met
+    require('./udp-direct');
+    console.log('[Platform] UDP Direct Buffer Module initialized');
+  } catch (error) {
+    // Re-throw to ensure errors are not hidden
+    console.error('[Platform] Failed to initialize UDP Direct Buffer Module:', error);
+    throw error;
+  }
+} else {
+  console.log('[Platform] Native UDP Direct Buffer module not detected, some features will be unavailable');
+}
 
-// Log UDP module initialization without debug
-console.log(`[Platform] UDP Module initialized`);
-console.log(`[Platform] UDP Direct Buffer Module initialized`);
+// Register app lifecycle event handlers for cleanup
+import { AppState } from 'react-native';
+import { resetUDPManager } from '../models/network/UDPSingleton';
 
-// Export our UDP implementation
-// Note: In production, code should import from '@lama/UDPModule' which
-// re-exports one.core's implementation
+// Handle app state changes for proper resource cleanup
+AppState.addEventListener('change', async (nextAppState) => {
+  if (nextAppState === 'background' || nextAppState === 'inactive') {
+    console.log('[Platform] App going to background, cleaning up resources');
+    
+    // Clean up UDP resources
+    try {
+      await resetUDPManager();
+    } catch (error) {
+      console.error('[Platform] Error cleaning up UDP resources:', error);
+      // Don't rethrow because we're in a background callback
+    }
+    
+    // Clean up DirectBuffer resources if available
+    if (NativeModules.UDPDirectModule) {
+      try {
+        const directBufferModule = require('./udp-direct');
+        if (directBufferModule.resetDirectBufferManager) {
+          await directBufferModule.resetDirectBufferManager();
+        }
+      } catch (error) {
+        console.error('[Platform] Error cleaning up DirectBuffer resources:', error);
+        // Don't rethrow because we're in a background callback
+      }
+    }
+  }
+});
+
+// Export UDP implementation
 export * from './udp';
 
-// Export our UDP direct buffer implementation
-// Note: In production, code should import from '@lama/UDPDirectModule' which
-// re-exports one.core's implementation
-export * from './udp-direct'; 
+// Export UDP direct buffer implementation if available
+if (NativeModules.UDPDirectModule) {
+  // Import once and export all
+  const directBufferModule = require('./udp-direct');
+  
+  // Export all the exports from udp-direct
+  Object.keys(directBufferModule).forEach((key) => {
+    if (key !== 'default') {
+      exports[key] = directBufferModule[key];
+    }
+  });
+  
+  // Export default as UDPDirectModule
+  exports.UDPDirectModule = directBufferModule.default;
+} 

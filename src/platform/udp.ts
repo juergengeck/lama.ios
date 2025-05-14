@@ -1,249 +1,167 @@
 /**
- * UDP Module wrapper for React Native
+ * UDP Platform Interface
+ *
+ * Provides a high-level, cross-platform API for UDP networking.
+ * This interfaces with the low-level UDP implementation provided by
+ * native modules through the models/network layer.
+ */
+
+import { createManagedSocket, getUDPManager } from '../models/network/UDPSingleton';
+import type { UdpSocket, UdpSocketOptions, UdpRemoteInfo } from '../models/network/UdpModel';
+import { checkDirectBufferSupport } from '../models/network/DirectBuffer';
+import Debug from 'debug';
+
+// Setup debug logging
+const debug = Debug('one:platform:udp');
+
+/**
+ * Check if UDP functionality is available
  * 
- * This file provides a TypeScript wrapper for the native UDPModule 
- * implementation in iOS/Android.
+ * @returns True if UDP is supported on this platform
  */
-import { TurboModuleRegistry, NativeModules, NativeEventEmitter } from 'react-native';
-// Import Buffer type for compatibility
-import { Buffer } from 'buffer';
-
-/**
- * Interface for the native UDPModule based on UDPModuleSpec.h
- * Uses promises instead of callbacks to match the native implementation
- */
-interface UDPModuleInterface {
-  // Core socket operations
-  createSocket(options: any): Promise<number>;
-  bind(socketId: number, port: number, address: string): Promise<void>;
-  send(socketId: number, message: string, port: number, address: string, options?: any): Promise<void>;
-  close(socketId: number): Promise<void>;
-  
-  // Multicast operations
-  addMembership(socketId: number, multicastAddress: string, interfaceAddress: string): Promise<void>;
-  dropMembership(socketId: number, multicastAddress: string, interfaceAddress: string): Promise<void>;
-  
-  // Socket configuration
-  setBroadcast(socketId: number, flag: boolean): Promise<void>;
-  getAddress(socketId: number): Promise<string>;
-  setTTL(socketId: number, ttl: number): Promise<void>;
-  setMulticastTTL(socketId: number, ttl: number): Promise<void>;
-  setMulticastLoopback(socketId: number, flag: boolean): Promise<void>;
-  
-  // Event handling
-  setDataEventHandler(socketId: number): Promise<void>;
-  addListener(eventName: string): void;
-  removeListeners(count: number): void;
-  
-  // Constants
-  getConstants?(): {
-    name: string;
-    version: string;
-  };
-}
-
-// Get the native module directly - no fallback
-let UDPModule: UDPModuleInterface;
-
-try {
-  UDPModule = TurboModuleRegistry.get<UDPModuleInterface>('UDPModule') || 
-              NativeModules.UDPModule as UDPModuleInterface;
-              
-  if (!UDPModule) {
-    throw new Error('UDPModule not found in TurboModuleRegistry or NativeModules');
-  }
-  
-  console.log('UDPModule native module is available.');
+export async function isUdpSupported(): Promise<boolean> {
+  try {
+    const model = await getUDPManager();
+    return model.isInitialized();
 } catch (error) {
-  console.error('Failed to get UDPModule:', error);
-  throw new Error('UDPModule is required but not available');
+    debug('Error checking UDP support: %o', error);
+    return false;
 }
-
-// Create a native event emitter for handling all UDP events
-const eventEmitter = new NativeEventEmitter(UDPModule as any);
+}
 
 /**
- * Enhanced UDP socket interface with multicast support
+ * Create a new UDP socket with proper lifecycle management
+ * 
+ * @param options Socket options
+ * @returns A Promise that resolves to the created socket
  */
-export interface UDPSocket {
-  // Core socket operations
-  bind: (port: number, address?: string) => Promise<void>;
-  send: (message: string | Buffer | Uint8Array, host: string, port: number) => Promise<void>;
-  close: () => Promise<void>;
-  
-  // Multicast operations
-  addMembership: (multicastAddress: string, interfaceAddress?: string) => Promise<void>;
-  dropMembership: (multicastAddress: string, interfaceAddress?: string) => Promise<void>;
-  
-  // Socket configuration
-  setBroadcast: (flag: boolean) => Promise<void>;
-  getAddress: () => Promise<string>;
-  setTTL: (ttl: number) => Promise<void>;
-  setMulticastTTL: (ttl: number) => Promise<void>;
-  setMulticastLoopback: (flag: boolean) => Promise<void>;
-  
-  // Event handling
-  addListener: (eventType: string, listener: (...args: any[]) => void) => void;
-  removeAllListeners: (eventType: string) => void;
+export async function createSocket(options: UdpSocketOptions): Promise<UdpSocket> {
+  return createManagedSocket(options);
 }
-
-// Track subscriptions for each socket
-const subscriptions: Record<number, any[]> = {};
 
 /**
- * Create a UDP socket
+ * Create a UDP socket for broadcasting
+ * 
+ * @param port Port to bind to
+ * @param address Address to bind to (default: 0.0.0.0)
+ * @returns A Promise that resolves to the broadcast socket
  */
-export function createSocket(options: any = {}): Promise<UDPSocket> {
-  return UDPModule.createSocket(options)
-    .then((socketId) => {
-      // Initialize subscription array for this socket
-      subscriptions[socketId] = [];
-      
-      const socket: UDPSocket = {
-        bind: (port, address = '0.0.0.0') => {
-          return UDPModule.bind(socketId, port, address);
-        },
-        send: (message, host, port) => {
-          // Convert message to base64 string
-          let data: string;
-          
-          // Ensure message is not null or undefined
-          if (message === null || message === undefined) {
-            console.error('[UDP] Cannot send null or undefined message');
-            return Promise.reject(new Error('Message cannot be null or undefined'));
+export async function createBroadcastSocket(port?: number, address?: string): Promise<UdpSocket> {
+  const socket = await createSocket({
+    type: 'udp4',
+    reuseAddr: true,
+    broadcast: true
+  });
+  
+  // Bind to port if specified
+  if (port !== undefined) {
+    await socket.bind(port, address);
           }
-          
-          try {
-            if (Buffer.isBuffer(message)) {
-              data = message.toString('base64');
-            } else if (message instanceof Uint8Array) {
-              data = Buffer.from(message).toString('base64');
-            } else {
-              data = Buffer.from(String(message)).toString('base64');
-            }
-            
-            // Validate the parameters before sending
-            if (!data) {
-              return Promise.reject(new Error('Failed to encode message to base64'));
-            }
-            
-            if (!host) {
-              return Promise.reject(new Error('Destination host is required'));
-            }
-            
-            if (!port || port <= 0 || port > 65535) {
-              return Promise.reject(new Error(`Invalid port: ${port}`));
-            }
-            
-            return UDPModule.send(socketId, data, port, host, {});
-          } catch (error) {
-            return Promise.reject(error);
+
+  // Enable broadcast
+  await socket.setBroadcast(true);
+  
+            return socket;
           }
-        },
-        close: () => {
-          // Clean up all subscriptions when socket is closed
-          if (subscriptions[socketId]) {
-            subscriptions[socketId].forEach(sub => sub.remove());
-            delete subscriptions[socketId];
+
+/**
+ * Create a UDP socket for multicast
+ * 
+ * @param multicastAddress Multicast address to join
+ * @param port Port to bind to
+ * @param bindAddress Address to bind to (default: 0.0.0.0)
+ * @returns A Promise that resolves to the multicast socket
+ */
+export async function createMulticastSocket(
+  multicastAddress: string,
+  port: number,
+  bindAddress: string = '0.0.0.0'
+): Promise<UdpSocket> {
+  const model = await getUDPManager();
+  const socket = await model.createSocket({
+    type: 'udp4',
+    reuseAddr: true
+  });
+  
+  // Bind the socket
+  await socket.bind(port, bindAddress);
+  
+  // Add multicast membership if supported
+  if (socket.addMembership) {
+    await socket.addMembership(multicastAddress);
+          } else {
+    debug('Multicast not supported on this platform');
           }
-          return UDPModule.close(socketId);
-        },
-        
-        // Multicast operations
-        addMembership: (multicastAddress, interfaceAddress = '0.0.0.0') => {
-          return UDPModule.addMembership(socketId, multicastAddress, interfaceAddress);
-        },
-        dropMembership: (multicastAddress, interfaceAddress = '0.0.0.0') => {
-          return UDPModule.dropMembership(socketId, multicastAddress, interfaceAddress);
-        },
-        
-        // Socket configuration
-        setBroadcast: (flag) => {
-          return UDPModule.setBroadcast(socketId, flag);
-        },
-        getAddress: () => {
-          return UDPModule.getAddress(socketId);
-        },
-        setTTL: (ttl) => {
-          return UDPModule.setTTL(socketId, ttl);
-        },
-        setMulticastTTL: (ttl) => {
-          return UDPModule.setMulticastTTL(socketId, ttl);
-        },
-        setMulticastLoopback: (flag) => {
-          return UDPModule.setMulticastLoopback(socketId, flag);
-        },
-        
-        // Event handling - key improvement here
-        addListener: (eventType, listener) => {
-          if (eventType === 'message') {
-            // Make sure we're set up to receive data events
-            UDPModule.setDataEventHandler(socketId)
-              .then(() => {
-                // Create subscription specific to this socket
-                const subscription = eventEmitter.addListener('udp-data', (data) => {
-                  // Only forward events for this socket
-                  if (data && data.socketId === socketId) {
-                    listener(data);
-                  }
-                });
-                
-                // Store subscription for cleanup
-                if (subscriptions[socketId]) {
-                  subscriptions[socketId].push(subscription);
-                }
-              })
-              .catch(error => {
-                console.error(`Failed to set data event handler for socket ${socketId}:`, error);
-              });
-          } else if (eventType === 'error') {
-            const subscription = eventEmitter.addListener('udp-error', (data) => {
-              if (data && data.socketId === socketId) {
-                listener(data);
-              }
-            });
-            
-            if (subscriptions[socketId]) {
-              subscriptions[socketId].push(subscription);
-            }
-          } else if (eventType === 'listening') {
-            const subscription = eventEmitter.addListener('udp-listening', (data) => {
-              if (data && data.socketId === socketId) {
-                listener(data);
-              }
-            });
-            
-            if (subscriptions[socketId]) {
-              subscriptions[socketId].push(subscription);
-            }
-          } else if (eventType === 'close') {
-            const subscription = eventEmitter.addListener('udp-close', (data) => {
-              if (data && data.socketId === socketId) {
-                listener(data);
-              }
-            });
-            
-            if (subscriptions[socketId]) {
-              subscriptions[socketId].push(subscription);
-            }
+
+            return socket;
           }
-        },
-        removeAllListeners: (eventType) => {
-          // Remove all listeners for a specific event type
-          if (subscriptions[socketId]) {
-            subscriptions[socketId] = subscriptions[socketId].filter(sub => {
-              if (sub.eventType === eventType) {
-                sub.remove();
-                return false;
-              }
-              return true;
-            });
+
+/**
+ * Send a broadcast message
+ * 
+ * @param message Message to broadcast
+ * @param port Destination port
+ * @param broadcastAddress Broadcast address (default: 255.255.255.255)
+ * @returns A Promise that resolves when the message is sent
+ */
+export async function sendBroadcast(
+  message: string | Uint8Array,
+  port: number,
+  broadcastAddress: string = '255.255.255.255'
+): Promise<void> {
+  const socket = await createBroadcastSocket();
+  
+  try {
+    await socket.send(message, port, broadcastAddress);
+  } finally {
+    await socket.close();
           }
-        }
-      };
-      
-      return socket;
-    });
 }
 
-console.log('[UDP] Native UDP Module initialized'); 
+/**
+ * Check if direct buffer support is available
+ * 
+ * @returns True if direct buffers are supported on this platform
+ */
+export function hasDirectBufferSupport(): boolean {
+  return checkDirectBufferSupport();
+}
+
+/**
+ * Get the UDP platform capabilities
+ * 
+ * @returns Object with platform capability flags
+ */
+export async function getUdpCapabilities(): Promise<Record<string, boolean>> {
+  try {
+    const model = await getUDPManager();
+    
+    return {
+      available: model.isInitialized(),
+      broadcast: true,
+      multicast: true, // Multicast may not be available on all platforms
+      directBuffers: hasDirectBufferSupport()
+    };
+  } catch (error) {
+    return {
+      available: false,
+      broadcast: false,
+      multicast: false,
+      directBuffers: false
+    };
+  }
+}
+
+// Export types
+export type { UdpSocket, UdpSocketOptions, UdpRemoteInfo };
+
+// Export API as default
+export default {
+  createSocket,
+  createBroadcastSocket,
+  createMulticastSocket,
+  sendBroadcast,
+  isUdpSupported,
+  hasDirectBufferSupport,
+  getUdpCapabilities
+}; 

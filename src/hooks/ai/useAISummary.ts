@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useOne } from '@/providers/app/OneProvider';
+import { useModel } from '@src/providers/app/OneProvider';
 import AIAssistantModel from '../../models/AIAssistantModel';
 import { useLLM } from './useLLM';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes';
@@ -16,7 +16,7 @@ function isLocalAISettings(settings: any): settings is LocalAISettings {
 }
 
 export function useAISummary({ onError, onProgress }: UseAISummaryOptions = {}) {
-  const { model } = useOne();
+  const { model } = useModel();
   const aiModel = model?.topicModel as unknown as AIAssistantModel;
   const llm = useLLM({ onError, onProgress });
   const [generating, setGenerating] = useState(false);

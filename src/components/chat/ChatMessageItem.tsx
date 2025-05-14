@@ -1,8 +1,9 @@
-import React, { memo, useState, useRef } from 'react';
+import React, { memo, useState, useRef, useEffect } from 'react';
 import { View, StyleSheet, TouchableOpacity, Modal, Platform } from 'react-native';
 import { Text, Menu, useTheme, IconButton, TouchableRipple, Chip, Badge, Surface } from 'react-native-paper';
 import Markdown from 'react-native-markdown-display';
 import { ThinkingView } from './ThinkingView';
+import { cleanMessageText, extractThinkingContent } from '@src/utils/ai/parseThinking';
 import type { ChatMessageCard } from '@src/models/chat/types';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
@@ -47,6 +48,7 @@ export const ChatMessageItem = memo(({
   const [showThinking, setShowThinking] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
   const [showHashInfo, setShowHashInfo] = useState(false);
+  const [thinkingContent, setThinkingContent] = useState<string>('');
   const messageRef = useRef<View>(null);
   const theme = useTheme();
   
@@ -66,8 +68,10 @@ export const ChatMessageItem = memo(({
     },
     systemMessage: {
       justifyContent: 'center',
-      alignSelf: 'center', 
+      alignItems: 'center', 
       width: '100%',
+      alignSelf: 'center',
+      paddingVertical: 8,
     },
     messageBubble: {
       borderRadius: 12,
@@ -78,22 +82,23 @@ export const ChatMessageItem = memo(({
       marginVertical: 2,
     },
     messageContentContainer: {
-      paddingHorizontal: 8,
-      paddingBottom: 4,
-      paddingTop: 4,
+      paddingHorizontal: 6,
+      paddingBottom: 3,
+      paddingTop: 3,
     },
     systemMessageContent: { 
       alignItems: 'center', 
       justifyContent: 'center',
-      paddingVertical: 8,
-      paddingHorizontal: 16,
+      padding: 10,
       width: '100%',
+      maxWidth: '80%', // Limit width to make it more centered
     },
     systemMessageText: { 
       fontStyle: 'italic',
       textAlign: 'center',
       color: theme.colors.onSurfaceVariant,
       fontSize: 13,
+      lineHeight: 18,
     },
     headerRow: {
       flexDirection: 'row',
@@ -159,6 +164,31 @@ export const ChatMessageItem = memo(({
     segmentContent: {
       fontSize: 14,
     },
+    thinkingContainer: {
+      marginTop: 2,
+      padding: 8,
+      paddingTop: 4,
+      borderRadius: 8,
+      backgroundColor: theme.colors.tertiaryContainer,
+      borderLeftWidth: 2,
+      borderLeftColor: theme.colors.tertiary,
+    },
+    thinkingHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      marginBottom: 4,
+    },
+    thinkingTitle: {
+      fontWeight: 'bold',
+      color: theme.colors.onTertiaryContainer,
+      fontSize: 12,
+      marginLeft: 4,
+    },
+    thinkingContent: {
+      color: theme.colors.onTertiaryContainer,
+      fontSize: 13,
+      lineHeight: 18,
+    },
   });
   
   // Only log the first few items for debugging
@@ -178,22 +208,14 @@ export const ChatMessageItem = memo(({
   // Get text content for display, possibly truncated
   const getDisplayText = () => {
     if (!shouldTruncate || !item.messageRef?.text) {
-      return item.messageRef?.text || '';
+      return cleanMessageText(item.messageRef?.text || '', item.isAI);
     }
     
     // Get a concise version (first paragraph or first 150 chars)
-    const text = item.messageRef.text;
+    const text = cleanMessageText(item.messageRef.text, item.isAI);
 
     // For AI messages, strip out "User:" and "Assistant:" prefixes
     let cleanedText = text;
-    if (item.isAI) {
-      // Replace any lines that match the pattern "User: something"
-      cleanedText = cleanedText.replace(/^User:\s+.*$(\r?\n)?/gm, '');
-      // Replace any lines that match the pattern "Assistant: something"
-      cleanedText = cleanedText.replace(/^Assistant:\s+/gm, '');
-      // Trim any leading/trailing whitespace
-      cleanedText = cleanedText.trim();
-    }
     
     // If we're left with no content after cleaning, return the original text
     if (!cleanedText && text) {
@@ -304,18 +326,25 @@ export const ChatMessageItem = memo(({
   const bubbleStyle = isUser
     ? { backgroundColor: theme.colors.primaryContainer, borderColor: theme.colors.primary }
     : isSystem
-      ? { backgroundColor: theme.colors.surfaceVariant, borderColor: theme.colors.outline, borderStyle: 'dashed' as 'dashed' }
+      ? { 
+          backgroundColor: theme.colors.surfaceVariant + '80', // Add 50% transparency 
+          borderColor: theme.colors.outline,
+          borderStyle: 'dashed' as 'dashed',
+          borderWidth: 1,
+          borderRadius: 16,
+          marginVertical: 8,
+        }
       : isAI
         ? { backgroundColor: theme.colors.secondaryContainer, borderColor: theme.colors.secondary }
         : { backgroundColor: theme.colors.tertiaryContainer, borderColor: theme.colors.tertiary }; // Other participants
 
   // For system messages, adjust the width to be appropriate for centered display
   const messageWidth = isSystem 
-    ? '70%'  // System messages get a fixed, narrower width
+    ? '80%'  // System messages get a fixed, narrower width
     : getMessageWidth();
 
   // Determine header chip label and background
-  const headerChipLabel = isUser ? 'You' : isAI ? 'AI' : isSystem ? 'SYS' : 'OTHER';
+  const headerChipLabel = isUser ? 'You' : isAI ? 'AI' : isSystem ? 'System' : 'OTHER';
   const headerChipBackground = isUser ? theme.colors.primary : isAI ? theme.colors.secondary : isSystem ? theme.colors.outline : theme.colors.tertiary;
 
   // --- Get Sender Name for Other Participants ---
@@ -332,90 +361,13 @@ export const ChatMessageItem = memo(({
     }
   };
 
-  // Add a new helper function to clean message text
-  const cleanMessageText = (text: string): string => {
-    // Only process AI messages
-    if (!item.isAI) return text;
-    
-    try {
-      let cleanedText = text;
-      
-      // Remove the specific "| end_of_sentence |" token we see in screenshots
-      cleanedText = cleanedText.replace(/\|\s*end_of_sentence\s*\|/g, '');
-      
-      // Remove any thinking tags
-      cleanedText = cleanedText.replace(/<\/?think>/g, '');
-      
-      // Remove thinking sections with Wait, Maybe, etc.
-      const waitPattern = /Wait,[\s\S]*?(?:<\/think>|$)/g;
-      cleanedText = cleanedText.replace(waitPattern, '');
-      
-      // Remove User: and Assistant: prefixes
-      cleanedText = cleanedText.replace(/^User:\s+.*$/gm, '');
-      cleanedText = cleanedText.replace(/^Assistant:\s+/gm, '');
-      
-      // NEW: Remove redundant greeting patterns
-      const greetingPatterns = [
-        /Hello!?\s+How can I (help|assist) you today\?\s+/gi,
-        /Of course,?\s+I'm here to help!?\s+/gi,
-        /Let me know how I can assist you\.?\s+/gi
-      ];
-      
-      // Keep only the first occurrence of each greeting pattern
-      greetingPatterns.forEach(pattern => {
-        let matches = cleanedText.match(pattern);
-        if (matches && matches.length > 1) {
-          // Keep only the first occurrence
-          for (let i = 1; i < matches.length; i++) {
-            cleanedText = cleanedText.replace(matches[i], '');
-          }
-        }
-      });
-      
-      // NEW: More aggressively detect and remove duplicate paragraphs
-      const paragraphs = cleanedText.split(/\n\n+/);
-      const uniqueParagraphs = [];
-      const seenContent = new Set<string>();
-      
-      for (const paragraph of paragraphs) {
-        // Create a simplified version for comparison (lowercase, no punctuation)
-        const simplifiedContent = paragraph.toLowerCase().replace(/[^\w\s]/g, '');
-        // Skip if it's very short or empty
-        if (simplifiedContent.trim().length < 5) continue;
-        
-        // Skip paragraphs that are similar to ones we've seen
-        let isDuplicate = false;
-        for (const seen of seenContent) {
-          if (seen.includes(simplifiedContent) || simplifiedContent.includes(seen)) {
-            isDuplicate = true;
-            break;
-          }
-        }
-        
-        if (!isDuplicate) {
-          uniqueParagraphs.push(paragraph);
-          seenContent.add(simplifiedContent);
-        }
-      }
-      
-      cleanedText = uniqueParagraphs.join('\n\n');
-      
-      // Trim the text
-      cleanedText = cleanedText.trim();
-      
-      // If we've cleared too much, go back to original with minimal cleanup
-      if (cleanedText.length < text.length * 0.2 && text.length > 50) {
-        // We've removed too much, just do minimal cleanup
-        return text.replace(/\|\s*end_of_sentence\s*\|/g, '').trim();
-      }
-      
-      return cleanedText;
-    } catch (error) {
-      // If any error occurs, return the original text
-      console.error('[ChatMessageItem] Error cleaning message:', error);
-      return text;
+  // Load thinking content when showThinking changes
+  useEffect(() => {
+    if (showThinking && item.messageRef?.text) {
+      const content = extractThinkingContent(item.messageRef.text);
+      setThinkingContent(content);
     }
-  };
+  }, [showThinking, item.messageRef?.text]);
 
   return (
     <React.Fragment>
@@ -487,10 +439,9 @@ export const ChatMessageItem = memo(({
           <TouchableRipple onLongPress={handleMessageLongPress}>
             <View 
               style={[
-                styles.messageContentContainer, 
-                isSystem ? styles.systemMessageContent : null,
+                isSystem ? styles.systemMessageContent : styles.messageContentContainer,
                 // Adjust top padding based on whether header is potentially shown
-                { paddingTop: (!isSystem || showHashInfo) ? 2 : 8 }
+                !isSystem && { paddingTop: (!isSystem || showHashInfo) ? 2 : 6 }
               ]}
               ref={messageRef}
             >
@@ -499,8 +450,19 @@ export const ChatMessageItem = memo(({
                   style={isSystem ? { ...markdownStyles, body: styles.systemMessageText } : markdownStyles}
                   onLinkPress={onLinkPress}
                 >
-                  {shouldTruncate ? getDisplayText() : cleanMessageText(item.messageRef?.text || '')}
+                  {shouldTruncate ? getDisplayText() : cleanMessageText(item.messageRef?.text || '', item.isAI)}
                 </Markdown>
+              )}
+              
+              {/* Inline thinking content */}
+              {showThinking && thinkingContent && (
+                <View style={styles.thinkingContainer}>
+                  <View style={styles.thinkingHeader}>
+                    <MaterialCommunityIcons name="thought-bubble" size={14} color={theme.colors.onTertiaryContainer} />
+                    <Text style={styles.thinkingTitle}>Thinking Process</Text>
+                  </View>
+                  <Text style={styles.thinkingContent}>{thinkingContent}</Text>
+                </View>
               )}
               
               {/* Message footer - Hide for system messages */}              
@@ -519,12 +481,12 @@ export const ChatMessageItem = memo(({
                     )}
                     
                     {/* Thinking button */}
-                    {showThinkingButton && (
+                    {item.isAI && item.messageRef?.text && extractThinkingContent(item.messageRef.text) && (
                       <IconButton
                         icon="thought-bubble"
                         size={16}
-                        onPress={() => setShowThinking(true)}
-                        iconColor={item.isAI ? theme.colors.onSecondaryContainer : theme.colors.onSurfaceVariant}
+                        onPress={() => setShowThinking(!showThinking)}
+                        iconColor={showThinking ? theme.colors.tertiary : item.isAI ? theme.colors.onSecondaryContainer : theme.colors.onSurfaceVariant}
                       />
                     )}
                   </View>
@@ -569,13 +531,13 @@ export const ChatMessageItem = memo(({
           title="View Signatures"
           leadingIcon="certificate"
         />
-        {showThinkingButton && (
+        {item.isAI && item.messageRef?.text && extractThinkingContent(item.messageRef.text) && (
           <Menu.Item
             onPress={() => {
               setMenuVisible(null);
-              setShowThinking(true);
+              setShowThinking(!showThinking);
             }}
-            title="View Thinking"
+            title={showThinking ? "Hide Thinking" : "Show Thinking"}
             leadingIcon="thought-bubble"
           />
         )}
@@ -590,23 +552,6 @@ export const ChatMessageItem = memo(({
           />
         )}
       </Menu>
-      
-      {/* Thinking view modal */}
-      {showThinkingButton && item.messageRef && (
-        <Modal
-          visible={showThinking}
-          onRequestClose={() => setShowThinking(false)}
-          animationType="slide"
-          transparent
-        >
-          <View style={styles.modalContainer}>
-            <ThinkingView 
-              attachments={item.messageRef.attachments || []} 
-              onClose={() => setShowThinking(false)} 
-            />
-          </View>
-        </Modal>
-      )}
     </React.Fragment>
   );
 }, (prevProps, nextProps) => {

@@ -4,7 +4,7 @@ import type { LocalAISettings, LLM } from '@/types/llm';
 import { LLMManager } from '../../models/ai/LLMManager';
 import type LlamaModel from '../../models/ai/LlamaModel';
 import type AIAssistantModel from '../../models/AIAssistantModel';
-import { useOne } from '@src/providers/app/OneProvider';
+import { useModel } from '@src/providers/app/OneProvider';
 import { useAppModel } from '../useAppModel';
 
 interface UseLLMOptions {
@@ -14,7 +14,7 @@ interface UseLLMOptions {
 }
 
 export function useLLM({ model, onError, onProgress }: UseLLMOptions) {
-  const { model: appModel } = useOne();
+  const { model: appModel } = useModel();
   const aiModel = model as unknown as AIAssistantModel;
   const modelRef = useRef<LlamaModel>();
   const [state, setState] = useState<ModelState>('loading');

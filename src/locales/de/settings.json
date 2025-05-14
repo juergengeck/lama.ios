@@ -32,6 +32,7 @@
       "import": {
         "title": "Daten importieren",
         "description": "Importieren Sie Ihre Daten aus einer Sicherungsdatei",
+        "placeholder": "Wählen Sie eine Datei zum Importieren",
         "error": {
           "failed": "Fehler beim Importieren der Daten"
         }
@@ -96,6 +97,15 @@
             "noFile": "Keine Datei ausgewählt"
           }
         },
+        "importFromFile": "Aus Datei importieren",
+        "importFromFileDescription": "Wählen Sie eine lokale Datei, um das Modell zu importieren",
+        "importFromUrl": "Von URL importieren",
+        "importFromUrlDescription": "Laden Sie ein Modell von einem entfernten Standort herunter",
+        "modelUrl": "Modell-URL",
+        "noModelsTitle": "Keine KI-Modelle",
+        "noModelsDescription": "Sie haben keine KI-Modelle installiert. Importieren Sie ein Modell, um zu beginnen.",
+        "deleteConfirmTitle": "Modell löschen",
+        "deleteConfirmMessage": "Sind Sie sicher, dass Sie dieses Modell löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden.",
         "bundled": {
           "title": "Gebündeltes Modell importieren",
           "description": "Importieren Sie das DeepSeek Distilled 1.5B Modell aus den Assets"

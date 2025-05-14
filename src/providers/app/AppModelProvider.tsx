@@ -1,130 +1,116 @@
 /**
  * AppModelProvider Component
  * 
- * Simplified provider that directly manages AppModel initialization and access.
- * Replaces the previous OneProvider with a simpler pattern.
+ * Provides access to the AppModel instance.
  */
 
-import React, { createContext, useContext, useState, useEffect } from 'react';
-import type MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
-import { ActivityIndicator, View } from 'react-native';
-import { initModel, getModel } from '@src/initialization';
+import React, { createContext, useContext, useEffect, useState } from 'react';
 import { AppModel } from '@src/models/AppModel';
+import { getModel } from '@src/initialization';
+import { ActivityIndicator, View } from 'react-native';
 
-// Create a context for the AppModel
+// Create a context for AppModel
 const AppModelContext = createContext<{
-  appModel: AppModel | null;
-  isInitializing: boolean;
-  authenticator: MultiUser;
-} | null>(null);
+  model?: AppModel;
+  isLoading: boolean;
+  initialized: boolean;
+}>({
+  model: undefined,
+  isLoading: true,
+  initialized: false,
+});
 
-// Hook to access the AppModel
+// Hook to access AppModel
 export const useAppModel = () => {
-  const context = useContext(AppModelContext);
-  if (!context) {
-    throw new Error('useAppModel must be used within an AppModelProvider');
-  }
-  return context;
+  return useContext(AppModelContext);
 };
 
 interface AppModelProviderProps {
-  authenticator: MultiUser;
   children: React.ReactNode;
 }
 
-export function AppModelProvider({ authenticator, children }: AppModelProviderProps) {
-  const [appModel, setAppModel] = useState<AppModel | null>(null);
-  const [isInitializing, setIsInitializing] = useState(false);
+/**
+ * Provider component that makes AppModel available to child components
+ */
+export const AppModelProvider: React.FC<AppModelProviderProps> = ({ children }) => {
+  const [model, setModel] = useState<AppModel | undefined>(undefined);
+  const [isLoading, setIsLoading] = useState(true);
+  const [initialized, setInitialized] = useState(false);
 
-  // Initialize the model when authentication state changes
   useEffect(() => {
+    // On mount, try to get the model
     let isMounted = true;
-    let unsubscribe: (() => void) | undefined;
 
-    const handleLogin = async () => {
-      console.log('[AppModelProvider] Auth state is logged_in, initializing AppModel');
-      setIsInitializing(true);
-      
+    const initModel = async () => {
       try {
-        // Try to get the existing model first
-        let model = getModel() as AppModel | undefined;
+        // Check if model exists (from initialization)
+        const appModel = getModel();
         
-        // If not available, initialize it
-        if (!model) {
-          console.log('[AppModelProvider] Model not available, initializing');
-          model = await initModel(authenticator) as AppModel;
-          console.log('[AppModelProvider] Model initialized successfully');
-        } else {
-          console.log('[AppModelProvider] Using existing initialized model');
-        }
+        console.log(`[AppModelProvider] Model exists: ${!!appModel}`);
         
-        // Set the model in state if component is still mounted
         if (isMounted) {
-          setAppModel(model);
-          setIsInitializing(false);
+          if (appModel) {
+            console.log(`[AppModelProvider] Setting model with state: ${appModel.state?.currentState}`);
+            console.log(`[AppModelProvider] AIAssistantModel available: ${!!appModel.aiAssistantModel}`);
+            if (appModel.aiAssistantModel) {
+              console.log(`[AppModelProvider] AIAssistantModel ready: ${appModel.aiAssistantModel.isReady ? appModel.aiAssistantModel.isReady() : 'method not available'}`);
+            }
+            
+            setModel(appModel);
+            setInitialized(true);
+          }
+          // Always set loading to false, even if no model exists
+          console.log(`[AppModelProvider] Setting isLoading to false`);
+          setIsLoading(false);
         }
       } catch (error) {
-        console.error('[AppModelProvider] Failed to initialize model:', error);
+        console.error('[AppModelProvider] Error getting model:', error);
         if (isMounted) {
-          setAppModel(null);
-          setIsInitializing(false);
+          setIsLoading(false);
         }
       }
     };
 
-    const handleLogout = () => {
-      console.log('[AppModelProvider] Auth state changed to logged_out');
-      if (isMounted) {
-        setAppModel(null);
-        setIsInitializing(false);
-      }
-    };
+    initModel();
 
-    // Listen for auth state changes
-    unsubscribe = authenticator.authState.onStateChange((fromState, toState) => {
-      console.log(`[AppModelProvider] Auth state changed from ${fromState} to ${toState}`);
-      if (toState === 'logged_in') {
-        handleLogin();
-      } else if (toState === 'logged_out') {
-        handleLogout();
-      }
-    });
-
-    // Check initial state
-    if (authenticator.authState.currentState === 'logged_in') {
-      handleLogin();
-    }
-
+    // Set up cleanup
     return () => {
       isMounted = false;
-      if (unsubscribe) {
-        unsubscribe();
-      }
     };
-  }, [authenticator]);
+  }, []);
 
-  // Log model availability for debugging
-  console.log(`[AppModelProvider] Rendering provider. appModel: ${!!appModel}, isInitializing: ${isInitializing}`);
+  // Set up model change check on interval
+  useEffect(() => {
+    // Check for model changes every 2 seconds
+    const intervalId = setInterval(() => {
+      const currentModel = getModel();
+      
+      // Only update if changed (comparing references)
+      if (currentModel && currentModel !== model) {
+        console.log('[AppModelProvider] Model changed, updating context');
+        setModel(currentModel);
+        setInitialized(true);
+      }
+    }, 2000);
 
-  // Show loading state during initialization
-  if (isInitializing && authenticator.authState.currentState === 'logged_in') {
-    return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
-        <ActivityIndicator size="large" />
-      </View>
-    );
-  }
+    return () => clearInterval(intervalId);
+  }, [model]);
 
-  // Provide the model to children
+  const value = {
+    model,
+    isLoading,
+    initialized,
+  };
+
+  console.log(`[AppModelProvider] Rendering with model: ${!!model}, isLoading: ${isLoading}, initialized: ${initialized}`);
+
+  // Always render children regardless of model state
+  // The provider will just pass the current state (model or undefined)
   return (
-    <AppModelContext.Provider 
-      value={{ 
-        appModel, 
-        isInitializing,
-        authenticator
-      }}
-    >
+    <AppModelContext.Provider value={value}>
       {children}
     </AppModelContext.Provider>
   );
-} 
+};
+
+export default AppModelProvider; 

@@ -208,22 +208,64 @@ export default function SignaturesScreen() {
             
             if (signatureResult.obj.$type$ === 'MessageSignature') {
               console.log(`[SignaturesScreen] Signature loaded successfully`);
+              
+              // Determine certificate type based on the certificate string or hash prefix
+              let certificateType = signatureResult.obj.certificate || '';
+              const hashString = hash.toString();
+              
+              // Detect certificate type based on hex prefix if not explicitly set
+              if (!certificateType || certificateType === 'undefined') {
+                if (hashString.startsWith("73797300")) { // "sys\0" in hex
+                  certificateType = 'system-message-authentication';
+                } else if (hashString.startsWith("75736572")) { // "user" in hex
+                  certificateType = 'user-message-authentication';
+                } else if (hashString.startsWith("616900")) { // "ai\0" in hex
+                  certificateType = 'ai-message-authentication';
+                }
+              }
+              
+              // Create a more user-friendly display name for the certificate type
+              let displayCertType = certificateType;
+              if (certificateType === 'system-message-authentication') {
+                displayCertType = 'System';
+              } else if (certificateType === 'user-message-authentication') {
+                displayCertType = 'User';
+              } else if (certificateType === 'ai-message-authentication') {
+                displayCertType = 'AI';
+              }
+              
               messageSignatures.push({
                 signer: signatureResult.obj.signer || 'Unknown signer',
                 timestamp: new Date(signatureResult.obj.timestamp || Date.now()),
                 certificate: signatureResult.obj.certificate || '',
-                certificateType: signatureResult.obj.type || signatureResult.obj.certificateType || undefined,
+                certificateType: displayCertType,
                 certificateData: signatureResult.obj.data || signatureResult.obj.certificateData || undefined,
                 isValid: signatureResult.obj.isValid === undefined ? undefined : !!signatureResult.obj.isValid
               });
             } else if (signatureResult.obj.$type$ === 'Certificate' || signatureResult.obj.$type$ === 'MessageCertificate') {
               // Handle dedicated certificate objects
               console.log(`[SignaturesScreen] Certificate loaded: ${signatureResult.obj.$type$}`);
+              
+              // For dedicated certificate objects, determine type from the hash or object properties
+              let certificateType = signatureResult.obj.type || 'certificate';
+              const hashString = hash.toString();
+              
+              // Detect certificate type based on hex prefix if not explicitly set
+              if (!certificateType || certificateType === 'certificate' || certificateType === 'undefined') {
+                if (hashString.startsWith("73797300")) { // "sys\0" in hex
+                  certificateType = 'System';
+                } else if (hashString.startsWith("75736572")) { // "user" in hex
+                  certificateType = 'User';
+                } else if (hashString.startsWith("616900")) { // "ai\0" in hex
+                  certificateType = 'AI';
+                }
+              }
+              
               messageSignatures.push({
                 signer: signatureResult.obj.issuer || signatureResult.obj.signer || 'Certificate Authority',
                 timestamp: new Date(signatureResult.obj.timestamp || signatureResult.obj.issuedAt || Date.now()),
                 certificate: hash.toString(),
-                certificateType: signatureResult.obj.type || 'certificate',
+                certificateType: certificateType,
                 certificateData: signatureResult.obj.data || signatureResult.obj,
                 isValid: signatureResult.obj.isValid === undefined ? undefined : !!signatureResult.obj.isValid
               });
@@ -262,12 +304,6 @@ export default function SignaturesScreen() {
       <Stack.Screen
         options={{
           title: t('signatures.title'),
-          headerLeft: () => (
-            <IconButton
-              icon="arrow-left"
-              onPress={() => router.back()}
-            />
-          ),
           headerRight: () => (
             <IconButton
               icon="help-circle"

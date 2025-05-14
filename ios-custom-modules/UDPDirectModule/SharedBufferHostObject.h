@@ -21,55 +21,88 @@
  * direct access to native memory buffers for high-performance data transfer.
  */
 
-// SharedBufferHostObject.h
-// Implementation of a JSI HostObject for shared memory buffers
-// that provides zero-copy access to binary data between native and JavaScript
-
 #pragma once
 
+// Include our compatibility headers first
+#include "UDPDirectModuleCompat.h"
+
+// Only include implementation in C++ contexts
 #ifdef __cplusplus
-#include <jsi/jsi.h>
-#include <vector>
-#include <memory>
 
-// Use explicit namespace references instead of 'using namespace'
-// to avoid IntelliSense errors and potential naming conflicts
-namespace facebook {
-namespace jsi {
-class Runtime;
-class PropNameID;
-class Value;
-class HostObject;
-}  // namespace jsi
-}  // namespace facebook
-
+/**
+ * SharedBufferHostObject - JSI Host Object for direct buffer management
+ *
+ * This class provides a JSI interface to access native buffers directly
+ * from JavaScript with minimal overhead. It uses the UDPDirectModuleObjC
+ * class to manage buffer lifecycle.
+ */
 class SharedBufferHostObject : public facebook::jsi::HostObject {
 public:
-  // Constructor for creating a new buffer with a specific size
-  SharedBufferHostObject(size_t size);
-  
-  // Constructor for wrapping an existing buffer
-  SharedBufferHostObject(void* data, size_t size, size_t capacity);
-  
-  ~SharedBufferHostObject();
-  
-  facebook::jsi::Value get(facebook::jsi::Runtime& runtime, const facebook::jsi::PropNameID& name) override;
-  void set(facebook::jsi::Runtime& runtime, const facebook::jsi::PropNameID& name, const facebook::jsi::Value& value) override;
-  
-  uint8_t* data() { return buffer_.data(); }
-  size_t size() const { return buffer_.size(); }
-  size_t capacity() const { return buffer_.capacity(); }
-  
-  void setLength(size_t length);
-  size_t getLength() const { return currentLength_; }
-  bool isReleased() const { return isReleased_; }
-  void markAsReleased() { isReleased_ = true; }
-  
+    /**
+     * Constructor
+     * 
+     * @param rt JSI runtime
+     * @param module Pointer to the Objective-C module
+     * @param bufferId ID of the buffer to wrap
+     */
+    SharedBufferHostObject(facebook::jsi::Runtime& rt, 
+                          UDPDirectModuleObjCPointer module, 
+                          int bufferId);
+    
+    /**
+     * Destructor - releases the buffer if it hasn't been released already
+     */
+    ~SharedBufferHostObject();
+    
+    //
+    // JSI HostObject interface
+    //
+    
+    /**
+     * Get the names of properties available on this host object
+     * 
+     * @param rt JSI runtime
+     * @return Vector of property names
+     */
+    std::vector<facebook::jsi::PropNameID> getPropertyNames(facebook::jsi::Runtime& rt) override;
+    
+    /**
+     * Get the value of a property
+     * 
+     * @param rt JSI runtime
+     * @param name Name of the property to get
+     * @return Value of the property
+     */
+    facebook::jsi::Value get(facebook::jsi::Runtime& rt, const facebook::jsi::PropNameID& name) override;
+    
+    /**
+     * Set the value of a property
+     * 
+     * @param rt JSI runtime
+     * @param name Name of the property to set
+     * @param value New value for the property
+     */
+    void set(facebook::jsi::Runtime& rt, const facebook::jsi::PropNameID& name, const facebook::jsi::Value& value) override;
+
+    /**
+     * Get the buffer ID
+     * 
+     * @return Buffer ID
+     */
+    int getBufferId() const { return bufferID_; }
+
 private:
-  std::vector<uint8_t> buffer_;
-  size_t currentLength_ = 0;
-  bool isReleased_ = false;
-  bool ownsMemory_ = true; // Whether this object owns the memory (for the pre-allocated constructor)
-  void* externalData_ = nullptr; // Pointer to external data if not using the vector
+    /** Pointer to the Objective-C module */
+    UDPDirectModuleObjCPointer module_;
+    
+    /** Buffer identifier */
+    int bufferID_;
+    
+    /** Flag indicating whether the buffer has been released */
+    bool isReleased_;
+    
+    /** Size of the buffer */
+    size_t size_;
 };
+
 #endif // __cplusplus 

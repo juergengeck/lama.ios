@@ -274,7 +274,7 @@ function isValidSHA256IdHash<T>(value: unknown): value is SHA256IdHash<T> {
 /**
  * Creates a basic Person object structure for a given model name.
  */
-function createPersonObject(modelName: string): PersonWithEmail {
+export function createPersonObject(modelName: string): PersonWithEmail {
   return {
     $type$: 'Person',
     email: normalizeModelNameToEmail(modelName), // Use canonical email
@@ -482,51 +482,76 @@ async function ensureContactExists(
 ): Promise<any> { // Return type 'any' due to model inconsistencies
   console.log(`[ensureContactExists] Ensuring contact for Person ${personId}`);
 
-  // 1. Try to get the Someone object using the Person ID
+  // First check all existing contacts to see if any already use this Person ID
+  try {
+    const others = await leuteModel.others();
+    if (others && Array.isArray(others) && others.length > 0) {
+      // Find any existing Someone with the same personId (mainIdentity)
+      for (const contact of others) {
+        if (!contact) continue;
+        
+        let contactPersonId;
+        try {
+          // Get the Person ID for this contact using mainIdentity if available
+          if (typeof contact.mainIdentity === 'function') {
+            contactPersonId = await contact.mainIdentity();
+          } else if ('personId' in contact) {
+            contactPersonId = (contact as any).personId;
+          }
+          
+          // If this contact has the same Person ID, return it
+          if (contactPersonId && contactPersonId.toString() === personId.toString()) {
+            console.log(`[ensureContactExists] Found existing Someone ${contact.idHash} with matching Person ID ${personId} in contacts`);
+            return contact;
+          }
+        } catch (identityError) {
+          console.warn(`[ensureContactExists] Error getting identity for contact:`, identityError);
+        }
+      }
+    }
+  } catch (othersError) {
+    console.warn(`[ensureContactExists] Error checking existing contacts:`, othersError);
+  }
+
+  // If no matching contact was found in the list, try direct lookup
   let someone: any;
   try {
-    // Assume getSomeone handles potential profile/someone inconsistencies internally if possible
     someone = await leuteModel.getSomeone(personId);
   } catch (getError) {
-    // Log the error but treat as 'not found' unless it's critical
     console.warn(`[ensureContactExists] Error calling leuteModel.getSomeone for ${personId}: ${getError instanceof Error ? getError.message : getError}. Assuming Someone not found.`);
     someone = null;
   }
 
-  // 2. If Someone exists, return it
+  // If Someone exists, return it
   if (someone && someone.idHash) {
     console.log(`[ensureContactExists] Found existing Someone ${someone.idHash} for Person ${personId}`);
-    // Optional: Could add a check here to ensure it's in contacts, but `addSomeoneElse` should be idempotent
-    // Let's add the check and addSomeoneElse call here for robustness, as the creation path also does it.
+    // Ensure it's in contacts
     try {
-        const someoneIdHash = ensureIdHash<Someone>(someone.idHash);
+      const someoneIdHash = ensureIdHash<Someone>(someone.idHash);
       const others = await leuteModel.others();
-        const alreadyInContacts = others.some((contact: any) => contact?.idHash?.toString() === someoneIdHash.toString());
+      const alreadyInContacts = others.some((contact: any) => contact?.idHash?.toString() === someoneIdHash.toString());
       if (!alreadyInContacts) {
-            console.log(`[ensureContactExists] Existing Someone ${someoneIdHash} not in contacts, adding...`);
-            await leuteModel.addSomeoneElse(someoneIdHash);
-            console.log(`[ensureContactExists] Added existing Someone ${someoneIdHash} to contacts.`);
-        } else {
-            console.log(`[ensureContactExists] Existing Someone ${someoneIdHash} already in contacts.`);
-        }
+        console.log(`[ensureContactExists] Existing Someone ${someoneIdHash} not in contacts, adding...`);
+        await leuteModel.addSomeoneElse(someoneIdHash);
+        console.log(`[ensureContactExists] Added existing Someone ${someoneIdHash} to contacts.`);
+      } else {
+        console.log(`[ensureContactExists] Existing Someone ${someoneIdHash} already in contacts.`);
+      }
     } catch (contactCheckError) {
-        console.error(`[ensureContactExists] Error checking/adding existing Someone ${someone.idHash} to contacts:`, contactCheckError);
-        // Decide whether to throw or just warn. Let's warn and continue.
+      console.error(`[ensureContactExists] Error checking/adding existing Someone ${someone.idHash} to contacts:`, contactCheckError);
     }
     return someone;
   }
 
-  // 3. If Someone does not exist, create the Profile and Someone
+  // If Someone does not exist, create the Profile and Someone
   console.log(`[ensureContactExists] Someone not found for Person ${personId}. Creating Profile and Someone...`);
   try {
-    // Use the internal helper function that calls the potentially problematic constructors
     someone = await createProfileAndSomeoneForPerson(personId, leuteModel, profileOptions);
-    // `createProfileAndSomeoneForPerson` handles adding to contacts internally now
     console.log(`[ensureContactExists] Successfully created and added contact for Person ${personId}. Returning Someone ${someone.idHash}`);
     return someone;
   } catch (creationError) {
     console.error(`[ensureContactExists] Failed to create Profile/Someone for Person ${personId}:`, creationError);
-    throw creationError; // Re-throw the error from the creation function
+    throw creationError;
   }
 }
 

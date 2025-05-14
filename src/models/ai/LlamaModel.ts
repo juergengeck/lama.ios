@@ -344,8 +344,21 @@ export class LlamaModel {
   
   /**
    * Initialize or switch to a model
+   * @param modelPath Path to the .gguf model file
+   * @param optimizationOptions Optional parameters to speed up model initialization
+   * @returns Promise resolving to true if initialization succeeded
    */
-  public async initializeModel(modelPath: string): Promise<boolean> {
+  public async initializeModel(
+    modelPath: string, 
+    optimizationOptions?: {
+      contextSize?: number,
+      batchSize?: number,
+      threadCount?: number,
+      useGPU?: boolean,
+      lowMemoryMode?: boolean,
+      modelAlias?: string
+    }
+  ): Promise<boolean> {
     console.log(`[LlamaModel:${this.instanceId}] Initializing model: ${modelPath}`);
     
     // Prevent concurrent initialization
@@ -366,7 +379,8 @@ export class LlamaModel {
       return false;
     }
     
-    const initPromise = this._initializeModel(modelPath);
+    // Pass optimization options to the internal implementation
+    const initPromise = this._initializeModel(modelPath, optimizationOptions);
     this.initializingPromise = initPromise;
     
     try {
@@ -379,7 +393,17 @@ export class LlamaModel {
   /**
    * Internal implementation of model initialization
    */
-  private async _initializeModel(modelPath: string): Promise<boolean> {
+  private async _initializeModel(
+    modelPath: string,
+    optimizationOptions?: {
+      contextSize?: number,
+      batchSize?: number,
+      threadCount?: number,
+      useGPU?: boolean,
+      lowMemoryMode?: boolean,
+      modelAlias?: string
+    }
+  ): Promise<boolean> {
     this.setState('loading');
     this.currentModelPath = modelPath;
     
@@ -413,18 +437,28 @@ export class LlamaModel {
       // This is sufficient for our purposes as initialization is serialized
       const contextId = Date.now();
       
-      // Optimized parameters for simulator environment
-      // Based on reviewing the RNLlamaContext.mm implementation
+      // Apply optimization options if provided, otherwise use defaults
       const params = {
         model: modelPath,
-        n_ctx: 4096,                // Increased to standard context size for chat models
-        n_threads: 2,               // Limit threads for simulator
-        use_mlock: true,            // Keep in memory
-        no_gpu_devices: true,       // Force CPU only (critical for simulator)
-        vocab_only: false,          // Need full model
+        n_ctx: optimizationOptions?.contextSize || 2048,   // Default or customized context size
+        n_batch: optimizationOptions?.batchSize || 512,    // Default or customized batch size
+        n_threads: optimizationOptions?.threadCount || 4,  // Default or customized thread count
+        use_mlock: true,                                   // Always keep in memory
+        no_gpu_devices: !optimizationOptions?.useGPU,      // Use CPU only as default 
+        vocab_only: false,                                 // Need full model
       };
       
-      console.log(`[LlamaModel:${this.instanceId}] Optimized params for simulator: ${JSON.stringify(params)}`);
+      // If lowMemoryMode is enabled, reduce context and batch sizes further
+      if (optimizationOptions?.lowMemoryMode) {
+        params.n_ctx = Math.min(params.n_ctx, 1024);    // Further reduced context size
+        params.n_batch = Math.min(params.n_batch, 128); // Further reduced batch size
+      }
+      
+      if (optimizationOptions?.modelAlias) {
+        this.name = optimizationOptions.modelAlias;
+      }
+      
+      console.log(`[LlamaModel:${this.instanceId}] Optimized params: ${JSON.stringify(params)}`);
       
       try {
         // Initialize the model via RNLlama.initContext, which takes a contextId first
@@ -494,7 +528,7 @@ export class LlamaModel {
   }
   
   /**
-   * Generate a completion from a prompt
+   * Generate a completion from a prompt (optimized for faster response)
    */
   public async complete(prompt: string, options?: Partial<GenerationParams>): Promise<string> {
     // Verify state
@@ -502,15 +536,27 @@ export class LlamaModel {
       throw new Error(`Cannot generate completion: model not ready (state: ${this.modelState})`);
     }
     
-    console.log(`[LlamaModel:${this.instanceId}] Generating completion for prompt: "${prompt.substring(0, 50)}..."`);
+    // Trim the prompt to save processing time
+    const trimmedPrompt = prompt.length > 4000 ? prompt.slice(-4000) : prompt;
+    console.log(`[LlamaModel:${this.instanceId}] Generating completion for prompt (${trimmedPrompt.length} chars): "${trimmedPrompt.substring(0, 50)}..."`);
     
     try {
       this.setState('generating');
       
-      // Combine default and custom parameters
+      // Default parameters optimized for faster generation
+      const defaultFastParams = {
+        temperature: 0.5,     // Lower temperature for more deterministic/faster responses
+        top_k: 20,            // Reduced from 40 for faster sampling
+        top_p: 0.8,           // Reduced from 0.9 for faster sampling
+        repeat_penalty: 1.0,  // Reduced from 1.1 to minimize calculations
+        max_tokens: 250,      // Reduced maximum length for faster responses
+        stop: ["User:", "Human:", "<|im_end|>", "\n\n"] // Extra stop tokens for shorter responses
+      };
+      
+      // Combine default fast params with custom parameters
       const params = {
-        prompt,
-        ...this.defaultCompletionParams,
+        prompt: trimmedPrompt,
+        ...defaultFastParams,
         ...options
       };
       
@@ -526,8 +572,17 @@ export class LlamaModel {
       }
       
       console.log(`[LlamaModel:${this.instanceId}] Calling RNLlama.completion with ID: ${contextId}`);
-      // Call completion on the RNLlama constant
-      const result = await RNLlama.completion(contextId, params);
+      
+      // Add timeout to prevent hanging
+      const timeoutPromise = new Promise<any>((_, reject) => {
+        setTimeout(() => reject(new Error('Completion timed out')), 20000); // 20 second timeout
+      });
+      
+      // Race the completion against the timeout
+      const result = await Promise.race([
+        RNLlama.completion(contextId, params),
+        timeoutPromise
+      ]);
       
       console.log(`[LlamaModel:${this.instanceId}] Completion result type: ${typeof result}`);
       if (result) {

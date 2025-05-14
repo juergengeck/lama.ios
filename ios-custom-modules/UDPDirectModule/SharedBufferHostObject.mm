@@ -1,3 +1,23 @@
+#ifndef _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES
+#define _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES 1
+#endif
+
+// Add support for newer allocator_traits implementation
+#ifndef _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
+#define _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
+#endif
+
+#ifndef _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
+#define _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
+#endif
+
+// Silence warnings about std::allocator members being deprecated in C++17
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+// Include our compatibility headers first
+#include "UDPDirectModuleCompat.h"
+
 /**
  * ========================================================================
  * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
@@ -21,134 +41,201 @@
  * direct access to native memory buffers for high-performance data transfer.
  */
 
-#include "SharedBufferHostObject.h"
+// Redundant: UDPModuleCompat.h is included by SharedBufferHostObject.h
+// #include "../UDPModule/UDPModuleCompat.h"
+
+#import "SharedBufferHostObject.h"
+#import "UDPDirectModule.h"
+#import <React/RCTLog.h>
+
+// For jsi::Function::createFromHostFunction and other JSI utilities
 #include <jsi/jsi.h>
-#include <React/RCTLog.h>
+#include <vector>
+#include <string>
+
+#ifdef __cplusplus
 
 using namespace facebook::jsi;
 
-// Constructor for creating a new buffer with a specific size
-SharedBufferHostObject::SharedBufferHostObject(size_t size) {
-  // Initialize the buffer with the requested size
-  buffer_.resize(size, 0);
-  currentLength_ = 0;
-  ownsMemory_ = true;
-  externalData_ = nullptr;
-  RCTLogInfo(@"SharedBufferHostObject: Created buffer with size %zu", size);
+#pragma mark - Helper Functions
+
+/**
+ * Convert NSData to a JSI ArrayBuffer
+ * 
+ * This creates a copy of the data into a new ArrayBuffer in the JavaScript runtime.
+ * 
+ * @param rt JSI Runtime
+ * @param data NSData to convert
+ * @return JSI Value containing the ArrayBuffer
+ */
+static Value convertNSDataToArrayBuffer(Runtime& rt, NSData* _Nullable data) {
+    if (!data) {
+        return Value::null();
+    }
+    
+    // Create an ArrayBuffer in JS runtime
+    Function arrayBufferConstructor = rt.global().getPropertyAsFunction(rt, "ArrayBuffer");
+    Object bufferInstance = arrayBufferConstructor.callAsConstructor(rt, Value((int)data.length)).getObject(rt);
+    ArrayBuffer arrayBuffer = bufferInstance.getArrayBuffer(rt);
+    
+    // Copy data into the ArrayBuffer
+    memcpy(arrayBuffer.data(rt), data.bytes, data.length);
+    
+    return bufferInstance; // Return the JS ArrayBuffer object instance
 }
 
-// Constructor for wrapping an existing buffer
-SharedBufferHostObject::SharedBufferHostObject(void* data, size_t size, size_t capacity) {
-  if (data) {
-    // Copy the data into our vector
-    buffer_.resize(capacity, 0);
-    memcpy(buffer_.data(), data, size);
-    currentLength_ = size;
-    ownsMemory_ = false;
-    externalData_ = data;
-    RCTLogInfo(@"SharedBufferHostObject: Wrapped external buffer with size %zu, capacity %zu", size, capacity);
-  } else {
-    // Fallback to creating a new buffer
-    buffer_.resize(capacity, 0);
-    currentLength_ = 0;
-    ownsMemory_ = true;
-    externalData_ = nullptr;
-    RCTLogInfo(@"SharedBufferHostObject: Created buffer with capacity %zu (null data provided)", capacity);
-  }
+/**
+ * Convert a JSI buffer object (ArrayBuffer or TypedArray) to NSData
+ * 
+ * This does not copy the data, but creates an NSData view over the existing buffer.
+ * 
+ * @param rt JSI Runtime
+ * @param jsiBufferObject JSI Object to convert
+ * @return NSData or nil if conversion fails
+ */
+static NSData* _Nullable convertJSIBufferToNSData(Runtime& rt, const Object& jsiBufferObject) {
+    // Check if it's an ArrayBuffer directly
+    if (jsiBufferObject.isArrayBuffer(rt)) {
+        ArrayBuffer arrayBuffer = jsiBufferObject.getArrayBuffer(rt);
+        return [NSData dataWithBytesNoCopy:arrayBuffer.data(rt) 
+                                    length:arrayBuffer.size(rt) 
+                              freeWhenDone:NO]; // No copy if JS manages lifetime
+    }
+
+    // Check for TypedArray (e.g., Uint8Array) by looking for a 'buffer' property
+    if (jsiBufferObject.hasProperty(rt, "buffer")) {
+        Value underlyingBufferValue = jsiBufferObject.getProperty(rt, "buffer");
+        if (underlyingBufferValue.isObject() && underlyingBufferValue.asObject(rt).isArrayBuffer(rt)) {
+            ArrayBuffer arrayBuffer = underlyingBufferValue.asObject(rt).getArrayBuffer(rt);
+            
+            // Get byteOffset and byteLength for the view
+            size_t byteOffset = 0;
+            if (jsiBufferObject.hasProperty(rt, "byteOffset")) {
+                Value offsetVal = jsiBufferObject.getProperty(rt, "byteOffset");
+                if (offsetVal.isNumber()) {
+                    byteOffset = static_cast<size_t>(offsetVal.asNumber());
+            }
+            }
+            
+            size_t byteLength = arrayBuffer.size(rt) - byteOffset; // Default to rest of buffer
+            if (jsiBufferObject.hasProperty(rt, "byteLength")) {
+                Value lengthVal = jsiBufferObject.getProperty(rt, "byteLength");
+                if (lengthVal.isNumber()) {
+                    byteLength = static_cast<size_t>(lengthVal.asNumber());
+                }
+            }
+
+            if (byteOffset + byteLength > arrayBuffer.size(rt)) {
+                 RCTLogError(@"SharedBufferHostObject: TypedArray view extends beyond underlying ArrayBuffer.");
+                 return nil; // Invalid bounds
+            }
+            
+            // Create NSData pointing to the TypedArray's view (no copy)
+            return [NSData dataWithBytesNoCopy:static_cast<uint8_t*>(arrayBuffer.data(rt)) + byteOffset 
+                                        length:byteLength 
+                                  freeWhenDone:NO];
+        }
+    }
+    
+    RCTLogError(@"SharedBufferHostObject: convertJSIBufferToNSData expects an ArrayBuffer or a TypedArray view.");
+    return nil;
+}
+
+#pragma mark - SharedBufferHostObject Implementation
+
+SharedBufferHostObject::SharedBufferHostObject(Runtime& /*runtime*/, UDPDirectModuleObjCPointer module, int bufferID)
+    : module_(module), bufferID_(bufferID), isReleased_(false) {
+    
+    // Get initial size
+    if (module_) {
+        NSNumber* nsSize = [module_ getBufferSizeWithId:@(bufferID_)];
+        size_ = static_cast<size_t>([nsSize unsignedIntegerValue]);
+    } else {
+        size_ = 0;
+    }
+    
+    RCTLogInfo(@"SharedBufferHostObject created for bufferID: %d with size: %zu", bufferID, size_);
 }
 
 SharedBufferHostObject::~SharedBufferHostObject() {
-  if (!isReleased_) {
-    RCTLogInfo(@"SharedBufferHostObject: Buffer being destroyed without explicit release");
-  }
-  
-  // Free external memory if we need to explicitly manage it
-  if (ownsMemory_ && externalData_ != nullptr) {
-    free(externalData_);
-    externalData_ = nullptr;
-    RCTLogInfo(@"SharedBufferHostObject: Freed external memory in destructor");
-  }
-}
-
-Value SharedBufferHostObject::get(Runtime& runtime, const PropNameID& name) {
-  auto nameStr = name.utf8(runtime);
-  
-  if (nameStr == "getArrayBuffer") {
-    return Function::createFromHostFunction(runtime, name, 0, 
-      [this](Runtime& runtime, const Value& thisValue, const Value* args, size_t count) -> Value {
-        if (isReleased_) {
-          throw JSError(runtime, "Buffer has been released");
-        }
-        
-        // Create an ArrayBuffer using proper JSI API
-        auto arrayBufferCtor = runtime.global().getPropertyAsFunction(runtime, "ArrayBuffer");
-        auto arrayBuffer = arrayBufferCtor.callAsConstructor(runtime, (int)buffer_.size()).getObject(runtime);
-        
-        // Get the underlying buffer and copy our data into it
-        auto arrayBufferRef = arrayBuffer.getArrayBuffer(runtime);
-        uint8_t* data = arrayBufferRef.data(runtime);
-        memcpy(data, buffer_.data(), buffer_.size());
-        
-        return arrayBuffer;
-      });
-  } 
-  else if (nameStr == "getLength") {
-    return Function::createFromHostFunction(runtime, name, 0, 
-      [this](Runtime& runtime, const Value& thisValue, const Value* args, size_t count) -> Value {
-        if (isReleased_) {
-          throw JSError(runtime, "Buffer has been released");
-        }
-        return Value(static_cast<double>(currentLength_));
-      });
-  }
-  else if (nameStr == "getCapacity") {
-    return Function::createFromHostFunction(runtime, name, 0, 
-      [this](Runtime& runtime, const Value& thisValue, const Value* args, size_t count) -> Value {
-        if (isReleased_) {
-          throw JSError(runtime, "Buffer has been released");
-        }
-        return Value(static_cast<double>(buffer_.size()));
-      });
-  }
-  else if (nameStr == "setLength") {
-    return Function::createFromHostFunction(runtime, name, 1, 
-      [this](Runtime& runtime, const Value& thisValue, const Value* args, size_t count) -> Value {
-        if (isReleased_) {
-          throw JSError(runtime, "Buffer has been released");
-        }
-        if (count < 1 || !args[0].isNumber()) {
-          throw JSError(runtime, "setLength requires a number argument");
-        }
-        
-        size_t newLength = static_cast<size_t>(args[0].asNumber());
-        if (newLength > buffer_.size()) {
-          throw JSError(runtime, "Cannot set length larger than capacity");
-        }
-        
-        currentLength_ = newLength;
-        return Value::undefined();
-      });
-  }
-  else if (nameStr == "release") {
-    return Function::createFromHostFunction(runtime, name, 0, 
-      [this](Runtime& runtime, const Value& thisValue, const Value* args, size_t count) -> Value {
+    RCTLogInfo(@"SharedBufferHostObject for bufferID: %d is being destroyed.", bufferID_);
+    
+    // Only release if not already released and module is available
+    if (!isReleased_ && module_) {
+        [module_ releaseBufferWithId:@(bufferID_)];
         isReleased_ = true;
-        return Value::undefined();
-      });
-  }
-  
-  return Value::undefined();
+    }
 }
 
-void SharedBufferHostObject::set(Runtime& runtime, const PropNameID& name, const Value& value) {
-  // Read-only properties, no setters implemented
+std::vector<PropNameID> SharedBufferHostObject::getPropertyNames(Runtime& rt) {
+    std::vector<PropNameID> result;
+    result.push_back(PropNameID::forAscii(rt, "id"));
+    result.push_back(PropNameID::forAscii(rt, "size"));
+    result.push_back(PropNameID::forAscii(rt, "data")); // Represents the ArrayBuffer content
+    return result;
 }
 
-void SharedBufferHostObject::setLength(size_t length) {
-  if (length <= buffer_.size()) {
-    currentLength_ = length;
-  } else {
-    RCTLogWarn(@"SharedBufferHostObject: Attempted to set length %zu beyond buffer size %zu", 
-               length, buffer_.size());
-  }
-} 
+Value SharedBufferHostObject::get(Runtime& rt, const PropNameID& name) {
+    std::string propName = name.utf8(rt);
+
+    if (propName == "id") {
+        return Value(bufferID_);
+    } else if (propName == "size") {
+        if (!module_ || isReleased_) {
+            return Value::undefined();
+    }
+        
+        NSNumber* nsSize = [module_ getBufferSizeWithId:@(bufferID_)];
+        size_ = static_cast<size_t>([nsSize unsignedIntegerValue]);
+        return Value(static_cast<double>(size_));
+    } else if (propName == "data") {
+        if (!module_ || isReleased_) {
+            return Value::undefined();
+        }
+        
+        NSData* nsData = [module_ getBufferDataWithId:@(bufferID_)];
+        if (!nsData) {
+            RCTLogWarn(@"SharedBufferHostObject: get('data') - buffer %d not found or empty.", bufferID_);
+            return Value::null();
+        }
+        
+        return convertNSDataToArrayBuffer(rt, nsData);
+    }
+
+    return Value::undefined();
+}
+
+void SharedBufferHostObject::set(Runtime& rt, const PropNameID& name, const Value& value) {
+    std::string propName = name.utf8(rt);
+
+    if (propName == "data") {
+        if (!module_ || isReleased_) {
+            RCTLogError(@"SharedBufferHostObject: set('data') - Buffer is released or module is null for bufferID %d", bufferID_);
+            throw JSError(rt, "Cannot set data: buffer is released or not available.");
+        }
+        
+        if (!value.isObject()) {
+            throw JSError(rt, "Cannot set data: value must be an ArrayBuffer or TypedArray.");
+        }
+
+        NSData* newData = convertJSIBufferToNSData(rt, value.asObject(rt));
+        if (!newData) {
+            throw JSError(rt, "Cannot set data: failed to convert JSI value to NSData.");
+        }
+        
+        [module_ updateBufferWithId:@(bufferID_) withData:newData];
+        
+        // Update cached size
+        NSNumber* nsSize = [module_ getBufferSizeWithId:@(bufferID_)];
+        size_ = static_cast<size_t>([nsSize unsignedIntegerValue]);
+        
+        return;
+    }
+
+    // Other properties like 'id' or 'size' are read-only
+    RCTLogWarn(@"SharedBufferHostObject: Attempted to set read-only property '%s'", propName.c_str());
+}
+
+#endif // __cplusplus 
+
+#pragma clang diagnostic pop  // Close the pragma directive opened at the top 

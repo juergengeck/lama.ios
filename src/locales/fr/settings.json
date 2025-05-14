@@ -32,6 +32,7 @@
       "import": {
         "title": "Importer les données",
         "description": "Importer vos données depuis un fichier de sauvegarde",
+        "placeholder": "Sélectionner un fichier à importer",
         "error": {
           "failed": "Échec de l'importation des données"
         }
@@ -96,6 +97,15 @@
             "noFile": "Aucun fichier sélectionné"
           }
         },
+        "importFromFile": "Importer depuis un fichier",
+        "importFromFileDescription": "Sélectionner un fichier local pour importer le modèle",
+        "importFromUrl": "Importer depuis une URL",
+        "importFromUrlDescription": "Télécharger un modèle depuis un emplacement distant",
+        "modelUrl": "URL du modèle",
+        "noModelsTitle": "Aucun modèle IA",
+        "noModelsDescription": "Vous n'avez pas de modèles IA installés. Importez un modèle pour commencer.",
+        "deleteConfirmTitle": "Supprimer le modèle",
+        "deleteConfirmMessage": "Êtes-vous sûr de vouloir supprimer ce modèle ? Cette action ne peut pas être annulée.",
         "bundled": {
           "title": "Importer le modèle intégré",
           "description": "Importer le modèle DeepSeek Distilled 1.5B depuis les ressources"

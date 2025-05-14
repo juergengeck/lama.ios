@@ -1,6 +1,7 @@
 import React from 'react';
 import { Stack } from 'expo-router';
 import { useTranslation } from 'react-i18next';
+import { useTheme } from 'react-native-paper';
 
 /**
  * Layout component for chat routes
@@ -8,13 +9,14 @@ import { useTranslation } from 'react-i18next';
  */
 export default function ChatLayout() {
   const { t } = useTranslation();
+  const theme = useTheme();
 
   return (
     <Stack
       screenOptions={{
-        headerShown: true,
+        headerShown: false, // Hide all Stack headers by default
         headerStyle: {
-          backgroundColor: '#fff',
+          backgroundColor: theme.colors.background,
         },
         headerTitleStyle: {
           fontWeight: '600',
@@ -24,18 +26,24 @@ export default function ChatLayout() {
       <Stack.Screen
         name="index"
         options={{
-          title: t('chat.title'),
+          headerShown: false,
         }}
       />
       <Stack.Screen
         name="new"
         options={{
-          title: t('chat.newTopic'),
-          presentation: 'modal',
+          headerShown: false,
         }}
       />
       <Stack.Screen
         name="[id]"
+        options={{
+          headerShown: false,
+        }}
+      />
+      {/* Add a catch-all route as a fallback for any missing routes */}
+      <Stack.Screen
+        name="[...rest]"
         options={{
           headerShown: false,
         }}
