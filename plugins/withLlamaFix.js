@@ -7,7 +7,7 @@ const path = require('path');
  * 1. Adding necessary header search paths for React components
  * 2. Fixing duplicate header issues in the Pods project
  * 3. Ensuring proper TurboModule registration and C++17 settings for llama.rn
- * 4. Creating missing RCTDeprecation.h file to fix dependency issues
+ * 4. Setting up correct header search paths to find React Native's RCTDeprecation
  */
 const withLlamaRnFix = (config) => {
   return withDangerousMod(config, [
@@ -15,58 +15,6 @@ const withLlamaRnFix = (config) => {
     async (config) => {
       try {
         console.log('🔄 Setting up TurboModule fixes specifically for llama.rn');
-        
-        // Create RCTDeprecation directory and header file
-        const modulesPath = path.join(config.modRequest.platformProjectRoot, 'Pods', 'Headers', 'Public');
-        const rcDeprecationDir = path.join(modulesPath, 'RCTDeprecation');
-        
-        if (!fs.existsSync(rcDeprecationDir)) {
-          fs.mkdirSync(rcDeprecationDir, { recursive: true });
-          console.log(`✅ Created RCTDeprecation directory at ${rcDeprecationDir}`);
-        }
-        
-        // Create the RCTDeprecation.h header file
-        const rcDeprecationHeader = path.join(rcDeprecationDir, 'RCTDeprecation.h');
-        const deprecationContent = `/**
- * RCTDeprecation.h
- * Custom implementation of deprecation macros for React Native
- * This file is used to fix missing header issues in the llama-rn integration
- */
-
-#ifndef RCTDeprecation_h
-#define RCTDeprecation_h
-
-// Define the missing macros
-#ifndef RCT_DEPRECATED
-#define RCT_DEPRECATED(...) __attribute__((deprecated(__VA_ARGS__)))
-#endif
-
-#ifndef RCT_DEPRECATED_WITH_REPLACEMENT
-#define RCT_DEPRECATED_WITH_REPLACEMENT(replacement) RCT_DEPRECATED(replacement)
-#endif 
-
-#ifndef RCT_EXTERN_MODULE
-#define RCT_EXTERN_MODULE(...)
-#endif
-
-#endif /* RCTDeprecation_h */
-`;
-        
-        // Write the header file
-        fs.writeFileSync(rcDeprecationHeader, deprecationContent);
-        console.log(`✅ Created RCTDeprecation.h at ${rcDeprecationHeader}`);
-        
-        // Create module map for proper integration
-        const moduleMapPath = path.join(rcDeprecationDir, 'module.modulemap');
-        const moduleMapContent = `module RCTDeprecation {
-  header "RCTDeprecation.h"
-  export *
-}
-`;
-        
-        // Write the module map file
-        fs.writeFileSync(moduleMapPath, moduleMapContent);
-        console.log(`✅ Created module.modulemap at ${moduleMapPath}`);
         
         const podfilePath = path.join(config.modRequest.platformProjectRoot, 'Podfile');
         
@@ -100,7 +48,8 @@ const withLlamaRnFix = (config) => {
             '"$(PODS_ROOT)/Headers/Public/ReactCommon"',
             '"$(PODS_ROOT)/Headers/Public/React-callinvoker"',
             '"$(PODS_ROOT)/Headers/Public/React-runtimeexecutor"',
-            '"$(PODS_ROOT)/Headers/Public/RCTDeprecation"'
+            '"$(PODS_ROOT)/../node_modules/react-native/ReactApple/Libraries/RCTFoundation"',
+            '"$(PODS_ROOT)/../node_modules/react-native/ReactApple"'
           ]
           react_paths.each do |path|
             header_search_paths << path unless header_search_paths.include?(path)

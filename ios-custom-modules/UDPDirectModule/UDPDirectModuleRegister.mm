@@ -4,12 +4,26 @@
 
 // Add support for newer allocator_traits implementation
 #ifndef _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
-#define _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
+#define _LIBCPP_HAS_NO_INCOMPLETE_FORMAT 1
 #endif
 
 #ifndef _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
-#define _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
+#define _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION 1
 #endif
+
+// Include our compatibility headers first
+#import "../UDPModule/JSICompat.h"
+
+// Standard headers
+#import <Foundation/Foundation.h>
+#import <React/RCTLog.h>
+#import <jsi/jsi.h>
+#import <React/RCTBridge.h>
+#import <React-NativeModulesApple/ReactCommon/RCTTurboModule.h>
+
+// Include our direct module headers
+#import "UDPDirectModuleRegistry.h"
+#import "UDPDirectModule.h"
 
 // Silence warnings about std::allocator members being deprecated in C++17
 #pragma clang diagnostic push
@@ -38,43 +52,33 @@
  * React Native JavaScript Interface (JSI).
  */
 
-#import <Foundation/Foundation.h>
-#import <React/RCTBridgeModule.h>
-#import <React/RCTLog.h>
-
-// Removing JSI and UDPDirectModule imports as this module will be simplified
-// #import <jsi/jsi.h>
-// #import "UDPDirectModule.h"
-// #if __has_include(<React/RCTBridge+Private.h>)
-// #import <React/RCTBridge+Private.h>
-// #elif __has_include(<React/RCTBridge.h>)
-// #import <React/RCTBridge.h>
-// #endif
-
-@interface UDPDirectModuleRegister : NSObject <RCTBridgeModule>
-@end
-
-@implementation UDPDirectModuleRegister
-
-RCT_EXPORT_MODULE(UDPDirectModuleRegister);
-
-// @synthesize bridge = _bridge; // No longer needed if not accessing bridge
-
-// Stubbing out registerModule as its JSI setup role is now handled by UDPDirectModule itself
-RCT_EXPORT_METHOD(registerModule:(nonnull NSNumber *)bridgePtr) {
-  RCTLogInfo(@"UDPDirectModuleRegister: registerModule called (now a stub). JSI setup handled by UDPDirectModule directly via RCTTurboModuleWithJSIBindings.");
-  
-  // It might still be responsible for instantiating the ObjC part if nothing else does and it's needed by JS traditional bridge calls.
-  // However, if UDPDirectModule is purely a TurboModule with JSI, even this might be redundant.
-  // For now, let's keep the instantiation to see if it was depended upon.
-  // UDPDirectModuleObjC *directModule = [[UDPDirectModuleObjC alloc] init]; // Let's comment this out to simplify
-  // if (directModule == nil) {
-  //   RCTLogError(@"UDPDirectModuleRegister: Failed to create UDPDirectModule (Objective-C part).");
-  //   return;
-  // }
-  // RCTLogInfo(@"UDPDirectModuleRegister: Successfully instantiated UDPDirectModule (Objective-C part - STUBBED).");
+// Forward declare the provider function (implemented in UDPDirectModule.mm)
+namespace facebook {
+namespace react {
+std::shared_ptr<TurboModule> UDPDirectModule_ModuleProvider(
+    jsi::Runtime& runtime,
+    const std::shared_ptr<CallInvoker>& jsInvoker);
+}
 }
 
-@end 
+@implementation UDPDirectModuleRegistry
+
+// Class method to register our modules with React Native
++ (NSObject *)register
+{
+    RCTLogInfo(@"UDPDirectModuleRegistry: Registering UDPDirectModule");
+    
+    // Create the Objective-C module instance
+    UDPDirectModuleObjC *objcModule = [UDPDirectModuleObjC new];
+    if (!objcModule) {
+        RCTLogError(@"UDPDirectModuleRegistry: Failed to create UDPDirectModuleObjC instance");
+        return nil;
+    }
+    
+    RCTLogInfo(@"UDPDirectModuleRegistry: Created UDPDirectModuleObjC instance");
+    return objcModule;
+}
+
+@end
 
 #pragma clang diagnostic pop  // Close the pragma directive opened at the top 

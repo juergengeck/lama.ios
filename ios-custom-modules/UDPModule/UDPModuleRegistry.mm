@@ -1,15 +1,9 @@
-#ifndef _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES
-#define _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES 1
-#endif
+// Include our central C++ compatibility header first
+#import "UDPCXXCompat.h"
 
-// Add support for newer allocator_traits implementation
-#ifndef _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
-#define _LIBCPP_HAS_NO_INCOMPLETE_FORMAT 1
-#endif
-
-#ifndef _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
-#define _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION 1
-#endif
+// Include our compatibility headers before any React Native headers
+#import "UDPRCTCompat.h"
+#import "JSICompat.h"
 
 // Silence warnings about std::allocator members being deprecated in C++17
 #pragma clang diagnostic push
@@ -26,10 +20,12 @@
 #import "UDPModule.h"
 #import "UDPModuleTurbo.h"
 
-#import <React/RCTBridgeModule.h>
+// Remove RCTBridgeModule.h import and use only what we need
+// #import <React/RCTBridgeModule.h>
 #import <React/RCTConvert.h>
 #import <React/RCTLog.h>
 #import <React/RCTUtils.h>
+#import <React-NativeModulesApple/ReactCommon/RCTTurboModule.h>
 
 // Declare the provider function that's implemented in UDPModuleTurbo.mm
 namespace facebook {
@@ -50,15 +46,11 @@ std::shared_ptr<TurboModule> UDPModule_ModuleProvider(const std::shared_ptr<Call
     // initialization code here if needed
 }
 
-// This class is now primarily a provider, so RCT_EXPORT_MODULE and JS-callable methods might be removed
-// if this class is not intended to be called from JS directly.
-// If it's instantiated and used by AppDelegate or similar, RCT_EXPORT_MODULE is not needed.
-// For now, let's comment it out. If your app relies on calling UDPModuleRegistry from JS, this needs to be re-evaluated.
-// RCT_EXPORT_MODULE(UDPModuleRegistry)
+// Remove RCT_EXPORT_MODULE and RCT_EXPORT_METHOD which depend on RCTBridgeModule.h
+// We're using TurboModule architecture, so we don't need these
 
-// Export a method to register our UDP module in the React Native runtime
-RCT_EXPORT_METHOD(registerUDPModule:(nonnull NSNumber *)bridgePtr)
-{
+// Simple Objective-C method to register the module - not exposed to JS directly
+- (void)registerUDPModule {
   // Get the shared UDP module instance
   UDPModule *udpModule = [UDPModule shared];
   if (udpModule == nil) {
@@ -104,21 +96,13 @@ RCT_EXPORT_METHOD(registerUDPModule:(nonnull NSNumber *)bridgePtr)
   if ([name isEqualToString:@"UDPModule"]) { // This name *must* match JS and codegen spec for the TurboModule
     RCTLogInfo(@"UDPModuleRegistry: Providing UDPModuleTurbo instance for module name '%@'.", name);
     
-    // Get the Objective-C UDPModule instance. 
-    UDPModule *objcModuleInstance = [UDPModule shared]; // Assuming UDPModule (ObjC) has a shared instance
-    if (!objcModuleInstance) {
-        RCTLogError(@"UDPModuleRegistry: Failed to get shared UDPModule (Objective-C) instance when providing TurboModule.");
-        return nullptr;
-    }
-    
-    // Use the updated provider function with just the JS invoker
+    // Use the provider function with just the JS invoker
     return facebook::react::UDPModule_ModuleProvider(theJsInvoker);
+  } else {
+    RCTLogInfo(@"UDPModuleRegistry: getTurboModule called for module '%@', but only 'UDPModule' is supported by this registry.", name);
+    return nullptr;
   }
-  
-  RCTLogInfo(@"UDPModuleRegistry: getTurboModule called for module '%@', but only 'UDPModule' is supported by this registry.", name);
-  return nullptr;
 }
 
 @end 
-
 #pragma clang diagnostic pop  // Close the pragma directive opened at the top 

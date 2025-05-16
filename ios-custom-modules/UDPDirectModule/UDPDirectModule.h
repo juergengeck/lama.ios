@@ -21,26 +21,71 @@
  * This module provides high-performance UDP socket functionality with direct 
  * memory buffer access. It implements a JSI-based API to eliminate overhead
  * of the React Native bridge.
+ * 
+ * DOCUMENTATION:
+ * See detailed documentation in:
+ * - Overview: ../README-UDP.md
+ * - C++ Compatibility: ../UDPModule/CPP-COMPATIBILITY.md
+ * - Architecture Diagram: ../../docs/images/udp-architecture.svg
  */
 
-#pragma once
+#pragma once   // single include-guard is enough
 
-// Include our compatibility headers first to ensure proper macro definitions
-#include "UDPDirectModuleCompat.h"
+// Handle VSCode IntelliSense which doesn't properly recognize Objective-C++ code
+#ifdef __INTELLISENSE__
+  // Provide minimal definitions to satisfy IntelliSense parser
+  #define __OBJC__ 1
+  #define NS_ASSUME_NONNULL_BEGIN
+  #define NS_ASSUME_NONNULL_END
+  #define BOOL int
+  #define _Nullable
+  #define nonnull
+  #define nullable
+  #define DEPRECATED_MSG_ATTRIBUTE(msg)
+  @protocol RCTTurboModule
+  @end
+  class RCTEventEmitter {};
+  typedef void* RCTPromiseResolveBlock;
+  typedef void* RCTPromiseRejectBlock;
+  typedef int NSInteger;
+  class NSData {};
+  class NSString {};
+  class NSDictionary {};
+  class NSNumber {};
+  
+  // Forward declare JSI types
+  namespace facebook {
+    namespace jsi {
+      class Runtime;
+      class HostObject;
+      class Object;
+      class Value;
+      class PropNameID;
+    }
+    namespace react {
+      class TurboModule;
+      class CallInvoker;
+    }
+  }
+#endif
 
-// React Native includes and Objective-C specific parts
-#ifdef __OBJC__
-#import <React/RCTBridgeModule.h>
-#import <React/RCTEventEmitter.h>
+// Include our JSI compatibility header first to handle namespace issues
+#import "../UDPModule/JSICompat.h"
+
+// Include React's standard headers
 #import <Foundation/Foundation.h>
+#import <React/RCTEventEmitter.h>
+#import <React-NativeModulesApple/ReactCommon/RCTTurboModule.h>
 
-// Import our shared protocol definition instead of redefining it here
-#import "../UDPModule/RCTModuleProviderProtocol.h"
-// Import our custom registry macro compatibility file
-#import "../UDPModule/RCTNativeModuleRegistryMacro.h"
+// Include our compatibility headers in the correct order
+#import "UDPRCTCompat.h"               // RCT compatibility 
+#import "../UDPModule/UDPModuleCompat.h"    // Then the shared module compatibility
+#import "UDPDirectModuleCompat.h"      // Then our module-specific compatibility
 
-// Forward declare other needed Objective-C protocols
-@protocol RCTTurboModule;
+// ForwardDeclarations for C++ class
+#ifdef __cplusplus
+class SharedBufferHostObject;
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -50,7 +95,7 @@ NS_ASSUME_NONNULL_BEGIN
  * The Objective-C implementation of the UDPDirectModule. This class handles
  * the React Native module interface, event emitting, and buffer management.
  */
-@interface UDPDirectModuleObjC : RCTEventEmitter <RCTBridgeModule>
+@interface UDPDirectModuleObjC : RCTEventEmitter <RCTTurboModule>
 
 /**
  * Class method to get the module class for registration
@@ -62,7 +107,211 @@ NS_ASSUME_NONNULL_BEGIN
  */
 + (NSString *)moduleName;
 
-#pragma mark - Buffer Management API
+/**
+ * Create a UDP socket
+ * 
+ * @param options Dictionary of socket options
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)createSocket:(NSDictionary *)options
+             resolve:(RCTPromiseResolveBlock)resolve
+              reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Close a UDP socket
+ *
+ * @param socketId Socket ID to close
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)closeSocket:(NSNumber *)socketId
+            resolve:(RCTPromiseResolveBlock)resolve
+             reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Send data on a UDP socket
+ *
+ * @param socketId Socket ID to use
+ * @param buffer Buffer containing data to send
+ * @param port Destination port
+ * @param address Destination address
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)send:(NSNumber *)socketId
+      buffer:(nonnull NSData *)buffer
+        port:(NSNumber *)port
+     address:(NSString *)address
+     resolve:(RCTPromiseResolveBlock)resolve
+      reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Send data from an ArrayBuffer on a UDP socket
+ *
+ * @param socketId Socket ID to use
+ * @param bufferId ID of the shared buffer containing data to send
+ * @param offset Offset within the buffer to start from
+ * @param length Number of bytes to send
+ * @param port Destination port
+ * @param address Destination address
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)sendFromArrayBuffer:(NSNumber *)socketId
+               bufferId:(NSNumber *)bufferId
+                     offset:(NSNumber *)offset
+                     length:(NSNumber *)length
+                       port:(NSNumber *)port
+                    address:(NSString *)address
+                    resolve:(RCTPromiseResolveBlock)resolve
+                     reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Bind a UDP socket to an address and port
+ *
+ * @param socketId Socket ID to bind
+ * @param port Port to bind to
+ * @param address Address to bind to
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)bind:(NSNumber *)socketId
+        port:(NSNumber *)port
+     address:(NSString *)address
+     resolve:(RCTPromiseResolveBlock)resolve
+      reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Join a multicast group
+ *
+ * @param socketId Socket ID to use
+ * @param address Multicast group address to join
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)joinMulticastGroup:(NSNumber *)socketId
+                   address:(NSString *)address
+                   resolve:(RCTPromiseResolveBlock)resolve
+                    reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Leave a multicast group
+ *
+ * @param socketId Socket ID to use
+ * @param address Multicast group address to leave
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)leaveMulticastGroup:(NSNumber *)socketId
+                    address:(NSString *)address
+                    resolve:(RCTPromiseResolveBlock)resolve
+                     reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Set broadcast mode on a socket
+ *
+ * @param socketId Socket ID to modify
+ * @param enable Whether to enable broadcast
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)setBroadcast:(NSNumber *)socketId
+              enable:(BOOL)enable
+             resolve:(RCTPromiseResolveBlock)resolve
+              reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * ========================================================================
+ * DEPRECATED BUFFER API - MIGRATION GUIDE
+ * ========================================================================
+ * 
+ * The following methods are deprecated in favor of the canonical synchronous 
+ * buffer API (marked with "Buffer Management API (Canonical API)" below).
+ * 
+ * Migration mapping:
+ * - createSharedArrayBuffer    → createBufferWithSize
+ * - releaseSharedArrayBuffer   → releaseBufferWithId  
+ * - writeToSharedArrayBuffer   → writeToBufferWithId
+ * 
+ * For optimal performance, use the JSI-based SharedBufferHostObject directly
+ * via the UDPDirectModuleImpl C++ interface for buffer management.
+ * ========================================================================
+ */
+
+/**
+ * Create a shared ArrayBuffer for efficient data transfers
+ * 
+ * @deprecated Use the synchronous createBufferWithSize method instead,
+ * which integrates better with JSI and provides the same functionality
+ * without the Promise overhead.
+ *
+ * @param size Size of the buffer to create in bytes
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)createSharedArrayBuffer:(NSNumber *)size
+                        resolve:(RCTPromiseResolveBlock)resolve
+                         reject:(RCTPromiseRejectBlock)reject
+                 DEPRECATED_MSG_ATTRIBUTE("Use createBufferWithSize and JSI SharedBuffer objects instead");
+
+/**
+ * Release a shared ArrayBuffer when no longer needed
+ *
+ * @deprecated Use the synchronous releaseBufferWithId method instead,
+ * which integrates better with JSI and provides the same functionality
+ * without the Promise overhead.
+ *
+ * @param bufferId ID of the buffer to release
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)releaseSharedArrayBuffer:(NSNumber *)bufferId
+                         resolve:(RCTPromiseResolveBlock)resolve
+                          reject:(RCTPromiseRejectBlock)reject
+                 DEPRECATED_MSG_ATTRIBUTE("Use releaseBufferWithId instead");
+
+/**
+ * Write data to a shared ArrayBuffer
+ *
+ * @deprecated Use the synchronous writeToBufferWithId method instead,
+ * which integrates better with JSI and provides the same functionality
+ * without the Promise overhead.
+ *
+ * @param bufferId ID of the buffer to write to
+ * @param data Data to write (string or array)
+ * @param offset Offset within the buffer to write at
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)writeToSharedArrayBuffer:(NSNumber *)bufferId
+                            data:(id)data
+                          offset:(NSNumber *)offset
+                         resolve:(RCTPromiseResolveBlock)resolve
+                          reject:(RCTPromiseRejectBlock)reject
+                 DEPRECATED_MSG_ATTRIBUTE("Use writeToBufferWithId instead");
+
+/**
+ * Get diagnostic information about the module
+ *
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)getDiagnostics:(RCTPromiseResolveBlock)resolve
+                reject:(RCTPromiseRejectBlock)reject;
+
+#pragma mark - Buffer Management API (Canonical API)
+
+/**
+ * CANONICAL BUFFER MANAGEMENT API
+ * 
+ * This is the preferred API for buffer management, optimized for JSI integration.
+ * It provides direct, synchronous access to native memory buffers without the
+ * overhead of promises or the React Native bridge.
+ * 
+ * The older promise-based API (createSharedArrayBuffer, etc.) is now deprecated
+ * and will be removed in a future release.
+ */
 
 /**
  * Create a new buffer with the specified size
@@ -92,85 +341,77 @@ NS_ASSUME_NONNULL_BEGIN
  * 
  * @param bufferId ID of the buffer to resize
  * @param newSize New size for the buffer
+ * @return Updated size as NSNumber
  */
-- (void)resizeBufferWithId:(nonnull NSNumber *)bufferId toSize:(nonnull NSNumber *)newSize;
+- (nonnull NSNumber *)resizeBufferWithId:(nonnull NSNumber *)bufferId 
+                                 newSize:(nonnull NSNumber *)newSize;
 
 /**
  * Get the data from a buffer
  * 
  * @param bufferId ID of the buffer
- * @return Buffer contents as NSData or nil if not found
+ * @return NSData object containing the buffer data
  */
 - (nullable NSData *)getBufferDataWithId:(nonnull NSNumber *)bufferId;
 
 /**
- * Update buffer contents with new data
+ * Write data to a buffer at a specific offset
  * 
- * @param bufferId ID of the buffer to update
- * @param data New data to put in the buffer
+ * @param bufferId ID of the buffer
+ * @param data Data to write
+ * @param offset Offset to write at
+ * @return Success flag
  */
-- (void)updateBufferWithId:(nonnull NSNumber *)bufferId withData:(nonnull NSData *)data;
-
-#pragma mark - Direct UDP Operations
+- (BOOL)writeToBufferWithId:(nonnull NSNumber *)bufferId 
+                       data:(nonnull NSData *)data 
+                     offset:(nonnull NSNumber *)offset;
 
 /**
- * Send data directly from a buffer to a remote host
+ * Send data directly from a buffer
  * 
- * @param socketId Socket ID to use for sending
+ * @param socketId Socket ID to use
  * @param bufferId Buffer ID containing data to send
- * @param length Number of bytes to send from the buffer
- * @param host Destination IP address
+ * @param address Destination address
  * @param port Destination port
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
+ * @return Bytes sent or error code
  */
-- (void)sendDirect:(nonnull NSNumber *)socketId
-          bufferId:(nonnull NSNumber *)bufferId
-            length:(nonnull NSNumber *)length
-             host:(nonnull NSString *)host
-             port:(nonnull NSNumber *)port
-         resolver:(nonnull RCTPromiseResolveBlock)resolve
-         rejecter:(nonnull RCTPromiseRejectBlock)reject;
-
-/**
- * Register a socket for direct message handling
- * 
- * @param socketId Socket ID to register
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
- */
-- (void)registerDirectMessages:(nonnull NSNumber *)socketId
-                      resolver:(nonnull RCTPromiseResolveBlock)resolve
-                      rejecter:(nonnull RCTPromiseRejectBlock)reject;
-
-/**
- * Unregister a socket from direct message handling
- * 
- * @param socketId Socket ID to unregister
- * @param resolve Promise resolve callback
- * @param reject Promise reject callback
- */
-- (void)unregisterDirectMessages:(nonnull NSNumber *)socketId
-                        resolver:(nonnull RCTPromiseResolveBlock)resolve
-                        rejecter:(nonnull RCTPromiseRejectBlock)reject;
+- (NSInteger)sendDirectWithSocketId:(nonnull NSNumber *)socketId 
+                          bufferId:(nonnull NSNumber *)bufferId 
+                           address:(nonnull NSString *)address 
+                              port:(nonnull NSNumber *)port;
 
 @end
 
 NS_ASSUME_NONNULL_END
 
-#endif // End of __OBJC__ block
-
-// C++ interface for JSI integration
+// C++ section - only included when compiled as C++
 #ifdef __cplusplus
 
-// Forward declare the SharedBufferHostObject class
-class SharedBufferHostObject;
+#include "SharedBufferHostObject.h"
+
+namespace facebook {
+namespace react {
+  // Export the C++ module implementation
+  std::shared_ptr<facebook::react::TurboModule> createUDPDirectModuleModule(
+      jsi::Runtime& runtime,
+      const std::shared_ptr<facebook::react::CallInvoker>& jsInvoker);
+}
+}
+
+#pragma mark - C++ Implementation
+
+// Direct pointer definition for Objective-C instance
+using UDPDirectModuleObjCPtr = UDPDirectModuleObjC * _Nullable;
 
 /**
- * UDPDirectModuleImpl
+ * UDPDirectModuleImpl - C++ implementation of the UDPDirect module
  * 
- * C++ implementation of the UDPDirectModule that interfaces with the
- * Objective-C module and provides the JSI bindings.
+ * This class provides the JSI interface for the UDPDirect module, allowing
+ * direct access to native memory from JavaScript.
+ * 
+ * IMPORTANT: This implementation uses the canonical synchronous buffer API,
+ * not the deprecated promise-based API. All JSI integrations should use
+ * these methods for better performance and cleaner code.
  */
 class UDPDirectModuleImpl {
 public:
@@ -180,88 +421,62 @@ public:
      * @param rt JSI runtime
      * @param objcModule Pointer to the Objective-C module implementation
      */
-    UDPDirectModuleImpl(facebook::jsi::Runtime& rt, UDPDirectModuleObjCPointer _Nullable objcModule);
+    UDPDirectModuleImpl(facebook::jsi::Runtime& rt, UDPDirectModuleObjC* _Nullable objcModule);
     
     /**
      * Destructor - cleans up socket resources
      */
-  ~UDPDirectModuleImpl();
-  
+    ~UDPDirectModuleImpl();
+    
     /**
-     * Create a new shared buffer of the specified size
+     * Create a direct buffer with the specified size
      * 
-     * @param size Size of the buffer to create
+     * @param size Size of the buffer in bytes
      * @return Shared pointer to the SharedBufferHostObject
      */
-  std::shared_ptr<SharedBufferHostObject> createBuffer(size_t size);
+    std::shared_ptr<SharedBufferHostObject> createBuffer(size_t size);
     
     /**
      * Release a buffer (typically called by the host object destructor)
      * 
      * @param buffer Shared pointer to the buffer to release
      */
-  void releaseBuffer(std::shared_ptr<SharedBufferHostObject> buffer);
+    void releaseBuffer(std::shared_ptr<SharedBufferHostObject> buffer);
   
     /**
      * Send data directly from a buffer to a remote host
      * 
-     * @param jsiSocketId Socket ID to use for sending
-     * @param buffer Shared pointer to the buffer containing data
-     * @param address Destination IP address
+     * @param jsiSocketId Socket ID to use
+     * @param buffer Shared pointer to the buffer containing data to send
+     * @param address Destination address
      * @param port Destination port
+     * @return Bytes sent or error code (negative values indicate errors)
      */
-  void sendDirect(int jsiSocketId, std::shared_ptr<SharedBufferHostObject> buffer, 
+    int sendDirect(int jsiSocketId, std::shared_ptr<SharedBufferHostObject> buffer, 
                   const std::string& address, int port);
   
     /**
-     * Register a socket for direct message handling
+     * Set up the JSI functions on the provided object
      * 
-     * @param jsiSocketId Socket ID to register
+     * @param runtime JSI runtime
+     * @param object Object to install functions on
      */
-  void registerDirectSocket(int jsiSocketId);
+    void installJsiFunctions(facebook::jsi::Runtime& runtime, facebook::jsi::Object& object);
     
-    /**
-     * Unregister a socket from direct message handling
-     * 
-     * @param jsiSocketId Socket ID to unregister
-     */
-  void unregisterDirectSocket(int jsiSocketId);
-  
 private:
-    /**
-     * The JSI runtime
-     */
-  facebook::jsi::Runtime& runtime_;
+    /** JSI runtime reference */
+    facebook::jsi::Runtime& runtime_;
     
-    /**
-     * Pointer to the Objective-C module instance
-     */
-    UDPDirectModuleObjCPointer _Nullable objcModuleInstance_; 
-    
-    /**
-     * Map of socket IDs to direct socket status
-     */
-  std::unordered_map<int, bool> directSockets_;
-    
-    /**
-     * Map of socket IDs to native socket file descriptors
-     */
-  std::unordered_map<int, int> socketFds_;
-    
-    /**
-     * Create and store a new socket
-     * 
-     * @return Native socket file descriptor
-     */
-    int createAndStoreSocket();
+    /** Pointer to the Objective-C module implementation */
+    UDPDirectModuleObjC* _Nullable objcModuleInstance_;
 };
 
 /**
- * Install the UDPDirectModule into the JSI runtime
+ * Install the UDPDirect module into a JSI runtime
  * 
  * @param rt JSI runtime
  * @param objcModule Pointer to the Objective-C module implementation
  */
-extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt, UDPDirectModuleObjCPointer _Nullable objcModule);
+extern "C" void installUDPDirectModule(facebook::jsi::Runtime& rt, UDPDirectModuleObjC* _Nullable objcModule);
 
-#endif // __cplusplus 
+#endif // __cplusplus

@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "UDPSocketManagerDelegate.h"
+#import "UDPModuleConstants.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -30,7 +31,7 @@ NS_ASSUME_NONNULL_BEGIN
  * @param error Error pointer
  * @return Socket ID or -1 on failure
  */
-- (NSInteger)createSocketWithOptions:(nullable NSDictionary *)options 
+- (NSInteger)createSocketWithOptions:(nullable NSDictionary<NSString *, id> *)options 
                                error:(NSError * __autoreleasing _Nullable * _Nullable)error;
 
 /**
@@ -153,7 +154,7 @@ NS_ASSUME_NONNULL_BEGIN
  * @param error Error pointer
  * @return Dictionary with address information or nil on failure
  */
-- (nullable NSDictionary *)getAddressForSocket:(NSInteger)socketId 
+- (nullable NSDictionary<NSString *, id> *)getAddressForSocket:(NSInteger)socketId 
                                          error:(NSError * __autoreleasing _Nullable * _Nullable)error;
 
 @end

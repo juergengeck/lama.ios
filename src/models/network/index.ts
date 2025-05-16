@@ -82,10 +82,11 @@ export const createDirectBuffer = async (size: number = 1500): Promise<DirectBuf
   return await getDirectBufferPool().createBuffer(size);
 };
 
-export const releaseDirectBuffer = async (buffer: DirectBuffer): Promise<void> => {
+export const releaseDirectBuffer = async (buffer: DirectBuffer): Promise<boolean> => {
   if (buffer && !buffer.isReleased()) {
-    await getDirectBufferPool().releaseBuffer(buffer);
+    return await getDirectBufferPool().releaseBuffer(buffer);
   }
+  return true; // Buffer was already released or null
 };
 
 // Export a function to initialize QUIC on demand (rather than at import time)

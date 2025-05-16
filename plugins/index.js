@@ -15,6 +15,8 @@ const withExpoPod = require('./withExpoPod');
 const withUdpHeaderPaths = require('./withUdpHeaderPaths');
 const withUDPModule = require('./withUDPModule');
 const withUDPDirectModule = require('./withUDPDirectModule');
+const withRNDeprecationFix = require('./withRNDeprecationFix');
+const withRCTDeprecationPod = require('./withRCTDeprecationPod');
 
 // React Native integration plugins
 const withLlamaRn = require('./withLlamaRn'); 
@@ -36,6 +38,8 @@ module.exports = {
   withUdpHeaderPaths,
   withUDPModule,
   withUDPDirectModule,
+  withRNDeprecationFix,
+  withRCTDeprecationPod,
   
   // React Native integration plugins  
   withLlamaRn,

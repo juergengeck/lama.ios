@@ -7,7 +7,7 @@ import React, { useState } from 'react';
 import { UDPSniffer } from '@src/components/UDPSniffer';
 import { Stack } from 'expo-router';
 import { View, ScrollView, StyleSheet, Text } from 'react-native';
-import ESP32TestButton from '@src/components/ESP32TestButton';
+import UDPDiagnosticButton from '@src/components/UDPDiagnosticButton';
 import UDPModuleTestButton from '@src/components/UDPModuleTestButton';
 
 /**
@@ -45,7 +45,7 @@ export default function UDPDiagnosticPage() {
               ]}
               onPress={() => setActiveTab('test')}
             >
-              ESP32 Test
+              UDP Diagnostic Test
             </Text>
             <Text 
               style={[
@@ -70,7 +70,7 @@ export default function UDPDiagnosticPage() {
         
         {activeTab === 'test' ? (
           <View style={styles.contentContainer}>
-            <ESP32TestButton />
+            <UDPDiagnosticButton />
             
             <View style={styles.infoBox}>
               <Text style={styles.infoTitle}>About ESP32 UDP Test</Text>

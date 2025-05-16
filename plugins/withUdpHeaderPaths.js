@@ -60,7 +60,8 @@ const withUdpHeaderPaths = (config) => {
             '"$(PODS_ROOT)/Headers/Public/React-TurboModule"',
             '"$(PODS_ROOT)/Headers/Public/RCTTypeSafety"',
             '"$(PODS_ROOT)/Headers/Public/React-jsi"',
-            '"$(PODS_ROOT)/Headers/Public/ReactCommon"'
+            '"$(PODS_ROOT)/Headers/Public/ReactCommon"',
+            '"$(PODS_ROOT)/Headers/Public/RCTDeprecation"'
           ]
           
           paths_to_add.each do |path|

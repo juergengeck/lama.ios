@@ -118,50 +118,44 @@ const withUDPDirectModulePod = (config) => {
 };
 
 /**
- * Update AppDelegate to register UDPDirectModule with JSI/TurboModules
+ * Update AppDelegate to register UDPDirectModule
  */
 const withUDPDirectModuleRegistration = (config) => {
   return withAppDelegate(config, (appDelegateConfig) => {
-    const appDelegateContent = appDelegateConfig.modResults.contents;
-    const isSwift = appDelegateContent.includes('class AppDelegate');
-
-    if (isSwift) {
-      // Only add registration code if not already present
-      if (!appDelegateContent.includes('// Register UDPDirectModule')) {
-        const registrationCode = `
-    // Register UDPDirectModule with JSI
-    if let moduleClass = NSClassFromString("UDPDirectModule") {
-      if moduleClass.responds(to: NSSelectorFromString("registerWithBridge:")) && 
-         ReactNativeHost.shared.reactInstanceManager.bridge != nil {
-        moduleClass.perform(NSSelectorFromString("registerWithBridge:"), 
-                           with: ReactNativeHost.shared.reactInstanceManager.bridge)
-      }
-    }
-`;
+    const appDelegate = appDelegateConfig.modResults.contents;
+    
+    // Check if UDPDirectModule is already imported
+    if (!appDelegate.includes('import UDPDirectModule')) {
+      console.log(`[UDPDirectModule] Adding import for UDPDirectModule to AppDelegate`);
+      
+      // Add import after other imports
+      let modifiedAppDelegate = appDelegate.replace(
+        /(import\s+.*$)/m,
+        '$1\nimport UDPDirectModule'
+      );
+      
+      // Check if the module is already registered
+      if (!modifiedAppDelegate.includes('UDPDirectModuleRegister.register()')) {
+        console.log(`[UDPDirectModule] Adding registration for UDPDirectModule to AppDelegate`);
         
-        // Find position to insert the code - before the return super.application call
-        const didFinishLaunchingWithOptionsStart = appDelegateContent.indexOf('didFinishLaunchingWithOptions');
-        const returnSuperApplicationCall = appDelegateContent.indexOf('return super.application', didFinishLaunchingWithOptionsStart);
-
-        if (returnSuperApplicationCall !== -1) {
-          const insertionPoint = appDelegateContent.lastIndexOf('\n', returnSuperApplicationCall) + 1;
-          
-          appDelegateConfig.modResults.contents = 
-            appDelegateContent.substring(0, insertionPoint) +
-            registrationCode +
-            appDelegateContent.substring(insertionPoint);
-          
-          console.log(`[UDPDirectModule] Added registration code to Swift AppDelegate.`);
-        } else {
-          console.warn(`[UDPDirectModule] Could not find insertion point in AppDelegate.swift.`);
+        // Add to extraModules in the ReactNativeDelegate class
+        if (modifiedAppDelegate.includes('extraModules.append(')) {
+          modifiedAppDelegate = modifiedAppDelegate.replace(
+            /(extraModules\.append\(.*\))/,
+            '$1\n        extraModules.append(UDPDirectModuleRegister.register())'
+          );
         }
+        
+        appDelegateConfig.modResults.contents = modifiedAppDelegate;
+        console.log(`[UDPDirectModule] Successfully updated AppDelegate`);
       } else {
-        console.log(`[UDPDirectModule] Module registration already present in AppDelegate.swift.`);
+        console.log(`[UDPDirectModule] UDPDirectModule already registered in AppDelegate`);
+        appDelegateConfig.modResults.contents = modifiedAppDelegate;
       }
     } else {
-      console.warn('[UDPDirectModule] AppDelegate is not Swift. Manual registration may be required.');
+      console.log(`[UDPDirectModule] UDPDirectModule already imported in AppDelegate`);
     }
-
+    
     return appDelegateConfig;
   });
 };

@@ -1,56 +1,64 @@
+/**
+ * UDPModuleTurbo.h
+ * 
+ * C++ TurboModule implementation for UDP socket functionality
+ * 
+ * Forward declarations only - no React Native header inclusions
+ */
+
 #pragma once
 
-#include <ReactCommon/CallInvoker.h>
+// Include our compatibility header to handle JSI namespace issues
+#include "JSICompat.h"
+
+// Include TurboModule header directly 
 #include <ReactCommon/TurboModule.h>
-#include <jsi/jsi.h>
-#import <React/RCTBridgeModule.h>
 
-#import "UDPSocketManager.h"
-
-// Forward declare Objective-C class
+// Forward declarations for Objective-C classes
 @class UDPModule;
+@class UDPSocketManager;
 
 namespace facebook {
 namespace react {
 
-// Forward declare ObjCTurboModule from RCTTurboModule.h
-class ObjCTurboModule;
-
 /**
- * UDPModuleTurbo - Direct implementation of TurboModule for UDP functionality
+ * UDPModuleTurbo - TurboModule implementation for UDP functionality
  */
 class UDPModuleTurbo : public TurboModule {
 public:
-    // Constructors
-    UDPModuleTurbo(const std::shared_ptr<CallInvoker> &jsInvoker);
-    UDPModuleTurbo(const char* name, UDPModule* instance, std::shared_ptr<CallInvoker> jsInvoker);
+    /**
+     * Constructor with parameters required by TurboModule base class
+     * 
+     * @param instance The Objective-C UDPModule instance that this TurboModule will delegate to.
+     *                 This pointer is NOT retained by the TurboModule - ownership remains with
+     *                 the React Native bridge. The bridge guarantees this object will remain
+     *                 valid for the lifetime of this TurboModule.
+     * @param jsInvoker The JavaScript call invoker provided by React Native runtime.
+     */
+    UDPModuleTurbo(__unsafe_unretained UDPModule* instance, std::shared_ptr<CallInvoker> jsInvoker);
 
-    // UDP Protocol Methods
-    jsi::Value createSocket(jsi::Runtime &rt, const jsi::Object &options);
-    jsi::Value bind(jsi::Runtime &rt, const jsi::Value &socketId, const jsi::Value &port, const jsi::String &address);
-    jsi::Value send(jsi::Runtime &rt, const jsi::Value &socketId, const jsi::Object &buffer, const jsi::Value &port, const jsi::String &address);
-    jsi::Value close(jsi::Runtime &rt, const jsi::Value &socketId);
-    
-    // UDP Socket Options
-    jsi::Value setBroadcast(jsi::Runtime &rt, const jsi::Value &socketId, const jsi::Value &flag);
-    jsi::Value setTTL(jsi::Runtime &rt, const jsi::Value &socketId, const jsi::Value &ttl);
-    jsi::Value setMulticastTTL(jsi::Runtime &rt, const jsi::Value &socketId, const jsi::Value &ttl);
-    jsi::Value setMulticastLoopback(jsi::Runtime &rt, const jsi::Value &socketId, const jsi::Value &flag);
-    
-    // Multicast Group Management
-    jsi::Value addMembership(jsi::Runtime &rt, const jsi::Value &socketId, const jsi::String &multicastAddress, const jsi::String &interfaceAddress);
-    jsi::Value dropMembership(jsi::Runtime &rt, const jsi::Value &socketId, const jsi::String &multicastAddress, const jsi::String &interfaceAddress);
-    
-    // Socket Information
-    jsi::Value address(jsi::Runtime &rt, const jsi::Value &socketId);
+    // Required virtual destructor for polymorphic class
+    virtual ~UDPModuleTurbo() = default;
 
 private:
-    UDPModule *objcInstance_;         // Pointer to the Objective-C module instance
-    UDPSocketManager *socketManager_; // Instance of the socket manager
+    /**
+     * Pointer to the Objective-C UDPModule instance.
+     * This is NOT retained - the React Native bridge maintains ownership and guarantees
+     * this object will remain valid for the lifetime of this TurboModule.
+     * The TurboModule is destroyed before the Objective-C instance.
+     */
+    __unsafe_unretained UDPModule* objcInstance_;
+    
+    /**
+     * Pointer to the UDPSocketManager singleton.
+     * This is NOT retained here as it's a singleton managed by the shared manager system.
+     * The singleton guarantees this will remain valid for the app's lifetime.
+     */
+    __unsafe_unretained UDPSocketManager* socketManager_;
 };
 
-// Provider function signature
+// Declare the provider function
 std::shared_ptr<TurboModule> UDPModule_ModuleProvider(const std::shared_ptr<CallInvoker> &jsInvoker);
 
 } // namespace react
-} // namespace facebook 
+} // namespace facebook

@@ -1,37 +1,37 @@
+/**
+ * UDPModule.h
+ * 
+ * React Native module for UDP socket operations
+ * 
+ * DOCUMENTATION:
+ * See detailed documentation in:
+ * - Overview: ../README-UDP.md
+ * - C++ Compatibility: ./CPP-COMPATIBILITY.md
+ * - Architecture Diagram: ../../docs/images/udp-architecture.svg
+ */
+
 #pragma once
 
-// Include our header fix at the very top to ensure C++ standard library headers are available
-// #import "UDPHeaderFix.h"
-
+// Include standard Apple headers
 #import <Foundation/Foundation.h>
-#import <React/RCTBridgeModule.h>
+
+// Include minimal React Native headers
 #import <React/RCTEventEmitter.h>
-#import <React-NativeModulesApple/ReactCommon/RCTTurboModule.h>
-// #import "UDPSocketManager.h" // Moved to UDPModule.m
-#import "UDPSocketManagerDelegate.h" // Import delegate protocol directly
+#import <React/RCTBridgeModule.h>
 
-// Import our shared protocol definition
-#import "RCTModuleProviderProtocol.h"
-// Import our custom registry macro compatibility file
-#import "RCTNativeModuleRegistryMacro.h"
+// Include our own socket manager protocol and constants
+#import "UDPSocketManagerDelegate.h"
+#import "UDPModuleConstants.h"
 
-// Forward declaration of UDPModuleBridge and UDPSocketManager
-@class UDPModuleBridge;
-@class UDPSocketManager; // Added forward declaration
+// Forward declarations
+@class UDPSocketManager;
 
 NS_ASSUME_NONNULL_BEGIN
 
 /**
- * UDPModule - React Native bridge for UDPSocketManager
- * 
- * This module acts as a bridge between React Native and the native
- * UDPSocketManager which handles the actual UDP socket operations.
+ * UDPModule - React Native module for UDP socket operations
  */
 @interface UDPModule : RCTEventEmitter <RCTBridgeModule, UDPSocketManagerDelegate>
-
-// Add class methods required by the RCTModuleProvider protocol
-+ (Class)moduleClass;
-+ (NSString *)moduleName;
 
 /**
  * Get the shared instance of the UDPModule
@@ -39,40 +39,79 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)shared;
 
 /**
- * Create a UDP socket
- * @return The socket ID
+ * Setup the module with a socket manager
  */
-- (NSNumber *)createSocket;
+- (void)setSocketManager:(UDPSocketManager *)socketManager;
 
 /**
- * Bind a socket to a port
- * @param socketId The socket ID
- * @param port The port to bind to
- * @return YES if the socket was bound successfully, NO otherwise
+ * Create a new UDP socket
  */
-- (BOOL)bindSocket:(NSNumber *)socketId toPort:(NSNumber *)port;
+- (void)createSocket:(NSDictionary<NSString *, id> *)options callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Create socket with a different name for compatibility
+ */
+- (void)create:(NSDictionary<NSString *, id> *)options callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Bind a socket to a port and address
+ */
+- (void)bind:(nonnull NSNumber *)cId port:(nonnull NSNumber *)port address:(NSString *)address callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Send data using a socket
+ */
+- (void)send:(nonnull NSNumber *)cId data:(NSString *)data port:(nonnull NSNumber *)port address:(NSString *)address callback:(RCTResponseSenderBlock)callback;
 
 /**
  * Close a socket
- * @param socketId The socket ID
- * @return YES if the socket was closed successfully, NO otherwise
  */
-- (BOOL)closeSocket:(NSNumber *)socketId;
-
-#pragma mark - UDPSocketManagerDelegate Methods
+- (void)close:(nonnull NSNumber *)cId callback:(RCTResponseSenderBlock)callback;
 
 /**
- * Called when data is received on a socket
+ * Set broadcast mode for a socket
  */
-- (void)didReceiveData:(nonnull NSData *)data
-          fromAddress:(nonnull NSString *)address
-                 port:(uint16_t)port
-           onSocketId:(NSInteger)socketId;
+- (void)setBroadcast:(nonnull NSNumber *)cId flag:(BOOL)flag callback:(RCTResponseSenderBlock)callback;
 
 /**
- * Called when an error occurs on a socket
+ * Join a multicast group
  */
-- (void)didEncounterError:(nonnull NSError *)error onSocketId:(NSInteger)socketId;
+- (void)addMembership:(nonnull NSNumber *)cId address:(NSString *)address callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Leave a multicast group
+ */
+- (void)dropMembership:(nonnull NSNumber *)cId address:(NSString *)address callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Join a multicast group with interface
+ */
+- (void)addMembership:(nonnull NSNumber *)cId address:(NSString *)address interfaceAddress:(nullable NSString *)interfaceAddress callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Leave a multicast group with interface
+ */
+- (void)dropMembership:(nonnull NSNumber *)cId address:(NSString *)address interfaceAddress:(nullable NSString *)interfaceAddress callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Set Time To Live (TTL) for unicast packets
+ */
+- (void)setTTL:(nonnull NSNumber *)cId ttl:(nonnull NSNumber *)ttl callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Set Multicast Time To Live (TTL)
+ */
+- (void)setMulticastTTL:(nonnull NSNumber *)cId ttl:(nonnull NSNumber *)ttl callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Set multicast loopback
+ */
+- (void)setMulticastLoopback:(nonnull NSNumber *)cId flag:(BOOL)flag callback:(RCTResponseSenderBlock)callback;
+
+/**
+ * Run module diagnostics
+ */
+- (void)diagnosticTest:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject;
 
 @end
 

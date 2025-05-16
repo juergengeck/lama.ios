@@ -53,8 +53,7 @@
 #include <vector>
 #include <string>
 
-#ifdef __cplusplus
-
+using namespace facebook;
 using namespace facebook::jsi;
 
 #pragma mark - Helper Functions
@@ -75,7 +74,10 @@ static Value convertNSDataToArrayBuffer(Runtime& rt, NSData* _Nullable data) {
     
     // Create an ArrayBuffer in JS runtime
     Function arrayBufferConstructor = rt.global().getPropertyAsFunction(rt, "ArrayBuffer");
-    Object bufferInstance = arrayBufferConstructor.callAsConstructor(rt, Value((int)data.length)).getObject(rt);
+    Object bufferInstance = arrayBufferConstructor.callAsConstructor(
+    rt,
+    Value(static_cast<double>(data.length))  // keep full precision
+).getObject(rt);
     ArrayBuffer arrayBuffer = bufferInstance.getArrayBuffer(rt);
     
     // Copy data into the ArrayBuffer
@@ -143,18 +145,17 @@ static NSData* _Nullable convertJSIBufferToNSData(Runtime& rt, const Object& jsi
 
 #pragma mark - SharedBufferHostObject Implementation
 
-SharedBufferHostObject::SharedBufferHostObject(Runtime& /*runtime*/, UDPDirectModuleObjCPointer module, int bufferID)
+SharedBufferHostObject::SharedBufferHostObject(Runtime& runtime, UDPDirectModuleObjC* _Nullable module, int bufferID)
     : module_(module), bufferID_(bufferID), isReleased_(false) {
     
     // Get initial size
     if (module_) {
-        NSNumber* nsSize = [module_ getBufferSizeWithId:@(bufferID_)];
-        size_ = static_cast<size_t>([nsSize unsignedIntegerValue]);
+        size_ = [[module_ getBufferSizeWithId:@(bufferID_)] unsignedIntegerValue];
     } else {
         size_ = 0;
     }
     
-    RCTLogInfo(@"SharedBufferHostObject created for bufferID: %d with size: %zu", bufferID, size_);
+    RCTLogInfo(@"SharedBufferHostObject created for bufferID: %d with size: %zu", bufferID_, size_);
 }
 
 SharedBufferHostObject::~SharedBufferHostObject() {
@@ -171,7 +172,7 @@ std::vector<PropNameID> SharedBufferHostObject::getPropertyNames(Runtime& rt) {
     std::vector<PropNameID> result;
     result.push_back(PropNameID::forAscii(rt, "id"));
     result.push_back(PropNameID::forAscii(rt, "size"));
-    result.push_back(PropNameID::forAscii(rt, "data")); // Represents the ArrayBuffer content
+    result.push_back(PropNameID::forAscii(rt, "data"));
     return result;
 }
 
@@ -180,62 +181,65 @@ Value SharedBufferHostObject::get(Runtime& rt, const PropNameID& name) {
 
     if (propName == "id") {
         return Value(bufferID_);
-    } else if (propName == "size") {
-        if (!module_ || isReleased_) {
-            return Value::undefined();
-    }
-        
-        NSNumber* nsSize = [module_ getBufferSizeWithId:@(bufferID_)];
-        size_ = static_cast<size_t>([nsSize unsignedIntegerValue]);
+    } 
+    else if (propName == "size") {
+        if (module_) {
+            // Get the current size from the module
+            size_ = [[module_ getBufferSizeWithId:@(bufferID_)] unsignedIntegerValue];
+        }
         return Value(static_cast<double>(size_));
-    } else if (propName == "data") {
-        if (!module_ || isReleased_) {
-            return Value::undefined();
-        }
-        
-        NSData* nsData = [module_ getBufferDataWithId:@(bufferID_)];
-        if (!nsData) {
-            RCTLogWarn(@"SharedBufferHostObject: get('data') - buffer %d not found or empty.", bufferID_);
-            return Value::null();
-        }
-        
-        return convertNSDataToArrayBuffer(rt, nsData);
     }
-
+    else if (propName == "data") {
+        // Return a function that allows access to the data as an ArrayBuffer
+        // Get a weak_ptr to this object to avoid potential use-after-free if JS function outlives host object
+        std::weak_ptr<SharedBufferHostObject> weakSelf = weak_from_this();
+        
+        return Function::createFromHostFunction(
+            rt, 
+            PropNameID::forAscii(rt, "getData"), 
+            0,  // No arguments expected
+            [weakSelf](Runtime& rt, const Value& /*thisVal*/, const Value* /*args*/, size_t /*count*/) -> Value {
+                // Obtain a strong reference from the weak pointer
+                auto strongSelf = weakSelf.lock();
+                if (!strongSelf) {
+                    // Object has been destroyed, throw an error
+                    throw JSError(rt, "SharedBufferHostObject has been destroyed");
+                }
+                
+                if (!strongSelf->module_) {
+                    throw JSError(rt, "Buffer module not available");
+                }
+                
+                NSData* data = [strongSelf->module_ getBufferDataWithId:@(strongSelf->bufferID_)];
+                if (!data) {
+                    throw JSError(rt, "Failed to get buffer data");
+                }
+                
+                // Check if data is too large (>2GB might cause issues with JS ArrayBuffer)
+                if (data.length > INT32_MAX) {
+                    RCTLogWarn(@"SharedBufferHostObject: Buffer size (%zu bytes) exceeds 2GB limit, may cause truncation", data.length);
+                }
+                
+                // Convert NSData to JS ArrayBuffer and return it
+                return convertNSDataToArrayBuffer(rt, data);
+            }
+        );
+    }
+    
     return Value::undefined();
 }
 
 void SharedBufferHostObject::set(Runtime& rt, const PropNameID& name, const Value& value) {
     std::string propName = name.utf8(rt);
-
+    
     if (propName == "data") {
-        if (!module_ || isReleased_) {
-            RCTLogError(@"SharedBufferHostObject: set('data') - Buffer is released or module is null for bufferID %d", bufferID_);
-            throw JSError(rt, "Cannot set data: buffer is released or not available.");
+        if (!module_) {
+            throw JSError(rt, "Buffer module not available");
         }
         
-        if (!value.isObject()) {
-            throw JSError(rt, "Cannot set data: value must be an ArrayBuffer or TypedArray.");
-        }
-
-        NSData* newData = convertJSIBufferToNSData(rt, value.asObject(rt));
-        if (!newData) {
-            throw JSError(rt, "Cannot set data: failed to convert JSI value to NSData.");
-        }
-        
-        [module_ updateBufferWithId:@(bufferID_) withData:newData];
-        
-        // Update cached size
-        NSNumber* nsSize = [module_ getBufferSizeWithId:@(bufferID_)];
-        size_ = static_cast<size_t>([nsSize unsignedIntegerValue]);
-        
-        return;
+        // Setting data directly is not supported
+        throw JSError(rt, "Setting buffer data directly is not supported. Use writeToSharedArrayBuffer method instead.");
     }
-
-    // Other properties like 'id' or 'size' are read-only
-    RCTLogWarn(@"SharedBufferHostObject: Attempted to set read-only property '%s'", propName.c_str());
 }
-
-#endif // __cplusplus 
 
 #pragma clang diagnostic pop  // Close the pragma directive opened at the top 

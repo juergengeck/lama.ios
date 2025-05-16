@@ -35,8 +35,74 @@ import { useTranslation } from 'react-i18next';
 import CameraView from 'expo-camera/build/CameraView';
 import type { BarcodeScanningResult } from 'expo-camera/build/Camera.types';
 import { routes } from '../../app/routes';
-// Import UDP Diagnostics component
-import UdpDiagnostics from '../utils/UdpDiagnostics';
+// Import UDP Diagnostic function
+import { runUDPDiagnostic } from '../tools/UDPDiagnostic';
+
+// Create a simple UDP diagnostics component
+const UDPDiagnosticsComponent = ({ maxPackets = 100 }: { maxPackets?: number }) => {
+  const [logs, setLogs] = useState<string[]>([]);
+  const [isRunning, setIsRunning] = useState(false);
+  
+  const startDiagnostics = async () => {
+    if (isRunning) return;
+    
+    setIsRunning(true);
+    setLogs((prev) => [...prev, "Starting UDP diagnostics..."]);
+    
+    try {
+      const result = await runUDPDiagnostic({ timeout: 30000 });
+      
+      setLogs((prev) => [
+        ...prev,
+        `Diagnostics complete:`,
+        `Success: ${result.success ? 'YES' : 'NO'}`,
+        `Packets received: ${result.messagesReceived}`,
+        `Errors: ${result.errors.length ? result.errors.join(', ') : 'None'}`,
+        ...result.receivedPackets.map((p, i) => 
+          `[${i+1}] From ${p.address}:${p.port} (${p.size} bytes)`
+        ).slice(0, maxPackets)
+      ].slice(-maxPackets));
+    } catch (error) {
+      setLogs((prev) => [...prev, `Error: ${error instanceof Error ? error.message : String(error)}`]);
+    } finally {
+      setIsRunning(false);
+    }
+  };
+  
+  return (
+    <View style={{ flex: 1 }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', padding: 8 }}>
+        <Button
+          mode="contained"
+          onPress={startDiagnostics}
+          disabled={isRunning}
+        >
+          {isRunning ? 'Running...' : 'Start Diagnostics'}
+        </Button>
+        <Button
+          mode="outlined"
+          onPress={() => setLogs([])}
+          disabled={isRunning || logs.length === 0}
+        >
+          Clear
+        </Button>
+      </View>
+      <ScrollView style={{ flex: 1, padding: 10, backgroundColor: '#111' }}>
+        {logs.length === 0 ? (
+          <Text style={{ color: '#aaa', padding: 10 }}>
+            Press "Start Diagnostics" to monitor UDP packets
+          </Text>
+        ) : (
+          logs.map((log, index) => (
+            <Text key={index} style={{ color: '#fff', fontSize: 12, fontFamily: 'monospace', marginBottom: 4 }}>
+              {log}
+            </Text>
+          ))
+        )}
+      </ScrollView>
+    </View>
+  );
+};
 
 export const NetworkSettingsScreen: React.FC = () => {
   const { t } = useTranslation();
@@ -608,7 +674,7 @@ export const NetworkSettingsScreen: React.FC = () => {
             Monitor raw UDP packets to diagnose network discovery issues
           </Text>
           <View style={styles.diagnosticsWrapper}>
-            <UdpDiagnostics maxPackets={100} />
+            <UDPDiagnosticsComponent maxPackets={100} />
           </View>
         </View>
       </SettingsSection>

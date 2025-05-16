@@ -5,12 +5,20 @@
 #import <React/RCTEventEmitter.h>
 
 // Forward declare types to avoid including TurboModule headers directly
+#ifdef __cplusplus
+#include <memory>
 namespace facebook {
 namespace react {
 class TurboModule;
 class CallInvoker;
 }
 }
+using TurboModulePtr = std::shared_ptr<facebook::react::TurboModule>;
+using CallInvokerPtr = std::shared_ptr<facebook::react::CallInvoker>;
+#else
+typedef void *TurboModulePtr;
+typedef void *CallInvokerPtr;
+#endif
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -25,8 +33,8 @@ NS_ASSUME_NONNULL_BEGIN
  * This method is called by React Native when it needs to instantiate the TurboModule.
  * The name of the module to provide is typically checked against params.moduleName.
  */
-- (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(NSString *)name
-                                                       jsInvoker:(std::shared_ptr<facebook::react::CallInvoker>)jsInvoker;
+- (TurboModulePtr)getTurboModule:(NSString *)name
+                       jsInvoker:(CallInvokerPtr)jsInvoker;
 
 // Register our module with the TurboModule system
 + (void)registerModules;

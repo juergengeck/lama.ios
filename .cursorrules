@@ -115,3 +115,29 @@ When working with @refinio/one.models and @refinio/one.core packages, you may en
 - Always check the actual file locations in node_modules before assuming import paths
 - Use wrapper interfaces/adapters rather than excessive type casting
 - Add debug logging around model initialization and event handling
+
+## Expo Prebuild Rules
+
+### Ephemeral Folders Protection
+
+1. **DO NOT directly edit files in the following ephemeral directories:**
+   - `ios/**/*` - iOS build directory created by Expo prebuild
+   - `android/**/*` - Android build directory created by Expo prebuild
+
+2. **For iOS/Android native code modifications:**
+   - Make changes to config plugins in `plugins/` directory
+   - Modify Expo configuration in `app.json` or `app.config.js`
+   - Use Expo's Config Plugin system for native code customization
+   - If needed, create a dev-client compatible custom native module
+
+3. **If you see errors in ephemeral build files:**
+   - Look for the corresponding config plugin or Expo setting to modify
+   - For TurboModule issues specifically, ensure proper module registration in your plugins
+
+4. **For the specific TurboModule error:**
+   - The error in `ios/UDPModule/UDPModuleSpec.mm` about missing TurboModule definition 
+     should be addressed through proper module configuration in config plugins, not by
+     direct edits to the iOS folder
+
+Remember: All direct changes to the `ios/` and `android/` folders will be lost
+during the next `expo prebuild` command. Always modify the source configurations instead.

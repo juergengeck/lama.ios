@@ -77,8 +77,6 @@
           }
         }
       ],
-      "./llama-rn-plugin.js",
-      "./plugins/withLlamaFix.js",
       "expo-image-picker"
     ],
     "scheme": "lama.one",

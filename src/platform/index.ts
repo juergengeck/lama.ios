@@ -42,31 +42,31 @@ import { NativeModules, Platform } from 'react-native';
 
 // Strict capability requirements - fail immediately if essential modules are missing
 if (!NativeModules.UDPModule) {
+  console.error('[Platform] UDPModule not found - this is a critical requirement');
   throw new Error('UDPModule not found - UDP support is required for this application');
 }
 
-console.log('[Platform] Native UDP module detected, proceeding with initialization');
-
 // Initialize UDP module implementation - must be done before any other imports
 // that might depend on UDP functionality
+console.log('[Platform] Native UDP module detected, initializing...');
 import './udp';
-console.log('[Platform] UDP Module initialized');
+console.log('[Platform] UDP Module initialized successfully');
 
 // Initialize UDP Direct Buffer module if available
 if (NativeModules.UDPDirectModule) {
-  console.log('[Platform] Native UDP Direct Buffer module detected, initializing');
+  console.log('[Platform] Native UDP Direct Buffer module detected, initializing...');
   
   try {
     // Will throw immediately if requirements aren't met
     require('./udp-direct');
-    console.log('[Platform] UDP Direct Buffer Module initialized');
+    console.log('[Platform] UDP Direct Buffer Module initialized successfully');
   } catch (error) {
-    // Re-throw to ensure errors are not hidden
-    console.error('[Platform] Failed to initialize UDP Direct Buffer Module:', error);
+    // Log the error for diagnostics but rethrow to ensure failures are visible
+    console.error('[Platform] Critical error initializing UDP Direct Buffer Module:', error);
     throw error;
   }
 } else {
-  console.log('[Platform] Native UDP Direct Buffer module not detected, some features will be unavailable');
+  console.error('[Platform] UDP Direct Buffer module not available - some features will be disabled');
 }
 
 // Register app lifecycle event handlers for cleanup
@@ -81,6 +81,7 @@ AppState.addEventListener('change', async (nextAppState) => {
     // Clean up UDP resources
     try {
       await resetUDPManager();
+      console.log('[Platform] UDP resources cleaned up successfully');
     } catch (error) {
       console.error('[Platform] Error cleaning up UDP resources:', error);
       // Don't rethrow because we're in a background callback
@@ -92,6 +93,7 @@ AppState.addEventListener('change', async (nextAppState) => {
         const directBufferModule = require('./udp-direct');
         if (directBufferModule.resetDirectBufferManager) {
           await directBufferModule.resetDirectBufferManager();
+          console.log('[Platform] DirectBuffer resources cleaned up successfully');
         }
       } catch (error) {
         console.error('[Platform] Error cleaning up DirectBuffer resources:', error);
@@ -106,16 +108,22 @@ export * from './udp';
 
 // Export UDP direct buffer implementation if available
 if (NativeModules.UDPDirectModule) {
-  // Import once and export all
-  const directBufferModule = require('./udp-direct');
-  
-  // Export all the exports from udp-direct
-  Object.keys(directBufferModule).forEach((key) => {
-    if (key !== 'default') {
-      exports[key] = directBufferModule[key];
-    }
-  });
-  
-  // Export default as UDPDirectModule
-  exports.UDPDirectModule = directBufferModule.default;
+  try {
+    // Import once and export all
+    const directBufferModule = require('./udp-direct');
+    
+    // Export all the exports from udp-direct
+    Object.keys(directBufferModule).forEach((key) => {
+      if (key !== 'default') {
+        exports[key] = directBufferModule[key];
+      }
+    });
+    
+    // Export default as UDPDirectModule
+    exports.UDPDirectModule = directBufferModule.default;
+  } catch (error) {
+    console.error('[Platform] Error exporting UDP Direct Buffer Module:', error);
+    // This is a critical error since we've already validated module presence
+    throw error;
+  }
 } 

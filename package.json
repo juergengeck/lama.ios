@@ -8,6 +8,7 @@
     "web": "expo start --web",
     "setup-llama": "node scripts/setup-llama-rn.js",
     "setup-modules": "npm run setup-llama",
+    "setup-udp-compat": "ios-custom-modules/setup-udp-core-headers.sh",
     "prebuild:clean": "rm -rf ios android && expo prebuild --clean && npm run setup-modules && npm run pod-install",
     "prebuild": "expo prebuild && npm run setup-modules && npm run pod-install",
     "clean": "rm -rf ios/Pods android/app/build",
@@ -76,7 +77,7 @@
     "i18next-icu": "^2.3.0",
     "ics": "^3.5.0",
     "isomorphic-gecko": "^5.0.1",
-    "llama.rn": "^0.5.8",
+    "llama.rn": "^0.5.11",
     "metro": "0.82.0",
     "metro-config": "0.82.0",
     "metro-react-native-babel-transformer": "^0.76.9",
@@ -137,7 +138,8 @@
             "newArchitectureEnabled": true
           }
         }
-      ]
+      ],
+      "./ios-custom-modules/withUdpCompatibilityFix.js"
     ],
     "doctor": {
       "reactNativeDirectoryCheck": {

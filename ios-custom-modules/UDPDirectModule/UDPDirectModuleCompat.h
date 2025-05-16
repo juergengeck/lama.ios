@@ -1,73 +1,57 @@
 /**
- * UDPDirectModuleCompat.h
+ * ========================================================================
+ * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
+ * ========================================================================
  * 
- * UDPDirectModule-specific compatibility layer
+ * This file is part of the ios-custom-modules directory which serves as a 
+ * STAGING AREA for Expo prebuild process. 
  * 
- * This file imports the shared UDPModuleCompat.h compatibility header
- * and adds any UDPDirectModule-specific functionality. It provides a clean
- * boundary between the shared compatibility layer and module-specific needs.
+ * During the Expo prebuild process, files from this directory will be copied 
+ * into the generated iOS project. This allows us to maintain custom native 
+ * modules separately from the auto-generated iOS code.
+ * 
+ * DO NOT modify files directly in the generated iOS project as those changes
+ * will be overwritten on subsequent prebuilds. Instead, make changes here
+ * and then run the prebuild process again.
+ * 
+ * ========================================================================
  */
 
 #pragma once
 
-// Import the shared compatibility header first
-#include "../UDPModule/UDPModuleCompat.h"
+// Include JSI compatibility header
+#import "../UDPModule/JSICompat.h"
 
-// Only include JSI-specific headers in C++ context
-#ifdef __cplusplus
-
-namespace UDPDirectModule {
-namespace Compat {
-
-/**
- * UDPDirectSocketBridge
- * 
- * Enum for mapping different socket implementations
- */
-enum UDPDirectSocketBridge {
-    SOCKET_BRIDGE_NONE = 0,
-    SOCKET_BRIDGE_UDP_MODULE = 1,
-    SOCKET_BRIDGE_DIRECT_SOCKET = 2
-};
-
-/**
- * BufferControl
- * 
- * Struct for tracking buffer metadata
- */
-struct BufferControl {
-    size_t size;
-    bool isReleased;
-    
-    BufferControl(size_t initialSize) : size(initialSize), isReleased(false) {}
-};
-
-/**
- * Forward-declare classes from main module
- */
-class SharedBufferHostObject;
-
-/**
- * VerifyCompatibilityLayerWorks
- * 
- * Module-specific verification function
- */
-inline bool VerifyCompatibilityLayerWorks() {
-    // First check the base compatibility layer
-    bool baseWorks = UDPModuleCompat::VerifyCompatibilityLayerWorks();
-    // Then add any additional checks specific to UDPDirectModule
-    return baseWorks;
-}
-
-}} // namespace UDPDirectModule::Compat 
-
-// Special type handling for direct/objective-C++ boundary
 #ifdef __OBJC__
+#import <Foundation/Foundation.h>
+#import <React/RCTEventEmitter.h>
+#import <React/RCTBridgeModule.h>
+#import <React-NativeModulesApple/ReactCommon/RCTTurboModule.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+// Forward declare UDPDirectModuleObjC class - the actual interface is defined in UDPDirectModule.h
 @class UDPDirectModuleObjC;
-typedef UDPDirectModuleObjC * _Nullable UDPDirectModuleObjCPointer;
-#else
-struct UDPDirectModuleObjC;
-typedef UDPDirectModuleObjC * _Nullable UDPDirectModuleObjCPointer;
+
+NS_ASSUME_NONNULL_END
+
+// When not using C++, define a simple typedef for UDPDirectModule
+#ifndef __cplusplus
+typedef UDPDirectModuleObjC UDPDirectModule;
 #endif
 
-#endif // __cplusplus 
+#else // __OBJC__
+// C/C++ only section
+
+#ifdef __cplusplus
+// In C++ mode, use properly typed forward declarations with extern "C++"
+// This preserves type safety while avoiding redefinition issues
+extern "C++" {
+  // Forward declare the Objective-C class as an opaque type
+  class UDPDirectModuleObjC;
+  // Define a properly-typed nullable pointer using modern C++ convention
+  using UDPDirectModuleObjCPtr = UDPDirectModuleObjC* _Nullable;
+}
+#endif // __cplusplus
+
+#endif // __OBJC__ 

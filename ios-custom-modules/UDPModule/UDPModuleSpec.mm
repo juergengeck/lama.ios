@@ -1,16 +1,9 @@
 // C++ system headers must come first before any other includes
-#ifndef _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES
-#define _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES 1
-#endif
+#import "UDPCXXCompat.h"
 
-// Add support for newer allocator_traits implementation
-#ifndef _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
-#define _LIBCPP_HAS_NO_INCOMPLETE_FORMAT 1
-#endif
-
-#ifndef _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
-#define _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION 1
-#endif
+// Include our compatibility header before any React Native headers
+#import "UDPRCTCompat.h"
+#import "JSICompat.h"
 
 // Silence warnings about std::allocator members being deprecated in C++17
 #pragma clang diagnostic push
@@ -28,16 +21,32 @@
 // Import React Native dependencies
 #import <React/RCTBridgeModule.h>
 #import <React/RCTEventEmitter.h>
+#import <React/RCTLog.h>
 #import <jsi/jsi.h>
+#include <ReactCommon/TurboModule.h>
 
-// Forward declare the UDPModule class
-@class UDPModule;
+// Include the UDPModule classes we need
+#import "UDPModule.h"
+#import "UDPSocketManager.h"
+
+using namespace facebook::react;
 
 namespace facebook {
 namespace react {
 
-// Re-implement the provider function here: a forward declaration is also in UDPModuleRegistry.mm
-std::shared_ptr<TurboModule> UDPModule_ModuleProvider(const std::shared_ptr<CallInvoker> &jsInvoker);
+// Implement the provider function here - this is the one that will be called to create the TurboModule
+std::shared_ptr<TurboModule> UDPModule_ModuleProvider(const std::shared_ptr<CallInvoker> &jsInvoker) {
+    // Get the shared UDPModule instance
+    UDPModule *objcModuleInstance = [UDPModule shared];
+    
+    if (!objcModuleInstance) {
+        RCTLogError(@"UDPModule_ModuleProvider: Failed to get shared UDPModule (Objective-C) instance.");
+        return nullptr;
+    }
+    
+    // Create a UDPModuleTurbo instance and return it as a TurboModule
+    return std::make_shared<UDPModuleTurbo>(objcModuleInstance, jsInvoker);
+}
 
 } // namespace react
 } // namespace facebook

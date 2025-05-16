@@ -19,7 +19,23 @@ if (!UDPDirectModule) {
   throw new Error('UDPDirectModule native module not available - direct buffer support is required');
 }
 
-debug('UDPDirectModule loaded successfully');
+// Validate that required methods are available - fail fast
+const requiredMethods = [
+  'createDirectBuffer',
+  'releaseDirectBuffer',
+  'sendWithDirectBuffer',
+  'receiveWithDirectBuffer'
+];
+
+for (const method of requiredMethods) {
+  if (typeof UDPDirectModule[method] !== 'function') {
+    throw new Error(
+      `UDPDirectModule.${method} is not a function — direct buffer support requires these to be callable methods`
+    );
+  }
+}
+
+debug('UDPDirectModule loaded successfully with all required methods');
 
 // Reference counting for proper lifecycle management
 let globalInstanceRefCount = 0;
@@ -41,6 +57,7 @@ class DirectBufferManager {
     if (!checkDirectBufferSupport()) {
       throw new Error('Direct buffer support is not available - check native module implementation');
     }
+    debug('DirectBufferManager constructed');
   }
   
   /**
@@ -48,6 +65,7 @@ class DirectBufferManager {
    */
   public static getInstance(): DirectBufferManager {
     if (!DirectBufferManager.instance) {
+      debug('Creating new DirectBufferManager instance');
       DirectBufferManager.instance = new DirectBufferManager();
     }
     return DirectBufferManager.instance;
@@ -82,12 +100,16 @@ class DirectBufferManager {
       // Call native initialization
       if (UDPDirectModule.initialize) {
         await UDPDirectModule.initialize();
+        debug('Native UDPDirectModule.initialize() called successfully');
+      } else {
+        debug('UDPDirectModule.initialize not available, assuming module self-initializes');
       }
       
       isInitialized = true;
       debug('DirectBufferManager initialized successfully');
     } catch (error) {
       debug('DirectBufferManager initialization failed: %o', error);
+      isInitialized = false;
       throw error instanceof Error ? error : new Error(String(error));
     }
   }
@@ -107,12 +129,17 @@ class DirectBufferManager {
       // Call native shutdown
       if (UDPDirectModule.shutdown) {
         await UDPDirectModule.shutdown();
+        debug('Native UDPDirectModule.shutdown() called successfully');
+      } else {
+        debug('UDPDirectModule.shutdown not available, assuming cleanup happens automatically');
       }
       
       isInitialized = false;
       debug('DirectBufferManager shutdown complete');
     } catch (error) {
       debug('DirectBufferManager shutdown failed: %o', error);
+      // Still mark as uninitialized even if shutdown fails
+      isInitialized = false;
       throw error instanceof Error ? error : new Error(String(error));
     }
   }
@@ -134,6 +161,10 @@ class DirectBufferManager {
       throw new Error('UDPDirectModule.sendWithDirectBuffer not available');
     }
     
+    if (buffer.getId() === -1) {
+      throw new Error('Cannot send with a released buffer');
+    }
+    
     debug('Sending %d bytes to %s:%d', length, address, port);
     await UDPDirectModule.sendWithDirectBuffer(buffer.getId(), length, port, address);
   }
@@ -151,6 +182,10 @@ class DirectBufferManager {
     
     if (!UDPDirectModule.receiveWithDirectBuffer) {
       throw new Error('UDPDirectModule.receiveWithDirectBuffer not available');
+    }
+    
+    if (buffer.getId() === -1) {
+      throw new Error('Cannot receive into a released buffer');
     }
     
     debug('Receiving into buffer with timeout %d', timeout);
@@ -258,10 +293,9 @@ export async function resetDirectBufferManager(): Promise<void> {
         debug('DirectBufferManager not initialized, skipping shutdown');
       }
     } catch (error) {
-      // Log error but don't throw - we want to reset state even if shutdown fails
+      // Log error but rethrow to make failures explicit
       console.error('[UDP-Direct] Error during DirectBufferManager shutdown:', error);
       debug('DirectBufferManager shutdown failed: %o', error);
-      // Rethrow to make failures explicit
       throw error instanceof Error ? error : new Error(String(error));
     } finally {
       // Always reset state
@@ -289,9 +323,14 @@ export function isDirectBufferSupported(): boolean {
  * @returns A Promise that resolves to the created shared buffer
  */
 export async function createDirectBuffer(size: number): Promise<DirectBuffer> {
+  if (size <= 0) {
+    throw new Error('Buffer size must be greater than 0');
+  }
+  
   // Ensure the manager is initialized
   await getDirectBufferManager();
   
+  debug(`Creating direct buffer of size ${size}`);
   return createBuffer(size);
 }
 
@@ -310,6 +349,24 @@ export async function sendWithDirectBuffer(
   port: number,
   address: string
 ): Promise<void> {
+if (!buffer) {
+   throw new Error('Buffer cannot be null or undefined');
+ }
+
+if (buffer.getId() === -1) {
+  debug('sendWithDirectBuffer called on an already released buffer');
+  throw new Error('Cannot send using a released buffer');
+}
+  
+if (length <= 0) {
+   throw new Error('Send length must be greater than 0');
+ }
+// Get buffer size and verify length doesn't exceed it
+const bufferSize = await buffer.getSize();
+if (length > bufferSize) {
+  throw new Error(`Send length (${length}) exceeds buffer capacity (${bufferSize})`);
+}
+  
   const manager = await getDirectBufferManager();
   return manager.send(buffer, length, port, address);
 }
@@ -325,6 +382,10 @@ export async function receiveWithDirectBuffer(
   buffer: DirectBuffer,
   timeout?: number
 ): Promise<{ bytesRead: number; address: string; port: number }> {
+  if (!buffer) {
+    throw new Error('Buffer cannot be null or undefined');
+  }
+  
   const manager = await getDirectBufferManager();
   return manager.receive(buffer, timeout);
 }
@@ -333,8 +394,13 @@ export async function receiveWithDirectBuffer(
  * Release a shared buffer
  * 
  * @param buffer Shared buffer to release
+ * @returns A Promise that resolves to true if the buffer was released successfully
  */
 export async function releaseDirectBuffer(buffer: DirectBuffer): Promise<boolean> {
+  if (!buffer) {
+    throw new Error('Buffer cannot be null or undefined');
+  }
+  
   const manager = await getDirectBufferManager();
   return manager.releaseBuffer(buffer);
 }
@@ -351,7 +417,11 @@ export function getDirectBufferManagerState(): Record<string, any> {
     refCount: globalInstanceRefCount,
     initialized: manager.isInitialized(),
     isShuttingDown,
-    hasShutdownPromise: !!shutdownPromise
+    hasShutdownPromise: !!shutdownPromise,
+    nativeMethods: requiredMethods.reduce<Record<string, boolean>>(
+      (acc, method) => ({ ...acc, [method]: typeof UDPDirectModule[method] === 'function' }),
+      {}
+    )
   };
 }
 

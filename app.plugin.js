@@ -4,7 +4,8 @@ const { withPlugins } = require("expo/config-plugins");
 const { 
   withPodfileFixForFrameworkIssues,
   withUdpHeaderPaths,
-  withLlamaRnFabricBuildSettings
+  withLlamaRnFabricBuildSettings,
+  withRCTDeprecationPod
 } = require('./plugins');
 
 /**
@@ -12,8 +13,8 @@ const {
  * Most core plugins are applied directly in app.config.js
  * @type {import('expo/config-plugins').ConfigPlugin}
  */
-const config = (config) => {
-  return withPlugins(config, [
+const config = (expoConfig) => {
+  return withPlugins(expoConfig, [
     // Fix iOS framework issues
     withPodfileFixForFrameworkIssues,
     
@@ -21,7 +22,10 @@ const config = (config) => {
     withUdpHeaderPaths,
     
     // Add Llama RN fabric build settings
-    withLlamaRnFabricBuildSettings
+    withLlamaRnFabricBuildSettings,
+    
+    // Add RCTDeprecation pod and modulemap
+    withRCTDeprecationPod
   ]);
 };
 

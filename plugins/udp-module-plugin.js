@@ -141,50 +141,7 @@ const withUDPModulePod = (config) => {
 /**
  * Update AppDelegate to register UDPModule
  */
-const withUDPModuleRegistration = (config) => {
-  return withAppDelegate(config, (appDelegateConfig) => {
-    const appDelegateContent = appDelegateConfig.modResults.contents;
-    const isSwift = appDelegateContent.includes('class AppDelegate');
-
-    if (isSwift) {
-      // Only add registration code if not already present
-      if (!appDelegateContent.includes('// Register UDPModule')) {
-        const registrationCode = `
-    // Register UDPModule with TurboModule system
-    if let moduleRegistryClass = NSClassFromString("UDPModuleRegistry") {
-      let selector = NSSelectorFromString("registerModules")
-      if moduleRegistryClass.responds(to: selector) {
-        moduleRegistryClass.perform(selector)
-      }
-    }
-`;
-        
-        // Find position to insert the code - before the return super.application call
-        const didFinishLaunchingWithOptionsStart = appDelegateContent.indexOf('didFinishLaunchingWithOptions');
-        const returnSuperApplicationCall = appDelegateContent.indexOf('return super.application', didFinishLaunchingWithOptionsStart);
-
-        if (returnSuperApplicationCall !== -1) {
-          const insertionPoint = appDelegateContent.lastIndexOf('\n', returnSuperApplicationCall) + 1;
-          
-          appDelegateConfig.modResults.contents = 
-            appDelegateContent.substring(0, insertionPoint) +
-            registrationCode +
-            appDelegateContent.substring(insertionPoint);
-          
-          console.log(`[UDPModule] Added registration code to Swift AppDelegate.`);
-        } else {
-          console.warn(`[UDPModule] Could not find insertion point in AppDelegate.swift.`);
-        }
-      } else {
-        console.log(`[UDPModule] Module registration already present in AppDelegate.swift.`);
-      }
-    } else {
-      console.warn('[UDPModule] AppDelegate is not Swift. Manual registration may be required.');
-    }
-
-    return appDelegateConfig;
-  });
-};
+const withUDPModuleRegistration = (config) => config; // No-op
 
 /**
  * Update the bridging header if needed
