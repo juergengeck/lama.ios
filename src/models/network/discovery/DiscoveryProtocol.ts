@@ -182,23 +182,6 @@ export class DiscoveryProtocol {
           )) {
             console.error('[DiscoveryProtocol] Socket-related error detected during initialization');
             
-            // Try to diagnose the socket using UdpModel (if available)
-            try {
-              const UdpModel = (await import('../UdpModel')).UdpModel;
-              const udpModel = UdpModel.getInstance();
-              
-              // Check if the transport has a valid socket ID
-              const socketId = this.transport.socketId;
-              if (socketId) {
-                console.log(`[DiscoveryProtocol] Running socket diagnostics for transport socketId: ${socketId}`);
-                await udpModel.diagnoseSocket(String(socketId));
-              } else {
-                console.log(`[DiscoveryProtocol] Transport has no socketId, skipping diagnostics`);
-              }
-            } catch (diagError) {
-              console.error('[DiscoveryProtocol] Error running socket diagnostics:', diagError);
-            }
-            
             // Try creating a fresh transport as a last resort
             console.log('[DiscoveryProtocol] Attempting to create a fresh transport...');
             const freshTransportSuccess = await this.createFreshTransport(initOptions);
@@ -215,29 +198,11 @@ export class DiscoveryProtocol {
         }
       } else {
         console.log('[DiscoveryProtocol] Transport already initialized');
-        // Verify the port matches
-        try {
-          const info = await this.transport.getInfo();
-          if (info) {
-            console.log(`[DiscoveryProtocol] Transport info: port=${info.port}, host=${info.host}`);
-            if (info.port !== this.config.discoveryPort) {
-              console.warn(`[DiscoveryProtocol] Transport port ${info.port} does not match configured port ${this.config.discoveryPort}`);
-            }
-          }
-        } catch (error) {
-          console.warn('[DiscoveryProtocol] Failed to get transport info:', error);
-        }
       }
       
-      // Register discovery service handler using NetworkServiceType
+      // Register discovery service handler
       console.log(`[DiscoveryProtocol] Registering discovery service handler for service type ${NetworkServiceType.DISCOVERY_SERVICE}`);
       this.transport.addService(NetworkServiceType.DISCOVERY_SERVICE, this.handleDiscoveryMessage.bind(this));
-      console.log(`[DiscoveryProtocol] Discovery service handler registered`);
-      
-      // Add generic message listener for debugging
-      this.transport.on('message', (data, rinfo, serviceType) => {
-        console.log(`[DiscoveryProtocol] Received unhandled message: serviceType=${serviceType}, from=${rinfo.address}:${rinfo.port}, size=${data.length}`);
-      });
       
       // Register error handler
       this.transport.on('error', (error) => {
@@ -355,23 +320,20 @@ export class DiscoveryProtocol {
         timestamp: Date.now()
       };
       
-      console.log(`[DiscoveryProtocol] Broadcast message details: deviceId=${message.deviceId}, deviceName=${message.deviceName}, deviceType=${message.deviceType}`);
-      
-      // Serialize message
+      // Serialize message - first byte is NetworkServiceType.DISCOVERY_SERVICE
       const packet = Buffer.concat([
-        Buffer.from([NetworkServiceType.DISCOVERY_SERVICE]), // Use NetworkServiceType.DISCOVERY_SERVICE
-        Buffer.from(JSON.stringify(message))   // JSON payload
+        Buffer.from([NetworkServiceType.DISCOVERY_SERVICE]), // Service type byte
+        Buffer.from(JSON.stringify(message))                // JSON payload
       ]);
       
       // Send to broadcast address
       await this.transport.send(packet, this.config.broadcastAddress, this.config.discoveryPort);
       
-      console.log(`[DiscoveryProtocol] Discovery broadcast sent to ${this.config.broadcastAddress}:${this.config.discoveryPort}`);
       debug('Discovery request sent successfully');
     } catch (error) {
       console.error(`[DiscoveryProtocol] Error sending discovery request:`, error);
       debug('Error sending discovery request:', error);
-      throw error;
+      // Don't throw to avoid crashing discovery
     }
   }
   
@@ -380,36 +342,35 @@ export class DiscoveryProtocol {
    */
   private handleDiscoveryMessage(data: Buffer, rinfo: UdpRemoteInfo): void {
     debug(`Received discovery message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
-    console.log(`[DiscoveryProtocol] Received discovery message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
     
     try {
       // Parse message
-      const messageText = data.toString();
-      console.log(`[DiscoveryProtocol] Raw message content: ${messageText.substring(0, 100)}${messageText.length > 100 ? '...' : ''}`);
-      
-      const message = JSON.parse(messageText) as DiscoveryMessage;
+      let message: DiscoveryMessage;
+      try {
+        message = JSON.parse(data.toString());
+      } catch (parseError) {
+        debug('JSON parse error:', parseError);
+        return;
+      }
       
       // Validate message
       if (!message.deviceId || !message.type) {
         debug('Invalid discovery message:', message);
-        console.warn(`[DiscoveryProtocol] Invalid discovery message received: missing deviceId or type`);
         return;
       }
       
-      console.log(`[DiscoveryProtocol] Parsed message: type=${message.type}, deviceId=${message.deviceId}, deviceType=${message.deviceType || 'unknown'}`);
-      
       // Handle based on message type
       if (message.type === 'discovery_request') {
-        this.handleDiscoveryRequest(message, rinfo);
+        this.handleDiscoveryRequest(message, rinfo).catch(err => {
+          debug('Error handling discovery request:', err);
+        });
       } else if (message.type === 'discovery_response') {
         this.handleDiscoveryResponse(message, rinfo);
       } else {
         debug(`Unknown discovery message type: ${message.type}`);
-        console.warn(`[DiscoveryProtocol] Unknown discovery message type: ${message.type}`);
       }
     } catch (error) {
       debug('Error handling discovery message:', error);
-      console.error(`[DiscoveryProtocol] Error handling discovery message:`, error);
     }
   }
   
@@ -420,12 +381,11 @@ export class DiscoveryProtocol {
   private async handleDiscoveryRequest(request: DiscoveryMessage, rinfo: UdpRemoteInfo): Promise<void> {
     // Don't respond to our own requests
     if (request.deviceId === this.config.deviceId) {
-      console.log(`[DiscoveryProtocol] Ignoring our own discovery request from ${rinfo.address}:${rinfo.port}`);
+      debug(`Ignoring our own discovery request from ${rinfo.address}:${rinfo.port}`);
       return;
     }
     
     debug(`Handling discovery request from ${request.deviceId} (${rinfo.address}:${rinfo.port})`);
-    console.log(`[DiscoveryProtocol] Handling discovery request from device ${request.deviceId} (${request.deviceName || 'Unknown'}) at ${rinfo.address}:${rinfo.port}`);
     
     try {
       // Create discovery response
@@ -439,21 +399,17 @@ export class DiscoveryProtocol {
         timestamp: Date.now()
       };
       
-      // Serialize message
+      // Serialize message with service type byte
       const packet = Buffer.concat([
-        Buffer.from([NetworkServiceType.DISCOVERY_SERVICE]), // Use NetworkServiceType
-        Buffer.from(JSON.stringify(response))  // JSON payload
+        Buffer.from([NetworkServiceType.DISCOVERY_SERVICE]), // First byte for service type
+        Buffer.from(JSON.stringify(response))               // JSON payload
       ]);
-      
-      console.log(`[DiscoveryProtocol] Sending direct response to ${rinfo.address}:${rinfo.port} with our details: deviceId=${response.deviceId}, name=${response.deviceName}`);
       
       // Send response directly to requester
       await this.transport.send(packet, rinfo.address, rinfo.port);
       
-      console.log(`[DiscoveryProtocol] Discovery response sent successfully to ${rinfo.address}:${rinfo.port}`);
       debug(`Discovery response sent to ${rinfo.address}:${rinfo.port}`);
     } catch (error) {
-      console.error(`[DiscoveryProtocol] Error sending discovery response to ${rinfo.address}:${rinfo.port}:`, error);
       debug('Error sending discovery response:', error);
       this.onError.emit(error instanceof Error ? error : new Error(String(error)));
     }

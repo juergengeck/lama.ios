@@ -30,7 +30,8 @@ module.exports = function (api) {
             '@refinio/one.core': '../one.core',
             '@refinio/one.models': '../one.models',
             '@refinio/one.leute': '../one.leute',
-            'llama.rn': './node_modules/llama.rn'
+            'llama.rn': './node_modules/llama.rn',
+            'react-native': './node_modules/react-native'
           },
           extensions: [
             '.ios.ts',

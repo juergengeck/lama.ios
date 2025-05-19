@@ -27,6 +27,10 @@ const includeIfExists = (dirPath) => {
 
 const config = getDefaultConfig(projectRoot);
 
+// Explicitly find react-native path
+const reactNativePath = path.resolve(projectRoot, 'node_modules/react-native');
+console.log('Metro config: React Native path is', reactNativePath);
+
 // Adjust the Metro configuration to properly handle modules
 // This is necessary for proper ES modules support
 config.resolver.extraNodeModules = {
@@ -44,8 +48,16 @@ config.resolver.extraNodeModules = {
   'entities/lib/maps/entities.json': path.resolve(__dirname, 'node_modules/entities/lib/maps/entities.json'),
   // Ensure llama.rn resolves to the npm package
   'llama.rn': llamaRNPath,
-  'events': path.resolve(projectRoot, 'node_modules/events')
+  'events': path.resolve(projectRoot, 'node_modules/events'),
+  // Explicitly include react-native to ensure proper resolution
+  'react-native': reactNativePath,
+  'react': path.resolve(projectRoot, 'node_modules/react')
 };
+
+// Force Metro to prioritize node_modules over other locations
+config.resolver.nodeModulesPaths = [
+  path.resolve(projectRoot, 'node_modules'),
+];
 
 // Add the paths for our sibling projects - only include directories that exist
 config.watchFolders = [

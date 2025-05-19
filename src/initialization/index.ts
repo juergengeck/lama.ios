@@ -50,9 +50,12 @@ import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus.js';
 import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
-import { initializeQuicTransport } from '@src/models/network/setup';
+// Import UDP bridge to connect JSI and TurboModule implementations
+// import '@src/UDPDirectModuleBridge';
+// Import UDP diagnostics
+// import { diagnoseUDPModule } from '@src/UDPDirectModule';
 // Only import as a type
-import type { Model } from '@refinio/one.models/lib/models/Model.js';
+import type { Model } from '@refinio/one.models/lib/models/Model';
 import { AppModel } from '@src/models/AppModel';
 import { LLMManager } from '@src/models/ai/LLMManager';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
@@ -61,9 +64,9 @@ import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors.js';
 import { APP_CONFIG } from '@src/config/app';
-import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
+import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
 // Only import as a type
-import type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+import type { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import { onUnversionedObj } from '@refinio/one.core/lib/storage-unversioned-objects';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects';
 import { hasRecipe, addRecipeToRuntime } from '@refinio/one.core/lib/object-recipes';
@@ -73,7 +76,7 @@ import { getInstanceIdHash } from '@refinio/one.core/lib/instance.js';
 import { createDeviceSettingsService } from '@src/services/createDeviceSettingsService';
 import { registerServices } from '@src/services/registerServices';
 import { ModelService } from '@src/services/ModelService';
-import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import { COMMSERVER_URL } from '@src/config/server';
 
 // Import recipes and maps
@@ -365,6 +368,18 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
     await ensurePlatformLoaded(); 
     console.log('[initModel] Platform loaded.');
     
+    // Initialize network components before any models that might use them
+    console.log('[initModel] Initializing network components...');
+    try {
+      // Import dynamically to avoid circular dependencies
+      const { initializeQuicTransport } = await import('@src/models/network/setup');
+      await initializeQuicTransport();
+      console.log('[initModel] Network components initialized successfully');
+    } catch (error) {
+      console.error('[initModel] Error initializing network components:', error);
+      // Continue with initialization - network is non-critical for basic functionality
+    }
+    
     // --- Restore Original Logic Flow --- 
     // 1. Create and init temporary LeuteModel for ChannelManager
     console.log('[initModel] Creating temporary LeuteModel...');
@@ -439,7 +454,7 @@ async function initializeObjectEvents() {
     earlyDebug('Configuring objectEvents');
     
     // Import ObjectEventDispatcher module and access objectEvents
-    const { objectEvents } = await import('@refinio/one.models/lib/misc/ObjectEventDispatcher.js');
+    const { objectEvents } = await import('@refinio/one.models/lib/misc/ObjectEventDispatcher');
     
     // Configure priority override function - exactly as one.leute does
     // Note: This just configures priorities but doesn't initialize!
@@ -476,7 +491,7 @@ async function initializeObjectEvents() {
  * Sets up all platform-specific functionality and ensures the app
  * can run across different environments.
  */
-export async function initializePlatform() {
+export async function initializePlatform(): Promise<void> {
   if (platformInitialized) {
     return;
   }
@@ -492,21 +507,14 @@ export async function initializePlatform() {
     } catch (error) {
       console.warn('[Initialization] Could not disable one.core logger:', error);
     }
-
-    // Initialize QUIC transport
-    console.log('[Initialization] Initializing QUIC transport');
-    await initializeQuicTransport(); // Ensure QUIC is set up early
-    console.log('[Initialization] QUIC transport initialized');
+    
+    // NOTE: Network initialization moved to post-login flow
+    // No QUIC transport initialization here
     
     // Configure objectEvents priorities (but don't initialize yet)
     console.log('[Initialization] Configuring objectEvents');
     await initializeObjectEvents();
     console.log('[Initialization] objectEvents configured successfully');
-    
-    // *** Remove initStorage call from here ***
-    // console.log('[Initialization] Initializing storage system');
-    // await initStorage(); // This was moved to onLogin
-    // console.log('[Initialization] Storage system initialized');
     
     platformInitialized = true;
     console.log('[Initialization] Platform initialization complete');

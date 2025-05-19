@@ -7,7 +7,8 @@
 
 import React from 'react';
 import { App as ExpoRouterApp } from 'expo-router/build/qualified-entry';
-import { LogBox } from 'react-native';
+// Use absolute path import for react-native to avoid resolution issues
+import { LogBox } from './node_modules/react-native';
 
 // Suppress specific warning messages
 LogBox.ignoreLogs([

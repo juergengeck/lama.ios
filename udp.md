@@ -162,6 +162,64 @@ const socket = udpSingleton.createSocket({ type: 'udp4', debug: true });
 
 By following these guidelines, you'll ensure reliable UDP functionality while avoiding common pitfalls like port conflicts and resource leaks.
 
+## Recent Bug Fixes
+
+### TurboModule Promise Resolution Fix
+
+We recently resolved a critical issue in the TurboModule implementation where methods like `createSocket()` were returning `undefined` instead of proper Promises, causing the JavaScript layer to encounter errors like:
+
+```
+Failed to create UDP socket: Cannot read property 'socketId' of undefined
+```
+
+**Root Cause**: The C++ implementation in `UDPDirectModuleCxxImpl.mm` was returning placeholder values synchronously rather than properly bridging asynchronous operations to JavaScript Promises.
+
+**Fix Applied**:
+1. Added proper Promise creation utilities: `#import <ReactCommon/TurboModuleUtils.h>`
+2. Reimplemented `createSocket()` to return a real JSI Promise
+3. Properly bridged the Objective-C promise callbacks to the JSI Promise
+
+This pattern needs to be applied to all TurboModule methods that use promises. Methods to review:
+- `bind()`
+- `close()`
+- `send()`
+- Any other methods that return promises to JavaScript
+
+**Identifying Similar Issues**:
+- JavaScript errors mentioning "Cannot read property X of undefined" when awaiting native module calls
+- Native methods returning `undefined` when expected to return Promise results
+- Functions working properly in legacy NativeModule system but failing in TurboModule
+
+**Fix Pattern for Other Methods**:
+```cpp
+jsi::Value UDPDirectModuleCxxImpl::methodName(jsi::Runtime &rt, /* params */) {
+  if (!objcModule_) {
+    return facebook::react::createPromiseAsJSIValue(
+      rt, [](jsi::Runtime &rt, std::shared_ptr<facebook::react::Promise> promise) {
+        promise->reject("UDPDirectModule not available");
+      });
+  }
+  
+  // Convert JS params to Objective-C types
+  
+  return facebook::react::createPromiseAsJSIValue(
+    rt, [this, /* captured params */](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
+      // Create Objective-C resolve/reject blocks that bridge to the JSI promise
+      RCTPromiseResolveBlock resolve = ^(id resolvedValue) {
+        // Convert result and resolve JSI promise
+        promise->resolve(convertedResult);
+      };
+      
+      RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
+        promise->reject(errorMessage);
+      };
+      
+      // Call the actual Objective-C method
+      [objcModule_ methodName:params resolve:resolve reject:reject];
+    });
+}
+```
+
 ## Debugging Native UDP Implementation
 
 If you encounter issues with the UDP module's native implementation, you can use these techniques:
@@ -194,3 +252,99 @@ If you encounter issues with the UDP module's native implementation, you can use
    ```
 
 These tools can help identify issues in the native UDP implementation layer.
+
+## Implementation Plan (v0.9 → v1.0)
+
+The current UDP stack works *just enough* for discovery on iOS, but it relies on
+several hacks ("random port" auto-bind, half-implemented C++ shim, mismatched
+JS expectations).  The goal of this plan is to promote the module from its
+current "v0.9 beta" state to a stable **v1.0** that satisfies the following
+quality gates:
+
+* 100 % typed Promise API – no `undefined` fall-throughs
+* Deterministic socket lifecycle (explicit *create → bind → receive/send → close*)
+* Zero-copy buffer path fully exercised for **both** TX and RX
+* Consistent error propagation across ObjC ↔ C++ ↔ JSI ↔ TS
+* Parity with the legacy `react-native-udp` feature set (plus multicast helpers)
+* 100 % Jest + Detox coverage for the JavaScript facade
+* Basic XCTests for the ObjC layer (socket open/close, send/receive loop-back)
+
+Below is the high-level work-breakdown.  **Bold** tasks are blockers for 1.0;
+*italic* tasks are stretch-goals that can ship in 1.1 if schedule is tight.
+
+### 0. House-keeping
+1. Delete the auto-bind hack introduced on 2025-05-19.
+2. Remove all `TODO/UNIMPLEMENTED` markers – convert each to a tracked GitHub
+   issue so that the code stays clean.
+
+### 1. Objective-C Layer (UDPDirectModule.mm)
+**1.1** Split `createSocket` into two code-paths:
+  • `createSocket(options)` – *pure allocation*; **no** `beginReceiving` call.
+  • `bind(socketId, port, address)` – performs the actual `bindToPort` **and**
+    `beginReceiving`.
+
+**1.2** Add `connect(socketId, host, port)` helper to support connected UDP.
+
+**1.3** Return structured errors – use a small enum (`ERR_SOCKET_NOT_FOUND`,
+`ERR_ALREADY_BOUND`, …) instead of generic codes.
+
+**1.4** Audit all delegate callbacks – make sure they never crash on missing
+socket mappings.
+
+*1.5* Optional: expose `setReusePort`/`v6Only` flags in `bind` options.
+
+### 2. C++ TurboModule Shim (UDPDirectModuleCxxImpl.mm)
+**2.1** Implement full Promise bridging for every exported method:
+  `bind`, `close`, `closeAllSockets`, `send`, `setBroadcast`, …
+
+**2.2** Replace stub returns with real conversions (NSDictionary ⇄ jsi::Object).
+
+**2.3** Factor out repetitive *resolve/reject* lambdas into a small helper
+(`bridgePromise(rt, ^{ /* ObjC call */ });`).
+
+**2.4** Unit-test with `jsi::RuntimeStub` to catch missing conversions.
+
+### 3. JavaScript / TypeScript Facade
+**3.1** Update `UdpModel`:
+  • Call `createSocket` then `bind` **explicitly**.
+  • Remove retry-with-random-port logic – let caller supply fallback strategy.
+
+**3.2** Revise QuicTransport initialisation to honour the two-phase flow.
+
+**3.3** Add `await native.closeAllSockets()` in global teardown to avoid leaks
+between Jest tests and fast-refreshes.
+
+*3.4* Provide a thin RxJS wrapper that converts event-emitter callbacks into
+observables for advanced consumers.
+
+### 4. Zero-copy Buffers
+**4.1** Document the *host-object lifecycle* clearly (state-diagram already in
+README – ensure code matches it).
+
+**4.2** Stress-test with 64 KiB datagrams @1 kpps for 60 s – verify no leaks.
+
+### 5. Cross-platform Parity
+**5.1** Port iOS work to Android (Kotlin + `DatagramChannel`).  Mirror the API.
+
+*5.2* Implement Windows (UWP) shim once RN Windows updates to 0.79.
+
+### 6. CI / QA
+**6.1** Add Detox E2E test that spins two JS runtimes in the same simulator and
+verifies loop-back echo.
+
+**6.2** Add GitHub Action that runs iOS XCTests on `macOS-14` and Android
+instrumentation tests on API 34.
+
+### 7. Documentation & Migration Guide
+**7.1** Update this README with code-samples once API stabilises.
+
+**7.2** Write *Migration from react-native-udp* guide (focus: legacy projects).
+
+---
+
+### Release Target
+* Code freeze: **2025-06-07**
+* RC build on TestFlight & Play Internal: **2025-06-10**
+* Public v1.0 tag: **2025-06-14**
+
+Anything not merged by the freeze date automatically bumps to v1.1.

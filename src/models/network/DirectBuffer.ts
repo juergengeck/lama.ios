@@ -1,11 +1,42 @@
 /**
  * DirectBuffer.ts
  * 
- * This module provides a managed interface to the 
- * native UDPDirectModule's shared memory buffer pool.
+ * This module provides a managed interface to native shared memory buffers,
+ * enabling efficient zero-copy operations between JavaScript and native code.
  * 
- * It allows for efficient zero-copy handling of binary data
- * between JavaScript and native code.
+ * Core concepts:
+ * 
+ * 1. DirectBuffer - A class that represents a native buffer with these features:
+ *    - Zero-copy access to native memory from JavaScript
+ *    - Automatic lifecycle management with proper resource cleanup
+ *    - Unified API that works with the TurboModule implementation
+ * 
+ * 2. Module Access - Uses React Native's TurboModule system:
+ *    - Consistent access via NativeModules.UDPDirectModule
+ *    - Well-defined interface with proper error handling
+ * 
+ * 3. Buffer Pool - Optional pooling mechanism for buffer reuse:
+ *    - Reduces allocation/deallocation overhead
+ *    - Manages buffer lifecycle automatically
+ * 
+ * Usage examples:
+ * 
+ * ```typescript
+ * // Create and use a buffer directly
+ * const buffer = await DirectBuffer.create(1024);
+ * await buffer.write(data);
+ * const view = await buffer.getView(); // Get direct access to underlying ArrayBuffer
+ * await buffer.release();
+ * 
+ * // Or use the buffer pool
+ * const pool = getDirectBufferPool();
+ * const buffer = await pool.createBuffer(1024);
+ * // ... use buffer ...
+ * await pool.releaseBuffer(buffer);
+ * ```
+ * 
+ * For high-performance applications, this module enables direct memory access
+ * without the overhead of copying data between JavaScript and native code.
  */
 
 import { NativeModules, Platform } from 'react-native';
@@ -17,21 +48,43 @@ const log = (message: string, ...args: any[]) => {
   debug(message, ...args);
 };
 
-// Try to get the UDPDirectModule
-let UDPDirectModule: any;
-try {
-  UDPDirectModule = NativeModules.UDPDirectModule;
-  log('UDPDirectModule loaded:', !!UDPDirectModule);
-} catch (error) {
-  log('UDPDirectModule not available:', error);
-  UDPDirectModule = null;
+// Get the TurboModule
+function getUDPDirectModule() {
+  const turboModule = NativeModules.UDPDirectModule;
+  if (turboModule) {
+    log('Using TurboModule UDPDirectModule');
+    return turboModule;
+  }
+  
+  log('No UDPDirectModule implementation found');
+  return null;
 }
+
+// Log diagnostics about the module availability
+function logModuleDiagnostics() {
+  log('--- DirectBuffer: UDPDirectModule Diagnostics ---');
+  
+  // Check TurboModule
+  const turboAvailable = !!NativeModules.UDPDirectModule;
+  log('TurboModule available:', turboAvailable);
+  
+  if (turboAvailable) {
+    const methods = Object.getOwnPropertyNames(NativeModules.UDPDirectModule)
+      .filter(prop => typeof NativeModules.UDPDirectModule[prop] === 'function');
+    log('TurboModule methods:', methods.join(', '));
+  }
+  
+  log('----------------------------------------');
+}
+
+// Run diagnostics on module load
+logModuleDiagnostics();
 
 /**
  * Check if direct buffer functionality is available on this platform
  */
 export function isDirectBufferSupported(): boolean {
-  return !!UDPDirectModule;
+  return getUDPDirectModule() !== null;
 }
 
 /**
@@ -72,7 +125,8 @@ export class DirectBuffer {
    * @returns New DirectBuffer instance
    */
   public static async create(size: number): Promise<DirectBuffer> {
-    if (!UDPDirectModule) {
+    const module = getUDPDirectModule();
+    if (!module) {
       throw new Error('UDPDirectModule not available');
     }
     
@@ -88,7 +142,8 @@ export class DirectBuffer {
    * @returns DirectBuffer instance wrapping the existing buffer
    */
   public static fromId(bufferId: number): DirectBuffer {
-    if (!UDPDirectModule) {
+    const module = getUDPDirectModule();
+    if (!module) {
       throw new Error('UDPDirectModule not available');
     }
     
@@ -104,14 +159,45 @@ export class DirectBuffer {
       return;
     }
     
-    if (!UDPDirectModule) {
+    const module = getUDPDirectModule();
+    if (!module) {
       throw new Error('UDPDirectModule not available');
     }
     
     try {
-      const bufferId = await UDPDirectModule.createDirectBuffer(this.size);
-      this.bufferId = bufferId;
-      log(`Buffer ${bufferId} allocated with size ${this.size}`);
+      // Use createDirectBuffer method from TurboModule
+      if (typeof module.createDirectBuffer !== 'function') {
+        // Log all available methods to help diagnose the issue
+        const availableMethods = Object.getOwnPropertyNames(module)
+          .filter(name => typeof module[name] === 'function')
+          .join(', ');
+        
+        throw new Error(`No createDirectBuffer method available. Available methods: ${availableMethods}`);
+      }
+      
+      log(`Calling createDirectBuffer with size ${this.size}`);
+      const result = await module.createDirectBuffer(this.size);
+      
+      // Handle different return value formats
+      if (typeof result === 'object' && result !== null) {
+        // Direct buffer object returned
+        if (typeof result.bufferId === 'number') {
+          this.bufferId = result.bufferId;
+        } else if (typeof result.id === 'number') {
+          this.bufferId = result.id;
+        } else {
+          // Assume the whole object is a buffer and store it directly
+          this.bufferId = result;
+          log('Buffer object returned directly instead of ID');
+        }
+      } else if (typeof result === 'number') {
+        // Buffer ID returned directly
+        this.bufferId = result;
+      } else {
+        throw new Error(`Unexpected buffer creation result: ${typeof result}`);
+      }
+      
+      log(`Buffer ${this.bufferId} allocated with size ${this.size}`);
     } catch (error) {
       log('Error allocating buffer:', error);
       throw new Error(`Failed to allocate direct buffer: ${error instanceof Error ? error.message : String(error)}`);
@@ -127,12 +213,18 @@ export class DirectBuffer {
       return true;
     }
     
-    if (!UDPDirectModule) {
+    const module = getUDPDirectModule();
+    if (!module) {
       throw new Error('UDPDirectModule not available');
     }
     
     try {
-      const result = await UDPDirectModule.releaseDirectBuffer(this.bufferId);
+      // Use releaseDirectBuffer method from TurboModule
+      if (typeof module.releaseDirectBuffer !== 'function') {
+        throw new Error('No releaseDirectBuffer method available');
+      }
+      
+      const result = await module.releaseDirectBuffer(this.bufferId);
       if (result) {
         this.bufferId = -1;
         this.view = null;
@@ -160,12 +252,18 @@ export class DirectBuffer {
       return this.size;
     }
     
-    if (!UDPDirectModule || this.bufferId === -1) {
+    const module = getUDPDirectModule();
+    if (!module || this.bufferId === -1) {
       throw new Error('Buffer not available');
     }
     
     try {
-      this.size = await UDPDirectModule.getDirectBufferSize(this.bufferId);
+      const sizeMethod = module.getDirectBufferSize || module.getBufferSize;
+      if (!sizeMethod) {
+        throw new Error('No getDirectBufferSize or getBufferSize method available');
+      }
+      
+      this.size = await sizeMethod(this.bufferId);
       return this.size;
     } catch (error) {
       log('Error getting buffer size:', error);
@@ -183,12 +281,18 @@ export class DirectBuffer {
       return this.view;
     }
     
-    if (!UDPDirectModule || this.bufferId === -1) {
+    const module = getUDPDirectModule();
+    if (!module || this.bufferId === -1) {
       throw new Error('Buffer not available');
     }
     
     try {
-      const bufferView = await UDPDirectModule.getDirectBufferView(this.bufferId);
+      const viewMethod = module.getDirectBufferView || module.getBufferView;
+      if (!viewMethod) {
+        throw new Error('No getDirectBufferView or getBufferView method available');
+      }
+      
+      const bufferView = await viewMethod(this.bufferId);
       
       if (!bufferView) {
         throw new Error('Failed to get buffer view - received null');
@@ -209,16 +313,22 @@ export class DirectBuffer {
    * @param offset Offset in the buffer (optional)
    */
   public async write(data: Uint8Array | string, offset: number = 0): Promise<number> {
-    if (!UDPDirectModule || this.bufferId === -1) {
+    const module = getUDPDirectModule();
+    if (!module || this.bufferId === -1) {
       throw new Error('Buffer not available');
     }
     
     try {
+      const writeMethod = module.writeToDirectBuffer || module.writeToBuffer;
+      if (!writeMethod) {
+        throw new Error('No writeToDirectBuffer or writeToBuffer method available');
+      }
+      
       const bufferData = typeof data === 'string' ? 
         Buffer.from(data, 'utf-8') : 
         data;
       
-      const bytesWritten = await UDPDirectModule.writeToDirectBuffer(
+      const bytesWritten = await writeMethod(
         this.bufferId, 
         bufferData, 
         offset
@@ -239,7 +349,8 @@ export class DirectBuffer {
    * @param offset Offset in the buffer (optional)
    */
   public async read(length?: number, offset: number = 0): Promise<Uint8Array> {
-    if (!UDPDirectModule || this.bufferId === -1) {
+    const module = getUDPDirectModule();
+    if (!module || this.bufferId === -1) {
       throw new Error('Buffer not available');
     }
     
@@ -248,48 +359,146 @@ export class DirectBuffer {
       const readLength = length !== undefined ? length : size - offset;
       
       if (offset + readLength > size) {
-        throw new Error(`Read beyond buffer bounds: offset ${offset} + length ${readLength} > size ${size}`);
+        throw new Error(`Read would exceed buffer size (offset ${offset} + length ${readLength} > size ${size})`);
       }
       
-      const data = await UDPDirectModule.readFromDirectBuffer(
-        this.bufferId, 
-        readLength, 
-        offset
-      );
-      
-      if (!data) {
-        throw new Error('Failed to read from buffer - received null');
+      // Try to use getView and slice for efficiency if available
+      if (this.view || (module.getDirectBufferView || module.getBufferView)) {
+        const view = await this.getView();
+        return view.slice(offset, offset + readLength);
       }
       
-      log(`Read ${data.length} bytes from buffer ${this.bufferId} at offset ${offset}`);
-      return data;
+      // Fall back to readFromDirectBuffer if available
+      const readMethod = module.readFromDirectBuffer || module.readFromBuffer;
+      if (!readMethod) {
+        throw new Error('No readFromDirectBuffer or readFromBuffer method available');
+      }
+      
+      return readMethod(this.bufferId, readLength, offset);
     } catch (error) {
       log('Error reading from buffer:', error);
       throw new Error(`Failed to read from direct buffer: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+  
+  /**
+   * Check if the buffer has been released
+   */
+  public isReleased(): boolean {
+    return this.bufferId === -1;
+  }
+  
+  /**
+   * Clean up resources
+   */
+  public async destroy(): Promise<void> {
+    try {
+      await this.release();
+    } catch (error) {
+      log('Error during buffer destroy:', error);
+    }
+  }
 }
 
 /**
- * Check if the platform supports DirectBuffer functionality
+ * Simple DirectBuffer pool implementation
+ */
+export class DirectBufferPool {
+  private buffers: Map<number, DirectBuffer> = new Map();
+  private nextId: number = 1;
+  
+  /**
+   * Create a new buffer in the pool
+   */
+  public async createBuffer(size: number): Promise<DirectBuffer> {
+    const buffer = await DirectBuffer.create(size);
+    this.buffers.set(this.nextId++, buffer);
+    return buffer;
+  }
+  
+  /**
+   * Release a buffer back to the pool
+   */
+  public async releaseBuffer(buffer: DirectBuffer): Promise<boolean> {
+    for (const [id, existingBuffer] of this.buffers.entries()) {
+      if (existingBuffer === buffer) {
+        const result = await buffer.release();
+        this.buffers.delete(id);
+        return result;
+      }
+    }
+    return false;
+  }
+  
+  /**
+   * Clean up all buffers in the pool
+   */
+  public async releaseAll(): Promise<void> {
+    for (const buffer of this.buffers.values()) {
+      try {
+        await buffer.release();
+      } catch (error) {
+        log('Error releasing buffer in pool cleanup:', error);
+      }
+    }
+    this.buffers.clear();
+  }
+  
+  /**
+   * Get the number of buffers in the pool
+   */
+  public getBufferCount(): number {
+    return this.buffers.size;
+  }
+}
+
+// Singleton DirectBufferPool
+let directBufferPool: DirectBufferPool | null = null;
+
+/**
+ * Get the singleton DirectBufferPool instance
+ */
+export function getDirectBufferPool(): DirectBufferPool {
+  if (!directBufferPool) {
+    directBufferPool = new DirectBufferPool();
+  }
+  return directBufferPool;
+}
+
+/**
+ * Check if direct buffer support is available and properly configured
  */
 export function checkDirectBufferSupport(): boolean {
-  return isDirectBufferSupported();
+  try {
+    const module = getUDPDirectModule();
+    if (!module) return false;
+    
+    // Check for essential methods with fall back to alternative names
+    const hasCreateMethod = typeof module.createDirectBuffer === 'function' || 
+                            typeof module.createBuffer === 'function';
+                            
+    const hasReleaseMethod = typeof module.releaseDirectBuffer === 'function' || 
+                             typeof module.releaseBuffer === 'function';
+    
+    // Log results
+    log(`DirectBuffer support check: createMethod=${hasCreateMethod}, releaseMethod=${hasReleaseMethod}`);
+    
+    return hasCreateMethod && hasReleaseMethod;
+  } catch (error) {
+    log('Error checking direct buffer support:', error);
+    return false;
+  }
 }
 
 /**
- * Create a new DirectBuffer
- * 
- * @param size Size of the buffer in bytes
+ * Create a new direct buffer
  */
 export async function createDirectBuffer(size: number): Promise<DirectBuffer> {
   return DirectBuffer.create(size);
 }
 
 /**
- * Release a DirectBuffer
- * 
- * @param buffer Buffer to release
+ * Release a direct buffer
  */
 export async function releaseDirectBuffer(buffer: DirectBuffer): Promise<boolean> {
   return buffer.release();

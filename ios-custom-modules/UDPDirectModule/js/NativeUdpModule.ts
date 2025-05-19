@@ -59,11 +59,11 @@ export interface Spec extends TurboModule {
   removeListeners(count: number): void;
   
   // Constants
-  getConstants?(): {
-    name: string;
-    version: string;
+  getConstants(): {
+    VERSION: string;
+    TURBO_ENABLED: boolean;
   };
 }
 
 // Export the TurboModule
-export default TurboModuleRegistry.get<Spec>('UDPModule'); 
+export default TurboModuleRegistry.get<Spec>('UDPDirectModule'); 

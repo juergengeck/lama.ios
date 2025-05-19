@@ -124,37 +124,9 @@ const withUDPDirectModuleRegistration = (config) => {
   return withAppDelegate(config, (appDelegateConfig) => {
     const appDelegate = appDelegateConfig.modResults.contents;
     
-    // Check if UDPDirectModule is already imported
-    if (!appDelegate.includes('import UDPDirectModule')) {
-      console.log(`[UDPDirectModule] Adding import for UDPDirectModule to AppDelegate`);
-      
-      // Add import after other imports
-      let modifiedAppDelegate = appDelegate.replace(
-        /(import\s+.*$)/m,
-        '$1\nimport UDPDirectModule'
-      );
-      
-      // Check if the module is already registered
-      if (!modifiedAppDelegate.includes('UDPDirectModuleRegister.register()')) {
-        console.log(`[UDPDirectModule] Adding registration for UDPDirectModule to AppDelegate`);
-        
-        // Add to extraModules in the ReactNativeDelegate class
-        if (modifiedAppDelegate.includes('extraModules.append(')) {
-          modifiedAppDelegate = modifiedAppDelegate.replace(
-            /(extraModules\.append\(.*\))/,
-            '$1\n        extraModules.append(UDPDirectModuleRegister.register())'
-          );
-        }
-        
-        appDelegateConfig.modResults.contents = modifiedAppDelegate;
-        console.log(`[UDPDirectModule] Successfully updated AppDelegate`);
-      } else {
-        console.log(`[UDPDirectModule] UDPDirectModule already registered in AppDelegate`);
-        appDelegateConfig.modResults.contents = modifiedAppDelegate;
-      }
-    } else {
-      console.log(`[UDPDirectModule] UDPDirectModule already imported in AppDelegate`);
-    }
+    // Don't add direct import of UDPDirectModule to the Swift file
+    // The module is accessible through React Native's TurboModule system
+    console.log(`[UDPDirectModule] UDPDirectModule is registered via React Native TurboModule system`);
     
     return appDelegateConfig;
   });

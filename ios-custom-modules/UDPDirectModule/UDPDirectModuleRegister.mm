@@ -1,84 +1,54 @@
-#ifndef _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES
-#define _LIBCPP_ENABLE_CXX17_REMOVED_FEATURES 1
-#endif
-
-// Add support for newer allocator_traits implementation
-#ifndef _LIBCPP_HAS_NO_INCOMPLETE_FORMAT
-#define _LIBCPP_HAS_NO_INCOMPLETE_FORMAT 1
-#endif
-
-#ifndef _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION
-#define _LIBCPP_AVAILABILITY_CUSTOM_VECTOR_BOOL_SPECIALIZATION 1
-#endif
-
-// Include our compatibility headers first
-#import "../UDPModule/JSICompat.h"
-
-// Standard headers
-#import <Foundation/Foundation.h>
-#import <React/RCTLog.h>
-#import <jsi/jsi.h>
-#import <React/RCTBridge.h>
-#import <React-NativeModulesApple/ReactCommon/RCTTurboModule.h>
-
-// Include our direct module headers
-#import "UDPDirectModuleRegistry.h"
+#import "UDPDirectModuleRegister.h"
+#import "UDPModuleTurbo.h"
 #import "UDPDirectModule.h"
 
-// Silence warnings about std::allocator members being deprecated in C++17
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+#import <React/RCTBridge.h>
+#import <React/RCTLog.h>
 
 /**
- * ========================================================================
- * IMPORTANT: iOS CUSTOM MODULES STAGING AREA
- * ========================================================================
+ * UDPDirectModuleRegister
  * 
- * This file is part of the ios-custom-modules directory which serves as a 
- * STAGING AREA for Expo prebuild process. 
+ * This file handles the registration of UDPDirectModule with React Native's TurboModule system.
+ * It ensures the TurboModule provider is initialized.
  * 
- * During the Expo prebuild process, files from this directory will be copied 
- * into the generated iOS project. This allows us to maintain custom native 
- * modules separately from the auto-generated iOS code.
+ * NOTE: As of the latest implementation, this explicit registration is redundant when the
+ * UDPDirectModuleTurboProvider class is properly exported with RCT_EXPORT_MODULE(UDPDirectModule)
+ * in UDPModuleTurbo.mm. React Native's module system will automatically register the provider.
  * 
- * DO NOT modify files directly in the generated iOS project as those changes
- * will be overwritten on subsequent prebuilds. Instead, make changes here
- * and then run the prebuild process again.
- * 
- * ========================================================================
- * 
- * UDPDirectModuleRegister.mm - JSI Registration for UDPDirectModule
- * This file is responsible for registering the UDPDirectModule with the
- * React Native JavaScript Interface (JSI).
+ * This class is kept for backward compatibility and as a fallback mechanism.
  */
 
-// Forward declare the provider function (implemented in UDPDirectModule.mm)
-namespace facebook {
-namespace react {
-std::shared_ptr<TurboModule> UDPDirectModule_ModuleProvider(
-    jsi::Runtime& runtime,
-    const std::shared_ptr<CallInvoker>& jsInvoker);
+@implementation UDPDirectModuleRegister
+
++ (void)registerWithBridge:(RCTBridge *)bridge {
+  RCTLogInfo(@"UDPDirectModuleRegister: Ensuring UDPDirectModule provider is initialized for bridge %p", bridge);
+  
+  // For TurboModules, the React Native engine will access the module 
+  // provider through RCTTurboModuleManager. We just need to ensure our provider 
+  // and the underlying module instance are created.
+  // 
+  // Note: With RCT_EXPORT_MODULE properly added to UDPDirectModuleTurboProvider,
+  // this manual initialization becomes redundant but is kept for safety.
+  
+  UDPDirectModuleTurboProvider *provider = [UDPDirectModuleTurboProvider sharedProvider];
+  if (!provider) {
+    RCTLogError(@"UDPDirectModuleRegister: Failed to create UDPDirectModuleTurboProvider instance.");
+    // Depending on the RN version, this might not be a fatal error if the system
+    // can still discover and create it. For now, we just log.
+  }
+  
+  UDPDirectModule *moduleInstance = [UDPDirectModule sharedInstance];
+  if (!moduleInstance) {
+    RCTLogError(@"UDPDirectModuleRegister: Failed to create UDPDirectModule singleton instance.");
+    // This is more critical as the provider relies on it.
+    return; // Or throw an exception if appropriate for the app lifecycle
+  }
+  
+  RCTLogInfo(@"UDPDirectModuleRegister: UDPDirectModuleTurboProvider and UDPDirectModule instances are available.");
+  
+  // The explicit JSI initialization via RCTJavaScriptDidLoadNotification and initializeJSI method
+  // is no longer needed as we are removing the direct JSI binding path (installUDPDirectModule).
+  // The TurboModule system handles JSI interactions via the C++ spec (UDPModuleSpec.mm).
 }
-}
 
-@implementation UDPDirectModuleRegistry
-
-// Class method to register our modules with React Native
-+ (NSObject *)register
-{
-    RCTLogInfo(@"UDPDirectModuleRegistry: Registering UDPDirectModule");
-    
-    // Create the Objective-C module instance
-    UDPDirectModuleObjC *objcModule = [UDPDirectModuleObjC new];
-    if (!objcModule) {
-        RCTLogError(@"UDPDirectModuleRegistry: Failed to create UDPDirectModuleObjC instance");
-        return nil;
-    }
-    
-    RCTLogInfo(@"UDPDirectModuleRegistry: Created UDPDirectModuleObjC instance");
-    return objcModule;
-}
-
-@end
-
-#pragma clang diagnostic pop  // Close the pragma directive opened at the top 
+@end 

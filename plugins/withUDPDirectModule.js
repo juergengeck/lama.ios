@@ -1,5 +1,5 @@
 /**
- * Expo config plugin for UDPDirect module
+ * Expo config plugin for UDPDirectModule
  * 
  * This plugin copies the UDPDirectModule from ios-custom-modules/UDPDirectModule to ios
  * as part of the Expo prebuild process, and sets it up as a local pod.
@@ -14,7 +14,7 @@
 
 const fs = require('fs');
 const path = require('path');
-const { withDangerousMod, withPodfile } = require('@expo/config-plugins');
+const { withDangerousMod, withAppDelegate, withPodfile, withInfoPlist } = require('@expo/config-plugins');
 
 // Module configuration
 const MODULE_NAME = 'UDPDirectModule';
@@ -28,150 +28,213 @@ const copyDirRecursive = (srcDir, destDir) => {
   if (!fs.existsSync(destDir)) {
     fs.mkdirSync(destDir, { recursive: true });
   }
-
+  
   const entries = fs.readdirSync(srcDir, { withFileTypes: true });
-
+  
   for (const entry of entries) {
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
-
+    
     if (entry.isDirectory()) {
-      console.log(`[${MODULE_NAME}] Copying directory ${entry.name} recursively`);
       copyDirRecursive(srcPath, destPath);
     } else {
       fs.copyFileSync(srcPath, destPath);
-      console.log(`[${MODULE_NAME}] Copied ${entry.name} to ${destPath}`);
+      console.log(`[UDPDirectModule] Copied ${srcPath} to ${destPath}`);
     }
   }
 };
 
 /**
- * Main plugin function that copies the UDPDirectModule from ios-custom-modules to ios
+ * Copy the UDPDirectModule source files to the iOS project
  */
 const withUDPDirectModuleIOSSources = (config) => {
   return withDangerousMod(config, [
     'ios',
-    (config) => {
-      const iosDir = config.modRequest.platformProjectRoot;
+    async (config) => {
       const projectRoot = config.modRequest.projectRoot;
-
       const sourceDir = path.join(projectRoot, SOURCE_DIR_RELATIVE_TO_PROJECT_ROOT);
-      const destDir = path.join(iosDir, DEST_DIR_RELATIVE_TO_IOS_DIR);
+      const destDir = path.join(projectRoot, 'ios', DEST_DIR_RELATIVE_TO_IOS_DIR);
 
-      // Check if source directory exists
+      console.log(`[UDPDirectModule] Source directory: ${sourceDir}`);
+      console.log(`[UDPDirectModule] Destination directory: ${destDir}`);
+
       if (!fs.existsSync(sourceDir)) {
-        console.error(`[${MODULE_NAME}] Source directory ${sourceDir} does not exist`);
+        console.warn(`[UDPDirectModule] Source directory ${sourceDir} not found. Skipping file copy.`);
         return config;
       }
-
-      console.log(`[${MODULE_NAME}] Source directory: ${sourceDir}`);
-      console.log(`[${MODULE_NAME}] Destination directory: ${destDir}`);
 
       // Create destination directory if it doesn't exist
       if (!fs.existsSync(destDir)) {
         fs.mkdirSync(destDir, { recursive: true });
       }
 
-      // Copy all files from source to destination
-      const entries = fs.readdirSync(sourceDir, { withFileTypes: true });
-      for (const entry of entries) {
-        const srcPath = path.join(sourceDir, entry.name);
-        const destPath = path.join(destDir, entry.name);
+      // Copy all module files including subdirectories
+      const filesToCopy = fs.readdirSync(sourceDir, { withFileTypes: true });
+      for (const entry of filesToCopy) {
+        const srcFile = path.join(sourceDir, entry.name);
         
         if (entry.isDirectory()) {
-          copyDirRecursive(srcPath, destPath);
+          // Handle subdirectories recursively
+          const destSubDir = path.join(destDir, entry.name);
+          copyDirRecursive(srcFile, destSubDir);
+          console.log(`[UDPDirectModule] Copied directory ${entry.name} recursively`);
         } else {
-          fs.copyFileSync(srcPath, destPath);
-          console.log(`[${MODULE_NAME}] Copied ${entry.name} to ${destPath}`);
+          const destFile = path.join(destDir, entry.name);
+          fs.copyFileSync(srcFile, destFile);
+          console.log(`[UDPDirectModule] Copied ${entry.name} to ${destFile}`);
         }
       }
-      
+
       return config;
-    },
+    }
   ]);
 };
 
 /**
- * Add the UDPDirectModule to the Podfile
+ * Add UDPDirectModule to the Podfile
  */
 const withUDPDirectModulePod = (config) => {
-  return withPodfile(config, (config) => {
-    const podFile = config.modResults.contents;
+  return withPodfile(config, (podfileConfig) => {
+    const podName = 'UDPDirectModule';
+    const podPath = `./${DEST_DIR_RELATIVE_TO_IOS_DIR}`; // Relative to Podfile (ios/)
+    const podLine = `  pod '${podName}', :path => '${podPath}' # Added by UDPDirectModule plugin`;
 
-    // Check if pod is already there
-    if (podFile.includes(`pod '${MODULE_NAME}'`)) {
-      return config;
+    // Add pod entry only if it doesn't already exist
+    if (!podfileConfig.modResults.contents.includes(`pod '${podName}'`)) {
+      // Find the target block (e.g., target 'lamaone' do)
+      const targetRegex = new RegExp(`target '(${podfileConfig.modRequest.projectName}|lamaone)' do`, 'm');
+      const match = podfileConfig.modResults.contents.match(targetRegex);
+      
+      if (match) {
+        const targetBlockStart = match.index + match[0].length;
+        podfileConfig.modResults.contents = 
+          podfileConfig.modResults.contents.substring(0, targetBlockStart) +
+          `\n${podLine}` +
+          podfileConfig.modResults.contents.substring(targetBlockStart);
+        console.log(`[UDPDirectModule] Added pod to Podfile: ${podLine}`);
+      } else {
+        console.warn(`[UDPDirectModule] Could not find main target in Podfile to add ${podName}.`);
+      }
+    } else {
+      console.log(`[UDPDirectModule] ${podName} pod already exists in Podfile.`);
+    }
+
+    return podfileConfig;
+  });
+};
+
+/**
+ * Update AppDelegate to register UDPDirectModule
+ * 
+ * Note: With RCT_EXPORT_MODULE added to UDPDirectModuleTurboProvider in UDPModuleTurbo.mm,
+ * this explicit registration in AppDelegate is technically redundant, as React Native will
+ * automatically register the module. However, we keep it for backward compatibility and as
+ * a fallback mechanism in case the auto-registration fails for any reason.
+ */
+const withUDPDirectModuleRegistration = (config) => {
+  return withAppDelegate(config, (appDelegateConfig) => {
+    const appDelegate = appDelegateConfig.modResults.contents;
+
+    // Check if module import already exists
+    if (!appDelegate.includes('#import "UDPDirectModuleRegister.h"') && 
+        !appDelegate.includes('@import UDPDirectModule;')) {
+      
+      // Find the import section and add our import
+      const importRegex = /#import.*$/m;
+      const importMatch = appDelegate.match(importRegex);
+      
+      if (importMatch) {
+        // Add import to existing imports
+        appDelegateConfig.modResults.contents = appDelegate.replace(
+          importRegex,
+          `${importMatch[0]}\n#import "UDPDirectModuleRegister.h"`
+        );
+        
+        console.log('[UDPDirectModule] Added import to AppDelegate');
+      }
     }
     
-    // Add pod to Podfile
-    const podLine = `  pod '${MODULE_NAME}', :path => './${MODULE_NAME}' # Added by ${MODULE_NAME} plugin`;
+    // Look for didFinishLaunchingWithOptions and add module registration
+    if (!appDelegate.includes('[UDPDirectModuleRegister registerWithBridge:') && 
+        appDelegate.includes('didFinishLaunchingWithOptions')) {
+      
+      // Find the RCTBridge initialization
+      const bridgeRegex = /RCTBridge\s+\*bridge\s*=\s*\[\[RCTBridge\s+alloc\]\s+initWithDelegate/;
+      const bridgeMatch = appDelegate.match(bridgeRegex);
+      
+      if (bridgeMatch) {
+        // Add our registration after bridge initialization
+        const regex = /(\s*)(\[bridge setJSModuleRegistry)/;
+        const match = appDelegate.match(regex);
+        
+        if (match) {
+          const indent = match[1];
+          appDelegateConfig.modResults.contents = appDelegate.replace(
+            regex,
+            `${indent}// Register UDPDirectModule (redundant with RCT_EXPORT_MODULE but kept for backward compatibility)\n${indent}[UDPDirectModuleRegister registerWithBridge:bridge];\n${indent}${match[2]}`
+          );
+          
+          console.log('[UDPDirectModule] Added module registration to AppDelegate');
+        }
+      }
+    }
     
-    // Update the Podfile contents
-    config.modResults.contents = podFile.replace(
-      /target ['"](\w+)['"] do/g,
-      `target '$1' do\n${podLine}`
-    );
+    console.log(`[UDPDirectModule] UDPDirectModule is registered via React Native TurboModule system`);
     
-    console.log(`[${MODULE_NAME}] Added pod to Podfile: ${podLine}`);
+    return appDelegateConfig;
+  });
+};
+
+/**
+ * Add network permissions to Info.plist
+ */
+const withUDPNetworkPermissions = (config) => {
+  return withInfoPlist(config, (config) => {
+    // Add local network usage description
+    if (!config.modResults.NSLocalNetworkUsageDescription) {
+      config.modResults.NSLocalNetworkUsageDescription = 
+        'This app needs access to the local network for discovery and UDP communication';
+      console.log('[UDPDirectModule] Added NSLocalNetworkUsageDescription to Info.plist');
+    }
+    
+    // Add Bonjour services - needed for local network discovery
+    if (!config.modResults.NSBonjourServices) {
+      config.modResults.NSBonjourServices = ['_udp._tcp'];
+      console.log('[UDPDirectModule] Added NSBonjourServices to Info.plist');
+    } else if (!config.modResults.NSBonjourServices.includes('_udp._tcp')) {
+      config.modResults.NSBonjourServices.push('_udp._tcp');
+      console.log('[UDPDirectModule] Added _udp._tcp to NSBonjourServices in Info.plist');
+    }
+    
+    // Enable network client capability
+    if (!config.modResults.UIRequiresPersistentWiFi) {
+      config.modResults.UIRequiresPersistentWiFi = true;
+      console.log('[UDPDirectModule] Added UIRequiresPersistentWiFi to Info.plist');
+    }
+    
+    // Allow arbitrary loads for development
+    if (!config.modResults.NSAppTransportSecurity) {
+      config.modResults.NSAppTransportSecurity = {
+        NSAllowsArbitraryLoads: true
+      };
+      console.log('[UDPDirectModule] Added NSAppTransportSecurity settings to Info.plist');
+    } else if (!config.modResults.NSAppTransportSecurity.NSAllowsArbitraryLoads) {
+      config.modResults.NSAppTransportSecurity.NSAllowsArbitraryLoads = true;
+      console.log('[UDPDirectModule] Added NSAllowsArbitraryLoads to NSAppTransportSecurity in Info.plist');
+    }
     
     return config;
   });
 };
 
 /**
- * Update AppDelegate to properly register the UDPDirectModule
+ * Main plugin function that Expo will call
  */
-const withUDPDirectModuleAppDelegate = (config) => {
-  return withDangerousMod(config, [
-    'ios',
-    (config) => {
-      const projectRoot = config.modRequest.projectRoot;
-      const iosDir = config.modRequest.platformProjectRoot;
-      const swiftAppDelegatePath = path.join(iosDir, 'lamaone', 'AppDelegate.swift');
-      
-      // Only handle Swift AppDelegate for now
-      if (fs.existsSync(swiftAppDelegatePath)) {
-        let appDelegateContent = fs.readFileSync(swiftAppDelegatePath, 'utf8');
-        
-        // Add registration code if it doesn't exist
-        if (!appDelegateContent.includes('UDPDirectModuleRegister.register()')) {
-          // Check Swift import first
-          if (!appDelegateContent.includes('import UDPDirectModule')) {
-            appDelegateContent = appDelegateContent.replace(
-              /import.*$/m,
-              '$&\nimport UDPDirectModule'
-            );
-          }
-          
-          // Add the registration code to extraModules
-          if (appDelegateContent.includes('extraModules.append(')) {
-            appDelegateContent = appDelegateContent.replace(
-              /(extraModules\.append\(.*\))/,
-              '$1\n        extraModules.append(UDPDirectModuleRegister.register())'
-            );
-            
-            fs.writeFileSync(swiftAppDelegatePath, appDelegateContent);
-            console.log(`[${MODULE_NAME}] Added registration code to Swift AppDelegate.`);
-          }
-        }
-      } else {
-        console.warn(`[${MODULE_NAME}] Swift AppDelegate not found at ${swiftAppDelegatePath}. Manual registration may be needed.`);
-    }
-      
-      return config;
-    },
-  ]);
-};
-
-/**
- * Main plugin that combines all the modifications
- */
-const withUDPDirectModule = (config) => {
-  console.log(`[${MODULE_NAME}] Configuring UDPDirectModule for iOS`);
+module.exports = (config) => {
+  console.log('[UDPDirectModule] Configuring UDPDirectModule for iOS');
   config = withUDPDirectModuleIOSSources(config);
   config = withUDPDirectModulePod(config);
-  config = withUDPDirectModuleAppDelegate(config);
+  config = withUDPDirectModuleRegistration(config);
+  config = withUDPNetworkPermissions(config);
   return config;
-};
-
-module.exports = withUDPDirectModule; 
+}; 

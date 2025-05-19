@@ -1,24 +1,32 @@
-/**
- * UDPDirectModuleRegistry.h
- *
- * Provides registration interface for UDPDirectModule with React Native's TurboModule system.
- * This interface handles the creation and registration of the native modules.
- */
-
 #pragma once
+
+/**
+ * UDPDirectModuleRegister.h
+ * 
+ * Header file for the UDPDirectModule registration with React Native TurboModule system
+ */
 
 #import <Foundation/Foundation.h>
 
-@interface UDPDirectModuleRegistry : NSObject
+@class RCTBridge;
+
+NS_ASSUME_NONNULL_BEGIN
 
 /**
- * Register the UDPDirectModule with React Native
- *
- * This method creates an instance of the UDPDirectModule and returns it
- * for registration with the React Native TurboModule system.
- *
- * @return An instance of the module to be registered
+ * UDPDirectModuleRegister
+ * 
+ * This class ensures the UDPDirectModule's TurboModule provider is initialized.
  */
-+ (NSObject *)register;
+@interface UDPDirectModuleRegister : NSObject
 
-@end 
+/**
+ * Ensures the TurboModule provider and its underlying module instance are created.
+ * React Native's TurboModule system should handle the actual registration and JSI bridging.
+ *
+ * @param bridge The React Native bridge instance.
+ */
++ (void)registerWithBridge:(RCTBridge *)bridge;
+
+@end
+
+NS_ASSUME_NONNULL_END 

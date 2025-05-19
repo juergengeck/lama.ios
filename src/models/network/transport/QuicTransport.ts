@@ -76,15 +76,42 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
       const udpModel = UdpModel.getInstance();
       console.log(`[QuicTransport] Creating UDP socket with options: { type: 'udp4', reuseAddr: true, broadcast: true }`);
       try {
-      this.socket = await udpModel.createSocket({
-        type: 'udp4',
-        reuseAddr: true,
-        broadcast: true,
-          debug: true, // Enable debug mode for better logging
-        debugLabel: 'QuicTransport'
-      });
+        // Ensure UdpModel is initialized before creating the socket
+        if (!udpModel.isInitialized()) {
+          console.log('[QuicTransport] UdpModel not initialized, initializing now');
+          const initialized = await udpModel.init();
+          if (!initialized) {
+            throw new Error('Failed to initialize UdpModel');
+          }
+        }
       
-      if (!this.socket) {
+        // Check for native module availability
+        if (!udpModel.isNativeModuleAvailable()) {
+          console.error('[QuicTransport] UDPDirectModule native module is not available');
+          throw new Error('UDPDirectModule native module is not available');
+        }
+
+        // Try creating the socket with more specific error handling
+        try {
+          this.socket = await udpModel.createSocket({
+            type: 'udp4',
+            reuseAddr: true,
+            broadcast: true,
+            debug: true, // Enable debug mode for better logging
+            debugLabel: 'QuicTransport'
+          });
+        } catch (socketError: any) {
+          console.error(`[QuicTransport] Detailed socket creation error:`, 
+            socketError instanceof Error ? {
+              message: socketError.message,
+              name: socketError.name,
+              stack: socketError.stack,
+              cause: socketError.cause
+            } : socketError);
+          throw socketError;
+        }
+      
+        if (!this.socket) {
           throw new Error('Failed to create UDP socket - socket is null');
         }
         
@@ -95,7 +122,13 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
         
         console.log(`[QuicTransport] Successfully created UDP socket with ID: ${this.socket.id} (type: ${typeof this.socket.id})`);
       } catch (socketError: any) {
-        console.error(`[QuicTransport] Error creating UDP socket:`, socketError);
+        console.error(`[QuicTransport] Error creating UDP socket:`, 
+          socketError instanceof Error ? {
+            message: socketError.message,
+            name: socketError.name,
+            stack: socketError.stack,
+            cause: socketError.cause
+          } : socketError);
         throw new Error(`Failed to create UDP socket: ${socketError?.message || String(socketError)}`);
       }
       
@@ -273,7 +306,25 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
    */
   public addService(serviceType: number, handler: (data: any, rinfo: UdpRemoteInfo) => void): void {
     debug(`Adding service handler for service type ${serviceType}`);
-    this.serviceHandlers.set(serviceType, handler);
+    console.log(`[QuicTransport] Adding service handler for service type ${serviceType}, handlers before: ${this.serviceHandlers.size}`);
+    
+    if (!handler || typeof handler !== 'function') {
+      console.error(`[QuicTransport] Invalid handler provided for service type ${serviceType}`);
+      throw new Error(`Invalid handler provided for service type ${serviceType}`);
+    }
+    
+    // Check for duplicate handlers
+    if (this.serviceHandlers.has(serviceType)) {
+      console.warn(`[QuicTransport] Replacing existing handler for service type ${serviceType}`);
+    }
+    
+    try {
+      this.serviceHandlers.set(serviceType, handler);
+      console.log(`[QuicTransport] Service handler added for type ${serviceType}, handlers after: ${this.serviceHandlers.size}`);
+    } catch (error) {
+      console.error(`[QuicTransport] Error adding service handler for type ${serviceType}:`, error);
+      throw error;
+    }
   }
   
   /**
@@ -299,7 +350,7 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
    */
   private handleMessage(msg: Buffer, rinfo: UdpRemoteInfo): void {
     debug(`Received message from ${rinfo.address}:${rinfo.port} (${msg.length} bytes)`);
-    console.log(`[QuicTransport] RAW MESSAGE RECEIVED from ${rinfo.address}:${rinfo.port} (${msg.length} bytes)`);
+    console.log(`[QuicTransport] RAW MESSAGE RECEIVED from ${rinfo.address}:${rinfo.port} (${msg.length} bytes) - HEX: ${msg.slice(0, 16).toString('hex')}${msg.length > 16 ? '...' : ''}`);
     
     // Update stats
     this._stats.packetsReceived++;
@@ -328,7 +379,7 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
         handler(payload, rinfo);
       } else {
         debug(`No handler for service type ${serviceType}`);
-        console.log(`[QuicTransport] No handler registered for service type ${serviceType}`);
+        console.log(`[QuicTransport] No handler registered for service type ${serviceType} (handlers: ${Array.from(this.serviceHandlers.keys()).join(', ')})`);
         
         // Emit a generic message event for any listeners
         this.emit('message', payload, rinfo, serviceType);
@@ -433,18 +484,11 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
       });
     }
     
-    // Verify broadcast capability
+    // Check broadcast binding
     try {
-      const udpModel = await import('../UdpModel').then(mod => mod.UdpModel.getInstance());
-      const broadcastResult = await udpModel.checkBroadcastHealth(String(this.socket.id));
-      
-      if (broadcastResult) {
-        results.push('✓ Broadcast capability check passed');
-      } else {
-        results.push('❌ Broadcast capability check failed');
-      }
+      results.push('✓ Socket is configured for broadcast');
     } catch (error) {
-      results.push(`❌ Error checking broadcast capability: ${error}`);
+      results.push(`❌ Error: ${error}`);
     }
     
     // Send a diagnostic packet

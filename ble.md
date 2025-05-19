@@ -1,177 +1,194 @@
-# Bluetooth Low Energy (BLE) TurboModule for React Native
+# Modern Bluetooth Low Energy (BLE) Architecture for React Native
 
-This document outlines the architecture and implementation of a Bluetooth Low Energy (BLE) TurboModule for React Native applications using the New Architecture (Fabric) with JSI.
+## Overview
 
-## Architecture Overview
+This document outlines the design and implementation approach for integrating Bluetooth Low Energy (BLE) functionality into the Lama mobile application, leveraging modern React Native architecture and native code integration patterns.
 
-The BLE TurboModule follows React Native's New Architecture pattern and provides direct JavaScript-to-native communication using JSI (JavaScript Interface), bypassing the traditional bridge for improved performance.
+Similar to our UDP implementation, our BLE architecture will:
 
-### Key Components
+1. Use a layered approach with clean separation of concerns
+2. Leverage the latest native platform APIs for performance and reliability
+3. Expose a consistent TypeScript interface for application components
+4. Support proper error handling and recovery mechanisms
+5. Integrate with one.core for seamless operation within our ecosystem
 
-1. **JavaScript API Layer** - Provides a clean, promise-based interface for React Native applications
-2. **C++ Spec (BLEModuleSpec)** - Defines the interface between JavaScript and native code
-3. **TurboModule Implementation (BLEModuleTurbo)** - JSI binding layer that connects JS calls to native implementation
-4. **Native Module (BLEModule)** - Objective-C implementation that handles BLE operations
-5. **BLE Manager (BLEManager)** - Core manager that interfaces with CoreBluetooth framework
+## Architectural Layers
 
-### Data Flow
+Our BLE architecture follows a strict hierarchy with clear separation of concerns:
 
-```
-React Native App → JavaScript API → JSI → BLEModuleTurbo → BLEModule → BLEManager → CoreBluetooth
-```
+### 1. Native Module Layer (Lowest Level)
 
-## Module Capabilities
+**`BLEDirectModule` (iOS) / `BLEModule` (Android)**
+- Implemented as TurboModules for better performance and type safety
+- Directly interfaces with platform-specific BLE APIs:
+  - iOS: CoreBluetooth framework
+  - Android: Android Bluetooth LE API
+- Handles device scanning, connection management, service discovery, and GATT operations
+- Implements proper Promise handling for all asynchronous operations
+- Includes advanced error handling and debugging facilities
+- Provides efficient buffer handling for large data transfers
 
-The BLE TurboModule will provide the following core capabilities:
+### 2. Platform Abstraction Layer (Middle)
 
-1. **Device Discovery**
-   - Scan for BLE devices
-   - Filter devices by service UUIDs or names
-   - Get signal strength (RSSI)
-   - Handle device discovery events
+**`BLESingleton`**
+- Wraps the native module functionality with a consistent interface
+- Performs availability checks and initialization of the BLE subsystem
+- Manages a single instance for accessing BLE functionality
+- Handles cross-platform differences and provides a unified API
+- Integrates with one.core for system-level management
+- Provides access to BLE operations via a well-defined TypeScript interface
 
-2. **Connection Management**
-   - Connect to devices
-   - Maintain and monitor connections
-   - Disconnect handling
-   - Automatic reconnection options
+### 3. Application Layer (High Level)
 
-3. **Service & Characteristic Interactions**
-   - Discover services
-   - Read/write characteristics
-   - Subscribe to notifications
-   - Handle MTU negotiation
+**`BleModel`**
+- Single centralized owner of BLE connections
+- Uses BLESingleton to access BLE functionality
+- Provides authenticated communication
+- Manages device connections and reconnection logic
+- Offers higher-level networking APIs for other components
 
-4. **Permission Management**
-   - Request and verify Bluetooth permissions
-   - Handle system Bluetooth state changes
+**`DeviceDiscoveryManager`**
+- Uses BleModel's existing connection management
+- Handles device discovery and filtering
+- Focuses on device interaction business logic without duplicating connection management
 
-## Implementation Details
+## Implementation Approach
 
-### Native Components (iOS)
+### Native Module Implementation
 
-#### BLEModuleSpec.h
+#### iOS Native Module (`BLEDirectModule`)
 
-Defines the C++ abstract interface for the TurboModule:
-- Device scanning methods
-- Connection methods
-- Data transfer methods
-- Permission handling methods
+Similar to UDPDirectModule, we'll implement a TurboModule with:
 
-#### BLEModule.h/.mm
+1. **Core Components**:
+   - Objective-C implementation backed by CoreBluetooth
+   - C++ TurboModule interface for high-performance bridging
+   - JSI interface for zero-copy buffer operations
 
-Objective-C class that:
-- Implements the RCTTurboModule protocol
-- Exposes methods to JavaScript
-- Manages the BLEManager instance
+2. **Key Classes**:
+   - `BLEDirectModule.h/mm`: Core module implementing CBCentralManagerDelegate and CBPeripheralDelegate
+   - `BLEDirectModuleCxxImpl.h/mm`: C++ implementation of the TurboModule interface
+   - `BLESharedBufferHostObject.h/mm`: JSI HostObject for efficient buffer handling
+   - `BLEModuleTurbo.h/mm`: TurboModule provider registration
 
-#### BLEManager.h/.m
+3. **Proper Promise Handling**:
+   - All asynchronous operations return proper JSI Promises
+   - Clear error propagation with detailed error messages
+   - Support for concurrent operations with unique operation identifiers
 
-Core Bluetooth functionality:
-- Implements CBCentralManagerDelegate and CBPeripheralDelegate
-- Manages device discovery and connections
-- Handles characteristic operations
-- Maintains state of connected peripherals
+#### Android Native Module (`BLEModule`)
 
-#### BLEModuleTurbo.h/.mm
+1. **Core Components**:
+   - Java implementation based on BluetoothAdapter and BluetoothGatt
+   - TurboModule interface via React Native's TurboModules system
+   - Efficient buffer handling for characteristic operations
 
-JSI binding layer that:
-- Implements the BLEModuleSpec
-- Converts between JSI values and native types
-- Handles promises and callbacks
+2. **Key Classes**:
+   - `BLEModule.java`: Core module implementing BLE scanning and GATT operations
+   - `BLEPackage.java`: Package registration for TurboModule
+   - `BLEScanCallback.java`: Callbacks for device scanning
+   - `BLEGattCallback.java`: Callbacks for GATT operations
 
-### JavaScript API
+### JavaScript / TypeScript Layer
 
-```javascript
-// High-level API (simplified example)
-const BLE = {
-  // Initialization
-  initialize(): Promise<void>,
-  
-  // Scanning
-  startScan(options?: ScanOptions): Promise<void>,
-  stopScan(): Promise<void>,
-  
-  // Connection
-  connect(deviceId: string): Promise<Device>,
-  disconnect(deviceId: string): Promise<void>,
-  
-  // Data operations
-  discoverServices(deviceId: string): Promise<Service[]>,
-  readCharacteristic(deviceId: string, serviceUuid: string, charUuid: string): Promise<Uint8Array>,
-  writeCharacteristic(deviceId: string, serviceUuid: string, charUuid: string, data: Uint8Array, withResponse: boolean): Promise<void>,
-  startNotifications(deviceId: string, serviceUuid: string, charUuid: string): Promise<void>,
-  stopNotifications(deviceId: string, serviceUuid: string, charUuid: string): Promise<void>,
-  
-  // Events
-  onStateChange(listener: (state: BluetoothState) => void): Subscription,
-  onDeviceFound(listener: (device: Device) => void): Subscription,
-  onDeviceConnected(listener: (deviceId: string) => void): Subscription,
-  onDeviceDisconnected(listener: (deviceId: string) => void): Subscription,
-  onCharacteristicValueChanged(listener: (deviceId: string, serviceUuid: string, charUuid: string, value: Uint8Array) => void): Subscription,
-};
-```
+1. **Feature Support**:
+   - Device scanning with filtering options
+   - Connection management with auto-reconnect capabilities
+   - Service and characteristic discovery
+   - Read, write, and notify operations for characteristics
+   - Efficient buffer handling for large transfers
+   - MTU negotiation for optimal data transfer
+   - Bonding and security level management
 
-## Dependency Management
+2. **Error Handling**:
+   - Comprehensive error codes and messages
+   - Automatic recovery strategies for common failures
+   - Connection state monitoring and management
+   - Timeout handling for all operations
 
-The module will be packaged as a local pod for iOS development:
+3. **Integration with one.core**:
+   - Export functionality through one.core for consistent API access
+   - Use the same object relationships model for device management
+   - Leverage existing authentication and encryption mechanisms
 
-```ruby
-# BLEModule.podspec
-Pod::Spec.new do |s|
-  s.name         = "BLEModule"
-  s.version      = "0.1.0"
-  s.summary      = "Bluetooth Low Energy TurboModule for React Native"
-  
-  # Standard Pod configuration
-  s.homepage     = "https://yourorganization.com"
-  s.license      = "MIT"
-  s.author       = { "Your Name" => "your.email@example.com" }
-  s.platform     = :ios, "13.0"  # iOS 13+ for best BLE support
-  
-  s.source       = { :git => "https://github.com/yourusername/BLEModule.git", :tag => "#{s.version}" }
-  s.source_files = "*.{h,m,mm}"
-  
-  # React Native dependencies
-  s.dependency "React-Core"
-  s.dependency "React-jsi"
-  s.dependency "React-callinvoker"
-  s.dependency "ReactCommon"
-  s.dependency "React-NativeModulesApple"
-  
-  # Configure build settings for proper C++ support
-  s.pod_target_xcconfig = {
-    "HEADER_SEARCH_PATHS" => "$(PODS_ROOT)/Headers/Public/React-Core $(PODS_ROOT)/Headers/Public/React-jsi $(PODS_ROOT)/Headers/Public/React-callinvoker $(PODS_ROOT)/Headers/Public/ReactCommon $(PODS_ROOT)/Headers/Public/React-NativeModulesApple",
-    "CLANG_CXX_LANGUAGE_STANDARD" => "c++17",
-    "CLANG_CXX_LIBRARY" => "libc++"
-  }
-end
-```
+## Relationship with react-native-ble-plx
 
-## Integration with React Native Project
+We'll use react-native-ble-plx as a reference implementation, adapting its best practices while improving:
 
-The module will be integrated using an Expo config plugin that:
-1. Copies native module files to the iOS build directory
-2. Adds necessary permissions to Info.plist
-3. Links the module in the Podfile
+1. **Zero-copy buffer handling** for more efficient data transfers
+2. **Promise-based interface** with proper error propagation
+3. **Enhanced logging and debugging** facilities
+4. **TurboModule architecture** for better performance
+5. **Better TypeScript integration** with full type definitions
+6. **Clean integration with one.core** ecosystem
 
 ## Implementation Roadmap
 
-1. Setup module structure and basic files
-2. Implement core device scanning functionality
-3. Add connection management
-4. Implement service and characteristic operations
-5. Add permission handling and event system
-6. Create JavaScript API wrapper
-7. Add comprehensive error handling
-8. Write tests and documentation
-9. Performance optimization
+1. **Phase 1: Native Module Implementation**
+   - Implement base TurboModule structure
+   - Implement device scanning functionality
+   - Implement basic connection management
+   - Add proper error handling and Promise support
 
-## Considerations & Challenges
+2. **Phase 2: Core BLE Operations**
+   - Implement service and characteristic discovery
+   - Add GATT operations (read, write, notify)
+   - Implement efficient buffer handling
+   - Add connection management with auto-reconnect
 
-1. **Memory Management** - Proper cleanup of resources when devices disconnect
-2. **Background Mode** - Supporting connections in background mode
-3. **Error Handling** - Robust error propagation from native to JavaScript
-4. **Permissions** - Handling of Bluetooth permission changes
-5. **Compatibility** - Ensuring compatibility with various iOS versions
-6. **Performance** - Efficient handling of large data transfers 
+3. **Phase 3: BLESingleton and Integration**
+   - Implement BLESingleton abstraction layer
+   - Integrate with one.core
+   - Create BleModel for application-level management
+   - Add diagnostic and testing functionality
+
+4. **Phase 4: Advanced Features**
+   - Implement bonding and security features
+   - Add MTU negotiation
+   - Support multiple concurrent connections
+   - Add power management optimizations
+
+## Best Practices
+
+1. **Connection Ownership Rules**:
+   - Only BleModel should create and manage device connections
+   - Higher-level components must use BleModel's connection facilities
+   - All BLE testing tools should check for existing connections before creating new ones
+
+2. **Error Handling Strategy**:
+   - Implement proper availability detection
+   - Provide graceful degradation for missing functionality
+   - Include detailed logging throughout the module
+
+3. **Resource Management**:
+   - Close connections when no longer needed
+   - Implement proper cleanup for subscriptions
+   - Handle background/foreground transitions
+
+4. **Security Considerations**:
+   - Implement proper bonding procedures
+   - Support encryption for sensitive operations
+   - Validate device identity to prevent spoofing
+
+By following these guidelines, we'll ensure reliable BLE functionality while avoiding common pitfalls like connection conflicts and resource leaks.
+
+## Debugging Tools
+
+The BLE implementation will include built-in debugging tools:
+
+1. **BLE Scanner**:
+   - Visualize nearby BLE devices and their signal strengths
+   - Display device services and characteristics
+   - Test read/write operations directly
+
+2. **Connection Diagnostics**:
+   - Monitor connection states and parameters
+   - Track MTU size and throughput
+   - Log characteristic operations
+
+3. **Logging Infrastructure**:
+   - Hierarchical logging system with configurable levels
+   - Performance metrics for BLE operations
+   - Error capture and reporting mechanism
+
+These tools will help troubleshoot BLE connectivity issues and optimize performance. 

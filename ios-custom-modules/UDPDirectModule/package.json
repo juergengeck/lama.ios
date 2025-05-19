@@ -1,0 +1,10 @@
+{
+  "name": "react-native-udp-direct-module",
+  "version": "0.1.0",
+  "description": "Internal package for UDPDirectModule TurboModule specs",
+  "codegenConfig": {
+    "name": "UDPDirectModuleSpec",
+    "type": "modules",
+    "jsSrcsDir": "js"
+  }
+} 

@@ -23,6 +23,9 @@ export interface IQuicTransport extends EventEmitter {
   isInitialized(): boolean;
   getInfo(): Promise<{port: number, host: string} | null>;
   
+  // Diagnostics
+  runDiagnostics(): Promise<string>;
+  
   // Datagram service types
   addService(serviceType: number, handler: (data: any, rinfo: UdpRemoteInfo) => void): void;
   removeService(serviceType: number): void;

@@ -78,6 +78,7 @@
     "ics": "^3.5.0",
     "isomorphic-gecko": "^5.0.1",
     "llama.rn": "^0.5.11",
+    "react-native-udp-direct-module": "file:./ios-custom-modules/UDPDirectModule",
     "metro": "0.82.0",
     "metro-config": "0.82.0",
     "metro-react-native-babel-transformer": "^0.76.9",
@@ -126,6 +127,16 @@
     "typescript": "^5.3.0"
   },
   "private": true,
+  "codegenConfig": {
+    "name": "AppSpecs",
+    "type": "modules",
+    "jsSrcsDir": "specs",
+    "ios": {
+      "modulesProvider": {
+        "UDPDirectModule": "UDPDirectModuleTurboProvider"
+      }
+    }
+  },
   "expo": {
     "plugins": [
       [
@@ -139,7 +150,8 @@
           }
         }
       ],
-      "./ios-custom-modules/withUdpCompatibilityFix.js"
+      "./ios-custom-modules/withUdpCompatibilityFix.js",
+      "./ios-custom-modules/withUdpHeaderPaths.js"
     ],
     "doctor": {
       "reactNativeDirectoryCheck": {

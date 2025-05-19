@@ -19,8 +19,10 @@
 
 #pragma once
 
-// Include JSI compatibility header
-#import "../UDPModule/JSICompat.h"
+// Platform compatibility definitions
+
+// Import JSI compatibility first
+#import "compat/JSICompat.h"
 
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
@@ -30,15 +32,10 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Forward declare UDPDirectModuleObjC class - the actual interface is defined in UDPDirectModule.h
-@class UDPDirectModuleObjC;
+// Forward declare UDPDirectModule class - the actual interface is defined in UDPDirectModule.h
+@class UDPDirectModule;
 
 NS_ASSUME_NONNULL_END
-
-// When not using C++, define a simple typedef for UDPDirectModule
-#ifndef __cplusplus
-typedef UDPDirectModuleObjC UDPDirectModule;
-#endif
 
 #else // __OBJC__
 // C/C++ only section
@@ -48,9 +45,9 @@ typedef UDPDirectModuleObjC UDPDirectModule;
 // This preserves type safety while avoiding redefinition issues
 extern "C++" {
   // Forward declare the Objective-C class as an opaque type
-  class UDPDirectModuleObjC;
+  class UDPDirectModule;
   // Define a properly-typed nullable pointer using modern C++ convention
-  using UDPDirectModuleObjCPtr = UDPDirectModuleObjC* _Nullable;
+  using UDPDirectModulePtr = UDPDirectModule* _Nullable;
 }
 #endif // __cplusplus
 

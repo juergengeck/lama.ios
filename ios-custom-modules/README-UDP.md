@@ -33,11 +33,11 @@ These modules replace the deprecated `react-native-udp` package with a modern, e
 |                     v                                   v                    |
 |  +----------------------------------+  +----------------------------------+  |
 |  |           UDPModule              |  |        UDPDirectModule           |  |
-|  |  +--------------------------+    |  |  +--------------------------+    |  |
-|  |  | - UDPModule.mm           |    |  |  | - UDPDirectModule.mm    |    |  |
-|  |  | - UDPSocketManager       |    |  |  | - SharedBufferHostObject|    |  |
-|  |  | - RCTEventEmitter        |    |  |  | - Buffer Management     |    |  |
-|  |  | - UDPModuleConstants     |    |  |  | - C++ Memory Management |    |  |
+|  |  +--------------------------+    |  |  | - UDPDirectModule.mm    |    |  |
+|  |  | - UDPModule.mm           |    |  |  | - UDPSocketManager       |    |  |
+|  |  | - UDPSocketManager       |    |  |  | - RCTEventEmitter        |    |  |
+|  |  | - RCTEventEmitter        |    |  |  | - UDPModuleConstants     |    |  |
+|  |  | - UDPModuleConstants     |    |  |  | - UDPModuleCompat.h/mm   |    |  |
 |  |  +--------------------------+    |  |  +--------------------------+    |  |
 |  +----------------------------------+  +----------------------------------+  |
 |                     |                                   |                    |
@@ -277,6 +277,70 @@ await UDPDirectModule.testEventEmission();
 // Check network permissions
 const permissions = await UDPModule.checkNetworkPermissions();
 ```
+
+### `UDPDirectModule not found` at Runtime
+
+**Symptom:**
+Your JavaScript code throws an error similar to `UDPDirectModule not found - this is a critical requirement` or `NativeModules.UDPDirectModule is undefined`, even though the native iOS code for the module compiles successfully and appears in the linked libraries.
+
+**Cause:**
+This typically occurs when the TurboModule provider class (e.g., `UDPDirectModuleTurboProvider` for this module) is not correctly exported to the Objective-C runtime. Without the `RCT_EXPORT_MODULE()` macro in the provider's `.mm` implementation file, React Native's TurboModule system cannot discover or instantiate your native module. The native code is built, but the bridge doesn't know how to load it.
+
+**Solution:**
+1.  **Locate your TurboModule Provider:** Find the `.mm` file that implements your TurboModule provider. For this `UDPDirectModule`, this is likely `UDPModuleTurbo.mm` containing the `UDPDirectModuleTurboProvider` class.
+2.  **Add RCT_EXPORT_MODULE:** Ensure that this file includes the `RCT_EXPORT_MODULE()` macro. It can be `RCT_EXPORT_MODULE(YourModuleName);` if the JavaScript name is different from the Objective-C class name, or simply `RCT_EXPORT_MODULE();` if the JS name should match the Objective-C class name of the provider. For example, in `UDPModuleTurbo.mm`:
+
+    ```objectivec
+    #import "UDPModuleTurbo.h"
+    #import "UDPDirectModule.h"
+    // ... other imports ...
+
+    // THIS LINE IS CRUCIAL
+    RCT_EXPORT_MODULE(UDPDirectModule); // Or RCT_EXPORT_MODULE(); if provider class name is UDPDirectModule
+
+    @implementation UDPDirectModuleTurboProvider
+    // ... rest of the implementation ...
+    @end
+    ```
+    *Note: The `RCT_EXPORT_MODULE` macro should typically be associated with the class that implements the `RCTBridgeModule` protocol and acts as the entry point or provider for the TurboModule, which is `UDPDirectModuleTurboProvider` in this case, not the `UDPDirectModule` (event emitter) itself, if you intend for the TurboModule path to be primary.* If `UDPDirectModule` is intended to be the JS-facing name for the TurboModule, then exporting `UDPDirectModuleTurboProvider` as `UDPDirectModule` is correct: `RCT_EXPORT_MODULE(UDPDirectModule);` in `UDPModuleTurbo.mm`.
+
+3.  **Clean and Rebuild:**
+    *   Run `npx expo prebuild --clean` (or `npm run prebuild --clean` / `yarn prebuild --clean`).
+    *   Rebuild your development client: `eas build -p ios --profile development` (or your usual build command).
+    *   Install the new build on a device/simulator.
+
+**Verification:**
+After rebuilding and launching the app, you can verify from JavaScript that the module is now available:
+```javascript
+import { NativeModules } from 'react-native';
+
+// Check if the module is present
+console.log('UDPDirectModule available:', !!NativeModules.UDPDirectModule);
+
+// You can also try to access it
+if (NativeModules.UDPDirectModule) {
+  console.log('UDPDirectModule constants:', NativeModules.UDPDirectModule.getConstants());
+} else {
+  console.error('UDPDirectModule is still not available in NativeModules.');
+}
+```
+This should now log `true` and print the constants if the registration was successful.
+
+### Unused Function Warning for `convertNSDataToArrayBuffer`
+
+**Symptom:**
+During the iOS build process, you might see a warning:
+`unused function 'convertNSDataToArrayBuffer' [-Wunused-function]` in `SharedBufferHostObject.mm`.
+
+**Cause:**
+This function was likely part of an earlier implementation or a utility function that is no longer directly called within `SharedBufferHostObject.mm` after refactoring or changes in how data is passed or converted.
+
+**Solution:**
+1.  **Verify Usage:** Double-check if `convertNSDataToArrayBuffer` is truly unused. Search for its calls within the `UDPDirectModule` codebase, particularly in `SharedBufferHostObject.mm` or related C++/Objective-C++ files.
+2.  **Remove if Unused:** If the function is confirmed to be unused and not planned for immediate future use, it's safe to remove its definition from `SharedBufferHostObject.mm` (and its declaration from `SharedBufferHostObject.h` if it exists there) to eliminate the warning and keep the codebase clean.
+3.  **Comment Out if Uncertain:** If you are unsure whether it might be needed later, you can comment out the function definition instead of deleting it entirely.
+
+Remember to always test thoroughly after removing or modifying code.
 
 ## Migration from react-native-udp
 

@@ -53,97 +53,98 @@
 #endif
 
 // Include JSI compatibility header
-#import "../UDPModule/JSICompat.h"
+#import <jsi/jsi.h>
+#import <memory>
+#import <string>
+#import <vector>
+
+// Import compatibility layer
+#import "compat/JSICompat.h"
 
 // Standard C++ headers
 #include <memory>
 #include <vector>
 
-// Forward declaration of UDPDirectModuleObjC using correct Objective-C syntax
+// Forward declaration of UDPDirectModule using correct Objective-C syntax
 #ifdef __OBJC__
-@class UDPDirectModuleObjC;
+@class UDPDirectModule;
 #else
 // For C++ code without Objective-C support
 #ifdef __cplusplus
 struct objc_object;
-typedef struct objc_object UDPDirectModuleObjC;
+typedef struct objc_object UDPDirectModule;
 #endif
 #endif
 
 /**
- * SharedBufferHostObject - JSI Host Object for direct buffer management
+ * SharedBufferHostObject
  *
- * This class provides a JSI interface to access native buffers directly
- * from JavaScript with minimal overhead. It uses the UDPDirectModuleObjC
- * class to manage buffer lifecycle.
+ * This class implements a JSI HostObject that wraps a native buffer
+ * for zero-copy access from JavaScript. It maintains a reference to
+ * the UDPDirectModule and the buffer ID.
  */
-class SharedBufferHostObject : 
-    public facebook::jsi::HostObject,
-    public std::enable_shared_from_this<SharedBufferHostObject> {
+class SharedBufferHostObject : public facebook::jsi::HostObject {
 public:
-    /**
-     * Constructor
-     * 
-     * @param rt JSI runtime
-     * @param module Pointer to the Objective-C module
-     * @param bufferId ID of the buffer to wrap
-     */
-    SharedBufferHostObject(facebook::jsi::Runtime& rt, 
-                         UDPDirectModuleObjC* JSI_NULLABLE module, 
-                         int bufferId);
-    
-    /**
-     * Destructor - releases the buffer if it hasn't been released already
-     */
-    ~SharedBufferHostObject();
-    
-    //
-    // JSI HostObject interface
-    //
-    
-    /**
-     * Get the names of properties available on this host object
-     * 
-     * @param rt JSI runtime
-     * @return Vector of property names
-     */
-    std::vector<facebook::jsi::PropNameID> getPropertyNames(facebook::jsi::Runtime& rt) override;
-    
-    /**
-     * Get the value of a property
-     * 
-     * @param rt JSI runtime
-     * @param name Name of the property to get
-     * @return Value of the property
-     */
-    facebook::jsi::Value get(facebook::jsi::Runtime& rt, const facebook::jsi::PropNameID& name) override;
-    
-    /**
-     * Set the value of a property
-     * 
-     * @param rt JSI runtime
-     * @param name Name of the property to set
-     * @param value New value for the property
-     */
-    void set(facebook::jsi::Runtime& rt, const facebook::jsi::PropNameID& name, const facebook::jsi::Value& value) override;
-
-    /**
-     * Get the buffer ID
-     * 
-     * @return Buffer ID
-     */
-    int getBufferId() const { return bufferID_; }
-
+  /**
+   * Constructor
+   *
+   * @param runtime The JSI runtime
+   * @param module The UDPDirectModule instance
+   * @param bufferId The ID of the buffer in the native module
+   * @param jsCallInvoker The jsCallInvoker for the module
+   */
+  SharedBufferHostObject(
+    facebook::jsi::Runtime& runtime,
+    UDPDirectModule* module,
+    int bufferId,
+    std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker
+  );
+  
+  /**
+   * Destructor - ensures proper cleanup of resources
+   */
+  ~SharedBufferHostObject();
+  
+  /**
+   * Get JSI properties for this host object
+   */
+  facebook::jsi::Value get(
+    facebook::jsi::Runtime& runtime,
+    const facebook::jsi::PropNameID& name
+  ) override;
+  
+  /**
+   * Set JSI properties for this host object
+   */
+  void set(
+    facebook::jsi::Runtime& runtime,
+    const facebook::jsi::PropNameID& name,
+    const facebook::jsi::Value& value
+  ) override;
+  
+  /**
+   * Get names of JSI properties for this host object
+   */
+  std::vector<facebook::jsi::PropNameID> getPropertyNames(
+    facebook::jsi::Runtime& runtime
+  ) override;
+  
+  /**
+   * Get the buffer ID
+   */
+  int getBufferId() const {
+    return bufferId_;
+  }
+  
+  /**
+   * Get the underlying NSMutableData pointer from the module.
+   * This is a helper and not directly exposed to JSI.
+   */
+  NSMutableData* getNativeBuffer();
+  
 private:
-    /** Pointer to the Objective-C module */
-    UDPDirectModuleObjC* JSI_NULLABLE module_;
-    
-    /** Buffer identifier */
-    int bufferID_;
-    
-    /** Flag indicating whether the buffer has been released */
-    bool isReleased_;
-    
-    /** Size of the buffer */
-    size_t size_;
-}; 
+  facebook::jsi::Runtime& runtime_; // Store runtime for creating JSI objects
+  UDPDirectModule* module_;
+  int bufferId_;
+  std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker_;
+};

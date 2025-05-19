@@ -123,28 +123,42 @@ export class DeviceDiscoveryModel extends Model {
   }
 
   public setSettingsService(settingsService: DeviceSettingsService): void {
+    console.log('[DeviceDiscoveryModel] Setting up settings service listener');
     settingsService.onSettingsChanged.listen(() => {
       const settings = settingsService.getSettings();
       if (settings) {
+        console.log(`[DeviceDiscoveryModel] Settings changed: discoveryEnabled=${settings.discoveryEnabled}`);
         this.handleExternalSettingsChange(settings.discoveryEnabled);
       }
     });
     const currentSettings = settingsService.getSettings();
     this._forciblyDisabled = !(currentSettings?.discoveryEnabled === true);
+    console.log(`[DeviceDiscoveryModel] Initialized with discovery settings: enabled=${!this._forciblyDisabled}`);
     debug(`Initialized with discovery settings: enabled=${!this._forciblyDisabled}`);
   }
   
   private handleExternalSettingsChange(discoveryEnabled: boolean): void {
     debug(`Handling external settings change: discoveryEnabled = ${discoveryEnabled}`);
+    console.log(`[DeviceDiscoveryModel] Handling external settings change: discoveryEnabled = ${discoveryEnabled}`);
     const previouslyDisabled = this._forciblyDisabled;
     this._forciblyDisabled = !discoveryEnabled;
 
     if (previouslyDisabled !== this._forciblyDisabled) {
       if (this._forciblyDisabled && this._isDiscovering) {
-        this.stopDiscovery().catch(err => this.onError.emit(err));
+        console.log('[DeviceDiscoveryModel] Settings disabled discovery, stopping...');
+        this.stopDiscovery().catch(err => {
+          console.error('[DeviceDiscoveryModel] Error stopping discovery after settings change:', err);
+          this.onError.emit(err);
+        });
       } else if (!this._forciblyDisabled && this._initialized && !this._isDiscovering) {
-        this.startDiscovery().catch(err => this.onError.emit(err));
+        console.log('[DeviceDiscoveryModel] Settings enabled discovery, starting...');
+        this.startDiscovery().catch(err => {
+          console.error('[DeviceDiscoveryModel] Error starting discovery after settings change:', err);
+          this.onError.emit(err);
+        });
       }
+    } else {
+      console.log(`[DeviceDiscoveryModel] No change in discovery state needed (already ${this._forciblyDisabled ? 'disabled' : 'enabled'})`);
     }
   }
 
@@ -153,73 +167,107 @@ export class DeviceDiscoveryModel extends Model {
     if (this._initializing) return false; 
     this._initializing = true;
     debug('Initializing DeviceDiscoveryModel...');
+    console.log('[DeviceDiscoveryModel] Initializing...');
 
     try {
       // First get or initialize the QuicModel for transport
-    if (!this._transport) {
-      if (!this._quicModel) {
+      if (!this._transport) {
+        if (!this._quicModel) {
           console.log('[DeviceDiscoveryModel] Getting QuicModel instance');
-        this._quicModel = QuicModel.getInstance(); 
-      }
+          this._quicModel = QuicModel.getInstance(); 
+        }
         
         // Check if QuicModel is already initialized before attempting to initialize it
         if (!this._quicModel.isInitialized()) {
           console.log('[DeviceDiscoveryModel] Initializing QuicModel');
           const quicInitialized = await this._quicModel.init();
           if (!quicInitialized) {
+            console.error('[DeviceDiscoveryModel] Failed to initialize QuicModel');
             throw new Error('Failed to initialize QuicModel');
           }
+          console.log('[DeviceDiscoveryModel] QuicModel initialized successfully');
         } else {
           console.log('[DeviceDiscoveryModel] QuicModel is already initialized');
         }
         
-      this._transport = this._quicModel.getTransport();
-      if (!this._transport) {
-        this._initializing = false;
-        const err = new Error('Failed to obtain QUIC transport for DeviceDiscoveryModel');
-        this.onError.emit(err);
-        console.error('[DeviceDiscoveryModel]', err.message);
-        return false;
+        this._transport = this._quicModel.getTransport();
+        if (!this._transport) {
+          this._initializing = false;
+          const err = new Error('Failed to obtain QUIC transport for DeviceDiscoveryModel');
+          this.onError.emit(err);
+          console.error('[DeviceDiscoveryModel]', err.message);
+          return false;
+        }
+        console.log('[DeviceDiscoveryModel] Got transport from QuicModel:', 
+                   this._transport.isInitialized() ? 'initialized' : 'not initialized');
       }
-    }
 
       // Validate identity data
-    if (!this._appOwnDeviceId || !this._appOwnHexSecretKey || !this._appOwnHexPublicKey) {
+      if (!this._appOwnDeviceId || !this._appOwnHexSecretKey || !this._appOwnHexPublicKey) {
         console.warn('[DeviceDiscoveryModel] Own identity (deviceId, secretKey, publicKey) not fully set. Credential Verifier will use placeholders or fail.');
-    }
+      }
 
       // Create discovery protocol with validated transport
-    const discoveryProtocolConfig: DiscoveryConfig = {
-      deviceId: this._appOwnDeviceId,
-      deviceName: this._config.ownDeviceName!,
-      deviceType: this._config.ownDeviceType!,
-      capabilities: this._config.ownCapabilities!,
-      version: this._config.ownVersion!,
-      discoveryPort: this._config.discoveryPort!,
-      discoveryInterval: this._config.discoveryInterval!,
-      maxAge: this._config.maxAge!,
-      broadcastAddress: this._config.broadcastAddress!,
-    };
-    this._discoveryProtocol = new DiscoveryProtocol(discoveryProtocolConfig, this._transport);
+      const discoveryProtocolConfig: DiscoveryConfig = {
+        deviceId: this._appOwnDeviceId,
+        deviceName: this._config.ownDeviceName!,
+        deviceType: this._config.ownDeviceType!,
+        capabilities: this._config.ownCapabilities!,
+        version: this._config.ownVersion!,
+        discoveryPort: this._config.discoveryPort!,
+        discoveryInterval: this._config.discoveryInterval!,
+        maxAge: this._config.maxAge!,
+        broadcastAddress: this._config.broadcastAddress!,
+      };
+      console.log('[DeviceDiscoveryModel] Creating DiscoveryProtocol with config:', JSON.stringify(discoveryProtocolConfig));
+      this._discoveryProtocol = new DiscoveryProtocol(discoveryProtocolConfig, this._transport);
     
       // Create credential verifier with validated transport
-    const credentialVerifierConfig: CredentialVerifierConfig = {
-      deviceId: this._appOwnDeviceId, 
-      secretKey: this._appOwnHexSecretKey, 
-      publicKey: this._appOwnHexPublicKey, 
-      challengeTimeout: this._config.challengeTimeout!, 
-      credentialTtl: this._config.credentialTtl!, 
-    };
-    this._credentialVerifier = new CredentialVerifier(credentialVerifierConfig, this._transport);
+      const credentialVerifierConfig: CredentialVerifierConfig = {
+        deviceId: this._appOwnDeviceId, 
+        secretKey: this._appOwnHexSecretKey, 
+        publicKey: this._appOwnHexPublicKey, 
+        challengeTimeout: this._config.challengeTimeout!, 
+        credentialTtl: this._config.credentialTtl!, 
+      };
+      console.log('[DeviceDiscoveryModel] Creating CredentialVerifier');
+      this._credentialVerifier = new CredentialVerifier(credentialVerifierConfig, this._transport);
 
       // Initialize components with proper error handling
       console.log('[DeviceDiscoveryModel] Initializing DiscoveryProtocol');
       let discoveryProtocolInitialized = false;
       try {
+        console.log('[DeviceDiscoveryModel] Configuration for DiscoveryProtocol:',
+                    JSON.stringify({
+                      deviceId: this._appOwnDeviceId,
+                      deviceName: this._config.ownDeviceName,
+                      deviceType: this._config.ownDeviceType,
+                      capabilities: this._config.ownCapabilities,
+                      version: this._config.ownVersion,
+                      port: this._config.discoveryPort,
+                      broadcastAddress: this._config.broadcastAddress,
+                      isTransportInitialized: this._transport ? this._transport.isInitialized() : false
+                    }));
+                    
+        if (!this._discoveryProtocol) {
+          console.error('[DeviceDiscoveryModel] DiscoveryProtocol is null or undefined');
+          throw new Error('DiscoveryProtocol is null or undefined');
+        }
+        
+        // Check transport before initialization
+        if (!this._transport) {
+          console.error('[DeviceDiscoveryModel] Transport is null or undefined');
+          throw new Error('Transport is null or undefined');
+        }
+        
+        console.log('[DeviceDiscoveryModel] Calling DiscoveryProtocol.init()');
         discoveryProtocolInitialized = await this._discoveryProtocol.init();
+        console.log('[DeviceDiscoveryModel] DiscoveryProtocol.init() returned:', discoveryProtocolInitialized);
+        
         if (!discoveryProtocolInitialized) {
           throw new Error('DiscoveryProtocol initialization returned false');
         }
+        console.log('[DeviceDiscoveryModel] DiscoveryProtocol initialized successfully');
       } catch (discoveryError) {
         console.error('[DeviceDiscoveryModel] Failed to initialize DiscoveryProtocol:', discoveryError);
         throw discoveryError;
@@ -227,7 +275,8 @@ export class DeviceDiscoveryModel extends Model {
 
       console.log('[DeviceDiscoveryModel] Initializing CredentialVerifier');
       try {
-      await this._credentialVerifier.init();
+        await this._credentialVerifier.init();
+        console.log('[DeviceDiscoveryModel] CredentialVerifier initialized successfully');
       } catch (credentialError) {
         console.error('[DeviceDiscoveryModel] Failed to initialize CredentialVerifier:', credentialError);
         throw credentialError;
@@ -244,156 +293,231 @@ export class DeviceDiscoveryModel extends Model {
       this._credentialVerifier.onError.listen((err) => this.onError.emit(err));
 
       this._initialized = true;
-          this._initializing = false;
+      this._initializing = false;
       debug('DeviceDiscoveryModel initialized successfully.');
+      console.log('[DeviceDiscoveryModel] Initialization complete. Discovery forcibly disabled:', this._forciblyDisabled);
       
       if (!this._forciblyDisabled) {
+        // Auto-start discovery if not forcibly disabled
         await this.startDiscovery();
       }
+      
       return true;
     } catch (error) {
+      console.error('[DeviceDiscoveryModel] Initialization error:', error);
+      this._initialized = false;
       this._initializing = false;
-      const err = error instanceof Error ? error : new Error(String(error));
-      console.error('[DeviceDiscoveryModel] Initialization failed:', err);
-      this.onError.emit(err);
+      if (error instanceof Error) {
+        this.onError.emit(error);
+      } else {
+        this.onError.emit(new Error(`Unknown error during initialization: ${String(error)}`));
+      }
       return false;
     }
   }
 
   private handleDeviceDiscovered(device: Device): void {
-    debug(`Device discovered by protocol: ${device.id}`);
-    // Device type from interfaces.ts already includes hasValidCredential?, so no need to spread and add manually.
-    // Initialize with hasValidCredential: false
-    const deviceWithCredentialStatus: Device = { ...device, hasValidCredential: false };
-
-    if (this._credentialVerifier && device.id !== this._appOwnDeviceId) {
-      this._credentialVerifier.verifyCredential(device.id, device.address, device.port)
-        .then(isImmediatelyVerified => {
-          if (isImmediatelyVerified) {
-            debug(`Credential for ${device.id} was already cached and verified.`);
-          } else {
-            debug(`Credential verification initiated for ${device.id}.`);
-          }
-        })
-        .catch(err => {
-            console.error(`[DeviceDiscoveryModel] Error initiating credential verification for ${device.id}:`, err);
-            this.onError.emit(err);
+    console.log(`[DeviceDiscoveryModel] Device discovered: ${device.deviceId} (${device.deviceName}, ${device.deviceType})`);
+    debug(`Device discovered: ${device.deviceId}, ${device.deviceName}`);
+    
+    // Check if device is a valid credential already
+    if (this._credentialVerifier) {
+      const hasCredential = this._credentialVerifier.hasValidCredential(device.deviceId);
+      device.hasValidCredential = hasCredential;
+      
+      if (!hasCredential) {
+        // Start credential verification process if needed
+        this._credentialVerifier.startVerification(device.deviceId).catch(err => {
+          console.error(`[DeviceDiscoveryModel] Error starting credential verification for ${device.deviceId}:`, err);
         });
+      }
     }
-    this.onDeviceDiscovered.emit(deviceWithCredentialStatus);
+    
+    this.onDeviceDiscovered.emit(device);
   }
 
   private handleDeviceUpdated(device: Device): void {
-    debug(`Device updated by protocol: ${device.id}`);
-    const hasValidCredential = this._credentialVerifier?.isDeviceVerified(device.id) || false;
-    // Ensure the emitted device includes this potentially updated status
-    this.onDeviceUpdated.emit({ ...device, hasValidCredential });
+    debug(`Device updated: ${device.deviceId}, ${device.deviceName}`);
+    console.log(`[DeviceDiscoveryModel] Device updated: ${device.deviceId} (${device.deviceName}, ${device.deviceType})`);
+    this.onDeviceUpdated.emit(device);
   }
 
   private handleDeviceLost(deviceId: string): void {
-    debug(`Device lost by protocol: ${deviceId}`);
+    debug(`Device lost: ${deviceId}`);
+    console.log(`[DeviceDiscoveryModel] Device lost: ${deviceId}`);
     this.onDeviceLost.emit(deviceId);
   }
 
   private handleCredentialVerified(deviceId: string, credentialToken: Credential): void { 
     debug(`Credential verified for device: ${deviceId}`);
+    console.log(`[DeviceDiscoveryModel] Credential verified for device: ${deviceId}`);
+    // Update the device record with credential status
     const device = this._discoveryProtocol?.getDevice(deviceId);
     if (device) {
-      this.onDeviceUpdated.emit({ ...device, hasValidCredential: true });
+      device.hasValidCredential = true;
+      this.onDeviceUpdated.emit(device);
     }
   }
 
   private handleCredentialRejected(deviceId: string, reason: string): void {
     debug(`Credential rejected for device: ${deviceId}, reason: ${reason}`);
+    console.log(`[DeviceDiscoveryModel] Credential rejected for device: ${deviceId}, reason: ${reason}`);
+    // Update the device record with credential status
     const device = this._discoveryProtocol?.getDevice(deviceId);
     if (device) {
-      this.onDeviceUpdated.emit({ ...device, hasValidCredential: false });
+      device.hasValidCredential = false;
+      this.onDeviceUpdated.emit(device);
     }
   }
-  
-  public async startDiscovery(): Promise<void> {
-    if (!this._initialized) {
-      debug('Cannot start discovery, model not initialized.');
-      this.onError.emit(new Error('DeviceDiscoveryModel not initialized.'));
-      return;
-    }
-    if (this._isDiscovering) {
-      debug('Discovery already active.');
-        return;
-      }
-    if (this._forciblyDisabled) {
-      debug('Discovery is forcibly disabled by settings.');
-      return;
-    }
-    if (!this._discoveryProtocol) {
-      debug('DiscoveryProtocol not available.');
-      this.onError.emit(new Error('DiscoveryProtocol not available.'));
-            return;
-        }
 
-    debug('Starting discovery via DiscoveryProtocol...');
+  public async startDiscovery(): Promise<void> {
+    if (this._isDiscovering) {
+      debug('Discovery already running');
+      console.log('[DeviceDiscoveryModel] Discovery already running - ignoring startDiscovery() call');
+      return;
+    }
+    
+    if (this._forciblyDisabled) {
+      debug('Discovery is forcibly disabled, cannot start');
+      console.log('[DeviceDiscoveryModel] Discovery is forcibly disabled, cannot start');
+      return;
+    }
+    
+    if (!this._initialized) {
+      debug('DeviceDiscoveryModel not initialized, initializing now');
+      console.log('[DeviceDiscoveryModel] Not initialized, initializing now before starting discovery');
+      const initialized = await this.init();
+      if (!initialized) {
+        throw new Error('Failed to initialize DeviceDiscoveryModel');
+      }
+    }
+    
     try {
-      await this._discoveryProtocol.startDiscovery();
+      console.log('[DeviceDiscoveryModel] Starting discovery protocol...');
+      await this._discoveryProtocol!.startDiscovery();
       this._isDiscovering = true;
+      console.log('[DeviceDiscoveryModel] Discovery started successfully');
       this.onDiscoveryStarted.emit();
-      debug('Device discovery started.');
-        } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      console.error('[DeviceDiscoveryModel] Failed to start discovery:', err);
-      this.onError.emit(err);
+      debug('Discovery started');
+    } catch (error) {
+      console.error('[DeviceDiscoveryModel] Error starting discovery:', error);
+      debug('Error starting discovery: %o', error);
+      this._isDiscovering = false;
+      throw error;
     }
   }
 
   public async stopDiscovery(calledFromSettingsChange: boolean = false): Promise<void> {
     if (!this._isDiscovering) {
-      debug('Discovery not active, nothing to stop.');
+      debug('Discovery not running');
+      console.log('[DeviceDiscoveryModel] Discovery not running - ignoring stopDiscovery() call');
       return;
     }
-    if (!this._discoveryProtocol) {
-      debug('DiscoveryProtocol not available.');
-      this.onError.emit(new Error('DiscoveryProtocol not available.'));
-          return;
-        }
-        
-    debug('Stopping discovery via DiscoveryProtocol...');
+    
+    if (!this._initialized || !this._discoveryProtocol) {
+      debug('DeviceDiscoveryModel not initialized, cannot stop discovery');
+      console.log('[DeviceDiscoveryModel] Not initialized, cannot stop discovery');
+      this._isDiscovering = false;
+      return;
+    }
+    
     try {
+      console.log('[DeviceDiscoveryModel] Stopping discovery protocol...');
       await this._discoveryProtocol.stopDiscovery();
       this._isDiscovering = false;
+      console.log('[DeviceDiscoveryModel] Discovery stopped successfully');
       this.onDiscoveryStopped.emit();
-      debug('Device discovery stopped.');
+      debug('Discovery stopped');
     } catch (error) {
-      const err = error instanceof Error ? error : new Error(String(error));
-      console.error('[DeviceDiscoveryModel] Failed to stop discovery:', err);
-      this.onError.emit(err);
+      console.error('[DeviceDiscoveryModel] Error stopping discovery:', error);
+      debug('Error stopping discovery: %o', error);
+      // Force flag to false even on error to avoid stuck state
+      this._isDiscovering = false;
+      throw error;
     }
   }
 
   public getDevices(): Device[] {
     return this._discoveryProtocol?.getDevices() || [];
   }
-  
+
   public getDevice(deviceId: string): Device | undefined {
     return this._discoveryProtocol?.getDevice(deviceId);
   }
 
   public isDiscovering(): boolean {
-    return this._isDiscovering && !this._forciblyDisabled;
+    return this._isDiscovering;
   }
-  
+
   public setForciblyDisabled(disabled: boolean): void {
-    debug(`Set forcibly disabled called with: ${disabled}`);
-    this.handleExternalSettingsChange(!disabled);
+    console.log(`[DeviceDiscoveryModel] Setting forcibly disabled: ${disabled}`);
+    this._forciblyDisabled = disabled;
   }
 
   public async shutdown(): Promise<void> {
-    debug('Shutting down DeviceDiscoveryModel...');
-    await this.stopDiscovery();
-    if (this._discoveryProtocol) {
-      await this._discoveryProtocol.shutdown();
+    debug('Shutting down DeviceDiscoveryModel');
+    console.log('[DeviceDiscoveryModel] Shutting down...');
+    
+    // Stop discovery if running
+    if (this._isDiscovering) {
+      try {
+        console.log('[DeviceDiscoveryModel] Stopping discovery during shutdown...');
+        await this.stopDiscovery();
+      } catch (error) {
+        debug('Error stopping discovery during shutdown: %o', error);
+        console.error('[DeviceDiscoveryModel] Error stopping discovery during shutdown:', error);
+      }
     }
+    
+    // Shut down credential verifier
+    if (this._credentialVerifier) {
+      try {
+        console.log('[DeviceDiscoveryModel] Shutting down CredentialVerifier...');
+        await this._credentialVerifier.shutdown();
+      } catch (error) {
+        debug('Error shutting down credential verifier: %o', error);
+        console.error('[DeviceDiscoveryModel] Error shutting down credential verifier:', error);
+      }
+    }
+    
+    // Shut down discovery protocol
+    if (this._discoveryProtocol) {
+      try {
+        console.log('[DeviceDiscoveryModel] Shutting down DiscoveryProtocol...');
+        await this._discoveryProtocol.shutdown();
+      } catch (error) {
+        debug('Error shutting down discovery protocol: %o', error);
+        console.error('[DeviceDiscoveryModel] Error shutting down discovery protocol:', error);
+      }
+    }
+    
     this._initialized = false;
-    this._initializing = false;
-    debug('DeviceDiscoveryModel shutdown complete.');
+    this._isDiscovering = false;
+    console.log('[DeviceDiscoveryModel] Shutdown complete');
+    debug('DeviceDiscoveryModel shutdown complete');
   }
   
+  /**
+   * Diagnostic method to check discovery state
+   */
+  public getDiagnosticInfo(): string {
+    const info = {
+      initialized: this._initialized,
+      initializing: this._initializing,
+      isDiscovering: this._isDiscovering,
+      forciblyDisabled: this._forciblyDisabled,
+      transportAvailable: !!this._transport,
+      transportInitialized: this._transport?.isInitialized() || false,
+      discoveryProtocolAvailable: !!this._discoveryProtocol,
+      discoveryConfig: this._config,
+      devices: this.getDevices().map(d => ({
+        id: d.deviceId,
+        name: d.deviceName,
+        type: d.deviceType,
+        hasCredential: d.hasValidCredential || false
+      }))
+    };
+    
+    return JSON.stringify(info, null, 2);
+  }
 }

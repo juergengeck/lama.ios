@@ -11,7 +11,7 @@
 // needed by TurboModules. The implementation is intentionally minimal since the real
 // functionality is in the header file.
 
-namespace UDPDirectModule {
+namespace UDPDirectModuleCompat {
 namespace Compat {
 
 // Implementation is in the header file as an inline function
@@ -20,4 +20,4 @@ bool __DummyFunction() {
     return true;
 }
 
-}} // namespace UDPDirectModule::Compat 
+}} // namespace UDPDirectModuleCompat::Compat 

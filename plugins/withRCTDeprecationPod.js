@@ -7,7 +7,7 @@ const path = require('path');
  *
  * Adds the RCTDeprecation pod from React Native to the Podfile with proper module
  * settings to ensure Swift can import it correctly.
- * 
+ *
  * The key aspects of this plugin:
  * 1. Adds the RCTDeprecation pod with modular_headers = true
  * 2. Sets DEFINES_MODULE = YES in post_install to ensure module map generation
@@ -30,7 +30,7 @@ module.exports = function withRCTDeprecationPod(config) {
         const match = content.match(expoModulesRegex);
         let insertIndex;
         
-        if (match) {
+          if (match) {
           insertIndex = content.indexOf(match[0]) + match[0].length;
         } else {
           // Try alternative insertion points
@@ -40,13 +40,13 @@ module.exports = function withRCTDeprecationPod(config) {
             insertIndex = content.indexOf(targetMatch[0]) + targetMatch[0].length;
           }
         }
-          
+        
         if (insertIndex) {
           // Add the pod with modular_headers=true, which helps with module map generation
-          const podLine = "  pod 'RCTDeprecation', :path => '../node_modules/react-native/ReactApple/Libraries/RCTFoundation/RCTDeprecation', :modular_headers => true\n";
-          
-          content = content.slice(0, insertIndex) + podLine + content.slice(insertIndex);
-          
+        const podLine = "  pod 'RCTDeprecation', :path => '../node_modules/react-native/ReactApple/Libraries/RCTFoundation/RCTDeprecation', :modular_headers => true\n";
+        
+        content = content.slice(0, insertIndex) + podLine + content.slice(insertIndex);
+        
           fs.writeFileSync(podfilePath, content);
           console.log('✅ Added RCTDeprecation pod to Podfile with modular_headers=true.');
         } else {

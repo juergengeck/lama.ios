@@ -1,0 +1,62 @@
+#pragma once
+
+#import "UDPDirectModuleSpecJSI.h"
+#import "UDPDirectModule.h"
+
+namespace facebook {
+namespace react {
+
+// Create a concrete implementation of the abstract NativeUdpModuleCxxSpecJSI class
+class UDPDirectModuleCxxImpl : public facebook::react::NativeUdpModuleCxxSpecJSI {
+public:
+  UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::CallInvoker> jsInvoker);
+  
+  // Forward all JS method calls to the Objective-C module
+  // These are required to implement the abstract methods from NativeUdpModuleCxxSpecJSI
+  
+  // Socket Management
+  jsi::Value createSocket(jsi::Runtime& rt, const jsi::Object& options);
+  jsi::Value bind(jsi::Runtime& rt, const jsi::String& socketId, double port, const jsi::String& address);
+  void close(jsi::Runtime& rt, const jsi::String& socketId);
+  jsi::Value closeAllSockets(jsi::Runtime& rt);
+  
+  // Data Transmission
+  void send(jsi::Runtime& rt, const jsi::String& socketId, const jsi::String& base64Data,
+            double port, const jsi::String& address, const jsi::Value& options);
+            
+  // Network Information
+  jsi::Array getLocalIPAddresses(jsi::Runtime& rt);
+  jsi::Value address(jsi::Runtime& rt, const jsi::String& socketId);
+  
+  // Socket Options
+  void setBroadcast(jsi::Runtime& rt, const jsi::String& socketId, bool flag);
+  void setTTL(jsi::Runtime& rt, const jsi::String& socketId, double ttl);
+  void setMulticastTTL(jsi::Runtime& rt, const jsi::String& socketId, double ttl);
+  void setMulticastLoopback(jsi::Runtime& rt, const jsi::String& socketId, bool flag);
+  
+  // Multicast Operations
+  void addMembership(jsi::Runtime& rt, const jsi::String& socketId, 
+                    const jsi::String& multicastAddress, const jsi::String& interfaceAddress);
+  void dropMembership(jsi::Runtime& rt, const jsi::String& socketId, 
+                    const jsi::String& multicastAddress, const jsi::String& interfaceAddress);
+  
+  // Event Handling
+  void setDataEventHandler(jsi::Runtime& rt, const jsi::String& socketId);
+  
+  // Optional: For releasing ports if needed
+  jsi::Value forciblyReleasePort(jsi::Runtime& rt, double port);
+  
+  // Event Emitter support
+  void addListener(jsi::Runtime& rt, const jsi::String& eventName);
+  void removeListeners(jsi::Runtime& rt, double count);
+  
+  // Constants
+  jsi::Object getConstants(jsi::Runtime& rt);
+
+private:
+  // Store the Objective-C module instance to delegate calls to
+  __weak UDPDirectModule* objcModule_;
+};
+
+} // namespace react
+} // namespace facebook 
