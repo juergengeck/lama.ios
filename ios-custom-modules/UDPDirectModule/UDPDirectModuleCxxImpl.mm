@@ -129,7 +129,7 @@ jsi::Value UDPDirectModuleCxxImpl::createSocket(jsi::Runtime &rt, jsi::Object op
         jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
         
         // Convert options to NSDictionary
-        NSDictionary *optionsDict = convertJSIObjectToNSDictionary(runtime, options);
+        // NSDictionary *optionsDict = convertJSIObjectToNSDictionary(runtime, options);
         
         // Call will be implemented later
         // For now placeholder:
@@ -247,7 +247,8 @@ jsi::Value UDPDirectModuleCxxImpl::send(jsi::Runtime &rt, jsi::String socketId, 
       2,  // resolve, reject
       [this, socketId = std::move(socketId), base64Data = std::move(base64Data), 
        portVal, addressVal = std::move(addressVal), 
-       optObj = options ? std::make_optional(options.value()) : std::nullopt](
+       options = std::move(options) // TODO: If options are used, convert jsi::Object to NSDictionary or handle appropriately
+      ](
           jsi::Runtime &runtime,
           const jsi::Value &thisValue,
           const jsi::Value *args,
@@ -280,7 +281,8 @@ jsi::Value UDPDirectModuleCxxImpl::sendFromArrayBuffer(jsi::Runtime &rt, jsi::St
       2,  // resolve, reject
       [this, socketId = std::move(socketId), bufferId, offset, length, portVal, 
        addressVal = std::move(addressVal), 
-       optObj = options ? std::make_optional(options.value()) : std::nullopt](
+       options = std::move(options) // TODO: If options are used, convert jsi::Object to NSDictionary or handle appropriately
+      ](
           jsi::Runtime &runtime,
           const jsi::Value &thisValue,
           const jsi::Value *args,
