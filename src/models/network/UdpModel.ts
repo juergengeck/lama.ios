@@ -347,23 +347,85 @@ export class UdpModel {
       
       // Bind to a port and address
       bind: async (port: number, address?: string): Promise<void> => {
-        debug(`Binding socket ${socketId} to ${address || '0.0.0.0'}:${port}`);
-        
-        try {
-          await NativeModules.UDPDirectModule.bind(socketId, port, address || '0.0.0.0');
-          
-          // Update address info after binding
-          addressInfo = {
-            address: address || '0.0.0.0',
-            port,
-            family: options.type === 'udp6' ? 'IPv6' : 'IPv4'
-          };
-          
-          debug(`Socket ${socketId} bound to ${address || '0.0.0.0'}:${port}`);
-        } catch (error) {
-          debug(`Error binding socket ${socketId}: %o`, error);
-          throw new Error(`Failed to bind UDP socket: ${error instanceof Error ? error.message : String(error)}`);
-        }
+        const attemptBind = async (isRetry: boolean = false): Promise<void> => {
+          debug(`Binding socket ${socketId} to ${address || '0.0.0.0'}:${port}${isRetry ? ' (retry)' : ''}`);
+          try {
+            await NativeModules.UDPDirectModule.bind(socketId, port, address || '0.0.0.0');
+            
+            // Update address info after binding
+            addressInfo = {
+              address: address || '0.0.0.0',
+              port,
+              family: options.type === 'udp6' ? 'IPv6' : 'IPv4'
+            };
+            
+            debug(`Socket ${socketId} bound to ${address || '0.0.0.0'}:${port}`);
+          } catch (error: any) {
+            let detailedMessage = `Failed to bind UDP socket ${socketId}`;
+            const errorMessageString = String(error.message || error);
+
+            if (error) {
+              detailedMessage += `: ${errorMessageString}`;
+              if (error.nativeErrorCode !== undefined) {
+                detailedMessage += ` (Native Code: ${error.nativeErrorCode}, Domain: ${error.nativeErrorDomain || 'UnknownDomain'}, NativeMsg: ${error.nativeErrorMessage || 'N/A'})`;
+              }
+            }
+
+            // VERBOSE LOGGING FOR DIAGNOSIS
+            console.log(`[UdpModel][bind][socket:${socketId}] Error message string for check: '${errorMessageString}'`);
+            const includesAddressInUse = errorMessageString.includes("Address already in use");
+            console.log(`[UdpModel][bind][socket:${socketId}] Result of errorMessageString.includes("Address already in use"): ${includesAddressInUse}`);
+            console.log(`[UdpModel][bind][socket:${socketId}] Value of !isRetry: ${!isRetry}`);
+
+            if (includesAddressInUse && !isRetry) {
+              console.log(`[UdpModel][bind][socket:${socketId}] ENTERING 'Address already in use' BLOCK.`);
+              debug(`Bind error: Address ${address || '0.0.0.0'}:${port} already in use for socket ${socketId}. Attempting to force release port and retry.`);
+              try {
+                console.log(`[UdpModel][bind][socket:${socketId}] PRE-AWAIT UdpModel.forceReleasePort for port ${port}.`);
+                const releaseOutcome = await UdpModel.forceReleasePort(port);
+                console.log(`[UdpModel][bind][socket:${socketId}] POST-AWAIT UdpModel.forceReleasePort. Outcome: ${JSON.stringify(releaseOutcome)}`);
+                debug(`UdpModel.forceReleasePort(${port}) called, result: ${JSON.stringify(releaseOutcome)}`);
+                if (releaseOutcome && releaseOutcome.released && releaseOutcome.closedCount > 0) {
+                  debug(`Port ${port} was released (closed ${releaseOutcome.closedCount} socket(s)). Retrying bind...`);
+                  // Not calling attemptBind recursively to avoid complex promise chains / deep stacks.
+                  // Instead, let this attempt fail, and the caller can decide to retry attemptBind.
+                  // For the immediate retry, we directly call the native method again.
+                  await NativeModules.UDPDirectModule.bind(socketId, port, address || '0.0.0.0');
+                  addressInfo = {
+                    address: address || '0.0.0.0',
+                    port,
+                    family: options.type === 'udp6' ? 'IPv6' : 'IPv4'
+                  };
+                  debug(`Socket ${socketId} bound to ${address || '0.0.0.0'}:${port} on retry after forceReleasePort.`);
+                  return; // Successfully bound on retry
+                } else {
+                   debug(`forceReleasePort for port ${port} did not release any sockets or reported failure. Not retrying bind through this mechanism.`);
+                }
+              } catch (releaseAndRetryError: any) {
+                debug(`Error during forceReleasePort or on the subsequent bind retry for socket ${socketId} on port ${port}: %o`, releaseAndRetryError);
+                // Update detailedMessage to reflect the retry failure
+                detailedMessage = `Failed to bind UDP socket ${socketId} on retry after forceReleasePort. Original error: ${errorMessageString}. Retry error: ${String(releaseAndRetryError.message || releaseAndRetryError)}`;
+                const newError = new Error(detailedMessage);
+                if (releaseAndRetryError && typeof releaseAndRetryError === 'object') {
+                    Object.assign(newError, releaseAndRetryError);
+                }
+                throw newError; // Throw the error from the retry attempt
+              }
+            }
+            // Log the original error object with %o for debug library's formatting
+            debug(`Error binding socket ${socketId}: %o`, error);
+            // Also log a stringified version to ensure all properties are visible in console
+            console.error(`[UdpModel] Bind Error details for socket ${socketId}:`, JSON.stringify(error, Object.getOwnPropertyNames(error), 2));
+            
+            const finalError = new Error(detailedMessage);
+            // Attempt to carry over any custom properties from the original error
+            if (error && typeof error === 'object') {
+              Object.assign(finalError, error);
+            }
+            throw finalError; // Throw if not retrying, initial error, or forceReleasePort didn't lead to retry
+          }
+        };
+        return attemptBind(false); // Initial attempt
       },
         
       // Close the socket
@@ -371,7 +433,7 @@ export class UdpModel {
         debug(`Closing socket ${socketId}`);
         
         try {
-          await NativeModules.UDPDirectModule.closeSocket(socketId);
+          await NativeModules.UDPDirectModule.close(socketId);
           this.sockets.delete(socketId);
           debug(`Socket ${socketId} closed`);
         } catch (error) {
@@ -385,43 +447,51 @@ export class UdpModel {
         debug(`Sending data to ${address}:${port} from socket ${socketId}`);
         
         try {
-          // For UDPDirectModule we need to use a direct buffer
-          // Detect if data is already a direct buffer or create one
-          if (typeof data === 'object' && data !== null && 'bufferId' in data) {
-            // Already a direct buffer, use sendFromArrayBuffer
-            const buffer = data as any;
-            await NativeModules.UDPDirectModule.sendFromArrayBuffer(
+          const nativeModule = NativeModules.UDPDirectModule;
+          if (!nativeModule) {
+            throw new Error('UDPDirectModule is not available.');
+          }
+
+          // Check if data is already a DirectBuffer-like object with a bufferId
+          if (typeof data === 'object' && data !== null && ('bufferId' in data || 'id' in data)) {
+            // Ensure sendFromArrayBuffer exists if we are using it for DirectBuffer-like objects
+            if (typeof nativeModule.sendFromArrayBuffer !== 'function') {
+              throw new Error('UDPDirectModule.sendFromArrayBuffer is not a function, required for DirectBuffer-like objects.');
+            }
+            const directBufferObject = data as { bufferId?: number; id?: number; length?: number; size?: number };
+            const id = directBufferObject.bufferId ?? directBufferObject.id;
+            const len = directBufferObject.length ?? directBufferObject.size;
+
+            if (typeof id !== 'number' || typeof len !== 'number') {
+              throw new Error('Invalid DirectBuffer-like object: missing bufferId/id or length/size.');
+            }
+
+            debug(`Sending from existing DirectBuffer-like object, id: ${id}, length: ${len}`);
+            await nativeModule.sendFromArrayBuffer(
               socketId,
-              buffer.bufferId,
+              id, // Pass the bufferId or id
               0, // offset
-              buffer.length || buffer.size, // length
+              len, // length
               port,
               address
             );
           } else {
-            // Convert data to string or Uint8Array
-            let dataToSend;
-            if (typeof data === 'string') {
-              dataToSend = Buffer.from(data);
-            } else {
-              dataToSend = data;
+            // Data is raw (string or Uint8Array), use nativeModule.send with base64 data
+            // Ensure nativeModule.send exists for this path
+            if (typeof nativeModule.send !== 'function') {
+              throw new Error('UDPDirectModule.send is not a function, required for raw data.');
             }
 
-            // Create a temporary direct buffer
-            const tempBuffer = await NativeModules.UDPDirectModule.createDirectBuffer(dataToSend.length);
-            
-            // Use sendFromArrayBuffer with new buffer
-            await NativeModules.UDPDirectModule.sendFromArrayBuffer(
-              socketId,
-              tempBuffer.bufferId,
-              0, // offset
-              dataToSend.length,
-              port,
-              address
-            );
-            
-            // Release the temporary buffer
-            await NativeModules.UDPDirectModule.releaseDirectBuffer(tempBuffer);
+            let dataBytes: Uint8Array;
+            if (typeof data === 'string') {
+              dataBytes = Buffer.from(data); // Assuming UTF-8 encoding for strings
+            } else {
+              dataBytes = data; // Assumed to be Uint8Array
+            }
+
+            debug(`Using nativeModule.send with base64 encoded data for raw data (size: ${dataBytes.length}).`);
+            const base64Data = Buffer.from(dataBytes).toString('base64');
+            await nativeModule.send(socketId, base64Data, port, address, {}); // Passing empty options
           }
           
           debug(`Data sent to ${address}:${port} from socket ${socketId}`);
@@ -616,16 +686,34 @@ export class UdpModel {
    * Force release a port from registry
    * This is a static method to ensure it can be called even if model initialization fails
    */
-  public static forceReleasePort(port: number): boolean {
-    if (typeof NativeModules.UDPDirectModule?.forceReleasePort === 'function') {
+  public static async forceReleasePort(port: number): Promise<{ released: boolean; closedCount: number }> {
+    if (typeof NativeModules.UDPDirectModule?.forciblyReleasePort === 'function') {
       try {
-        return NativeModules.UDPDirectModule.forceReleasePort(port);
+        debug(`Calling native forciblyReleasePort for port ${port}`);
+        const result = await NativeModules.UDPDirectModule.forciblyReleasePort(port);
+        debug(`Native forciblyReleasePort for port ${port} result: ${JSON.stringify(result)}`);
+        
+        // Check the actual structure returned by the native module
+        if (result && typeof result.success === 'number') {
+          if (result.success === 1) {
+            // Assuming success: 1 means at least one socket was closed.
+            // The native module doesn't provide an explicit closedCount in this structure.
+            return { released: true, closedCount: 1 }; 
+          } else {
+            // Native module indicated failure (e.g., success: 0 or other)
+            return { released: false, closedCount: 0 };
+          }
+        } else {
+          console.warn(`[UdpModel] Native forciblyReleasePort for port ${port} returned unexpected result format:`, result);
+          return { released: false, closedCount: 0 };
+        }
       } catch (error) {
-        console.warn(`[UdpModel] Error force releasing port ${port}:`, error);
-        return false;
+        console.warn(`[UdpModel] Error calling native forciblyReleasePort for port ${port}:`, error);
+        return { released: false, closedCount: 0 };
       }
     }
-    return false;
+    debug(`Native forciblyReleasePort function not found for port ${port}.`);
+    return { released: false, closedCount: 0 };
   }
 }
 

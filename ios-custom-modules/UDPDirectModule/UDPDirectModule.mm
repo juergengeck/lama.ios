@@ -10,6 +10,12 @@
 // Include our JSI compatibility header first to handle namespace issues
 #import "compat/JSICompat.h"
 
+// Add required system headers for getLocalIPAddresses
+#import <ifaddrs.h>
+#import <sys/socket.h>
+#import <arpa/inet.h>
+#import <netdb.h> // For NI_MAXHOST, NI_MAXSERV, getnameinfo if needed later
+
 // Add React Native JSI and bridge support
 #import <React/RCTBridge.h>
 #import <React/RCTBridge+Private.h>
@@ -322,7 +328,7 @@ static UDPDirectModule *sharedInstance = nil;
     // Allocation done – return socketId.  Caller *must* invoke `bind` and
     // _then_ `beginReceiving` will be handled automatically inside `bind`.
     resolve(@{
-        @"socketId": newSocketId,
+        @"socketId": [newSocketId stringValue], // Convert NSNumber to NSString
         @"status": @"created"
     });
 
@@ -516,23 +522,28 @@ RCT_EXPORT_METHOD(releaseSharedArrayBuffer:(NSNumber *)bufferId
 }
 
 // Send data from an ArrayBuffer directly
-RCT_EXPORT_METHOD(sendFromArrayBuffer:(NSNumber *)socketId
+RCT_EXPORT_METHOD(sendFromArrayBuffer:(NSString *)socketId // <-- Changed from NSNumber* to NSString*
                        bufferId:(NSNumber *)bufferId
                              offset:(NSNumber *)offset
                              length:(NSNumber *)length
                                port:(NSNumber *)port
                             address:(NSString *)address
+                            options:(nullable NSDictionary *)options // <-- ADDED THIS PARAMETER
                             resolve:(RCTPromiseResolveBlock)resolve
                              reject:(RCTPromiseRejectBlock)reject) {
   UDP_LOG(@"[GCD] Attempting to send from array buffer. Socket: %@, Buffer: %@, Offset: %@, Length: %@, To: %@:%@", 
           socketId, bufferId, offset, length, address, port);
+  
+  // Convert NSString* socketId to NSNumber* for internal use with _asyncSockets
+  NSNumber *socketIdNum = @([socketId integerValue]);
+
   @try {
     GCDAsyncUdpSocket *udpSocket;
     NSMutableData *buffer;
     long currentSendTag;
 
     @synchronized(self) {
-        udpSocket = self->_asyncSockets[socketId];
+        udpSocket = self->_asyncSockets[socketIdNum];
         buffer = self->_buffers[bufferId];
         currentSendTag = self->_nextSendTag++;
     }
@@ -568,7 +579,7 @@ RCT_EXPORT_METHOD(sendFromArrayBuffer:(NSNumber *)socketId
         self->_pendingSendPromises[@(currentSendTag)] = @{
             @"resolve": [resolve copy],
             @"reject": [reject copy],
-            @"socketId": [socketId copy]
+            @"socketId": [socketIdNum copy]
         };
     }
     
@@ -599,7 +610,7 @@ RCT_EXPORT_METHOD(bind:(NSNumber *)socketId
     NSNumber *socketIdNum = socketId;
     GCDAsyncUdpSocket *udpSocket;
     __block BOOL ipv6Enabled = NO;
-    NSString *interfaceToBind = address;
+    NSString *interfaceToBind = address; // Default to using the provided address
 
     @synchronized(self) {
         udpSocket = self->_asyncSockets[socketIdNum];
@@ -610,84 +621,102 @@ RCT_EXPORT_METHOD(bind:(NSNumber *)socketId
     }
 
     if (!udpSocket) {
-      NSString *errorMsg = [NSString stringWithFormat:@"Socket with ID %@ not found for bind operation", socketIdNum];
-      UDP_ERROR(@"[GCD] %@", errorMsg);
-      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, nil);
-      return;
-    }
-
-    if (address && [address length] == 0) {
-        interfaceToBind = nil;
-    }
-    
-    // Check current status - should not be already bound or closed.
-    // This logic might need refinement based on desired behavior (e.g., re-bind is an error?)
-    NSNumber *currentStatus;
-    @synchronized(self) {
-        currentStatus = self->_socketStatus[socketIdNum];
-    }
-    if ([currentStatus isEqualToNumber:UDPSocketStatusBound] || [currentStatus isEqualToNumber:UDPSocketStatusClosed]) {
-        NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ is already bound or has been closed. Current status: %@", socketIdNum, [self stringForSocketStatus:currentStatus]];
-        UDP_ERROR(@"[GCD] %@", errorMsg);
-        reject(UDP_ERR_ALREADY_BOUND, errorMsg, nil);
-        return;
-    }
-
-    NSError *error = nil;
-    if (![udpSocket bindToPort:[port unsignedShortValue] interface:interfaceToBind error:&error]) {
-      NSString *errorMsg = [NSString stringWithFormat:@"Failed to bind socket %@: %@", socketIdNum, error.localizedDescription];
-      UDP_ERROR(@"[GCD] %@", errorMsg);
-      // Update socket status to error
-      @synchronized(self) {
-          self->_socketStatus[socketIdNum] = UDPSocketStatusError;
+      NSString *errMsg = [NSString stringWithFormat:@"UDP Socket %@ not found for bind.", socketId];
+      UDP_ERROR(@"[GCD] %@", errMsg);
+      if (reject) { // Ensure reject is not nil
+          reject(UDP_ERR_SOCKET_NOT_FOUND, errMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errMsg}]);
       }
-      reject(UDP_ERR_BIND_FAILED, error.localizedDescription, error);
       return;
     }
 
-    // Successfully bound
-    @synchronized(self) {
-        self->_socketStatus[socketIdNum] = UDPSocketStatusBound;
-        // Update socketInfo with actual bound host/port if needed, though GCDAsyncUdpSocket handles this internally
-        NSMutableDictionary *info = [self->_socketInfo[socketIdNum] mutableCopy] ?: [NSMutableDictionary dictionary];
-        info[@"boundAddress"] = [udpSocket localHost] ?: (interfaceToBind ?: (ipv6Enabled ? @"::" : @"0.0.0.0"));
-        info[@"boundPort"] = @([udpSocket localPort]);
-        self->_socketInfo[socketIdNum] = info;
-    }
-    
-    UDP_LOG(@"[GCD] Socket %@ bound to %@:%hu (Local: %@:%hu)",
-            socketIdNum,
-            interfaceToBind ?: (ipv6Enabled ? @"::" : @"0.0.0.0"),
-            [port unsignedShortValue],
-            [udpSocket localHost_IPv4] ?: ([udpSocket localHost_IPv6] ?: @"unknown"), [udpSocket localPort]);
-    
-    // Start receiving **after** a successful bind
-    NSError *receiveErr = nil;
-    if (![udpSocket beginReceiving:&receiveErr]) {
-        UDP_ERROR(@"[GCD] Socket %@: Failed to beginReceiving after bind: %@", socketIdNum, receiveErr.localizedDescription);
-        @synchronized(self) {
-            self->_socketStatus[socketIdNum] = UDPSocketStatusError;
+    @try {
+      NSError *bindError = nil;
+
+      // If address is "0.0.0.0" (IPv4 any) or "::" (IPv6 any), pass nil to bind to all interfaces
+      if (interfaceToBind) { // Only check if interfaceToBind is not already nil
+          if (([interfaceToBind isEqualToString:@"0.0.0.0"] && !ipv6Enabled) || ([interfaceToBind isEqualToString:@"::"] && ipv6Enabled)) {
+              UDP_LOG(@"[GCD] Binding socket %@ to any interface ('%@'), setting interface to nil for GCDAsyncUdpSocket", socketIdNum, interfaceToBind);
+              interfaceToBind = nil;
+          }
+      } else {
+          // This case implies address was nil initially. If we want to default to "any" interface.
+          UDP_LOG(@"[GCD] Binding socket %@ with nil address, defaulting to any interface (nil for GCDAsyncUdpSocket)", socketIdNum);
+          // interfaceToBind is already nil
+      }
+      
+      BOOL success = [udpSocket bindToPort:[port unsignedShortValue] interface:interfaceToBind error:&bindError];
+      if (!success || bindError) {
+        NSString *errMsg = [NSString stringWithFormat:@"Failed to bind socket %@ to %@:%@. Error: %@ (Code: %ld, Domain: %@)", socketId, address, port, [bindError localizedDescription], (long)[bindError code], [bindError domain]];
+        UDP_ERROR(@"[GCD] %@", errMsg);
+        if (reject) { // Ensure reject is not nil
+            // Create a more detailed error object for JS
+            NSDictionary *userInfo = @{
+                NSLocalizedDescriptionKey: errMsg,
+                @"nativeErrorCode": @([bindError code]),
+                @"nativeErrorDomain": [bindError domain] ?: @"UnknownDomain",
+                @"nativeErrorMessage": [bindError localizedDescription] ?: @"N/A"
+            };
+            NSError *jsError = [NSError errorWithDomain:@"UDPDirectModule.BindError" code:[bindError code] userInfo:userInfo];
+            reject(UDP_ERR_BIND_FAILED, errMsg, jsError);
         }
-        // We can still resolve the bind, but emit an error event so JS can decide next steps
-        [self sendUDPErrorEvent:UDP_ERR_BEGIN_RECEIVE_FAILED socketId:socketIdNum error:receiveErr];
-    } else {
-        UDP_LOG(@"[GCD] Socket %@ now listening for datagrams", socketIdNum);
+        return;
+      }
+
+      // Update socket info with local address and port
+      @synchronized(self) {
+          self->_socketStatus[socketIdNum] = UDPSocketStatusBound;
+          // Update socketInfo with actual bound host/port if needed, though GCDAsyncUdpSocket handles this internally
+          NSMutableDictionary *info = [self->_socketInfo[socketIdNum] mutableCopy] ?: [NSMutableDictionary dictionary];
+          info[@"boundAddress"] = [udpSocket localHost] ?: (interfaceToBind ?: (ipv6Enabled ? @"::" : @"0.0.0.0"));
+          info[@"boundPort"] = @([udpSocket localPort]);
+          self->_socketInfo[socketIdNum] = info;
+      }
+      
+      UDP_LOG(@"[GCD] Socket %@ bound to %@:%hu (Local: %@:%hu)",
+              socketIdNum,
+              interfaceToBind ?: (ipv6Enabled ? @"::" : @"0.0.0.0"),
+              [port unsignedShortValue],
+              [udpSocket localHost_IPv4] ?: ([udpSocket localHost_IPv6] ?: @"unknown"), [udpSocket localPort]);
+      
+      // Start receiving **after** a successful bind
+      NSError *receiveErr = nil;
+      if (![udpSocket beginReceiving:&receiveErr]) {
+          UDP_ERROR(@"[GCD] Socket %@: Failed to beginReceiving after bind: %@", socketIdNum, receiveErr.localizedDescription);
+          @synchronized(self) {
+              self->_socketStatus[socketIdNum] = UDPSocketStatusError;
+          }
+          // We can still resolve the bind, but emit an error event so JS can decide next steps
+          [self sendUDPErrorEvent:UDP_ERR_BEGIN_RECEIVE_FAILED socketId:socketIdNum error:receiveErr];
+      } else {
+          UDP_LOG(@"[GCD] Socket %@ now listening for datagrams", socketIdNum);
+      }
+
+      // Enable broadcast flag if requested earlier via options (stored in socketInfo)
+      NSDictionary *origOptions = nil;
+      @synchronized(self) { origOptions = self->_socketInfo[socketIdNum][@"options"]; }
+      if (origOptions && [origOptions[@"broadcast"] boolValue]) {
+          [udpSocket enableBroadcast:YES error:nil];
+          UDP_LOG(@"[GCD] Socket %@ broadcast flag enabled after bind", socketIdNum);
+      }
+
+      resolve(@{
+          @"socketId": socketIdNum,
+          @"boundToAddress": [udpSocket localHost] ?: (interfaceToBind ?: (ipv6Enabled ? @"::" : @"0.0.0.0")),
+          @"boundToPort": @([udpSocket localPort])
+      });
+
+    } @catch (NSException *exception) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Exception in bind for socket %@: %@", socketId, exception.reason];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      // Update socket status to error before rejecting
+      @synchronized(self) {
+          // Ensure socketId is valid before trying to update status in _socketStatus
+          if (socketId && self->_socketStatus[socketId]) {
+               self->_socketStatus[socketId] = UDPSocketStatusError;
+          }
+      }
+      reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:-1 userInfo:@{NSLocalizedDescriptionKey: exception.reason}]);
     }
-
-    // Enable broadcast flag if requested earlier via options (stored in socketInfo)
-    NSDictionary *origOptions = nil;
-    @synchronized(self) { origOptions = self->_socketInfo[socketIdNum][@"options"]; }
-    if (origOptions && [origOptions[@"broadcast"] boolValue]) {
-        [udpSocket enableBroadcast:YES error:nil];
-        UDP_LOG(@"[GCD] Socket %@ broadcast flag enabled after bind", socketIdNum);
-    }
-
-    resolve(@{
-        @"socketId": socketIdNum,
-        @"boundToAddress": [udpSocket localHost] ?: (interfaceToBind ?: (ipv6Enabled ? @"::" : @"0.0.0.0")),
-        @"boundToPort": @([udpSocket localPort])
-    });
-
   } @catch (NSException *exception) {
     NSString *errorMsg = [NSString stringWithFormat:@"Exception in bind for socket %@: %@", socketId, exception.reason];
     UDP_ERROR(@"[GCD] %@", errorMsg);
@@ -841,31 +870,47 @@ RCT_EXPORT_METHOD(setBroadcast:(NSNumber *)socketId
 
 // Set unicast TTL
 RCT_EXPORT_METHOD(setTTL:(NSNumber *)socketId
-                ttl:(NSNumber *)ttl
-                resolve:(RCTPromiseResolveBlock)resolve
-                 reject:(RCTPromiseRejectBlock)reject) {
-  UDP_LOG(@"[GCD] Attempting to set TTL to %@ for socket %@", ttl, socketId);
+                  ttl:(double)ttl // <-- Changed from NSNumber* to double
+              resolve:(RCTPromiseResolveBlock)resolve
+               reject:(RCTPromiseRejectBlock)reject) {
+  UDP_LOG(@"[GCD] Attempting to set TTL to %f for socket %@", ttl, socketId);
+  GCDAsyncUdpSocket *socket = [_asyncSockets objectForKey:socketId];
   @try {
-    GCDAsyncUdpSocket *udpSocket;
-    @synchronized(self) {
-        udpSocket = self->_asyncSockets[socketId];
-    }
-
-    if (!udpSocket) {
+    if (!socket) {
       NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ not found for setting TTL.", socketId];
       UDP_ERROR(@"[GCD] %@", errorMsg);
       reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
       return;
     }
 
-    NSError *error = nil;
-    if (![udpSocket setTTL:[ttl intValue] error:&error]) {
-      NSString *errorMsg = [NSString stringWithFormat:@"Failed to set TTL to %@ for socket %@: %@", ttl, socketId, error.localizedDescription];
+    // GCDAsyncUdpSocket does not expose a setTTL convenience. We use setsockopt on the underlying BSD socket.
+    int ttlValue = (int)ttl; // <-- Corrected: cast double to int
+    int fd4 = [socket socket4FD];
+    int fd6 = [socket socket6FD];
+    BOOL ttlSetSuccess = YES;
+    int errCode = 0;
+    if (fd4 != -1) {
+      if (setsockopt(fd4, IPPROTO_IP, IP_TTL, &ttlValue, sizeof(ttlValue)) < 0) {
+        errCode = errno;
+        ttlSetSuccess = NO;
+      }
+    }
+    if (fd6 != -1) {
+      if (setsockopt(fd6, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &ttlValue, sizeof(ttlValue)) < 0) {
+        errCode = errno;
+        ttlSetSuccess = NO;
+      }
+    }
+
+    if (!ttlSetSuccess) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Failed to set TTL to %f for socket %@ (errno %d)", ttl, socketId, errCode];
       UDP_ERROR(@"[GCD] %@", errorMsg);
-      reject(UDP_ERR_INTERNAL_EXCEPTION, error.localizedDescription, error);
+      NSError *nsErr = [NSError errorWithDomain:@"UDPDirectModule" code:errCode userInfo:@{NSLocalizedDescriptionKey: errorMsg}];
+      reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsErr);
       return;
     }
-    UDP_LOG(@"[GCD] Socket %@ TTL successfully set to %@", socketId, ttl);
+
+    UDP_LOG(@"[GCD] Socket %@ TTL successfully set to %@", socketId, @(ttl));
     resolve(@YES);
 
   } @catch (NSException *exception) {
@@ -1340,12 +1385,16 @@ withFilterContext:(nullable id)filterContext {
 RCT_EXPORT_METHOD(closeAllSockets:(RCTPromiseResolveBlock)resolve
                  reject:(RCTPromiseRejectBlock)reject) {
   UDP_LOG(@"[GCD] closeAllSockets invoked from JS");
+  int closedCount = 0;
   @try {
     @synchronized(self) {
-      for (NSNumber *sockId in [self->_asyncSockets allKeys]) {
+      // Store keys to iterate over, as we are modifying the dictionary
+      NSArray *allSocketIds = [self->_asyncSockets allKeys];
+      for (NSNumber *sockId in allSocketIds) { 
         GCDAsyncUdpSocket *udpSocket = self->_asyncSockets[sockId];
         if (udpSocket && !udpSocket.isClosed) {
           [udpSocket close];
+          closedCount++; // Increment if close was actually called
         }
         // Mark status and cleanup maps
         self->_socketStatus[sockId] = UDPSocketStatusClosed;
@@ -1353,7 +1402,7 @@ RCT_EXPORT_METHOD(closeAllSockets:(RCTPromiseResolveBlock)resolve
       [self->_asyncSockets removeAllObjects];
       [self->_socketInfo removeAllObjects];
     }
-    resolve(@YES);
+    resolve(@(closedCount)); // Resolve with the count of closed sockets
   } @catch (NSException *exception) {
     NSString *errMsg = [NSString stringWithFormat:@"Exception in closeAllSockets: %@", exception.reason];
     UDP_ERROR(@"[GCD] %@", errMsg);
@@ -1362,31 +1411,258 @@ RCT_EXPORT_METHOD(closeAllSockets:(RCTPromiseResolveBlock)resolve
   }
 }
 
-@end
+// Added Method Implementations
 
-#ifdef __cplusplus
+- (NSArray<NSString *> *)getLocalIPAddresses {
+  UDP_LOG(@"[GCD] getLocalIPAddresses called");
+  NSMutableArray *ipAddresses = [NSMutableArray array];
+  struct ifaddrs *interfaces = NULL;
+  struct ifaddrs *temp_addr = NULL;
+  int success = 0;
 
-// Define C++ implementation - ALL OF THIS SECTION TO BE REMOVED
-// UDPDirectModuleImpl::UDPDirectModuleImpl(...) { ... }
-// UDPDirectModuleImpl::~UDPDirectModuleImpl() { ... }
-// std::shared_ptr<SharedBufferHostObject> UDPDirectModuleImpl::createBuffer(...) { ... }
-// void UDPDirectModuleImpl::releaseBuffer(...) { ... }
-// int UDPDirectModuleImpl::sendDirect(...) { ... }
-// void UDPDirectModuleImpl::installJsiFunctions(...) { ... }
+  // retrieve the current interfaces - returns 0 on success
+  success = getifaddrs(&interfaces);
+  if (success == 0) {
+    // Loop through linked list of interfaces
+    temp_addr = interfaces;
+    while(temp_addr != NULL) {
+      if(temp_addr->ifa_addr->sa_family == AF_INET) { // Check for IPv4
+        // Get NSString from C String
+        NSString *address = [NSString stringWithUTF8String:inet_ntoa(((struct sockaddr_in *)temp_addr->ifa_addr)->sin_addr)];
+        if (address && ![address isEqualToString:@"0.0.0.0"] && ![address isEqualToString:@"127.0.0.1"]) {
+            [ipAddresses addObject:address];
+        }
+      } else if (temp_addr->ifa_addr->sa_family == AF_INET6) { // Check for IPv6
+        // Get NSString from C String
+        char addrBuf[INET6_ADDRSTRLEN];
+        const char* str = inet_ntop(AF_INET6, &(((struct sockaddr_in6 *)temp_addr->ifa_addr)->sin6_addr), addrBuf, INET6_ADDRSTRLEN);
+        if (str) {
+            NSString *address = [NSString stringWithUTF8String:str];
+            // Filter out loopback and link-local addresses if needed, e.g. !([address hasPrefix:@"fe80:"])
+            // For now, adding all non-nil IPv6
+            if (address && ![address isEqualToString:@"::1"] && !([address rangeOfString:@"%"].location != NSNotFound) ) { // Exclude loopback and scoped addresses
+                 [ipAddresses addObject:address];
+            }
+        }
+      }
+      temp_addr = temp_addr->ifa_next;
+    }
+  }
+  // Free memory
+  freeifaddrs(interfaces);
+  UDP_LOG(@"[GCD] Found IP Addresses: %@", ipAddresses);
+  return ipAddresses;
+}
 
-// This is where the JSI interface is installed in the global object - ALL OF THIS FUNCTION TO BE REMOVED
-// extern "C" void installUDPDirectModule(Runtime& rt, UDPDirectModule* objcModule) { ... }
-
-// Export the C++ module creation function as required by TurboModule system
-namespace facebook {
-namespace react {
-  std::shared_ptr<facebook::react::TurboModule> createUDPDirectModuleModule(
-      const facebook::react::ObjCTurboModule::InitParams &params) {
-    return std::make_shared<facebook::react::UDPDirectModuleCxxImpl>(params.jsInvoker);
+- (NSDictionary *)address:(NSNumber *)socketId {
+  UDP_LOG(@"[GCD] address called for socket ID: %@", socketId);
+  if (!socketId) {
+    UDP_ERROR(@"[GCD] address: socketId is nil");
+    return nil;
+  }
+  @synchronized(self) {
+    GCDAsyncUdpSocket *udpSocket = self->_asyncSockets[socketId];
+    if (udpSocket) {
+      NSString *localHost = [udpSocket localHost_IPv4] ?: [udpSocket localHost_IPv6];
+      uint16_t localPort = [udpSocket localPort];
+      if (localHost) {
+        return @{
+          @"address": localHost,
+          @"port": @(localPort),
+          @"family": ([udpSocket isIPv6] ? @"IPv6" : @"IPv4")
+        };
+      } else {
+        // Socket might exist but not be bound yet
+        NSDictionary *sockInfo = self->_socketInfo[socketId];
+        if (sockInfo && sockInfo[@"boundAddress"] && sockInfo[@"boundPort"]) {
+            return @{
+                @"address": sockInfo[@"boundAddress"],
+                @"port": sockInfo[@"boundPort"],
+                @"family": ([udpSocket isIPv6] ? @"IPv6" : @"IPv4") // or derive from options if not bound
+            };
+        }
+        UDP_LOG(@"[GCD] address: Socket %@ found but not bound or local address unavailable.", socketId);
+        return nil;
+      }
+    } else {
+      UDP_ERROR(@"[GCD] address: Socket %@ not found.", socketId);
+      return nil;
+    }
   }
 }
+
+- (void)setMulticastTTL:(NSNumber *)socketId 
+                    ttl:(NSNumber *)ttl 
+                resolve:(RCTPromiseResolveBlock)resolve 
+                 reject:(RCTPromiseRejectBlock)reject {
+  UDP_LOG(@"[GCD] Attempting to set Multicast TTL to %@ for socket %@", ttl, socketId);
+  @try {
+    GCDAsyncUdpSocket *udpSocket;
+    @synchronized(self) {
+        udpSocket = self->_asyncSockets[socketId];
+    }
+
+    if (!udpSocket) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ not found for setting Multicast TTL.", socketId];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+      return;
+    }
+
+    int ttlValue = [ttl intValue];
+    int fd4 = [udpSocket socket4FD];
+    int fd6 = [udpSocket socket6FD];
+    BOOL success = YES;
+    int errCode = 0;
+
+    if (fd4 != -1) {
+      if (setsockopt(fd4, IPPROTO_IP, IP_MULTICAST_TTL, &ttlValue, sizeof(ttlValue)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to set IP_MULTICAST_TTL for socket %@ (IPv4 FD: %d): %s", socketId, fd4, strerror(errCode));
+      }
+    }
+    if (fd6 != -1) {
+      // For IPv6, IPV6_MULTICAST_HOPS is the equivalent
+      if (setsockopt(fd6, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &ttlValue, sizeof(ttlValue)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to set IPV6_MULTICAST_HOPS for socket %@ (IPv6 FD: %d): %s", socketId, fd6, strerror(errCode));
+      }
+    }
+    
+    // If neither FD was valid, consider it a failure or an unconfigured socket for this op
+    if (fd4 == -1 && fd6 == -1) {
+        NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ has no valid IPv4 or IPv6 file descriptor for setMulticastTTL.", socketId];
+        UDP_ERROR(@"[GCD] %@", errorMsg);
+        reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+        return;
+    }
+
+    if (!success) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Failed to set Multicast TTL to %@ for socket %@ (errno %d: %s)", ttl, socketId, errCode, strerror(errCode)];
+      NSError *nsErr = [NSError errorWithDomain:@"UDPDirectModule" code:errCode userInfo:@{NSLocalizedDescriptionKey: errorMsg}];
+      reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsErr);
+      return;
+    }
+
+    UDP_LOG(@"[GCD] Socket %@ Multicast TTL successfully set to %@", socketId, ttl);
+    resolve(@YES);
+
+  } @catch (NSException *exception) {
+    NSString *errorMsg = [NSString stringWithFormat:@"Exception setting Multicast TTL for socket %@: %@", socketId, exception.reason];
+    UDP_ERROR(@"[GCD] %@", errorMsg);
+    NSError *nsError = [NSError errorWithDomain:@"UDPDirectModule" code:-1 userInfo:@{NSLocalizedDescriptionKey: errorMsg, @"exceptionName": exception.name}];
+    reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsError);
+  }
 }
-#endif
+
+- (void)setMulticastLoopback:(NSNumber *)socketId 
+                        flag:(BOOL)flag 
+                     resolve:(RCTPromiseResolveBlock)resolve 
+                      reject:(RCTPromiseRejectBlock)reject {
+  UDP_LOG(@"[GCD] Attempting to set Multicast Loopback to %s for socket %@", flag ? "YES" : "NO", socketId);
+   @try {
+    GCDAsyncUdpSocket *udpSocket;
+    @synchronized(self) {
+        udpSocket = self->_asyncSockets[socketId];
+    }
+
+    if (!udpSocket) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ not found for setting Multicast Loopback.", socketId];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+      return;
+    }
+
+    // For setsockopt, loopback is typically u_char (0 or 1) or int
+    unsigned char loopbackFlag = flag ? 1 : 0;
+    int fd4 = [udpSocket socket4FD];
+    int fd6 = [udpSocket socket6FD];
+    BOOL success = YES;
+    int errCode = 0;
+
+    if (fd4 != -1) {
+      if (setsockopt(fd4, IPPROTO_IP, IP_MULTICAST_LOOP, &loopbackFlag, sizeof(loopbackFlag)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to set IP_MULTICAST_LOOP for socket %@ (IPv4 FD: %d): %s", socketId, fd4, strerror(errCode));
+      }
+    }
+    if (fd6 != -1) {
+      // For IPv6, IPV6_MULTICAST_LOOP is the equivalent
+      if (setsockopt(fd6, IPPROTO_IPV6, IPV6_MULTICAST_LOOP, &loopbackFlag, sizeof(loopbackFlag)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to set IPV6_MULTICAST_LOOP for socket %@ (IPv6 FD: %d): %s", socketId, fd6, strerror(errCode));
+      }
+    }
+    
+    if (fd4 == -1 && fd6 == -1) {
+        NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ has no valid IPv4 or IPv6 file descriptor for setMulticastLoopback.", socketId];
+        UDP_ERROR(@"[GCD] %@", errorMsg);
+        reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+        return;
+    }
+
+    if (!success) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Failed to set Multicast Loopback to %s for socket %@ (errno %d: %s)", flag ? "YES" : "NO", socketId, errCode, strerror(errCode)];
+      NSError *nsErr = [NSError errorWithDomain:@"UDPDirectModule" code:errCode userInfo:@{NSLocalizedDescriptionKey: errorMsg}];
+      reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsErr);
+      return;
+    }
+
+    UDP_LOG(@"[GCD] Socket %@ Multicast Loopback successfully set to %s", socketId, flag ? "YES" : "NO");
+    resolve(@YES);
+
+  } @catch (NSException *exception) {
+    NSString *errorMsg = [NSString stringWithFormat:@"Exception setting Multicast Loopback for socket %@: %@", socketId, exception.reason];
+    UDP_ERROR(@"[GCD] %@", errorMsg);
+    NSError *nsError = [NSError errorWithDomain:@"UDPDirectModule" code:-1 userInfo:@{NSLocalizedDescriptionKey: errorMsg, @"exceptionName": exception.name}];
+    reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsError);
+  }
+}
+
+- (void)forciblyReleasePort:(NSNumber *)port 
+                    resolve:(RCTPromiseResolveBlock)resolve 
+                     reject:(RCTPromiseRejectBlock)reject {
+  UDP_LOG(@"[GCD] forciblyReleasePort called for port: %@", port);
+  unsigned short targetPort = [port unsignedShortValue];
+  BOOL socketFoundAndClosed = NO;
+
+  @try {
+    @synchronized(self) {
+      // Iterate over a copy of keys to avoid issues if _asyncSockets is modified during iteration (by close)
+      NSArray *socketIds = [self->_asyncSockets allKeys];
+      for (NSNumber *socketId in socketIds) {
+        GCDAsyncUdpSocket *udpSocket = self->_asyncSockets[socketId];
+        if (udpSocket && ![udpSocket isClosed] && [udpSocket localPort] == targetPort) {
+          UDP_LOG(@"[GCD] forciblyReleasePort: Found socket %@ bound to port %@. Closing it.", socketId, port);
+          [udpSocket close]; // This will trigger the delegate udpSocketDidClose, which handles cleanup
+          // Note: We don't remove from _asyncSockets here directly, udpSocketDidClose handles it.
+          socketFoundAndClosed = YES;
+          // It's possible multiple sockets are on the same port if SO_REUSEPORT was used,
+          // but typically we'd expect one. If we only want to close one, we can break here.
+          // For now, let's assume we close all matching ones found.
+        }
+      }
+    }
+
+    if (socketFoundAndClosed) {
+      resolve(@{ @"success": @(YES), @"message": [NSString stringWithFormat:@"Socket(s) bound to port %@ were closed.", port] });
+    } else {
+      resolve(@{ @"success": @(NO), @"message": [NSString stringWithFormat:@"No active socket managed by this module was found bound to port %@.", port] });
+    }
+  } @catch (NSException *exception) {
+    NSString *errMsg = [NSString stringWithFormat:@"Exception in forciblyReleasePort for port %@: %@", port, exception.reason];
+    UDP_ERROR(@"[GCD] %@", errMsg);
+    reject(@"EXCEPTION_IN_FORCE_RELEASE", errMsg, [NSError errorWithDomain:@"UDPDirectModule" code:-1 userInfo:@{NSLocalizedDescriptionKey: errMsg}]);
+  }
+}
+
+// End of Added Method Implementations
 
 #pragma clang diagnostic pop  // Close the pragma directive opened at the top 
+
+@end // Ensure this @end is present and correctly terminates the @implementation
 

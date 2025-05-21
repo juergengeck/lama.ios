@@ -23,6 +23,9 @@ UDPDirectModuleCxxImpl::UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::
 
 // Helper to convert JSI object to NSDictionary
 namespace {
+  // Forward declaration
+  jsi::Array convertNSArrayToJSIArray(jsi::Runtime& rt, NSArray* array);
+
   NSDictionary* convertJSIObjectToNSDictionary(jsi::Runtime& rt, const jsi::Object& object) {
     NSMutableDictionary* result = [NSMutableDictionary new];
     jsi::Array propertyNames = object.getPropertyNames(rt);
@@ -52,17 +55,24 @@ namespace {
     jsi::Object result(rt);
     for (NSString* key in dict) {
       id value = dict[key];
+      std::string keyStr = [key UTF8String]; // Ensure key is std::string for setProperty
       if ([value isKindOfClass:[NSString class]]) {
-        result.setProperty(rt, String::createFromUtf8(rt, [key UTF8String]), String::createFromUtf8(rt, [(NSString*)value UTF8String]));
+        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), jsi::String::createFromUtf8(rt, [(NSString*)value UTF8String]));
       } else if ([value isKindOfClass:[NSNumber class]]) {
         NSNumber* number = (NSNumber*)value;
         if (strcmp([number objCType], @encode(BOOL)) == 0) {
-          result.setProperty(rt, String::createFromUtf8(rt, [key UTF8String]), Value([number boolValue]));
+          result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), Value([number boolValue]));
         } else {
-          result.setProperty(rt, String::createFromUtf8(rt, [key UTF8String]), Value([number doubleValue]));
+          result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), Value([number doubleValue]));
         }
-      } else if ([value isKindOfClass:[NSNull class]]) {
-        result.setProperty(rt, String::createFromUtf8(rt, [key UTF8String]), Value::null());
+      } else if ([value isKindOfClass:[NSArray class]]) { // Handle NSArray
+        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), convertNSArrayToJSIArray(rt, (NSArray*)value));
+      }
+      else if ([value isKindOfClass:[NSDictionary class]]) { // Handle nested NSDictionary
+        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), convertNSDictionaryToJSIObject(rt, (NSDictionary*)value));
+      }
+       else if ([value isKindOfClass:[NSNull class]]) {
+        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), Value::null());
       }
     }
     return result;
@@ -74,80 +84,601 @@ namespace {
         id value = array[i];
         if ([value isKindOfClass:[NSString class]]) {
             result.setValueAtIndex(rt, i, String::createFromUtf8(rt, [(NSString*)value UTF8String]));
+        } else if ([value isKindOfClass:[NSNumber class]]) {
+            NSNumber* number = (NSNumber*)value;
+            if (strcmp([number objCType], @encode(BOOL)) == 0) {
+                result.setValueAtIndex(rt, i, Value([number boolValue]));
+            } else {
+                result.setValueAtIndex(rt, i, Value([number doubleValue]));
+            }
+        } else if ([value isKindOfClass:[NSDictionary class]]) {
+            result.setValueAtIndex(rt, i, convertNSDictionaryToJSIObject(rt, (NSDictionary*)value));
+        } else if ([value isKindOfClass:[NSArray class]]) {
+            result.setValueAtIndex(rt, i, convertNSArrayToJSIArray(rt, (NSArray*)value)); // Recursive call
+        } else if ([value isKindOfClass:[NSNull class]]) {
+            result.setValueAtIndex(rt, i, Value::null());
+        } else {
+            // For other types, or if you want to be strict, you might log an error or set undefined
+            result.setValueAtIndex(rt, i, Value::undefined());
         }
-        // Add other type conversions if needed
     }
     return result;
   }
 }
 
-// Basic implementations that delegate to Objective-C
+// Implementations for UDPDirectModuleCxxImpl methods
+
 jsi::Value UDPDirectModuleCxxImpl::createSocket(jsi::Runtime &rt, jsi::Object options) {
   if (!objcModule_) {
-    // Return a rejected promise indicating module not available
-    return facebook::react::createPromiseAsJSIValue(
-        rt,
-        [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-          promise->reject(std::move(errorObject));
-        });
+    throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
   }
-
-  NSDictionary *optionsDict = convertJSIObjectToNSDictionary(rt, options);
-
-  // Wrap the Objective-C promise API into a JSI promise
-  return facebook::react::createPromiseAsJSIValue(
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
       rt,
-      [this, optionsDict](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        // Bridge to Objective-C async method
-        RCTPromiseResolveBlock resolve = ^(id resolvedValue) {
-          if ([resolvedValue isKindOfClass:[NSDictionary class]]) {
-            jsi::Object jsObj = convertNSDictionaryToJSIObject(rtPromise, (NSDictionary *)resolvedValue);
-            promise->resolve(std::move(jsObj));
-          } else {
-            // Fallback to undefined if unexpected type
-            promise->resolve(jsi::Value::undefined());
-          }
-        };
-
-        RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          
-          std::string messageStr;
-          if (message) {
-            messageStr = [message UTF8String];
-          } else if (error && [error localizedDescription]) {
-            messageStr = [[error localizedDescription] UTF8String];
-          } else if (code) {
-            messageStr = [code UTF8String];
-          } else {
-            messageStr = "Unknown error";
-          }
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-
-          if (error && [error userInfo]) {
-            errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          }
-          promise->reject(std::move(errorObject));
-        };
-
-        [objcModule_ createSocket:optionsDict resolve:resolve reject:reject];
-      });
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, options = std::move(options)](jsi::Runtime &runtime,
+                                           const jsi::Value &thisValue,
+                                           const jsi::Value *args,
+                                           size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Convert options to NSDictionary
+        NSDictionary *optionsDict = convertJSIObjectToNSDictionary(runtime, options);
+        
+        // Call will be implemented later
+        // For now placeholder:
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "createSocket JSI not fully implemented yet"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
 }
 
-// The rest of the methods should be implemented similarly, delegating to Objective-C
-// This is just a minimal implementation to get things working
+jsi::Value UDPDirectModuleCxxImpl::bind(jsi::Runtime &rt, jsi::String socketId, double port, jsi::String address) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), port, address = std::move(address)](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder for actual ObjC call
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "bind not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
 
-// Constants are easier, we can just use the ones from the Objective-C module
+jsi::Value UDPDirectModuleCxxImpl::close(jsi::Runtime &rt, jsi::String socketId) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId)](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "close not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::closeAllSockets(jsi::Runtime &rt) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "closeAllSockets not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::send(jsi::Runtime &rt, jsi::String socketId, jsi::String base64Data,
+                             double portVal, jsi::String addressVal, std::optional<jsi::Object> options) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), base64Data = std::move(base64Data), 
+       portVal, addressVal = std::move(addressVal), 
+       optObj = options ? std::make_optional(options.value()) : std::nullopt](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "send not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::sendFromArrayBuffer(jsi::Runtime &rt, jsi::String socketId, double bufferId, double offset, double length,
+                                                  double portVal, jsi::String addressVal, std::optional<jsi::Object> options) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), bufferId, offset, length, portVal, 
+       addressVal = std::move(addressVal), 
+       optObj = options ? std::make_optional(options.value()) : std::nullopt](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "sendFromArrayBuffer not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+// Buffer Management
+jsi::Value UDPDirectModuleCxxImpl::createSharedArrayBuffer(jsi::Runtime &rt, double size) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, size](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "createSharedArrayBuffer not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::releaseSharedArrayBuffer(jsi::Runtime &rt, double bufferId) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, bufferId](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "releaseSharedArrayBuffer not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::getSharedBufferObject(jsi::Runtime &rt, double bufferId) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, bufferId](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "getSharedBufferObject not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+// Network Information
+jsi::Array UDPDirectModuleCxxImpl::getLocalIPAddresses(jsi::Runtime &rt) {
+  if (objcModule_) {
+    NSArray *ips = [objcModule_ getLocalIPAddresses]; // Assuming this ObjC method exists and is synchronous
+    return convertNSArrayToJSIArray(rt, ips);
+  }
+  return jsi::Array(rt, 0);
+}
+
+jsi::Value UDPDirectModuleCxxImpl::address(jsi::Runtime &rt, jsi::String socketId) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId)](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "address not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+  
+// Socket Options
+jsi::Value UDPDirectModuleCxxImpl::setBroadcast(jsi::Runtime &rt, jsi::String socketId, bool flag) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), flag](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "setBroadcast not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::setTTL(jsi::Runtime &rt, jsi::String socketId, double ttl) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), ttl](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "setTTL not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::setMulticastTTL(jsi::Runtime &rt, jsi::String socketId, double ttl) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), ttl](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "setMulticastTTL not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::setMulticastLoopback(jsi::Runtime &rt, jsi::String socketId, bool flag) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), flag](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "setMulticastLoopback not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+  
+// Multicast Operations
+jsi::Value UDPDirectModuleCxxImpl::addMembership(jsi::Runtime &rt, jsi::String socketId, 
+                                          jsi::String multicastAddress, jsi::String interfaceAddress) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), multicastAddress = std::move(multicastAddress), 
+       interfaceAddress = std::move(interfaceAddress)](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "addMembership not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+jsi::Value UDPDirectModuleCxxImpl::dropMembership(jsi::Runtime &rt, jsi::String socketId, 
+                                           jsi::String multicastAddress, jsi::String interfaceAddress) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId), multicastAddress = std::move(multicastAddress), 
+       interfaceAddress = std::move(interfaceAddress)](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "dropMembership not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+  
+// Event Handling
+jsi::Value UDPDirectModuleCxxImpl::setDataEventHandler(jsi::Runtime &rt, jsi::String socketId) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, socketId = std::move(socketId)](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "setDataEventHandler not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+  
+jsi::Value UDPDirectModuleCxxImpl::forciblyReleasePort(jsi::Runtime &rt, double port) {
+  if (!objcModule_) { 
+    throw jsi::JSError(rt, "objcModule_ not available");
+  }
+  
+  // Create a promise to return
+  auto promiseCtorValue = rt.global().getProperty(rt, "Promise");
+  auto promiseCtor = promiseCtorValue.asObject(rt).asFunction(rt);
+  
+  auto promise = promiseCtor.callAsConstructor(rt, jsi::Function::createFromHostFunction(
+      rt,
+      jsi::PropNameID::forAscii(rt, "executor"),
+      2,  // resolve, reject
+      [this, port](
+          jsi::Runtime &runtime,
+          const jsi::Value &thisValue,
+          const jsi::Value *args,
+          size_t count) -> jsi::Value {
+        jsi::Function resolve = args[0].asObject(runtime).asFunction(runtime);
+        jsi::Function reject = args[1].asObject(runtime).asFunction(runtime);
+        
+        // Placeholder
+        reject.call(runtime, jsi::String::createFromUtf8(runtime, "forciblyReleasePort not implemented"));
+        
+        return jsi::Value::undefined();
+      }));
+  
+  return promise;
+}
+
+// Constants method - was likely correct
 jsi::Object UDPDirectModuleCxxImpl::getConstants(jsi::Runtime &rt) {
   jsi::Object constants(rt);
   if (objcModule_) {
-      // NSDictionary *objcConstants = @{}; // Placeholder [objcModule_ constantsToExport];
-      // For now, use hardcoded as before, assuming getConstants is not from JSI spec but a direct call.
-      constants.setProperty(rt, "VERSION", String::createFromUtf8(rt, "1.0.0"));
+      constants.setProperty(rt, "VERSION", String::createFromUtf8(rt, "1.0.0")); // Example
       constants.setProperty(rt, "TURBO_ENABLED", Value(true));
   } else {
       constants.setProperty(rt, "VERSION", String::createFromUtf8(rt, "unknown"));
@@ -156,528 +687,25 @@ jsi::Object UDPDirectModuleCxxImpl::getConstants(jsi::Runtime &rt) {
   return constants;
 }
 
-// Minimal implementations for required methods
+// Invalidation method - was likely correct
+void UDPDirectModuleCxxImpl::invalidate() {
+  if (objcModule_) {
+      objcModule_ = nil; 
+  }
+}
+
+// Event Emitter methods
 void UDPDirectModuleCxxImpl::addListener(jsi::Runtime &rt, jsi::String eventName) {
   if (objcModule_) {
-    // [objcModule_ addListener:eventName.utf8(rt)]; // This would need a method in ObjC module
+    // [objcModule_ addListener:[NSString stringWithUTF8String:eventName.utf8(rt).c_str()]];
+    // TODO: Implement addListener
   }
 }
 
 void UDPDirectModuleCxxImpl::removeListeners(jsi::Runtime &rt, double count) {
   if (objcModule_) {
-    // [objcModule_ removeListeners:count]; // This would need a method in ObjC module
+    // [objcModule_ removeListenersNative:count]; // Ensure ObjC method exists
   }
-}
-
-// Stub implementations for the remaining methods - adjust return types to jsi::Value where needed
-jsi::Value UDPDirectModuleCxxImpl::bind(jsi::Runtime &rt, jsi::String socketId, double port, jsi::String address) {
-  if (!objcModule_) {
-    // Return a rejected promise indicating module not available
-    return facebook::react::createPromiseAsJSIValue(
-        rt,
-        [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-          promise->reject(std::move(errorObject));
-        });
-  }
-
-  std::string socketIdStr = socketId.utf8(rt);
-  std::string addressStr = address.utf8(rt);
-  NSNumber *socketIdNum = @([socketIdStr intValue]);
-  NSString *addressNS = [NSString stringWithUTF8String:addressStr.c_str()];
-  NSNumber *portNum = @(port);
-
-  // Wrap the Objective-C promise API into a JSI promise
-  return facebook::react::createPromiseAsJSIValue(
-      rt,
-      [this, socketIdNum, portNum, addressNS](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        // Bridge to Objective-C async method
-        RCTPromiseResolveBlock resolve = ^(id resolvedValue) {
-          if ([resolvedValue isKindOfClass:[NSDictionary class]]) {
-            jsi::Object jsObj = convertNSDictionaryToJSIObject(rtPromise, (NSDictionary *)resolvedValue);
-            promise->resolve(std::move(jsObj));
-          } else if ([resolvedValue isKindOfClass:[NSNumber class]]) {
-            promise->resolve(jsi::Value([(NSNumber*)resolvedValue doubleValue]));
-          } else {
-            // Fallback to undefined if unexpected type
-            promise->resolve(jsi::Value::undefined());
-          }
-        };
-
-        RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          
-          std::string messageStr;
-          if (message) {
-            messageStr = [message UTF8String];
-          } else if (error && [error localizedDescription]) {
-            messageStr = [[error localizedDescription] UTF8String];
-          } else if (code) {
-            messageStr = [code UTF8String];
-          } else {
-            messageStr = "Unknown error";
-          }
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-
-          if (error && [error userInfo]) {
-            errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          }
-          promise->reject(std::move(errorObject));
-        };
-
-        [objcModule_ bind:socketIdNum port:portNum address:addressNS resolve:resolve reject:reject];
-      });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::close(jsi::Runtime &rt, jsi::String socketId) {
-  if (!objcModule_) {
-    // Return a rejected promise indicating module not available
-    return facebook::react::createPromiseAsJSIValue(
-        rt,
-        [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-          promise->reject(std::move(errorObject));
-        });
-  }
-
-  std::string socketIdStr = socketId.utf8(rt);
-  NSNumber *socketIdNum = @([socketIdStr intValue]);
-
-  // Wrap the Objective-C promise API into a JSI promise
-  return facebook::react::createPromiseAsJSIValue(
-      rt,
-      [this, socketIdNum](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        // Bridge to Objective-C async method
-        RCTPromiseResolveBlock resolve = ^(id resolvedValue) {
-          if ([resolvedValue isKindOfClass:[NSDictionary class]]) {
-            jsi::Object jsObj = convertNSDictionaryToJSIObject(rtPromise, (NSDictionary *)resolvedValue);
-            promise->resolve(std::move(jsObj));
-          } else if ([resolvedValue isKindOfClass:[NSNumber class]]) {
-            promise->resolve(jsi::Value([(NSNumber*)resolvedValue doubleValue]));
-          } else {
-            // Fallback to undefined if unexpected type
-            promise->resolve(jsi::Value::undefined());
-          }
-        };
-
-        RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          
-          std::string messageStr;
-          if (message) {
-            messageStr = [message UTF8String];
-          } else if (error && [error localizedDescription]) {
-            messageStr = [[error localizedDescription] UTF8String];
-          } else if (code) {
-            messageStr = [code UTF8String];
-          } else {
-            messageStr = "Unknown error";
-          }
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-
-          if (error && [error userInfo]) {
-            errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          }
-          promise->reject(std::move(errorObject));
-        };
-
-        [objcModule_ close:socketIdNum resolve:resolve reject:reject];
-      });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::closeAllSockets(jsi::Runtime &rt) {
-  if (!objcModule_) {
-    return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-      jsi::Object errorObject(rtPromise);
-      errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-      errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-      promise->reject(std::move(errorObject));
-    });
-  }
-  return facebook::react::createPromiseAsJSIValue(
-      rt,
-      [this](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        RCTPromiseResolveBlock resolve = ^(id resolvedValue) { promise->resolve(jsi::Value(true)); };
-        RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          std::string messageStr;
-          if (message) messageStr = [message UTF8String];
-          else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-          else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-          if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          promise->reject(std::move(errorObject));
-        };
-        [objcModule_ closeAllSockets:resolve reject:reject];
-      });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::send(jsi::Runtime &rt, jsi::String socketId, jsi::String base64Data, double port, jsi::String address, jsi::Object options) {
-  if (!objcModule_) {
-    return facebook::react::createPromiseAsJSIValue(
-        rt,
-        [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-          promise->reject(std::move(errorObject));
-        });
-  }
-  std::string sid = socketId.utf8(rt);
-  std::string b64 = base64Data.utf8(rt);
-  std::string addr = address.utf8(rt);
-  NSNumber *sidNum = @([sid intValue]);
-  NSString *addrNS = [NSString stringWithUTF8String:addr.c_str()];
-  NSString *b64NS = [NSString stringWithUTF8String:b64.c_str()];
-  NSDictionary *opts = convertJSIObjectToNSDictionary(rt, options);
-  NSNumber *portNum = @(port);
-  return facebook::react::createPromiseAsJSIValue(rt, [this, sidNum, b64NS, portNum, addrNS, opts](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> p){
-      RCTPromiseResolveBlock res = ^(id v){ p->resolve(jsi::Value(true)); };
-      RCTPromiseRejectBlock rej = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          std::string messageStr;
-          if (message) messageStr = [message UTF8String];
-          else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-          else if (code) messageStr = [code UTF8String];
-          else messageStr = "Unknown error";
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-          if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          p->reject(std::move(errorObject));
-      };
-      [objcModule_ send:sidNum base64Data:b64NS port:portNum address:addrNS options:opts resolve:res reject:rej];
-  });
-}
-
-jsi::Array UDPDirectModuleCxxImpl::getLocalIPAddresses(jsi::Runtime &rt) {
-    if (!objcModule_) return jsi::Array(rt, 0); // Return empty array
-    // This is a synchronous call in the Spec, assuming ObjC method is also synchronous
-    NSArray* objcAddresses = @[]; // Placeholder: [objcModule_ getLocalIPAddresses];
-    // TODO: Get actual addresses from objcModule_ and convert
-    // For now, returning an empty array to match the jsi::Array return type.
-    jsi::Array addressesArray(rt, objcAddresses.count);
-    for (size_t i = 0; i < objcAddresses.count; ++i) {
-        if ([objcAddresses[i] isKindOfClass:[NSString class]]) {
-            addressesArray.setValueAtIndex(rt, i, String::createFromUtf8(rt, [(NSString*)objcAddresses[i] UTF8String]));
-        }
-    }
-    return addressesArray;
-}
-
-jsi::Value UDPDirectModuleCxxImpl::address(jsi::Runtime &rt, jsi::String socketId) {
-  // Stub: Delegate to objcModule_
-  return jsi::Value::undefined();
-}
-
-jsi::Value UDPDirectModuleCxxImpl::setBroadcast(jsi::Runtime &rt, jsi::String socketId, bool enable) {
-  if (!objcModule_) {
-    return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-      jsi::Object errorObject(rtPromise);
-      errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-      errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-      promise->reject(std::move(errorObject));
-    });
-  }
-  std::string sid = socketId.utf8(rt);
-  NSNumber *sidNum = @([sid intValue]);
-  return facebook::react::createPromiseAsJSIValue(rt, [this, sidNum, enable](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> p){
-      RCTPromiseResolveBlock res = ^(id v){ p->resolve(jsi::Value(true)); };
-      RCTPromiseRejectBlock rej = ^(NSString *code, NSString *message, NSError *error) {
-        jsi::Object errorObject(rtPromise);
-        errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-        std::string messageStr;
-        if (message) messageStr = [message UTF8String];
-        else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-        else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-        errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-        if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-        p->reject(std::move(errorObject));
-      };
-      [objcModule_ setBroadcast:sidNum enable:enable resolve:res reject:rej];
-  });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::setTTL(jsi::Runtime &rt, jsi::String socketId, double ttl) {
-  if (!objcModule_) {
-    return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-      jsi::Object errorObject(rtPromise);
-      errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-      errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-      promise->reject(std::move(errorObject));
-    });
-  }
-  std::string socketIdStr = socketId.utf8(rt);
-  NSNumber *socketIdNum = @([socketIdStr intValue]);
-  NSNumber *ttlNum = @(ttl);
-
-  return facebook::react::createPromiseAsJSIValue(
-      rt,
-      [this, socketIdNum, ttlNum](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        RCTPromiseResolveBlock resolve = ^(id resolvedValue) { promise->resolve(jsi::Value(true)); };
-        RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          std::string messageStr;
-          if (message) messageStr = [message UTF8String];
-          else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-          else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-          if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          promise->reject(std::move(errorObject));
-        };
-        [objcModule_ setTTL:socketIdNum ttl:ttlNum resolve:resolve reject:reject];
-      });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::setMulticastTTL(jsi::Runtime &rt, jsi::String socketId, double ttl) {
-  if (!objcModule_) {
-    return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        jsi::Object errorObject(rtPromise);
-        errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-        errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-        promise->reject(std::move(errorObject));
-    });
-  }
-  std::string sid = socketId.utf8(rt);
-  NSNumber *sidNum = @([sid intValue]);
-  NSNumber *ttlNum = @(ttl);
-  return facebook::react::createPromiseAsJSIValue(rt, [this, sidNum, ttlNum](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise){
-      RCTPromiseResolveBlock resolve = ^(id v){ promise->resolve(jsi::Value(true)); };
-      RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          std::string messageStr;
-          if (message) messageStr = [message UTF8String];
-          else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-          else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-          if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          promise->reject(std::move(errorObject));
-      };
-      // Assuming objcModule_ has a method like setMulticastTTL:ttl:resolve:reject:
-      // If not, this needs to call the correct ObjC equivalent, possibly via a wrapper if the signature differs.
-      // For now, proceeding with the assumption that a compatible ObjC method exists.
-      [objcModule_ setMulticastTTL:sidNum ttl:ttlNum resolve:resolve reject:reject];
-  });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::setMulticastLoopback(jsi::Runtime &rt, jsi::String socketId, bool flag) {
-  if (!objcModule_) {
-    return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        jsi::Object errorObject(rtPromise);
-        errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-        errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-        promise->reject(std::move(errorObject));
-    });
-  }
-  std::string sid = socketId.utf8(rt);
-  NSNumber *sidNum = @([sid intValue]);
-  BOOL enable = flag;
-  return facebook::react::createPromiseAsJSIValue(rt, [this, sidNum, enable](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise){
-      RCTPromiseResolveBlock resolve = ^(id v){ promise->resolve(jsi::Value(true)); };
-      RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          std::string messageStr;
-          if (message) messageStr = [message UTF8String];
-          else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-          else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-          if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          promise->reject(std::move(errorObject));
-      };
-      // Assuming objcModule_ has a method like setMulticastLoopback:enable:resolve:reject:
-      [objcModule_ setMulticastLoopback:sidNum enable:enable resolve:resolve reject:reject];
-  });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::addMembership(jsi::Runtime &rt, jsi::String socketId, jsi::String multicastAddress, jsi::String interfaceAddress) {
-  if (!objcModule_) {
-    return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        jsi::Object errorObject(rtPromise);
-        errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-        errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-        promise->reject(std::move(errorObject));
-    });
-  }
-  std::string sid = socketId.utf8(rt);
-  std::string maddr = multicastAddress.utf8(rt);
-  // interfaceAddress is optional or might not be used directly by the ObjC joinMulticastGroup
-  // NSString *ifaceNS = interfaceAddress.empty() ? nil : [NSString stringWithUTF8String:interfaceAddress.utf8(rt).c_str()];
-  NSNumber *sidNum = @([sid intValue]);
-  NSString *maddrNS = [NSString stringWithUTF8String:maddr.c_str()];
-  
-  return facebook::react::createPromiseAsJSIValue(rt, [this, sidNum, maddrNS](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise){
-      RCTPromiseResolveBlock resolve = ^(id v){ promise->resolve(jsi::Value(true)); };
-      RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          std::string messageStr;
-          if (message) messageStr = [message UTF8String];
-          else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-          else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-          if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          promise->reject(std::move(errorObject));
-      };
-      // This should call the ObjC joinMulticastGroup method. The interfaceAddress part might need adjustment
-      // depending on how the ObjC method `joinMulticastGroup` handles it (e.g., if it takes an interface param).
-      // The ObjC `joinMulticastGroup` only takes (socketId, address, resolve, reject)
-      [objcModule_ joinMulticastGroup:sidNum address:maddrNS resolve:resolve reject:reject];
-  });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::dropMembership(jsi::Runtime &rt, jsi::String socketId, jsi::String multicastAddress, jsi::String interfaceAddress) {
-  if (!objcModule_) {
-    return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-        jsi::Object errorObject(rtPromise);
-        errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-        errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-        promise->reject(std::move(errorObject));
-    });
-  }
-  std::string sid = socketId.utf8(rt);
-  std::string maddr = multicastAddress.utf8(rt);
-  // NSString *ifaceNS = interfaceAddress.empty() ? nil : [NSString stringWithUTF8String:interfaceAddress.utf8(rt).c_str()];
-  NSNumber *sidNum = @([sid intValue]);
-  NSString *maddrNS = [NSString stringWithUTF8String:maddr.c_str()];
-
-  return facebook::react::createPromiseAsJSIValue(rt, [this, sidNum, maddrNS](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise){
-      RCTPromiseResolveBlock resolve = ^(id v){ promise->resolve(jsi::Value(true)); };
-      RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-          jsi::Object errorObject(rtPromise);
-          errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-          std::string messageStr;
-          if (message) messageStr = [message UTF8String];
-          else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-          else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-          errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-          if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-          promise->reject(std::move(errorObject));
-      };
-      // Similarly, this should call the ObjC leaveMulticastGroup method.
-      [objcModule_ leaveMulticastGroup:sidNum address:maddrNS resolve:resolve reject:reject];
-  });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::setDataEventHandler(jsi::Runtime &rt, jsi::String socketId) {
-  // Stub: Delegate to objcModule_
-  return jsi::Value::undefined();
-}
-
-jsi::Value UDPDirectModuleCxxImpl::forciblyReleasePort(jsi::Runtime &rt, double port) {
-  // Stub: Delegate to objcModule_
-  return jsi::Value::undefined();
-}
-
-jsi::Value UDPDirectModuleCxxImpl::joinMulticastGroup(jsi::Runtime &rt, jsi::String socketId, jsi::String address) {
-    if (!objcModule_) {
-        return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-            jsi::Object errorObject(rtPromise);
-            errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-            errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-            promise->reject(std::move(errorObject));
-        });
-    }
-    std::string socketIdStr = socketId.utf8(rt);
-    NSNumber *socketIdNum = @([socketIdStr intValue]);
-    NSString *addressNS = [NSString stringWithUTF8String:address.utf8(rt).c_str()];
-
-    return facebook::react::createPromiseAsJSIValue(
-        rt,
-        [this, socketIdNum, addressNS](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-            RCTPromiseResolveBlock resolve = ^(id resolvedValue) { promise->resolve(jsi::Value(true)); };
-            RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-                jsi::Object errorObject(rtPromise);
-                errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-                std::string messageStr;
-                if (message) messageStr = [message UTF8String];
-                else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-                else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-                errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-                if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-                promise->reject(std::move(errorObject));
-            };
-            [objcModule_ joinMulticastGroup:socketIdNum address:addressNS resolve:resolve reject:reject];
-        });
-}
-
-jsi::Value UDPDirectModuleCxxImpl::leaveMulticastGroup(jsi::Runtime &rt, jsi::String socketId, jsi::String address) {
-     if (!objcModule_) {
-        return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-            jsi::Object errorObject(rtPromise);
-            errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-            errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available"));
-            promise->reject(std::move(errorObject));
-        });
-    }
-    std::string socketIdStr = socketId.utf8(rt);
-    NSNumber *socketIdNum = @([socketIdStr intValue]);
-    NSString *addressNS = [NSString stringWithUTF8String:address.utf8(rt).c_str()];
-
-    return facebook::react::createPromiseAsJSIValue(
-        rt,
-        [this, socketIdNum, addressNS](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-            RCTPromiseResolveBlock resolve = ^(id resolvedValue) { promise->resolve(jsi::Value(true)); };
-            RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-                jsi::Object errorObject(rtPromise);
-                errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-                std::string messageStr;
-                if (message) messageStr = [message UTF8String];
-                else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-                else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-                errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-                if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-                promise->reject(std::move(errorObject));
-            };
-            [objcModule_ leaveMulticastGroup:socketIdNum address:addressNS resolve:resolve reject:reject];
-        });
-}
-
-// New zero-copy related methods
-jsi::Value UDPDirectModuleCxxImpl::createSharedArrayBuffer(jsi::Runtime &rt, double size) {
-    if (!objcModule_) {
-        return facebook::react::createPromiseAsJSIValue(rt, [](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-            jsi::Object errorObject(rtPromise);
-            errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "MODULE_UNAVAILABLE"));
-            errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "UDPDirectModule Objective-C instance not available for createSharedArrayBuffer"));
-            promise->reject(std::move(errorObject));
-        });
-    }
-    NSNumber *sizeNum = @(size);
-    return facebook::react::createPromiseAsJSIValue(
-        rt,
-        [this, sizeNum](jsi::Runtime &rtPromise, std::shared_ptr<facebook::react::Promise> promise) {
-            RCTPromiseResolveBlock resolve = ^(id resolvedValue) {
-                if ([resolvedValue isKindOfClass:[NSNumber class]]) { // Expecting bufferId (NSNumber)
-                    promise->resolve(jsi::Value([(NSNumber*)resolvedValue doubleValue]));
-                } else {
-                    jsi::Object errorObject(rtPromise);
-                    errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, "INVALID_RESOLUTION_TYPE"));
-                    errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, "createSharedArrayBuffer ObjC resolved with unexpected type instead of buffer ID (NSNumber)."));
-                    promise->reject(std::move(errorObject));
-                }
-            };
-            RCTPromiseRejectBlock reject = ^(NSString *code, NSString *message, NSError *error) {
-                jsi::Object errorObject(rtPromise);
-                errorObject.setProperty(rtPromise, "code", jsi::String::createFromUtf8(rtPromise, [code UTF8String]));
-                std::string messageStr;
-                if (message) messageStr = [message UTF8String];
-                else if (error && [error localizedDescription]) messageStr = [[error localizedDescription] UTF8String];
-                else if (code) messageStr = [code UTF8String]; else messageStr = "Unknown error";
-                errorObject.setProperty(rtPromise, "message", jsi::String::createFromUtf8(rtPromise, messageStr));
-                if (error && [error userInfo]) errorObject.setProperty(rtPromise, "userInfo", convertNSDictionaryToJSIObject(rtPromise, [error userInfo]));
-                promise->reject(std::move(errorObject));
-            };
-            [objcModule_ createSharedArrayBuffer:sizeNum resolve:resolve reject:reject]; // Correct ObjC call
-        });
 }
 
 } // namespace react

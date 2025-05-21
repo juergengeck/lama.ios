@@ -33,6 +33,12 @@ export interface Spec extends TurboModule {
 
   // Data Transmission
   send(socketId: string, base64Data: string, port: number, address: string, options?: SendOptionsSpec): Promise<void>;
+  sendFromArrayBuffer(socketId: string, bufferId: number, offset: number, length: number, port: number, address: string, options?: SendOptionsSpec): Promise<void>;
+
+  // Buffer Management (for zero-copy)
+  createSharedArrayBuffer(size: number): Promise<number>; // Returns bufferId
+  releaseSharedArrayBuffer(bufferId: number): Promise<void>;
+  getSharedBufferObject?(bufferId: number): Promise<SharedArrayBuffer>; // For receiving data
 
   // Network Information
   getLocalIPAddresses(): string[]; // Returns array of local IP addresses
@@ -52,7 +58,7 @@ export interface Spec extends TurboModule {
   setDataEventHandler(socketId: string): Promise<void>;
   
   // Optional: For releasing ports if needed
-  forciblyReleasePort?(port: number): Promise<{ success: boolean }>;
+  forciblyReleasePort?(port: number): Promise<{ released: boolean; closedCount: number }>;
 
   // Event Emitter support (Native -> JS)
   addListener(eventName: string): void;

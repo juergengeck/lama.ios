@@ -165,42 +165,56 @@ export class DirectBuffer {
     }
     
     try {
-      // Use createDirectBuffer method from TurboModule
-      if (typeof module.createDirectBuffer !== 'function') {
-        // Log all available methods to help diagnose the issue
+      // Ensure createSharedArrayBuffer is available and is a function
+      if (typeof module.createSharedArrayBuffer !== 'function') {
         const availableMethods = Object.getOwnPropertyNames(module)
           .filter(name => typeof module[name] === 'function')
           .join(', ');
-        
-        throw new Error(`No createDirectBuffer method available. Available methods: ${availableMethods}`);
+        throw new Error(`UDPDirectModule.createSharedArrayBuffer is not a function. Available methods: ${availableMethods}`);
       }
       
-      log(`Calling createDirectBuffer with size ${this.size}`);
-      const result = await module.createDirectBuffer(this.size);
+      log(`Calling createSharedArrayBuffer with size ${this.size}`);
+      const result = await module.createSharedArrayBuffer(this.size); // Always call createSharedArrayBuffer
       
-      // Handle different return value formats
+      // Handle different return value formats (HostObject or ID)
+      // The JSI spec in NativeUdpModule.ts for createSharedArrayBuffer is Promise<SharedBufferHostObject>
+      // However, the C++ layer might resolve with just the bufferId for some TurboModule versions or internal call paths.
+      // The SharedBufferHostObject itself is expected to contain the bufferId.
       if (typeof result === 'object' && result !== null) {
-        // Direct buffer object returned
+        // Expecting a HostObject which should have a bufferId or id property
         if (typeof result.bufferId === 'number') {
           this.bufferId = result.bufferId;
-        } else if (typeof result.id === 'number') {
+        } else if (typeof result.id === 'number') { // Some HostObjects might use 'id'
           this.bufferId = result.id;
+        } else if (result.constructor && result.constructor.name === 'SharedBufferHostObject' && typeof result._bufferId === 'number') {
+          // Accessing a private/internal property if it's a known HostObject structure
+          this.bufferId = result._bufferId;
+           log('Accessed _bufferId from SharedBufferHostObject');
         } else {
-          // Assume the whole object is a buffer and store it directly
-          this.bufferId = result;
-          log('Buffer object returned directly instead of ID');
+          // If the object itself is the ID (less likely for HostObject but possible if native side changes)
+          // Or if it's a different structure than expected.
+          // For now, we assume the result object *is* the HostObject and we need to extract the ID.
+          // If the result is a JSI HostObject, it *must* have a way to get the underlying ID or be used directly.
+          // The README indicates createSharedArrayBuffer returns a Promise<SharedBufferHostObject>.
+          // The SharedBufferHostObject in C++ has `bufferId_`.
+          // Let's assume for now that if it's an object, it must have a bufferId property from the JSI call.
+           throw new Error(`Unexpected object structure from createSharedArrayBuffer. Expected bufferId property. Received: ${JSON.stringify(result)}`);
         }
       } else if (typeof result === 'number') {
         // Buffer ID returned directly
         this.bufferId = result;
       } else {
-        throw new Error(`Unexpected buffer creation result: ${typeof result}`);
+        throw new Error(`Unexpected buffer creation result type: ${typeof result}. Expected object (HostObject) or number (bufferId).`);
       }
       
-      log(`Buffer ${this.bufferId} allocated with size ${this.size}`);
+      if (this.bufferId === undefined || this.bufferId === null || this.bufferId < 0) {
+        throw new Error(`Invalid bufferId received from createSharedArrayBuffer: ${this.bufferId}`);
+      }
+
+      log(`Buffer ${this.bufferId} allocated with size ${this.size} using createSharedArrayBuffer`);
     } catch (error) {
-      log('Error allocating buffer:', error);
-      throw new Error(`Failed to allocate direct buffer: ${error instanceof Error ? error.message : String(error)}`);
+      log('Error allocating buffer via createSharedArrayBuffer:', error);
+      throw new Error(`Failed to allocate direct buffer using createSharedArrayBuffer: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   
@@ -219,21 +233,29 @@ export class DirectBuffer {
     }
     
     try {
-      // Use releaseDirectBuffer method from TurboModule
-      if (typeof module.releaseDirectBuffer !== 'function') {
-        throw new Error('No releaseDirectBuffer method available');
+      // Use releaseSharedArrayBuffer method from TurboModule
+      if (typeof module.releaseSharedArrayBuffer !== 'function') {
+        const availableMethods = Object.getOwnPropertyNames(module)
+          .filter(name => typeof module[name] === 'function')
+          .join(', ');
+        throw new Error(`UDPDirectModule.releaseSharedArrayBuffer is not a function. Available methods: ${availableMethods}`);
       }
       
-      const result = await module.releaseDirectBuffer(this.bufferId);
-      if (result) {
-        this.bufferId = -1;
-        this.view = null;
-      }
-      log(`Buffer ${this.bufferId} released: ${result}`);
-      return result;
+      // releaseSharedArrayBuffer expects the bufferId
+      const result = await module.releaseSharedArrayBuffer(this.bufferId); 
+      // The JSI spec for releaseSharedArrayBuffer is Promise<void>.
+      // So, if it resolves, it means success. We don't get a boolean `result` back directly from the promise.
+      // We'll assume success if no error is thrown.
+      
+      this.bufferId = -1; // Mark as released on JS side
+      this.view = null;
+      
+      log(`Buffer (formerly ID ${this.bufferId}, now -1) released via releaseSharedArrayBuffer`);
+      return true; // Indicate success
     } catch (error) {
-      log('Error releasing buffer:', error);
-      throw new Error(`Failed to release direct buffer: ${error instanceof Error ? error.message : String(error)}`);
+      log('Error releasing buffer via releaseSharedArrayBuffer:', error);
+      // Keep bufferId as is if release failed, so retry might be possible or indicates a problem
+      throw new Error(`Failed to release direct buffer using releaseSharedArrayBuffer: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   

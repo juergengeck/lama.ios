@@ -68,9 +68,16 @@ const UDPDirectModule = new Proxy({}, {
     // No try-catch here for immediate errors; getUDPDirectModuleInternal will handle it.
     const module = getUDPDirectModuleInternal(); // This now uses the resolved module
     
+    // Alias createDirectBuffer to createSharedArrayBuffer if the latter exists
+    if (prop === 'createDirectBuffer' && typeof module.createSharedArrayBuffer === 'function') {
+      debug("Proxying 'createDirectBuffer' to 'createSharedArrayBuffer'");
+      return module.createSharedArrayBuffer;
+    }
+
     if (typeof module[prop] !== 'function') {
+      // Existing fallback for createDirectBuffer -> createBuffer (less ideal but keep for now if createSharedArrayBuffer also doesn't exist)
       if (prop === 'createDirectBuffer' && typeof module.createBuffer === 'function') {
-        debug("Using alternate method 'createBuffer' instead of 'createDirectBuffer'");
+        debug("Using alternate method 'createBuffer' instead of 'createDirectBuffer' as createSharedArrayBuffer was not found either");
         return module.createBuffer;
       }
       if (prop === 'releaseDirectBuffer' && typeof module.releaseBuffer === 'function') {

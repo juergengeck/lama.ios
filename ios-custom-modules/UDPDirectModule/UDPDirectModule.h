@@ -261,7 +261,7 @@ FOUNDATION_EXPORT NSNumber * const UDPSocketStatusError;
  */
 - (void)send:(NSString *)socketId
   base64Data:(NSString *)base64Data
-        port:(nonnull NSNumber *)port
+        port:(NSNumber *)port
      address:(NSString *)address
      options:(nullable NSDictionary *)options
      resolve:(RCTPromiseResolveBlock)resolve
@@ -276,15 +276,17 @@ FOUNDATION_EXPORT NSNumber * const UDPSocketStatusError;
  * @param length Number of bytes to send
  * @param port Destination port
  * @param address Destination address
+ * @param options Send options (e.g., timeout, ttl) - can be nil
  * @param resolve Promise resolve callback
  * @param reject Promise reject callback
  */
-- (void)sendFromArrayBuffer:(NSNumber *)socketId
-               bufferId:(NSNumber *)bufferId
+- (void)sendFromArrayBuffer:(NSString *)socketId
+                   bufferId:(NSNumber *)bufferId
                      offset:(NSNumber *)offset
                      length:(NSNumber *)length
                        port:(NSNumber *)port
                     address:(NSString *)address
+                    options:(nullable NSDictionary *)options
                     resolve:(RCTPromiseResolveBlock)resolve
                      reject:(RCTPromiseRejectBlock)reject;
 
@@ -302,6 +304,26 @@ FOUNDATION_EXPORT NSNumber * const UDPSocketStatusError;
      address:(NSString *)address
      resolve:(RCTPromiseResolveBlock)resolve
       reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Close all currently open UDP sockets.
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)closeAllSockets:(RCTPromiseResolveBlock)resolve
+                 reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Set Time To Live (TTL) for a socket.
+ * @param socketId The ID of the socket.
+ * @param ttl The TTL value (as a double, which will be used by the underlying socket API).
+ * @param resolve Promise resolve callback.
+ * @param reject Promise reject callback.
+ */
+- (void)setTTL:(NSNumber *)socketId
+           ttl:(double)ttl
+       resolve:(RCTPromiseResolveBlock)resolve
+        reject:(RCTPromiseRejectBlock)reject;
 
 /**
  * Join a multicast group
@@ -418,6 +440,53 @@ FOUNDATION_EXPORT NSNumber * const UDPSocketStatusError;
  */
 - (void)getDiagnostics:(RCTPromiseResolveBlock)resolve
                 reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Get local IP addresses of the device.
+ * @return An array of IP address strings.
+ */
+- (NSArray<NSString *> *)getLocalIPAddresses;
+
+/**
+ * Get address information for a specific socket.
+ * @param socketId The ID of the socket.
+ * @return A dictionary containing address information (host, port) or nil if not found.
+ */
+- (nullable NSDictionary *)address:(NSNumber *)socketId;
+
+/**
+ * Set multicast time-to-live (TTL) for a socket.
+ * @param socketId The ID of the socket.
+ * @param ttl The TTL value.
+ * @param resolve Promise resolve callback.
+ * @param reject Promise reject callback.
+ */
+- (void)setMulticastTTL:(NSNumber *)socketId 
+                    ttl:(NSNumber *)ttl 
+                resolve:(RCTPromiseResolveBlock)resolve 
+                 reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Set multicast loopback option for a socket.
+ * @param socketId The ID of the socket.
+ * @param flag YES to enable loopback, NO to disable.
+ * @param resolve Promise resolve callback.
+ * @param reject Promise reject callback.
+ */
+- (void)setMulticastLoopback:(NSNumber *)socketId 
+                        flag:(BOOL)flag 
+                     resolve:(RCTPromiseResolveBlock)resolve 
+                      reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Forcibly release a port. (Implementation might be limited)
+ * @param port The port number to release.
+ * @param resolve Promise resolve callback.
+ * @param reject Promise reject callback.
+ */
+- (void)forciblyReleasePort:(NSNumber *)port 
+                    resolve:(RCTPromiseResolveBlock)resolve 
+                     reject:(RCTPromiseRejectBlock)reject;
 
 @end
 

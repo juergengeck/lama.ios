@@ -29,6 +29,24 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - **UDPModule/UDPDirectModule**: Uses separate plugins configured in `app.config.js`
   - Socket reference counting ensures proper lifecycle management
   - Every `acquireDiscoverySocket` must have a matching `releaseDiscoverySocket` call
+  - C++ implementation (UDPDirectModuleCxxImpl) must use promise-based JSI methods (returning jsi::Value) 
+    rather than callback-based methods with resolve/reject parameters
+  - Auto-generated JSI specs define the required interface that must be implemented exactly
+
+## UDPDirectModule Implementation Notes
+- The `UDPDirectModuleCxxImpl` class must implement methods from the auto-generated `NativeUdpModuleCxxSpecJSI` interface
+- All promise-based methods should return `jsi::Value` containing a Promise, not use callback parameters
+- Method signatures must match exactly:
+  - Parameters should be passed by value, not reference (e.g., `jsi::String` vs `const jsi::String&`)
+  - No explicit `resolve`/`reject` parameters (these are handled inside the Promise implementation)
+  - Return values must be `jsi::Value` containing a Promise (except for `getLocalIPAddresses` and `getConstants`)
+- For Promise implementations, use `Promise.callAsConstructor` with a JSI host function
+- Common Implementation Patterns:
+  - Never capture `rt` by reference in lambda functions - use a new parameter name like `runtime` in the lambda
+  - Never use `getUnsafe()` on jsi objects - it doesn't exist
+  - For multicast methods, interfaceAddress should be `jsi::String` and not `std::optional<jsi::String>`
+  - Remember to use the correct parameter name inside lambda functions (`runtime` instead of `rt`)
+- The ios-custom-modules directory serves as a staging area for Expo prebuild - changes here are copied to the ios directory
 
 ## Development Philosophy
 - Avoid redundant implementations; understand existing code before adding new features

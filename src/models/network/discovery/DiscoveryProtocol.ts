@@ -44,6 +44,7 @@ export interface DiscoveryConfig {
 export class DiscoveryProtocol {
   // Transport layer
   private transport: IQuicTransport;
+  private wasTransportProvided: boolean; // New flag
   
   // Discovery state
   private discovering: boolean = false;
@@ -67,7 +68,7 @@ export class DiscoveryProtocol {
    */
   constructor(
     configOptions: Partial<DiscoveryConfig>,
-    transport?: IQuicTransport
+    transport?: IQuicTransport // Optional transport
   ) {
     // Create config by combining defaults with provided options
     const defaultConfig: Partial<DiscoveryConfig> = {
@@ -81,11 +82,19 @@ export class DiscoveryProtocol {
     this.config = { ...defaultConfig, ...configOptions } as DiscoveryConfig;
     
     // Use provided transport or create a new one
-    this.transport = transport || new QuicTransport({
-      port: this.config.discoveryPort
-    });
+    if (transport) {
+      this.transport = transport;
+      this.wasTransportProvided = true;
+    } else {
+      this.transport = new QuicTransport({
+        port: this.config.discoveryPort,
+        // Consider adding host from config if applicable:
+        // host: this.config.host || '0.0.0.0', 
+      });
+      this.wasTransportProvided = false;
+    }
     
-    debug('Created DiscoveryProtocol with config:', this.config);
+    debug('Created DiscoveryProtocol with config:', this.config, `Transport provided: ${this.wasTransportProvided}`);
   }
   
   /**
@@ -96,6 +105,12 @@ export class DiscoveryProtocol {
    * @returns true if successful, false otherwise
    */
   private async createFreshTransport(options?: QuicTransportOptions, retryCount = 0): Promise<boolean> {
+    // If transport was externally provided, this method should not be creating new ones.
+    if (this.wasTransportProvided) {
+      console.warn('[DiscoveryProtocol] createFreshTransport called, but transport was externally provided. Aborting fresh transport creation.');
+      return false; 
+    }
+    
     // Maximum number of retries
     const MAX_RETRIES = 1; // Only one retry to avoid infinite loops
     
@@ -173,8 +188,18 @@ export class DiscoveryProtocol {
           console.log('[DiscoveryProtocol] Transport initialized successfully');
         } catch (transportError: any) {
           console.error('[DiscoveryProtocol] Failed to initialize transport:', transportError);
+
+          // If transport was provided externally, don't try to fix it here.
+          // Let the error propagate for the external manager to handle.
+          if (this.wasTransportProvided) {
+            console.error('[DiscoveryProtocol] External transport failed to initialize or is already in a failed state. Propagating error.');
+            // Emit an error and throw to signal failure to the caller (DeviceDiscoveryModel)
+            const err = new Error(`Externally provided transport failed to initialize: ${transportError.message || String(transportError)}`);
+            this.onError.emit(err);
+            throw err;
+          }
           
-          // Check if this is a socket-related error
+          // Original logic for internally managed transport:
           if (transportError.message && (
               transportError.message.includes('Socket not found') || 
               transportError.message.includes('bind') || 

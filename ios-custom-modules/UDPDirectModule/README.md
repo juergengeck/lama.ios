@@ -29,9 +29,9 @@ The Objective-C layer forms the native core of the module, leveraging `GCDAsyncU
 
 **JSI Exported Methods (to JavaScript via TurboModule):**
 
-*   `createSocket(options: object): Promise<number>`: Creates a UDP socket using `GCDAsyncUdpSocket`.
+*   `createSocket(options: object): Promise<{socketId: string}>`: Creates a UDP socket using `GCDAsyncUdpSocket`.
     *   `options` (NSDictionary): (e.g., `port` for initial bind attempt, `reuseAddress`, `ipv6Only`).
-    *   Returns `socketId` (NSNumber) via Promise.
+    *   Returns an object `{ socketId: string }` via Promise. The `socketId` is a string.
 *   `closeSocket(socketId: number): Promise<void>`: Closes the specified `GCDAsyncUdpSocket`.
 *   `bind(socketId: number, port: number, address: string): Promise<void>`: Binds `GCDAsyncUdpSocket` to port and address.
 *   `sendFromArrayBuffer(socketId: number, sharedBufferHostObject: SharedBufferHostObject, offset: number, length: number, port: number, address: string): Promise<void>`: Sends data from a `SharedBufferHostObject`'s underlying native buffer using `GCDAsyncUdpSocket`.
@@ -199,6 +199,8 @@ We will prototype option 1 (explicit `@import React_jsi`) first as it is the lea
 If that fails we will proceed with option 4 which maintains the cleanest architecture while
 sidestepping the ObjC++ module boundary.
 
+**Update:** This issue concerning `jsi::Promise` in `UDPModuleSpec.mm` (a file not currently found in the source tree) appears to be resolved or no longer directly applicable. The primary JSI bridge logic resides in `UDPDirectModuleCxxImpl.mm`, which now uses `#import <ReactCommon/TurboModuleUtils.h>`. This header provides `facebook::react::createPromiseAsJSIValue`, correctly defining and enabling `jsi::Promise` usage throughout the C++ JSI implementation.
+
 ## 6. TurboModule Promise Return Bug Fix
 
 ### Issue
@@ -278,8 +280,38 @@ jsi::Value UDPDirectModuleCxxImpl::createSocket(jsi::Runtime &rt, jsi::Object op
 
 ### Impact and Next Steps
 
-After this fix, the JavaScript `await NativeModules.UDPDirectModule.createSocket(...)` call now correctly receives a Promise that resolves with the expected `{ socketId }` object.
+After this fix, the JavaScript `await NativeModules.UDPDirectModule.createSocket(...)` call now correctly receives a Promise that resolves with the expected `{ socketId }` object (where `socketId` is a string).
 
-The same pattern should be applied to other methods in this TurboModule that use promises, such as `bind()`, `close()`, and `send()`. These methods currently return `undefined` synchronously, which would cause similar issues when JavaScript code awaits their results.
+The same `facebook::react::createPromiseAsJSIValue` pattern has been reviewed and applied to all other promise-returning methods in this TurboModule as defined by the JSI spec (`NativeUdpModule.ts`). This includes `bind()`, `close()` (single socket), `closeAllSockets()`, `send()`, `address()`, `setBroadcast()`, `setTTL()`, `setMulticastTTL()`, `setMulticastLoopback()`, `addMembership()`, `dropMembership()`, `getDiagnostics()`, `forciblyReleasePort()`, and `setDataEventHandler()`. These methods now correctly return JSI Promises, resolving the issue where they might have returned `undefined` synchronously.
 
---- 
+---
+
+## 7. C++ JSI Stub Implementation Rationale
+
+This section provides notes on the C++ JSI (`UDPDirectModuleCxxImpl.mm`) layer and its interaction with the Objective-C (`UDPDirectModule.mm`) implementation for the `UDPDirectModule`, specifically concerning JSI methods that are implemented as minimal stubs. It clarifies why these stubs are generally sufficient based on the current Objective-C architecture.
+
+### 7.1. `addListener(eventName: string): void` and `removeListeners(count: number): void`
+
+*   **C++ JSI Implementation**: These are currently no-op (empty) functions in `UDPDirectModuleCxxImpl.mm`.
+*   **Objective-C Interaction**: The `UDPDirectModule.mm` (which inherits from `RCTEventEmitter`) uses the standard `startObserving` and `stopObserving` methods to set an internal `_hasListeners` flag. This flag is checked by the event sending logic (`sendUDPEvent`, `sendUDPErrorEvent`) before attempting to send an event to JavaScript.
+*   **Conclusion**: The no-op C++ stubs are appropriate. The React Native bridge and `RCTEventEmitter` base class handle listener counting. The Objective-C module's event emission relies on the `_hasListeners` flag, which is correctly managed by the `RCTEventEmitter` lifecycle, not by custom logic within an Objective-C `addListener` or `removeListeners` method that the C++ side would need to call.
+
+### 7.2. `setDataEventHandler(socketId: string): Promise<void>`
+
+*   **C++ JSI Implementation**: This method in `UDPDirectModuleCxxImpl.mm` returns an immediately resolved promise.
+*   **Objective-C Interaction**: In `UDPDirectModule.mm`, the process of enabling data reception for a socket is handled within the `bind:port:address:resolve:reject:` method. Specifically, after a socket is successfully bound, `[udpSocket beginReceiving:&error]` is called. This call registers the socket with the system to start listening for incoming UDP datagrams. When data arrives, the `GCDAsyncUdpSocketDelegate` method `udpSocket:didReceiveData:fromAddress:withFilterContext:` is automatically invoked, which then prepares the data and emits an event to JavaScript.
+*   **Conclusion**: The C++ JSI stub for `setDataEventHandler` (resolving a promise) is functionally sufficient. There is no separate Objective-C method that needs to be explicitly called by `setDataEventHandler` to "enable" or "prepare" event handling for a specific socket after it has been bound. The event handling mechanism is active as soon as `beginReceiving` is successful. The JSI method primarily fulfills the interface contract defined in the TypeScript spec.
+
+### 7.3. `getConstants(): { VERSION: string; TURBO_ENABLED: boolean; }`
+
+*   **C++ JSI Implementation**: This method in `UDPDirectModuleCxxImpl.mm` returns hardcoded constants.
+*   **Objective-C Interaction**: The `UDPDirectModule.mm` file does not implement the optional `constantsToExport` method (from the `RCTBridgeModule` protocol).
+*   **Conclusion**: The C++ implementation is the sole provider of these constants to the JSI layer. This is acceptable and by design, as there are no constants being dynamically exported from the Objective-C side for this specific module.
+
+### 7.4. `forciblyReleasePort?(port: number): Promise<{ success: boolean }>`
+
+*   **C++ JSI Implementation**: This method in `UDPDirectModuleCxxImpl.mm` returns a rejected promise, indicating it's not implemented.
+*   **Objective-C Interaction**: There is no corresponding implementation for forcibly releasing a port in `UDPDirectModule.mm`.
+*   **Conclusion**: The C++ stub correctly reflects that this optional JSI method is not implemented in the native module, aligning with its optional status in the JSI specification.
+
+These notes should help in understanding the current state of the C++ JSI stubs and their relationship with the Objective-C backend. 

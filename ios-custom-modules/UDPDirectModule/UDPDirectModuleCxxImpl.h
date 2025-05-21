@@ -23,6 +23,13 @@ public:
   // Data Transmission
   jsi::Value send(jsi::Runtime &rt, jsi::String socketId, jsi::String base64Data,
             double port, jsi::String address, std::optional<jsi::Object> options) override;
+  jsi::Value sendFromArrayBuffer(jsi::Runtime &rt, jsi::String socketId, double bufferId, double offset, double length,
+                             double port, jsi::String address, std::optional<jsi::Object> options) override;
+            
+  // Buffer Management (for zero-copy)
+  jsi::Value createSharedArrayBuffer(jsi::Runtime &rt, double size) override;
+  jsi::Value releaseSharedArrayBuffer(jsi::Runtime &rt, double bufferId) override;
+  jsi::Value getSharedBufferObject(jsi::Runtime &rt, double bufferId) override;
             
   // Network Information
   jsi::Array getLocalIPAddresses(jsi::Runtime &rt) override;
@@ -52,6 +59,9 @@ public:
   
   // Constants
   jsi::Object getConstants(jsi::Runtime &rt) override;
+
+  // TurboModule Invalidation
+  void invalidate();
 
 private:
   // Store the Objective-C module instance to delegate calls to
