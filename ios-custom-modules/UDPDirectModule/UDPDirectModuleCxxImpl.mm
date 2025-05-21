@@ -121,7 +121,7 @@ jsi::Value UDPDirectModuleCxxImpl::createSocket(jsi::Runtime &rt, jsi::Object op
       rt,
       jsi::PropNameID::forAscii(rt, "executor"),
       2,  // resolve, reject
-      [this, options = std::move(options)](jsi::Runtime &runtime,
+      [this, options](jsi::Runtime &runtime,
                                            const jsi::Value &thisValue,
                                            const jsi::Value *args,
                                            size_t count) -> jsi::Value {
@@ -247,7 +247,7 @@ jsi::Value UDPDirectModuleCxxImpl::send(jsi::Runtime &rt, jsi::String socketId, 
       2,  // resolve, reject
       [this, socketId = std::move(socketId), base64Data = std::move(base64Data), 
        portVal, addressVal = std::move(addressVal), 
-       options = std::move(options) // TODO: If options are used, convert jsi::Object to NSDictionary or handle appropriately
+       options // TODO: If options are used, convert jsi::Object to NSDictionary or handle appropriately
       ](
           jsi::Runtime &runtime,
           const jsi::Value &thisValue,
@@ -281,7 +281,7 @@ jsi::Value UDPDirectModuleCxxImpl::sendFromArrayBuffer(jsi::Runtime &rt, jsi::St
       2,  // resolve, reject
       [this, socketId = std::move(socketId), bufferId, offset, length, portVal, 
        addressVal = std::move(addressVal), 
-       options = std::move(options) // TODO: If options are used, convert jsi::Object to NSDictionary or handle appropriately
+       options // TODO: If options are used, convert jsi::Object to NSDictionary or handle appropriately
       ](
           jsi::Runtime &runtime,
           const jsi::Value &thisValue,

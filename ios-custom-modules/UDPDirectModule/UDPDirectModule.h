@@ -99,10 +99,6 @@
   // First priority: React-Codegen folder style (React Native 0.79 standard location)
   #if __has_include("ReactCodegen/UDPDirectModuleSpec/UDPDirectModuleSpec.h")
     #import "ReactCodegen/UDPDirectModuleSpec/UDPDirectModuleSpec.h"
-    // Debug log for locating the spec
-    #ifdef DEBUG
-      #pragma message "Found UDPDirectModuleSpec.h via ReactCodegen/UDPDirectModuleSpec/"
-    #endif
   // Second priority: Direct folder import
   #elif __has_include("UDPDirectModuleSpec/UDPDirectModuleSpec.h")
     #import "UDPDirectModuleSpec/UDPDirectModuleSpec.h"
