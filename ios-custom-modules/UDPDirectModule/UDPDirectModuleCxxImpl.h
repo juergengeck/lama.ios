@@ -6,13 +6,14 @@
 namespace facebook {
 namespace react {
 
+#warning "COMPILING THIS EXACT UDPDirectModuleCxxImpl.h - MARKER 12345"
+
 // Create a concrete implementation of the abstract NativeUdpModuleCxxSpecJSI class
+// The base class is defined in the generated UDPDirectModuleSpecJSI.h (codegen output)
 class UDPDirectModuleCxxImpl : public facebook::react::NativeUdpModuleCxxSpecJSI {
 public:
   UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::CallInvoker> jsInvoker);
-  
-  // Forward all JS method calls to the Objective-C module
-  // These implement the abstract methods from NativeUdpModuleCxxSpecJSI
+  UDPDirectModuleCxxImpl(UDPDirectModule* objcModule);
   
   // Socket Management
   jsi::Value createSocket(jsi::Runtime &rt, jsi::Object options) override;
@@ -21,10 +22,8 @@ public:
   jsi::Value closeAllSockets(jsi::Runtime &rt) override;
   
   // Data Transmission
-  jsi::Value send(jsi::Runtime &rt, jsi::String socketId, jsi::String base64Data,
-            double port, jsi::String address, std::optional<jsi::Object> options) override;
-  jsi::Value sendFromArrayBuffer(jsi::Runtime &rt, jsi::String socketId, double bufferId, double offset, double length,
-                             double port, jsi::String address, std::optional<jsi::Object> options) override;
+  jsi::Value send(jsi::Runtime &rt, jsi::String socketId, jsi::String base64Data, double port, jsi::String address, std::optional<jsi::Object> options) override;
+  jsi::Value sendFromArrayBuffer(jsi::Runtime &rt, jsi::String socketId, double bufferId, double offset, double length, double port, jsi::String address, std::optional<jsi::Object> options) override;
             
   // Buffer Management (for zero-copy)
   jsi::Value createSharedArrayBuffer(jsi::Runtime &rt, double size) override;
@@ -40,12 +39,11 @@ public:
   jsi::Value setTTL(jsi::Runtime &rt, jsi::String socketId, double ttl) override;
   jsi::Value setMulticastTTL(jsi::Runtime &rt, jsi::String socketId, double ttl) override;
   jsi::Value setMulticastLoopback(jsi::Runtime &rt, jsi::String socketId, bool flag) override;
+  jsi::Value setMulticastInterface(jsi::Runtime &rt, jsi::String socketId, jsi::String multicastInterfaceAddress) override;
   
   // Multicast Operations
-  jsi::Value addMembership(jsi::Runtime &rt, jsi::String socketId, 
-                    jsi::String multicastAddress, jsi::String interfaceAddress) override;
-  jsi::Value dropMembership(jsi::Runtime &rt, jsi::String socketId, 
-                    jsi::String multicastAddress, jsi::String interfaceAddress) override;
+  jsi::Value addMembership(jsi::Runtime &rt, jsi::String socketId, jsi::String multicastAddress, jsi::String interfaceAddress) override;
+  jsi::Value dropMembership(jsi::Runtime &rt, jsi::String socketId, jsi::String multicastAddress, jsi::String interfaceAddress) override;
   
   // Event Handling
   jsi::Value setDataEventHandler(jsi::Runtime &rt, jsi::String socketId) override;
@@ -61,10 +59,9 @@ public:
   jsi::Object getConstants(jsi::Runtime &rt) override;
 
   // TurboModule Invalidation
-  void invalidate();
+  void invalidate() {} // Minimal stub for now
 
 private:
-  // Store the Objective-C module instance to delegate calls to
   __weak UDPDirectModule* objcModule_;
 };
 

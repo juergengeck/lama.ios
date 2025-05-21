@@ -128,102 +128,102 @@ const withUdpCompatibilityFix = (config) => {
       console.log(`✅ Created/Updated general RCTDeprecation.h at ${rctDeprecationHeaderPath}`);
 
       // 6. Modify Podfile
-      const podfilePath = path.join(platformProjectRoot, 'Podfile');
-      if (fs.existsSync(podfilePath)) {
-        let podfileContent = fs.readFileSync(podfilePath, 'utf8');
-        const hookMarker = "# UDP Compatibility Fixes post_install hook (managed by withUdpCompatibilityFix)";
-        if (!podfileContent.includes(hookMarker)) {
-          // Construct the Ruby string literals for paths carefully
-          const literalPodsRootPrefixForRuby = "'\${PODS_ROOT}/../../prefix-headers'";
-          const literalCommonPchPathForRuby = "'\${PODS_ROOT}/../../prefix-headers/CommonCompat-prefix.pch'";
+      // const podfilePath = path.join(platformProjectRoot, 'Podfile');
+      // if (fs.existsSync(podfilePath)) {
+      //   let podfileContent = fs.readFileSync(podfilePath, 'utf8');
+      //   const hookMarker = "# UDP Compatibility Fixes post_install hook (managed by withUdpCompatibilityFix)";
+      //   if (!podfileContent.includes(hookMarker)) {
+      //     // Construct the Ruby string literals for paths carefully
+      //     const literalPodsRootPrefixForRuby = "'\${PODS_ROOT}/../../prefix-headers'";
+      //     const literalCommonPchPathForRuby = "'\${PODS_ROOT}/../../prefix-headers/CommonCompat-prefix.pch'";
 
-          const postInstallHook = `
-${hookMarker}
-post_install do |installer|
-  # Targets that need the CommonCompat-prefix.pch for macro fixes
-  prefix_header_targets = ['UDPModule', 'UDPDirectModule', 'llama-rn']
-  
-  # Targets that need specific C++/New Arch/Folly build settings (our own modules)
-  custom_build_settings_targets = ['UDPModule', 'UDPDirectModule', 'llama-rn']
-  
-  installer.pods_project.targets.each do |target|
-    # Apply GCC_PREFIX_HEADER to all designated targets
-    if prefix_header_targets.include?(target.name)
-      target.build_configurations.each do |config|
-        config.build_settings['GCC_PREFIX_HEADER'] = ${literalCommonPchPathForRuby}
-        config.build_settings['GCC_PRECOMPILE_PREFIX_HEADER'] = 'YES'
-        # Mark that PCH was applied for debugging/logging if needed
-        puts "Applied CommonCompat-prefix.pch to target: #{target.name}, config: #{config.name}"
-      end
-    end
+      //     const postInstallHook = `
+      // ${hookMarker}
+      // post_install do |installer|
+      //   # Targets that need the CommonCompat-prefix.pch for macro fixes
+      //   prefix_header_targets = ['UDPModule', 'UDPDirectModule', 'llama-rn']
+      //   
+      //   # Targets that need specific C++/New Arch/Folly build settings (our own modules)
+      //   custom_build_settings_targets = ['UDPModule', 'UDPDirectModule', 'llama-rn']
+      //   
+      //   installer.pods_project.targets.each do |target|
+      //     # Apply GCC_PREFIX_HEADER to all designated targets
+      //     if prefix_header_targets.include?(target.name)
+      //       target.build_configurations.each do |config|
+      //         config.build_settings['GCC_PREFIX_HEADER'] = ${literalCommonPchPathForRuby}
+      //         config.build_settings['GCC_PRECOMPILE_PREFIX_HEADER'] = 'YES'
+      //         # Mark that PCH was applied for debugging/logging if needed
+      //         puts "Applied CommonCompat-prefix.pch to target: #{target.name}, config: #{config.name}"
+      //       end
+      //     end
 
-    # Apply other custom build settings (C++, Folly, Header Search Paths for prefix-headers, etc.)
-    if custom_build_settings_targets.include?(target.name)
-      target.build_configurations.each do |config|
-        config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++20'
-        
-        if config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].is_a?(Array)
-          config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'RCT_NEW_ARCH_ENABLED=1' unless config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].include?('RCT_NEW_ARCH_ENABLED=1')
-        else
-          definitions = ['$(inherited)', 'RCT_NEW_ARCH_ENABLED=1']
-          if config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].is_a?(String) && !config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].include?('$(inherited)')
-            definitions.unshift(config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'])
-          end
-          config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = definitions.uniq
-        end
-        
-        folly_flags = ' -DFOLLY_NO_CONFIG -DFOLLY_MOBILE=1 -DFOLLY_USE_LIBCPP=1 -DFOLLY_CFG_NO_COROUTINES=1'
-        if config.build_settings['OTHER_CFLAGS'].is_a?(Array)
-            config.build_settings['OTHER_CFLAGS'] << folly_flags unless config.build_settings['OTHER_CFLAGS'].join(' ').include?(folly_flags.strip)
-        else
-            current_flags = config.build_settings['OTHER_CFLAGS'] || '$(inherited)'
-            config.build_settings['OTHER_CFLAGS'] = current_flags + folly_flags unless current_flags.include?(folly_flags.strip)
-        end
+      //     # Apply other custom build settings (C++, Folly, Header Search Paths for prefix-headers, etc.)
+      //     if custom_build_settings_targets.include?(target.name)
+      //       target.build_configurations.each do |config|
+      //         config.build_settings['CLANG_CXX_LANGUAGE_STANDARD'] = 'c++20'
+      //         
+      //         if config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].is_a?(Array)
+      //           config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'RCT_NEW_ARCH_ENABLED=1' unless config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].include?('RCT_NEW_ARCH_ENABLED=1')
+      //         else
+      //           definitions = ['$(inherited)', 'RCT_NEW_ARCH_ENABLED=1']
+      //           if config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].is_a?(String) && !config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].include?('$(inherited)')
+      //             definitions.unshift(config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'])
+      //           end
+      //           config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = definitions.uniq
+      //         end
+      //         
+      //         folly_flags = ' -DFOLLY_NO_CONFIG -DFOLLY_MOBILE=1 -DFOLLY_USE_LIBCPP=1 -DFOLLY_CFG_NO_COROUTINES=1'
+      //         if config.build_settings['OTHER_CFLAGS'].is_a?(Array)
+      //             config.build_settings['OTHER_CFLAGS'] << folly_flags unless config.build_settings['OTHER_CFLAGS'].join(' ').include?(folly_flags.strip)
+      //         else
+      //             current_flags = config.build_settings['OTHER_CFLAGS'] || '$(inherited)'
+      //             config.build_settings['OTHER_CFLAGS'] = current_flags + folly_flags unless current_flags.include?(folly_flags.strip)
+      //         end
 
-        header_search_paths = config.build_settings['HEADER_SEARCH_PATHS'] || '$(inherited)'
-        if header_search_paths.is_a?(String)
-          header_search_paths = header_search_paths.split(' ')
-        end
-        custom_prefix_path = ${literalPodsRootPrefixForRuby}
-        
-        header_search_paths.delete(custom_prefix_path)
-        header_search_paths.unshift(custom_prefix_path)
-        config.build_settings['HEADER_SEARCH_PATHS'] = header_search_paths.uniq
-        
-        config.build_settings['UDP_COMPAT_APPLIED'] = 'YES' # General marker for these settings
-      end
-    end
-  end
-end
-`;
+      //         header_search_paths = config.build_settings['HEADER_SEARCH_PATHS'] || '$(inherited)'
+      //         if header_search_paths.is_a?(String)
+      //           header_search_paths = header_search_paths.split(' ')
+      //         end
+      //         custom_prefix_path = ${literalPodsRootPrefixForRuby}
+      //         
+      //         header_search_paths.delete(custom_prefix_path)
+      //         header_search_paths.unshift(custom_prefix_path)
+      //         config.build_settings['HEADER_SEARCH_PATHS'] = header_search_paths.uniq
+      //         
+      //         config.build_settings['UDP_COMPAT_APPLIED'] = 'YES' // General marker for these settings
+      //       end
+      //     end
+      //   end
+      // end
+      // `;
           
-          // Check if there's already a post_install hook
-          if (podfileContent.includes("post_install do |installer|")) {
-            // Find the end of the post_install block
-            const postInstallMatch = podfileContent.match(/post_install\s+do\s+\|installer\|(.*?)end/s);
-            if (postInstallMatch) {
-              // Insert our hook's content right before the end of the existing post_install
-              const existingBlock = postInstallMatch[0];
-              const insertPoint = existingBlock.lastIndexOf("end");
-              const modifiedBlock = existingBlock.slice(0, insertPoint) + "\n  # Added by UDP Compatibility Fix\n  prefix_header_targets = ['UDPModule', 'UDPDirectModule', 'llama-rn']\n\n  installer.pods_project.targets.each do |target|\n    if prefix_header_targets.include?(target.name)\n      target.build_configurations.each do |config|\n        config.build_settings['GCC_PREFIX_HEADER'] = " + literalCommonPchPathForRuby + "\n        config.build_settings['GCC_PRECOMPILE_PREFIX_HEADER'] = 'YES'\n        puts \"Applied CommonCompat-prefix.pch to target: \#{target.name}, config: \#{config.name}\"\n      end\n    end\n  end\n\n  " + existingBlock.slice(insertPoint);
+      //   // Check if there's already a post_install hook
+      //   if (podfileContent.includes("post_install do |installer|")) {
+      //     // Find the end of the post_install block
+      //     const postInstallMatch = podfileContent.match(/post_install\s+do\s+\|installer\|(.*?)end/s);
+      //     if (postInstallMatch) {
+      //       // Insert our hook's content right before the end of the existing post_install
+      //       const existingBlock = postInstallMatch[0];
+      //       const insertPoint = existingBlock.lastIndexOf("end");
+      //       const modifiedBlock = existingBlock.slice(0, insertPoint) + "\n  # Added by UDP Compatibility Fix\n  prefix_header_targets = ['UDPModule', 'UDPDirectModule', 'llama-rn']\n\n  installer.pods_project.targets.each do |target|\n    if prefix_header_targets.include?(target.name)\n      target.build_configurations.each do |config|\n        config.build_settings['GCC_PREFIX_HEADER'] = " + literalCommonPchPathForRuby + "\n        config.build_settings['GCC_PRECOMPILE_PREFIX_HEADER'] = 'YES'\n        puts \"Applied CommonCompat-prefix.pch to target: \#{target.name}, config: \#{config.name}\"\n      end\n    end\n  end\n\n  " + existingBlock.slice(insertPoint);
               
-              podfileContent = podfileContent.replace(existingBlock, modifiedBlock);
-            } else {
-              // Just append our hook
-              podfileContent += "\n" + postInstallHook;
-            }
-          } else {
-            // No existing post_install, add ours
-            podfileContent += "\n" + postInstallHook;
-          }
+      //       podfileContent = podfileContent.replace(existingBlock, modifiedBlock);
+      //     } else {
+      //       // Just append our hook
+      //       podfileContent += "\n" + postInstallHook;
+      //     }
+      //   } else {
+      //     // No existing post_install, add ours
+      //     podfileContent += "\n" + postInstallHook;
+      //   }
           
-          fs.writeFileSync(podfilePath, podfileContent);
-          console.log("✅ Added/Modified UDP Compatibility post_install hook in Podfile");
-        } else {
-          console.log("ℹ️ UDP Compatibility post_install hook already present in Podfile.");
-        }
-      }
-      console.log("✅ UDP Compatibility Fixes applied successfully.");
+      //   fs.writeFileSync(podfilePath, podfileContent);
+      //   console.log("✅ Added/Modified UDP Compatibility post_install hook in Podfile");
+      // } else {
+      //   console.log("ℹ️ UDP Compatibility post_install hook already present in Podfile (or Podfile not found).");
+      // }
+      console.log("ℹ️ Podfile modification for UDP Compatibility Fix is currently BYPASSED in withUdpCompatibilityFix.js.");
+      console.log("✅ UDP Compatibility Fixes applied successfully (excluding Podfile mods).");
       return config;
     },
   ]);

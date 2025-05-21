@@ -19,6 +19,8 @@ const requiredHeaderSearchPaths = [
 // Unique marker for our addition to avoid adding it multiple times
 const headerPatchMarker = '# Add header search paths for UDP and Llama modules (withUdpHeaderPaths)';
 
+const UDP_HEADER_PLUGIN_NAME = "with-udp-header-paths";
+
 /**
  * This plugin adds proper header search paths for UDP modules
  * to ensure compatibility with React Native's new architecture.
@@ -27,73 +29,42 @@ const withUdpHeaderPaths = (config) => {
   return withDangerousMod(config, [
     'ios',
     async (config) => {
-      try {
-        console.log('🔍 Setting up UDP module header search paths');
-        
-        const iosDir = path.join(config.modRequest.platformProjectRoot);
-        const podfilePath = path.join(iosDir, 'Podfile');
-        
-        if (fs.existsSync(podfilePath)) {
-          let podfileContent = fs.readFileSync(podfilePath, 'utf8');
+      console.log("🔧 Applying UDP TurboModule header paths for iOS...");
+      
+      // Now, let's modify the app.json to make sure our plugins are applied correctly
+      const appJsonPath = path.join(config.modRequest.projectRoot, 'app.json');
+      if (fs.existsSync(appJsonPath)) {
+        try {
+          const appJson = JSON.parse(fs.readFileSync(appJsonPath, 'utf8'));
           
-          // Check if we already added UDP header paths
-          if (!podfileContent.includes('# UDP Module-specific header paths')) {
-            console.log('✏️ Adding UDP module header search paths to Podfile');
+          // Ensure expo.plugins section exists
+          if (!appJson.expo) appJson.expo = {};
+          if (!appJson.expo.plugins) appJson.expo.plugins = [];
+          
+          // Check if our plugins are already present
+          const hasUdpHeaderPaths = appJson.expo.plugins.some(plugin => 
+            typeof plugin === 'string' ? plugin === "./plugins/withUdpHeaderPaths" : 
+            (plugin[0] === "./plugins/withUdpHeaderPaths" || plugin.name === "withUdpHeaderPaths"));
+          
+          if (!hasUdpHeaderPaths) {
+            // Add our plugin
+            appJson.expo.plugins.push("./plugins/withUdpHeaderPaths");
             
-            // Add UDP header paths configuration
-            podfileContent = podfileContent.replace(
-              /post_install do \|installer\|/,
-              `post_install do |installer|
-    # UDP Module-specific header paths
-    installer.pods_project.targets.each do |target|
-      if ['UDPModule', 'UDPDirectModule'].include?(target.name)
-        target.build_configurations.each do |config|
-          # Add UDP module headers
-          udp_header_paths = config.build_settings['HEADER_SEARCH_PATHS'] || '$(inherited)'
-          if udp_header_paths.is_a?(String)
-            udp_header_paths = udp_header_paths.split(' ')
-          end
-          
-          # Add specific paths needed for UDP modules
-          paths_to_add = [
-            '"$(PODS_ROOT)/Headers/Public/React-RCTNetwork"',
-            '"$(PODS_ROOT)/Headers/Public/React-TurboModule"',
-            '"$(PODS_ROOT)/Headers/Public/RCTTypeSafety"',
-            '"$(PODS_ROOT)/Headers/Public/React-jsi"',
-            '"$(PODS_ROOT)/Headers/Public/ReactCommon"',
-            '"$(PODS_ROOT)/Headers/Public/RCTDeprecation"'
-          ]
-          
-          paths_to_add.each do |path|
-            udp_header_paths << path unless udp_header_paths.include?(path)
-          end
-          
-          config.build_settings['HEADER_SEARCH_PATHS'] = udp_header_paths
-          
-          # Also ensure proper preprocessor macro for TurboModule
-          if !config.build_settings['GCC_PREPROCESSOR_DEFINITIONS']
-            config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] = ['$(inherited)']
-          end
-          
-          unless config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'].include?('RCT_NEW_ARCH_ENABLED=1')
-            config.build_settings['GCC_PREPROCESSOR_DEFINITIONS'] << 'RCT_NEW_ARCH_ENABLED=1'
-          end
-        end
-      end
-    end`
-            );
-            
-            fs.writeFileSync(podfilePath, podfileContent);
-            console.log('✅ Successfully added UDP module header paths to Podfile');
+            // Write the updated app.json
+            fs.writeFileSync(appJsonPath, JSON.stringify(appJson, null, 2));
+            console.log("✅ Added withUdpHeaderPaths plugin to app.json");
           } else {
-            console.log('✅ UDP module header paths already present in Podfile');
+            console.log("✅ withUdpHeaderPaths plugin already in app.json");
           }
-        } else {
-          console.log('❌ Could not find Podfile to patch');
+        } catch (error) {
+          console.error("❌ Error modifying app.json:", error);
         }
-      } catch (error) {
-        console.error('❌ Error applying UDP header paths fix:', error);
       }
+
+      // We've commented out direct Podfile modifications since they would be overwritten
+      // Instead, we've updated the UDPDirectModule.podspec with comprehensive header paths
+      console.log("✅ Using UDPDirectModule.podspec header search paths instead of Podfile modifications");
+      console.log("🔍 Make sure that ios-custom-modules/UDPDirectModule/UDPDirectModule.podspec has the necessary header paths");
       
       return config;
     },
