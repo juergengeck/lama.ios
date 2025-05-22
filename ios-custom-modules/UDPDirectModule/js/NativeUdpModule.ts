@@ -49,6 +49,7 @@ export interface Spec extends TurboModule {
   setTTL(socketId: string, ttl: number): Promise<void>;
   setMulticastTTL(socketId: string, ttl: number): Promise<void>;
   setMulticastLoopback(socketId: string, flag: boolean): Promise<void>;
+  setMulticastInterface(socketId: string, multicastInterfaceAddress: string): Promise<void>;
   
   // Multicast Operations
   addMembership(socketId: string, multicastAddress: string, interfaceAddress: string): Promise<void>;

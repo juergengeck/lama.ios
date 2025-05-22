@@ -43,6 +43,11 @@
 #include <string>
 #include <memory>
 
+// Add necessary C++ compatibility workarounds
+#include <React/RCTBridge+Private.h>
+#include <ReactCommon/CallInvoker.h>
+#include <ReactCommon/RuntimeExecutor.h>
+
 using namespace facebook;
 using namespace facebook::jsi;
 
@@ -130,18 +135,17 @@ static NSData* _Nullable __unused convertJSIBufferToNSData(Runtime& rt, const Ob
 
 #pragma mark - SharedBufferHostObject Implementation
 
-// Constructor
+// Constructor - store given CallInvoker if provided.
 SharedBufferHostObject::SharedBufferHostObject(
-    facebook::jsi::Runtime& runtime,      // Add runtime parameter
+    facebook::jsi::Runtime& runtime,
     UDPDirectModule *module, 
-    int bufferId,                         // Change NSNumber* to int
+    int bufferId,
     std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker
 )
-    : runtime_(runtime), module_(module), bufferId_(bufferId), jsCallInvoker_(std::move(jsCallInvoker)) { // Initialize all members
-    // It's important that `module_` is a raw pointer to the Objective-C module.
-    // We do not want this C++ HostObject to manage the lifecycle of the ObjC module.
-    // The module_ pointer is assumed to be valid for the lifetime of this HostObject.
-    // Typically, HostObjects are tied to a JSI runtime which is tied to a bridge/module instance.
+    : runtime_(runtime), module_(module), bufferId_(bufferId) {
+    if (jsCallInvoker) {
+        jsCallInvoker_ = jsCallInvoker;
+    }
 }
 
 // Destructor
@@ -190,62 +194,52 @@ Value SharedBufferHostObject::get(Runtime& rt, const PropNameID& name) {
                     throw JSError(runtime, "SharedBufferHostObject: Native module instance is null.");
                 }
 
-                // Ask the Objective-C module for the actual NSMutableData*
-                // This call must be dispatched to the module's methodQueue if it interacts with mutable state
-                // or if module_ itself is not thread-safe for this call from any JSI thread.
                 // For simplicity here, we assume getModifiableBufferWithId is safe or dispatched internally by module.
                 // However, for mutable operations or state access, dispatching is safer:
                 // Example of dispatching (conceptual, actual implementation might vary based on jsCallInvoker_):
                 // std::weak_ptr<CallInvoker> weakJsCallInvoker = jsCallInvoker_;
                 // auto strongModule = module_; // Capture module by value if it could be nilled, or ensure it cannot.
-                // dispatch_async(strongModule.methodQueue, ^{ /* ... get buffer ... */ });
-                // But since getModifiableBufferWithId is synchronous and expected to return data now:
                 
-                NSMutableData* nativeBuffer = [module_ getModifiableBufferWithId:@(bufferId_)];
-
-                if (!nativeBuffer) {
-                    throw JSError(runtime, "SharedBufferHostObject: Native buffer not found for ID " + std::to_string(bufferId_));
+                // Obtain native buffer
+                NSMutableData* buffer = [module_ getModifiableBufferWithId:@(bufferId_)];
+                if (!buffer) {
+                    throw JSError(runtime, "Buffer not found or no longer available");
                 }
 
-                // IMPORTANT: Ensure the Objective-C module knows JS has acquired this buffer for zero-copy view
-                // This helps ObjC module to manage buffer state (e.g., not to release it prematurely if it was for receive)
-                [module_ jsDidAcquireReceivedBuffer:@(bufferId_)];
+                void* data = buffer.mutableBytes;
+                size_t size = buffer.length;
 
-                // Create a finalizer lambda that will be called when the ArrayBuffer is garbage collected.
-                // This finalizer should notify the Objective-C module that JS is done with the buffer.
-                std::function<void()> finalizer_lambda = [capturedModule = module_, capturedBufferId = bufferId_]() {
-                    if (capturedModule) {
-                        // Dispatch to the module's queue to ensure thread safety for jsDidReleaseBufferId
-                        // This is crucial because the finalizer can be called from any thread (GC thread).
-                        // Assuming module_ has a methodQueue property or similar for dispatching.
-                        // UDPDirectModule* strongModule = capturedModule; // Ensure it's valid in block
-                        dispatch_async([capturedModule methodQueue], ^{
-                            [capturedModule jsDidReleaseBufferId:@(capturedBufferId)];
-                        });
-                    }
+                // Use manual `new` instead of `std::make_shared` to avoid allocator-related copy/move
+                // requirements that were triggering build errors with libc++'s implementation.
+                std::shared_ptr<ExternalMutableBuffer> externalBuffer{
+                    new ExternalMutableBuffer(
+                        data,
+                        size,
+                        [module = module_, idCopy = bufferId_]() {
+                            if (module) {
+                                [module jsDidReleaseBufferId:@(idCopy)];
+                            }
+                        }
+                    )
                 };
-                
-                // Create the ExternalMutableBuffer, which implements jsi::MutableBuffer
-                auto externalBuffer = std::make_shared<facebook::react::ExternalMutableBuffer>(nativeBuffer, finalizer_lambda);
 
-                // Construct the jsi::ArrayBuffer directly using its constructor
-                return facebook::jsi::ArrayBuffer(runtime, std::move(externalBuffer));
+                // Construct ArrayBuffer backed by external buffer
+                auto arrayBuffer = ArrayBuffer(runtime, externalBuffer);
+                return arrayBuffer;
             }
         );
     }
+
+    // Default case
     return Value::undefined();
 }
 
-// Set a JSI property
-void SharedBufferHostObject::set(
-  Runtime& rt,
-  const PropNameID& name,
-  const Value& value
-) {
-  auto propName = name.utf8(rt);
-  // Allow setting properties? For a direct buffer, probably not unless we implement resizing etc.
-  // For now, make it read-only essentially by logging and not throwing.
-  RCTLogInfo(@"SharedBufferHostObject: Ignoring property set for '%s' on bufferId %d", propName.c_str(), bufferId_);
+// JSI set method
+void SharedBufferHostObject::set(Runtime& rt, const PropNameID& name, const Value& value) {
+    // Most properties are read-only, but we could implement setters here if needed
+    std::string propName = name.utf8(rt);
+    
+    // Currently no writable properties
 }
 
 #pragma clang diagnostic pop  // Close the pragma directive opened at the top 

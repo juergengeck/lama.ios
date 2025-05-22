@@ -22,6 +22,7 @@ const withRCTDeprecationPod = require('./withRCTDeprecationPod');
 const withLlamaRn = require('./withLlamaRn'); 
 const withLlamaRnFabricBuildSettings = require('./withLlamaRnFabricBuildSettings');
 const withPodfileFixForFrameworkIssues = require('./withPodfileFixForFrameworkIssues');
+const withFollyCoroutinesFix = require('./withFollyCoroutinesFix');
 
 // Import external plugins that haven't been moved yet
 const withLlamaModuleDisable = require('../llama-module-disable-plugin');
@@ -45,6 +46,7 @@ module.exports = {
   withLlamaRn,
   withLlamaRnFabricBuildSettings,
   withPodfileFixForFrameworkIssues,
+  withFollyCoroutinesFix,
   
   // Legacy plugins (still need to be moved)
   withLlamaModuleDisable,

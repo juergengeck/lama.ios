@@ -14,6 +14,21 @@ if File.exist?(package_json_path)
   end
 end
 
+header_paths_list = [
+  "$(inherited)", # Must be first and unquoted
+  "\"$(PROJECT_DIR)/build/generated/ios\"", # Path relative to xcodeproj
+  "\"$(PODS_ROOT)/Headers/Public/ReactCommon\"",       # For C++ TurboModule.h
+  "\"$(PODS_ROOT)/Headers/Public/React-bridging\"",
+  "\"$(PODS_ROOT)/Headers/Public/RCTTypeSafety\"",
+  "\"$(PODS_ROOT)/Headers/Public/RCTRequired\"",
+  "\"$(PODS_ROOT)/Headers/Public/React-NativeModulesApple\"", # For ObjC RCTTurboModule.h
+  "\"$(PODS_ROOT)/Headers/Public/FBLazyVector\"",             # For FBLazyVector.h (from Folly)
+  # Adding direct node_module paths for robustness, mirroring what post_install often tries to do
+  "\"$(PODS_ROOT)/../node_modules/react-native/React\"",
+  "\"$(PODS_ROOT)/../node_modules/react-native/ReactApple\"",
+  "\"$(PODS_ROOT)/../node_modules/react-native/ReactCommon\"" # Redundant given the Public/ReactCommon above, but kept for safety
+]
+
 Pod::Spec.new do |s|
   s.name           = 'UDPDirectModule'
   s.version        = version
@@ -32,26 +47,9 @@ Pod::Spec.new do |s|
 
   s.pod_target_xcconfig = {
     'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
-    'HEADER_SEARCH_PATHS' => [
-      '"$(inherited)"',
-      # Path to this module's own codegen-generated JSI spec header
-      '"$(PODS_ROOT)/../../ios/build/generated/ios"',
-      # Paths for React Native core headers
-      '"$(PODS_ROOT)/Headers/Public/ReactCommon"',
-      '"$(PODS_ROOT)/Headers/Public/RCTTypeSafety"',
-      '"$(PODS_ROOT)/Headers/Public/RCTRequired"',
-      '"$(PODS_ROOT)/Headers/Public/React-NativeModulesApple"',
-      # It's good practice to also include the private headers,
-      # as sometimes React Native internal modules might reference them.
-      # These often mirror the public ones but can contain more.
-      '"$(PODS_ROOT)/Headers/Private/ReactCommon"',
-      '"$(PODS_ROOT)/Headers/Private/RCTTypeSafety"',
-      '"$(PODS_ROOT)/Headers/Private/RCTRequired"',
-      '"$(PODS_ROOT)/Headers/Private/React-NativeModulesApple"',
-    ],
+    'HEADER_SEARCH_PATHS' => header_paths_list.join(' '),
     'OTHER_CPLUSPLUSFLAGS' => '-DFOLLY_NO_CONFIG -DFOLLY_MOBILE=1 -DFOLLY_USE_LIBCPP=1 -Wno-comma -Wno-shorten-64-to-32',
-    # Ensure New Architecture is enabled for this module
-    'GCC_PREPROCESSOR_DEFINITIONS' => ['$(inherited)', 'RCT_NEW_ARCH_ENABLED=1'],
+    # GCC_PREPROCESSOR_DEFINITIONS will be handled by the withPodfileFixForFrameworkIssues.js plugin
     'CLANG_ENABLE_MODULES' => 'YES',
   }
 

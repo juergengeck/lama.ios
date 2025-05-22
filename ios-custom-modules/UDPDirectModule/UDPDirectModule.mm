@@ -158,6 +158,20 @@ static UDPDirectModule *sharedInstance = nil;
     return sharedInstance;
 }
 
+// Method to set the bridge on the shared instance
++ (void)setBridgeForSharedInstance:(RCTBridge *)bridge {
+    if (sharedInstance && !sharedInstance.bridge) {
+        UDP_LOG(@"Setting bridge for UDPDirectModule sharedInstance");
+        [sharedInstance setValue:bridge forKey:@"bridge"];
+        // RCTEventEmitter also needs a methodQueue, ensure it's set if bridge is set.
+        // However, our init method already sets up a methodQueue, so this should be fine.
+    } else if (sharedInstance && sharedInstance.bridge) {
+        UDP_LOG(@"Bridge for UDPDirectModule sharedInstance is already set.");
+    } else {
+        UDP_ERROR(@"Cannot set bridge: sharedInstance is nil.");
+    }
+}
+
 - (instancetype)init {
     self = [super init];
     if (self) {
@@ -216,7 +230,10 @@ static UDPDirectModule *sharedInstance = nil;
     @"udpDirect",             // General event name for all UDP direct events
     @"directMessage",         // Prefix for socket-specific events - will be appended with socketId
     @"directError",           // UDP direct error events
-    @"directStatus"           // UDP direct status events
+    @"directStatus",          // UDP direct status events
+    @"message",               // Added for generic message handling by JS
+    @"error",                 // Added for generic error handling by JS
+    @"close"                  // Added for socket close events
   ];
 }
 
@@ -270,6 +287,9 @@ static UDPDirectModule *sharedInstance = nil;
   UDP_ERROR(@"Sending error event: %@", event);
   [self sendEventWithName:@"directError" body:event];
   
+  // Also send a generic "error" event for JS listeners
+  [self sendEventWithName:@"error" body:event];
+
   // Also send socket-specific event if we have a socket ID
   if (socketId) {
     NSString *specificErrorEventName = [NSString stringWithFormat:@"directError-%@", socketId];
@@ -327,10 +347,7 @@ static UDPDirectModule *sharedInstance = nil;
 
     // Allocation done – return socketId.  Caller *must* invoke `bind` and
     // _then_ `beginReceiving` will be handled automatically inside `bind`.
-    resolve(@{
-        @"socketId": [newSocketId stringValue], // Convert NSNumber to NSString
-        @"status": @"created"
-    });
+    resolve([newSocketId stringValue]); // Resolve with NSString directly
 
   } @catch (NSException *exception) {
       UDP_ERROR(@"[GCD] Exception in createSocket: %@", exception.reason);
@@ -1225,6 +1242,15 @@ withFilterContext:(nullable id)filterContext {
                              @"host": senderHost ? senderHost : [NSNull null],
                              @"port": @(senderPort)
                            }];
+        // Also emit a generic "message" event for JS listeners
+        [self sendEventWithName:@"message"
+                           body:@{
+                             @"socketId": socketId,
+                             @"data": newBufferId, // For now, pass bufferId, JS might need to adapt or we refine this payload
+                             @"address": senderHost ? senderHost : [NSNull null],
+                             @"port": @(senderPort),
+                             @"family": (sock.isIPv6 ? @"IPv6" : @"IPv4") // Add family
+                           }];
     }
 }
 
@@ -1328,13 +1354,25 @@ withFilterContext:(nullable id)filterContext {
         [self->_asyncSockets removeObjectForKey:sockId];
         [self->_socketInfo removeObjectForKey:sockId]; // Also remove associated info
         
+        NSMutableDictionary *closeEventBody = [NSMutableDictionary dictionary];
+        closeEventBody[@"socketId"] = sockId;
+
         if (error) {
             self->_socketStatus[sockId] = UDPSocketStatusError;
-            [self sendUDPErrorEvent:UDP_ERR_SOCKET_CLOSED socketId:sockId error:error];
+            [self sendUDPErrorEvent:UDP_ERR_SOCKET_CLOSED socketId:sockId error:error]; // This already sends 'directError' and 'error'
+            closeEventBody[@"error"] = @{
+                @"code": @(error.code),
+                @"message": error.localizedDescription
+            };
         } else {
             self->_socketStatus[sockId] = UDPSocketStatusClosed;
             // Optionally send a status event for clean closure
             // [self sendUDPEvent:@{@"type": @"status", @"status": @"closed", @"socketId": sockId} forSocketId:sockId];
+        }
+
+        // Emit the generic "close" event
+        if (_hasListeners) {
+            [self sendEventWithName:@"close" body:closeEventBody];
         }
 
         // Reject any pending send promises for this socket
@@ -1657,6 +1695,405 @@ RCT_EXPORT_METHOD(closeAllSockets:(RCTPromiseResolveBlock)resolve
     NSString *errMsg = [NSString stringWithFormat:@"Exception in forciblyReleasePort for port %@: %@", port, exception.reason];
     UDP_ERROR(@"[GCD] %@", errMsg);
     reject(@"EXCEPTION_IN_FORCE_RELEASE", errMsg, [NSError errorWithDomain:@"UDPDirectModule" code:-1 userInfo:@{NSLocalizedDescriptionKey: errMsg}]);
+  }
+}
+
+/**
+ * Implementation for getSharedBufferObjectForJSI - allows direct JSI access to buffer
+ */
+- (id)getSharedBufferObjectForJSI:(NSNumber *)bufferId runtime:(facebook::jsi::Runtime *)runtime {
+  if (!bufferId || !runtime) {
+    UDP_ERROR(@"[JSI] getSharedBufferObjectForJSI: Invalid parameters (bufferId: %@, runtime: %p)", bufferId, runtime);
+    return nil;
+  }
+  
+  @synchronized(self) {
+    NSMutableData *buffer = _buffers[bufferId];
+    NSNumber *status = _bufferStatus[bufferId];
+    
+    if (!buffer || !status) {
+      UDP_ERROR(@"[JSI] getSharedBufferObjectForJSI: Buffer %@ not found or status missing", bufferId);
+      return nil;
+    }
+    
+    // Check if buffer is ready for JS access
+    if ([status isEqual:UDPBufferStatusReadyForJSAccess] || [status isEqual:UDPBufferStatusInUseByJS]) {
+      // Create SharedBufferHostObject with the buffer
+      // Note: This needs to be properly implemented in C++ context
+      #ifdef __cplusplus
+      try {
+        SharedBufferHostObject* hostObject = new SharedBufferHostObject(
+          *runtime, 
+          self, 
+          [bufferId intValue],
+          nullptr
+        );
+        
+        // Mark the buffer as in use by JS
+        _bufferStatus[bufferId] = UDPBufferStatusInUseByJS;
+        
+        return (__bridge id)hostObject;
+      } catch (const std::exception& e) {
+        UDP_ERROR(@"[JSI] getSharedBufferObjectForJSI: Exception creating SharedBufferHostObject: %s", e.what());
+        return nil;
+      }
+      #else
+      UDP_ERROR(@"[JSI] getSharedBufferObjectForJSI: C++ context not available");
+      return nil;
+      #endif
+    } else {
+      UDP_ERROR(@"[JSI] getSharedBufferObjectForJSI: Buffer %@ not in appropriate state for JS access (status: %@)", bufferId, status);
+      return nil;
+    }
+  }
+}
+
+/**
+ * Implementation for getSharedBufferObjectAsync - async version of getSharedBufferObjectForJSI
+ */
+- (void)getSharedBufferObjectAsync:(NSNumber *)bufferId 
+                           resolve:(RCTPromiseResolveBlock)resolve 
+                            reject:(RCTPromiseRejectBlock)reject 
+                           runtime:(facebook::jsi::Runtime *)runtime {
+  if (!bufferId || !runtime) {
+    NSString *errorMsg = [NSString stringWithFormat:@"Invalid parameters (bufferId: %@, runtime: %p)", bufferId, runtime];
+    UDP_ERROR(@"[JSI] getSharedBufferObjectAsync: %@", errorMsg);
+    reject(@"INVALID_PARAMS", errorMsg, nil);
+    return;
+  }
+  
+  // Dispatch to method queue to ensure thread safety
+  dispatch_async(self.methodQueue, ^{
+    @synchronized(self) {
+      NSMutableData *buffer = self->_buffers[bufferId];
+      NSNumber *status = self->_bufferStatus[bufferId];
+      
+      if (!buffer || !status) {
+        NSString *errorMsg = [NSString stringWithFormat:@"Buffer %@ not found or status missing", bufferId];
+        UDP_ERROR(@"[JSI] getSharedBufferObjectAsync: %@", errorMsg);
+        reject(@"BUFFER_NOT_FOUND", errorMsg, nil);
+        return;
+      }
+      
+      // Check if buffer is ready for JS access
+      if ([status isEqual:UDPBufferStatusReadyForJSAccess] || [status isEqual:UDPBufferStatusInUseByJS]) {
+        // Create SharedBufferHostObject with the buffer
+        // For async, we resolve with the bufferId and let the C++ layer create the host object
+        self->_bufferStatus[bufferId] = UDPBufferStatusInUseByJS;
+        resolve(bufferId);
+      } else {
+        NSString *errorMsg = [NSString stringWithFormat:@"Buffer %@ not in appropriate state for JS access (status: %@)", bufferId, status];
+        UDP_ERROR(@"[JSI] getSharedBufferObjectAsync: %@", errorMsg);
+        reject(@"INVALID_BUFFER_STATE", errorMsg, nil);
+      }
+    }
+  });
+}
+
+/**
+ * Implementation for setMulticastInterface - configure multicast interface for socket
+ */
+- (void)setMulticastInterface:(NSNumber *)socketId
+   multicastInterfaceAddress:(NSString *)multicastInterfaceAddress
+                     resolve:(RCTPromiseResolveBlock)resolve
+                      reject:(RCTPromiseRejectBlock)reject {
+  UDP_LOG(@"[GCD] Attempting to set Multicast Interface to %@ for socket %@", multicastInterfaceAddress, socketId);
+  
+  @try {
+    GCDAsyncUdpSocket *udpSocket;
+    @synchronized(self) {
+      udpSocket = self->_asyncSockets[socketId];
+    }
+    
+    if (!udpSocket) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ not found for setting Multicast Interface.", socketId];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+      return;
+    }
+    
+    int fd4 = [udpSocket socket4FD];
+    int fd6 = [udpSocket socket6FD];
+    BOOL success = YES;
+    int errCode = 0;
+    
+    // Convert interface address to network format
+    struct in_addr addr4;
+    struct in6_addr addr6;
+    
+    if (fd4 != -1) {
+      // Set IPv4 multicast interface
+      if (inet_pton(AF_INET, [multicastInterfaceAddress UTF8String], &addr4) == 1) {
+        if (setsockopt(fd4, IPPROTO_IP, IP_MULTICAST_IF, &addr4, sizeof(addr4)) < 0) {
+          errCode = errno;
+          success = NO;
+          UDP_ERROR(@"[GCD] Failed to set IP_MULTICAST_IF for socket %@ (IPv4 FD: %d): %s", socketId, fd4, strerror(errCode));
+        }
+      } else {
+        UDP_ERROR(@"[GCD] Invalid IPv4 address format for multicast interface: %@", multicastInterfaceAddress);
+        success = NO;
+      }
+    }
+    
+    if (fd6 != -1) {
+      // Set IPv6 multicast interface (uses interface index, not address)
+      // For simplicity, we'll just use interface 0 (default) for now
+      unsigned int ifIndex = 0; // Use default interface
+      if (setsockopt(fd6, IPPROTO_IPV6, IPV6_MULTICAST_IF, &ifIndex, sizeof(ifIndex)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to set IPV6_MULTICAST_IF for socket %@ (IPv6 FD: %d): %s", socketId, fd6, strerror(errCode));
+      }
+    }
+    
+    if (fd4 == -1 && fd6 == -1) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ has no valid IPv4 or IPv6 file descriptor for setMulticastInterface.", socketId];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+      return;
+    }
+    
+    if (!success) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Failed to set Multicast Interface to %@ for socket %@ (errno %d: %s)", multicastInterfaceAddress, socketId, errCode, strerror(errCode)];
+      NSError *nsErr = [NSError errorWithDomain:@"UDPDirectModule" code:errCode userInfo:@{NSLocalizedDescriptionKey: errorMsg}];
+      reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsErr);
+      return;
+    }
+    
+    UDP_LOG(@"[GCD] Socket %@ Multicast Interface successfully set to %@", socketId, multicastInterfaceAddress);
+    resolve(@YES);
+    
+  } @catch (NSException *exception) {
+    NSString *errorMsg = [NSString stringWithFormat:@"Exception setting Multicast Interface for socket %@: %@", socketId, exception.reason];
+    UDP_ERROR(@"[GCD] %@", errorMsg);
+    NSError *nsError = [NSError errorWithDomain:@"UDPDirectModule" code:-1 userInfo:@{NSLocalizedDescriptionKey: errorMsg, @"exceptionName": exception.name}];
+    reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsError);
+  }
+}
+
+/**
+ * Implementation for addMembership - join a multicast group with specified interface
+ */
+- (void)addMembership:(NSNumber *)socketId
+     multicastAddress:(NSString *)multicastAddress
+    interfaceAddress:(nullable NSString *)interfaceAddress
+             resolve:(RCTPromiseResolveBlock)resolve
+              reject:(RCTPromiseRejectBlock)reject {
+  UDP_LOG(@"[GCD] Attempting to add membership to multicast group %@ using interface %@ for socket %@", 
+          multicastAddress, interfaceAddress ?: @"default", socketId);
+  
+  @try {
+    // Use the existing joinMulticastGroup implementation if interfaceAddress is nil
+    if (interfaceAddress == nil) {
+      [self joinMulticastGroup:socketId address:multicastAddress resolve:resolve reject:reject];
+      return;
+    }
+    
+    GCDAsyncUdpSocket *udpSocket;
+    @synchronized(self) {
+      udpSocket = self->_asyncSockets[socketId];
+    }
+    
+    if (!udpSocket) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ not found for adding multicast membership.", socketId];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+      return;
+    }
+    
+    int fd4 = [udpSocket socket4FD];
+    int fd6 = [udpSocket socket6FD];
+    BOOL success = YES;
+    int errCode = 0;
+    
+    if (fd4 != -1) {
+      // IPv4 multicast membership
+      struct ip_mreq mreq;
+      // Set multicast group address
+      if (inet_pton(AF_INET, [multicastAddress UTF8String], &mreq.imr_multiaddr) != 1) {
+        NSString *errorMsg = [NSString stringWithFormat:@"Invalid IPv4 multicast group address format: %@", multicastAddress];
+        UDP_ERROR(@"[GCD] %@", errorMsg);
+        reject(UDP_ERR_INVALID_ADDRESS, errorMsg, nil);
+        return;
+      }
+      
+      // Set interface address
+      if (interfaceAddress) {
+        if (inet_pton(AF_INET, [interfaceAddress UTF8String], &mreq.imr_interface) != 1) {
+          NSString *errorMsg = [NSString stringWithFormat:@"Invalid IPv4 interface address format: %@", interfaceAddress];
+          UDP_ERROR(@"[GCD] %@", errorMsg);
+          reject(UDP_ERR_INVALID_ADDRESS, errorMsg, nil);
+          return;
+        }
+      } else {
+        mreq.imr_interface.s_addr = INADDR_ANY; // Use default interface
+      }
+      
+      if (setsockopt(fd4, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to add IPv4 multicast membership for socket %@ (errno %d: %s)", socketId, errCode, strerror(errCode));
+      }
+    }
+    
+    if (fd6 != -1) {
+      // IPv6 multicast membership (simplified implementation)
+      struct ipv6_mreq mreq6;
+      // Set multicast group address
+      if (inet_pton(AF_INET6, [multicastAddress UTF8String], &mreq6.ipv6mr_multiaddr) != 1) {
+        NSString *errorMsg = [NSString stringWithFormat:@"Invalid IPv6 multicast group address format: %@", multicastAddress];
+        UDP_ERROR(@"[GCD] %@", errorMsg);
+        reject(UDP_ERR_INVALID_ADDRESS, errorMsg, nil);
+        return;
+      }
+      
+      // Set interface index (0 = default)
+      mreq6.ipv6mr_interface = 0;
+      
+      if (setsockopt(fd6, IPPROTO_IPV6, IPV6_JOIN_GROUP, &mreq6, sizeof(mreq6)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to add IPv6 multicast membership for socket %@ (errno %d: %s)", socketId, errCode, strerror(errCode));
+      }
+    }
+    
+    if (fd4 == -1 && fd6 == -1) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ has no valid IPv4 or IPv6 file descriptor for adding multicast membership.", socketId];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+      return;
+    }
+    
+    if (!success) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Failed to add multicast membership to group %@ for socket %@ (errno %d: %s)", 
+                           multicastAddress, socketId, errCode, strerror(errCode)];
+      NSError *nsErr = [NSError errorWithDomain:@"UDPDirectModule" code:errCode userInfo:@{NSLocalizedDescriptionKey: errorMsg}];
+      reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsErr);
+      return;
+    }
+    
+    UDP_LOG(@"[GCD] Socket %@ successfully joined multicast group %@ using interface %@", 
+            socketId, multicastAddress, interfaceAddress ?: @"default");
+    resolve(@YES);
+    
+  } @catch (NSException *exception) {
+    NSString *errorMsg = [NSString stringWithFormat:@"Exception adding multicast membership for socket %@: %@", socketId, exception.reason];
+    UDP_ERROR(@"[GCD] %@", errorMsg);
+    NSError *nsError = [NSError errorWithDomain:@"UDPDirectModule" code:-1 userInfo:@{NSLocalizedDescriptionKey: errorMsg, @"exceptionName": exception.name}];
+    reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsError);
+  }
+}
+
+/**
+ * Implementation for dropMembership - leave a multicast group with specified interface
+ */
+- (void)dropMembership:(NSNumber *)socketId
+      multicastAddress:(NSString *)multicastAddress
+     interfaceAddress:(nullable NSString *)interfaceAddress
+              resolve:(RCTPromiseResolveBlock)resolve
+               reject:(RCTPromiseRejectBlock)reject {
+  UDP_LOG(@"[GCD] Attempting to drop membership from multicast group %@ using interface %@ for socket %@", 
+          multicastAddress, interfaceAddress ?: @"default", socketId);
+  
+  @try {
+    // Use the existing leaveMulticastGroup implementation if interfaceAddress is nil
+    if (interfaceAddress == nil) {
+      [self leaveMulticastGroup:socketId address:multicastAddress resolve:resolve reject:reject];
+      return;
+    }
+    
+    GCDAsyncUdpSocket *udpSocket;
+    @synchronized(self) {
+      udpSocket = self->_asyncSockets[socketId];
+    }
+    
+    if (!udpSocket) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ not found for dropping multicast membership.", socketId];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+      return;
+    }
+    
+    int fd4 = [udpSocket socket4FD];
+    int fd6 = [udpSocket socket6FD];
+    BOOL success = YES;
+    int errCode = 0;
+    
+    if (fd4 != -1) {
+      // IPv4 multicast membership
+      struct ip_mreq mreq;
+      // Set multicast group address
+      if (inet_pton(AF_INET, [multicastAddress UTF8String], &mreq.imr_multiaddr) != 1) {
+        NSString *errorMsg = [NSString stringWithFormat:@"Invalid IPv4 multicast group address format: %@", multicastAddress];
+        UDP_ERROR(@"[GCD] %@", errorMsg);
+        reject(UDP_ERR_INVALID_ADDRESS, errorMsg, nil);
+        return;
+      }
+      
+      // Set interface address
+      if (interfaceAddress) {
+        if (inet_pton(AF_INET, [interfaceAddress UTF8String], &mreq.imr_interface) != 1) {
+          NSString *errorMsg = [NSString stringWithFormat:@"Invalid IPv4 interface address format: %@", interfaceAddress];
+          UDP_ERROR(@"[GCD] %@", errorMsg);
+          reject(UDP_ERR_INVALID_ADDRESS, errorMsg, nil);
+          return;
+        }
+      } else {
+        mreq.imr_interface.s_addr = INADDR_ANY; // Use default interface
+      }
+      
+      if (setsockopt(fd4, IPPROTO_IP, IP_DROP_MEMBERSHIP, &mreq, sizeof(mreq)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to drop IPv4 multicast membership for socket %@ (errno %d: %s)", socketId, errCode, strerror(errCode));
+      }
+    }
+    
+    if (fd6 != -1) {
+      // IPv6 multicast membership (simplified implementation)
+      struct ipv6_mreq mreq6;
+      // Set multicast group address
+      if (inet_pton(AF_INET6, [multicastAddress UTF8String], &mreq6.ipv6mr_multiaddr) != 1) {
+        NSString *errorMsg = [NSString stringWithFormat:@"Invalid IPv6 multicast group address format: %@", multicastAddress];
+        UDP_ERROR(@"[GCD] %@", errorMsg);
+        reject(UDP_ERR_INVALID_ADDRESS, errorMsg, nil);
+        return;
+      }
+      
+      // Set interface index (0 = default)
+      mreq6.ipv6mr_interface = 0;
+      
+      if (setsockopt(fd6, IPPROTO_IPV6, IPV6_LEAVE_GROUP, &mreq6, sizeof(mreq6)) < 0) {
+        errCode = errno;
+        success = NO;
+        UDP_ERROR(@"[GCD] Failed to drop IPv6 multicast membership for socket %@ (errno %d: %s)", socketId, errCode, strerror(errCode));
+      }
+    }
+    
+    if (fd4 == -1 && fd6 == -1) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Socket %@ has no valid IPv4 or IPv6 file descriptor for dropping multicast membership.", socketId];
+      UDP_ERROR(@"[GCD] %@", errorMsg);
+      reject(UDP_ERR_SOCKET_NOT_FOUND, errorMsg, [NSError errorWithDomain:@"UDPDirectModule" code:404 userInfo:@{NSLocalizedDescriptionKey: errorMsg}]);
+      return;
+    }
+    
+    if (!success) {
+      NSString *errorMsg = [NSString stringWithFormat:@"Failed to drop multicast membership from group %@ for socket %@ (errno %d: %s)", 
+                           multicastAddress, socketId, errCode, strerror(errCode)];
+      NSError *nsErr = [NSError errorWithDomain:@"UDPDirectModule" code:errCode userInfo:@{NSLocalizedDescriptionKey: errorMsg}];
+      reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsErr);
+      return;
+    }
+    
+    UDP_LOG(@"[GCD] Socket %@ successfully left multicast group %@ using interface %@", 
+            socketId, multicastAddress, interfaceAddress ?: @"default");
+    resolve(@YES);
+    
+  } @catch (NSException *exception) {
+    NSString *errorMsg = [NSString stringWithFormat:@"Exception dropping multicast membership for socket %@: %@", socketId, exception.reason];
+    UDP_ERROR(@"[GCD] %@", errorMsg);
+    NSError *nsError = [NSError errorWithDomain:@"UDPDirectModule" code:-1 userInfo:@{NSLocalizedDescriptionKey: errorMsg, @"exceptionName": exception.name}];
+    reject(UDP_ERR_INTERNAL_EXCEPTION, errorMsg, nsError);
   }
 }
 

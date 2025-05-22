@@ -1,10 +1,13 @@
 #pragma once
 
-#import "UDPDirectModuleSpecJSI.h"
+#include "UDPDirectModuleSpecJSI.h"
 #import "UDPDirectModule.h"
 
 namespace facebook {
 namespace react {
+
+// Forward declare RCTBridge
+@class RCTBridge;
 
 #warning "COMPILING THIS EXACT UDPDirectModuleCxxImpl.h - MARKER 12345"
 
@@ -12,7 +15,7 @@ namespace react {
 // The base class is defined in the generated UDPDirectModuleSpecJSI.h (codegen output)
 class UDPDirectModuleCxxImpl : public facebook::react::NativeUdpModuleCxxSpecJSI {
 public:
-  UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::CallInvoker> jsInvoker);
+  UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::CallInvoker> jsInvoker, RCTBridge *bridge);
   UDPDirectModuleCxxImpl(UDPDirectModule* objcModule);
   
   // Socket Management
@@ -58,8 +61,8 @@ public:
   // Constants
   jsi::Object getConstants(jsi::Runtime &rt) override;
 
-  // TurboModule Invalidation
-  void invalidate() {} // Minimal stub for now
+  // TurboModule Invalidation - REMOVED invalidate() as it's not in base TurboModule for this RN version
+  // void invalidate() override;
 
 private:
   __weak UDPDirectModule* objcModule_;

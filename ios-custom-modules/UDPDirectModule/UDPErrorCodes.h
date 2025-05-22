@@ -12,6 +12,7 @@ static NSString * const UDP_ERR_SOCKET_CLOSED          = @"ERR_SOCKET_CLOSED";  
 // Parameter validation
 static NSString * const UDP_ERR_INVALID_ARGUMENTS      = @"ERR_INVALID_ARGUMENTS";
 static NSString * const UDP_ERR_INVALID_BASE64         = @"ERR_INVALID_BASE64";
+static NSString * const UDP_ERR_INVALID_ADDRESS      = @"ERR_INVALID_ADDRESS";
 
 // System failures
 static NSString * const UDP_ERR_BIND_FAILED            = @"ERR_BIND_FAILED";

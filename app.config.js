@@ -1,5 +1,5 @@
 const withUDPDirectModule = require('./plugins/udp-direct-module-plugin');
-const { withRNDeprecationFix } = require('./plugins');
+const { withRNDeprecationFix, withPodfileFixForFrameworkIssues, withFollyCoroutinesFix } = require('./plugins');
 // Remove all "fix" plugins that try to patch React Native internals
 const withLlamaRnPlugin = require('./llama-rn-plugin');
 
@@ -16,6 +16,10 @@ module.exports = ({ config }) => {
   
   // Ensure RCTDeprecation header search paths are patched for Interface Builder
   config.plugins.push(withRNDeprecationFix);
+  config.plugins.push(withPodfileFixForFrameworkIssues);
+  
+  // Add the folly coroutine fix - critical for build to succeed
+  config.plugins.push(withFollyCoroutinesFix);
   
   return config;
 }; 

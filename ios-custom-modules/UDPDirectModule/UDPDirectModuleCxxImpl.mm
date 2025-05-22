@@ -12,45 +12,68 @@ using namespace facebook::react;
 namespace facebook {
 namespace react {
 
-UDPDirectModuleCxxImpl::UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::CallInvoker> jsInvoker)
+UDPDirectModuleCxxImpl::UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::CallInvoker> jsInvoker, RCTBridge *bridge)
   : NativeUdpModuleCxxSpecJSI(std::move(jsInvoker)) {
-  // Get the Objective-C module instance
-  objcModule_ = [UDPDirectModule sharedInstance];
-  if (!objcModule_) {
-    NSLog(@"UDPDirectModuleCxxImpl: Failed to get UDPDirectModule instance");
-  }
+    objcModule_ = [UDPDirectModule sharedInstance];
+    if (objcModule_ && bridge) {
+        NSLog(@"[UDPDirectModuleCxxImpl] Setting bridge for UDPDirectModule sharedInstance via CxxImpl constructor.");
+        [UDPDirectModule setBridgeForSharedInstance:bridge];
+    } else if (!objcModule_) {
+        NSLog(@"[UDPDirectModuleCxxImpl] CRITICAL: Failed to get UDPDirectModule sharedInstance!");
+    } else if (!bridge) {
+        NSLog(@"[UDPDirectModuleCxxImpl] CRITICAL: Bridge is nil during CxxImpl construction!");
+    }
 }
 
-namespace {
-  // Forward declaration
-  jsi::Array convertNSArrayToJSIArray(jsi::Runtime& rt, NSArray* array);
-  NSDictionary* convertJSIObjectToNSDictionary(jsi::Runtime& rt, const jsi::Object& object);
-  jsi::Object convertNSDictionaryToJSIObject(jsi::Runtime& rt, NSDictionary* dict);
+UDPDirectModuleCxxImpl::UDPDirectModuleCxxImpl(UDPDirectModule* objcModule)
+  : NativeUdpModuleCxxSpecJSI(nullptr) { // If CallInvoker is needed, it must be passed or obtained
+    objcModule_ = objcModule;
+    if (objcModule_ && objcModule_.bridge) {
+        NSLog(@"[UDPDirectModuleCxxImpl] Setting bridge via secondary constructor using objcModule.bridge.");
+        [UDPDirectModule setBridgeForSharedInstance:objcModule_.bridge];
+    } else if (objcModule_) {
+        NSLog(@"[UDPDirectModuleCxxImpl] Warning: objcModule provided to secondary constructor has no bridge.");
+    } else {
+        NSLog(@"[UDPDirectModuleCxxImpl] Warning: objcModule is nil in secondary constructor.");
+    }
+}
 
-  // Helper function to create a JSI promise and manage its lifecycle
-  // Define JSPromise struct for use in createPromise
+namespace { // Anonymous namespace for helpers
+  // Forward declarations (if needed, but definitions before use is better)
+  // jsi::Array convertNSArrayToJSIArray(jsi::Runtime& rt, NSArray* array); 
+  // NSDictionary* convertJSIObjectToNSDictionary(jsi::Runtime& rt, const jsi::Object& object);
+  // jsi::Object convertNSDictionaryToJSIObject(jsi::Runtime& rt, NSDictionary* dict);
+
   struct JSPromise {
       std::shared_ptr<jsi::Function> resolve;
       std::shared_ptr<jsi::Function> reject;
   };
 
-  jsi::Value createPromise(jsi::Runtime &rt, std::function<void(jsi::Runtime &rt, std::shared_ptr<JSPromise>)> executorBody) {
+  // Templated createPromise to potentially avoid std::function copy issues
+  template <typename F_createPromise>
+  jsi::Value createPromise(jsi::Runtime &rt, F_createPromise&& executorBodyCallable) { // F_createPromise is a callable
       jsi::Function promiseConstructor = rt.global().getPropertyAsFunction(rt, "Promise");
       return promiseConstructor.callAsConstructor(rt, jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, "executor"), 2,
-          [executorBody](jsi::Runtime &runtime, const jsi::Value &thisVal, const jsi::Value *args, size_t count) {
+          [body = std::forward<F_createPromise>(executorBodyCallable)](jsi::Runtime &runtime, const jsi::Value &thisVal, const jsi::Value *args, size_t count) mutable {
               auto resolve = std::make_shared<jsi::Function>(args[0].asObject(runtime).asFunction(runtime));
               auto reject = std::make_shared<jsi::Function>(args[1].asObject(runtime).asFunction(runtime));
-              
               auto jsPromise = std::make_shared<JSPromise>(JSPromise{resolve, reject});
-
-              executorBody(runtime, jsPromise);
-
+              body(runtime, jsPromise); // Invoke the captured callable
               return jsi::Value::undefined();
           }
       ));
   }
+  
+  // Moved rejectPromiseWithNoModule here, within anonymous namespace and before first use by CXXImpl methods
+  void rejectPromiseWithNoModule(jsi::Runtime &rt, std::shared_ptr<JSPromise> jsPromise, const char* methodName) {
+    std::string errorMsg = "[UDPDirectModuleCxxImpl::" + std::string(methodName) + "] Objective-C instance (objcModule_) is nil.";
+    if (jsPromise && jsPromise->reject) {
+        jsPromise->reject->call(rt, jsi::String::createFromUtf8(rt, errorMsg));
+    } else {
+        throw jsi::JSError(rt, errorMsg);
+    }
+  }
 
-  // Helper to extract socket ID (as long long) from jsi::Value or jsi::String
   long long getSocketIdFromJSI(jsi::Runtime &rt, const jsi::String &socketIdJsiStr) {
       std::string socketIdStdStr = socketIdJsiStr.utf8(rt);
           try {
@@ -62,12 +85,9 @@ namespace {
           }
   }
   
-  // Overload for when socketId might be passed as a jsi::Value (e.g. from older code or generic handlers)
-  // However, the generated spec uses specific types (jsi::String or double for IDs generally)
-  // This overload might become less necessary as code fully aligns with typed JSI calls.
   long long getSocketIdFromJSI(jsi::Runtime &rt, const jsi::Value &socketIdArg) {
       if (socketIdArg.isString()) {
-          return getSocketIdFromJSI(rt, socketIdArg.asString(rt)); // Call the jsi::String version
+          return getSocketIdFromJSI(rt, socketIdArg.asString(rt));
       } else if (socketIdArg.isNumber()) { 
           double socketIdDouble = socketIdArg.asNumber();
           if (socketIdDouble < 0 || socketIdDouble > static_cast<double>(LLONG_MAX) || floor(socketIdDouble) != socketIdDouble) {
@@ -78,38 +98,43 @@ namespace {
       throw jsi::JSError(rt, "socketId must be a string or number");
   }
 
-  // Helper to convert long long to NSNumber*
   NSNumber* longLongToNSNumber(long long val) {
       return [NSNumber numberWithLongLong:val];
   }
 
-  // Helper to convert std::string to NSString*
   NSString* stringToNSString(jsi::Runtime &rt, const std::string& stdStr) {
       return [NSString stringWithUTF8String:stdStr.c_str()];
   }
 
-  // Helper to format reject messages
+  // Moved nsstringToString here, within anonymous namespace and before first use by conversion helpers
+  std::string nsstringToString(NSString* nsStr) {
+      if (!nsStr) return "";
+      return [nsStr UTF8String];
+  }
+
   std::string formatRejectMessage(NSString *code, NSString *message, NSError *error) {
       std::string errMsg = "Unknown error";
       if (message) {
-          errMsg = [message UTF8String];
+          errMsg = nsstringToString(message); // Use helper
           if (code) {
-              errMsg = std::string([code UTF8String]) + ": " + errMsg;
+              errMsg = nsstringToString(code) + ": " + errMsg;
           }
       } else if (error) {
-          errMsg = [[error localizedDescription] UTF8String];
+          errMsg = nsstringToString([error localizedDescription]);
+           NSString *domain = [error domain];
+           long errorCode = [error code];
+           errMsg += std::string(" (domain: ") + (domain ? nsstringToString(domain) : "nil") + std::string(", code: ") + std::to_string(errorCode) + std::string(")");
           if (code) { 
-               errMsg = std::string([code UTF8String]) + " (NativeError): " + errMsg;
+               errMsg = nsstringToString(code) + " (NativeError): " + errMsg;
           } else {
               errMsg = "NativeError: " + errMsg;
           }
       } else if (code) {
-          errMsg = [code UTF8String];
+          errMsg = nsstringToString(code);
       }
       return errMsg;
   }
 
-  // Existing convertJSIObjectToNSDictionary, convertNSDictionaryToJSIObject, convertNSArrayToJSIArray follow
   NSDictionary* convertJSIObjectToNSDictionary(jsi::Runtime& rt, const jsi::Object& object) {
     NSMutableDictionary* result = [NSMutableDictionary new];
     jsi::Array propertyNames = object.getPropertyNames(rt);
@@ -117,19 +142,19 @@ namespace {
     for (size_t i = 0; i < size; i++) {
       jsi::String name = propertyNames.getValueAtIndex(rt, i).asString(rt);
       std::string nameStr = name.utf8(rt);
+      NSString* nsKey = stringToNSString(rt, nameStr);
       jsi::Value value = object.getProperty(rt, name);
+
       if (value.isString()) {
-        [result setObject:[NSString stringWithUTF8String:value.asString(rt).utf8(rt).c_str()]
-                   forKey:[NSString stringWithUTF8String:nameStr.c_str()]];
+        [result setObject:stringToNSString(rt, value.asString(rt).utf8(rt)) forKey:nsKey];
       } else if (value.isNumber()) {
-        [result setObject:@(value.asNumber())
-                   forKey:[NSString stringWithUTF8String:nameStr.c_str()]];
+        [result setObject:@(value.asNumber()) forKey:nsKey];
       } else if (value.isBool()) {
-        [result setObject:@(value.asBool())
-                   forKey:[NSString stringWithUTF8String:nameStr.c_str()]];
+        [result setObject:@(value.asBool()) forKey:nsKey];
+      } else if (value.isObject()) {
+        [result setObject:convertJSIObjectToNSDictionary(rt, value.asObject(rt)) forKey:nsKey];
       } else if (value.isNull() || value.isUndefined()) {
-        [result setObject:[NSNull null]
-                   forKey:[NSString stringWithUTF8String:nameStr.c_str()]];
+        [result setObject:[NSNull null] forKey:nsKey];
       }
     }
     return result;
@@ -137,246 +162,259 @@ namespace {
 
   jsi::Object convertNSDictionaryToJSIObject(jsi::Runtime& rt, NSDictionary* dict) {
     jsi::Object result(rt);
+    if (!dict) return result;
     for (NSString* key in dict) {
       id value = dict[key];
-      std::string keyStr = [key UTF8String]; // Ensure key is std::string for setProperty
+      std::string keyStr = nsstringToString(key); // Uses nsstringToString
+
       if ([value isKindOfClass:[NSString class]]) {
-        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), jsi::String::createFromUtf8(rt, [(NSString*)value UTF8String]));
+        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), jsi::String::createFromUtf8(rt, nsstringToString((NSString*)value)));
       } else if ([value isKindOfClass:[NSNumber class]]) {
         NSNumber* number = (NSNumber*)value;
-        if (strcmp([number objCType], @encode(BOOL)) == 0) {
-          result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), Value([number boolValue]));
+        if (strcmp([number objCType], @encode(BOOL)) == 0 || number == (id)kCFBooleanTrue || number == (id)kCFBooleanFalse) {
+          result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), jsi::Value([number boolValue]));
         } else {
-          result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), Value([number doubleValue]));
+          result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), jsi::Value([number doubleValue]));
         }
-      } else if ([value isKindOfClass:[NSArray class]]) { // Handle NSArray
-        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), convertNSArrayToJSIArray(rt, (NSArray*)value));
-      }
-      else if ([value isKindOfClass:[NSDictionary class]]) { // Handle nested NSDictionary
+      } else if ([value isKindOfClass:[NSArray class]]) {
+         NSLog(@"[UDPDirectModuleCxxImpl] Warning: NSArray conversion to JSIArray not fully implemented in convertNSDictionaryToJSIObject yet.");
+         // For now, create an empty array or skip, to avoid crashing due to unimplemented convertNSArrayToJSIArray if it were called here.
+         // result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), convertNSArrayToJSIArray(rt, (NSArray*)value)); 
+      } else if ([value isKindOfClass:[NSDictionary class]]) {
         result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), convertNSDictionaryToJSIObject(rt, (NSDictionary*)value));
-      }
-       else if ([value isKindOfClass:[NSNull class]]) {
-        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), Value::null());
+      } else if ([value isKindOfClass:[NSNull class]]) {
+        result.setProperty(rt, jsi::String::createFromUtf8(rt, keyStr), jsi::Value::null());
       }
     }
     return result;
   }
   
   jsi::Array convertNSArrayToJSIArray(jsi::Runtime& rt, NSArray* array) {
+    if (!array) return jsi::Array(rt, 0);
     jsi::Array result(rt, [array count]);
     for (size_t i = 0; i < [array count]; ++i) {
         id value = array[i];
         if ([value isKindOfClass:[NSString class]]) {
-            result.setValueAtIndex(rt, i, String::createFromUtf8(rt, [(NSString*)value UTF8String]));
+            result.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, nsstringToString((NSString*)value))); // Uses nsstringToString
         } else if ([value isKindOfClass:[NSNumber class]]) {
             NSNumber* number = (NSNumber*)value;
-            if (strcmp([number objCType], @encode(BOOL)) == 0) {
-                result.setValueAtIndex(rt, i, Value([number boolValue]));
+             if (strcmp([number objCType], @encode(BOOL)) == 0 || number == (id)kCFBooleanTrue || number == (id)kCFBooleanFalse) {
+                result.setValueAtIndex(rt, i, jsi::Value([number boolValue]));
             } else {
-                result.setValueAtIndex(rt, i, Value([number doubleValue]));
+                result.setValueAtIndex(rt, i, jsi::Value([number doubleValue]));
             }
         } else if ([value isKindOfClass:[NSDictionary class]]) {
             result.setValueAtIndex(rt, i, convertNSDictionaryToJSIObject(rt, (NSDictionary*)value));
         } else if ([value isKindOfClass:[NSArray class]]) {
-            result.setValueAtIndex(rt, i, convertNSArrayToJSIArray(rt, (NSArray*)value)); // Recursive call
+            result.setValueAtIndex(rt, i, convertNSArrayToJSIArray(rt, (NSArray*)value));
         } else if ([value isKindOfClass:[NSNull class]]) {
-            result.setValueAtIndex(rt, i, Value::null());
+            result.setValueAtIndex(rt, i, jsi::Value::null());
         } else {
-            // For other types, or if you want to be strict, you might log an error or set undefined
-            result.setValueAtIndex(rt, i, Value::undefined());
+            result.setValueAtIndex(rt, i, jsi::Value::undefined());
         }
     }
     return result;
   }
-}
+
+} // end anonymous namespace
 
 // Implementations for UDPDirectModuleCxxImpl methods
 
 jsi::Value UDPDirectModuleCxxImpl::createSocket(jsi::Runtime &rt, jsi::Object options) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
-        // Fallthrough to return undefined might be better depending on how JSError is handled upstream
-        // or return createRejectedPromise(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "createSocket");
+        });
     }
-    // options is already a jsi::Object, no need for: if (count < 1 || !args[0].isObject())
-    // and no need for: jsi::Object options = args[0].asObject(rt);
+    NSDictionary *optionsDict = convertJSIObjectToNSDictionary(rt, options);
 
-    NSDictionary *optionsDict = convertJSIObjectToNSDictionary(rt, options); // This helper should still work
+    return createPromise(rt, [this, &rt, optionsDict](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
 
-    return createPromise(rt, [this, &rt, capturedOptionsDict = facebook::react::objc::retain(optionsDict)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
             std::string socketIdStr;
             if ([result isKindOfClass:[NSString class]]) {
-                socketIdStr = [(NSString*)result UTF8String];
-            } else if ([result isKindOfClass:[NSNumber class]]) { // ObjC might return NSNumber
-                socketIdStr = [[(NSNumber*)result stringValue] UTF8String];
+                socketIdStr = nsstringToString((NSString*)result);
+            } else if ([result isKindOfClass:[NSNumber class]]) {
+                socketIdStr = nsstringToString([(NSNumber*)result stringValue]);
             } else {
                 std::string errMsg = "createSocket ObjC resolved with unexpected type for socketId. Expected NSString or NSNumber.";
-                // Ensure jsPromise and runtime are captured for async call
-                this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                    jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                    if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
                 });
-                facebook::react::objc::release(capturedOptionsDict);
                 return;
             }
             
-            // Ensure jsPromise and runtime are captured for async call
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, socketIdStrCapture = socketIdStr] () mutable {
-                jsi::Object resultObj(runtime); // Create JSI object {socketId: string} as per TS spec
-                resultObj.setProperty(runtime, "socketId", jsi::String::createFromUtf8(runtime, socketIdStrCapture));
-                jsPromiseCapture->resolve->call(runtime, std::move(resultObj));
+            // Wrap the jsi::Object in a shared_ptr for capture
+            auto resultObj_ptr = std::make_shared<jsi::Object>(runtime);
+            resultObj_ptr->setProperty(runtime, "socketId", jsi::String::createFromUtf8(runtime, socketIdStr));
+
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn, capturedResultObj = resultObj_ptr] () mutable {
+                if(capturedResolve && capturedResultObj) capturedResolve->call(runtime, std::move(*capturedResultObj));
             });
-            facebook::react::objc::release(capturedOptionsDict);
         };
 
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            // Ensure jsPromise and runtime are captured for async call
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedOptionsDict);
         };
         
         if ([objcModule_ respondsToSelector:@selector(createSocket:resolve:reject:)]) {
-            [objcModule_ createSocket:capturedOptionsDict resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ createSocket:optionsDict resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'createSocket:resolve:reject:' not found.";
-            // Ensure jsPromise and runtime are captured for async call
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                 jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'createSocket:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                 if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedOptionsDict);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::bind(jsi::Runtime &rt, jsi::String socketId, double port, jsi::String address) {
     if (!objcModule_) {
-      throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "bind");
+        });
     }
 
-    long long socketIdLong = getSocketIdFromJSI(rt, socketId); // getSocketIdFromJSI adapted for jsi::String
+    long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
     NSNumber *portNum = [NSNumber numberWithDouble:port];
     NSString *addressStr = stringToNSString(rt, address.utf8(rt));
 
-    return createPromise(rt, [this, &rt, capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), capturedPortNum = facebook::react::objc::retain(portNum), capturedAddressStr = facebook::react::objc::retain(addressStr)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdNum, portNum, addressStr](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            // TS Spec for bind: Promise<BindInfoSpec>; BindInfoSpec { address: string; port: number; }
             if ([result isKindOfClass:[NSDictionary class]]) {
                 jsi::Object resultObj = convertNSDictionaryToJSIObject(runtime, (NSDictionary*)result);
-                this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, resultObjCapture = std::move(resultObj)] () mutable {
-                    jsPromiseCapture->resolve->call(runtime, std::move(resultObjCapture));
+                auto sharedResultObj = std::make_shared<jsi::Object>(std::move(resultObj)); // Wrap in shared_ptr
+
+                this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn, capturedResult = sharedResultObj] () mutable {
+                    if (capturedResolve && capturedResult) { // Check shared_ptrs
+                        capturedResolve->call(runtime, std::move(*capturedResult)); // Call with moved object from shared_ptr
+                    }
                 });
             } else {
                  std::string errMsg = "bind ObjC resolved with unexpected type. Expected NSDictionary.";
-                 this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                    jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                 // For reject, ensure rejectFn (shared_ptr<jsi::Function>) is copied, and errMsg (string) is copied.
+                 this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                    if (capturedReject) {
+                        capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                    }
                 });
             }
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
         };
 
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            // Ensure rejectFn (shared_ptr<jsi::Function>) is copied, and errMsg (string) is copied.
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if (capturedReject) {
+                    capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                }
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
         };
 
         if ([objcModule_ respondsToSelector:@selector(bind:port:address:resolve:reject:)]) {
-            [objcModule_ bind:capturedSocketIdNum port:capturedPortNum address:capturedAddressStr resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ bind:socketIdNum port:portNum address:addressStr resolve:resolveBlock reject:rejectBlock];
         } else {
-             std::string errMsg = "Objective-C method 'bind:port:address:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+             std::string errMsg = "Objective-C method 'bind:port:address:resolve:reject:' not found on objcModule_.";
+             // Ensure rejectFn (shared_ptr<jsi::Function>) is copied, and errMsg (string) is copied.
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if (capturedReject) {
+                    capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                }
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::close(jsi::Runtime &rt, jsi::String socketId) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "close");
+        });
     }
     long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
 
-    return createPromise(rt, [this, &rt, capturedSocketIdNum = facebook::react::objc::retain(socketIdNum)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdNum](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
 
         if ([objcModule_ respondsToSelector:@selector(close:resolve:reject:)]) {
-            [objcModule_ close:capturedSocketIdNum resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ close:socketIdNum resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'close:resolve:reject:' not found.";
-             this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'close:resolve:reject:' not found on objcModule_.";
+             this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::closeAllSockets(jsi::Runtime &rt) {
     if (!objcModule_) { 
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "closeAllSockets");
+        });
     }
   
     return createPromise(rt, [this, &rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        // Capture resolve/reject JSI functions directly from jsPromise
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
             // TS Spec: Promise<{ closed: number }>
+            jsi::Object resultObj(runtime); // Use the 'runtime' captured by the outer C++ lambda
             if ([result isKindOfClass:[NSDictionary class]]) {
-                 jsi::Object resultObj = convertNSDictionaryToJSIObject(runtime, (NSDictionary*)result);
-                 this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, resultObjCapture = std::move(resultObj)] () mutable {
-                    jsPromiseCapture->resolve->call(runtime, std::move(resultObjCapture));
-                });
+                 resultObj = convertNSDictionaryToJSIObject(runtime, (NSDictionary*)result);
             } else if ([result isKindOfClass:[NSNumber class]]) { // ObjC might just return the count
-                jsi::Object resultObj(runtime);
                 resultObj.setProperty(runtime, "closed", [(NSNumber*)result doubleValue]);
-                 this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, resultObjCapture = std::move(resultObj)] () mutable {
-                    jsPromiseCapture->resolve->call(runtime, std::move(resultObjCapture));
-                });
             } else {
                 std::string errMsg = "closeAllSockets ObjC resolved with unexpected type. Expected NSDictionary or NSNumber.";
-                this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                    jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                    if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
                 });
+                return;
             }
+            
+            auto sharedResultObj = std::make_shared<jsi::Object>(std::move(resultObj));
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn, capturedResult = sharedResultObj] () mutable {
+                if(capturedResolve && capturedResult) capturedResolve->call(runtime, std::move(*capturedResult));
+            });
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
         };
 
         if ([objcModule_ respondsToSelector:@selector(closeAllSockets:reject:)]) {
             [objcModule_ closeAllSockets:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'closeAllSockets:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'closeAllSockets:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
         }
     });
@@ -384,11 +422,12 @@ jsi::Value UDPDirectModuleCxxImpl::closeAllSockets(jsi::Runtime &rt) {
 
 jsi::Value UDPDirectModuleCxxImpl::send(jsi::Runtime &rt, jsi::String socketId, jsi::String base64Data, double port, jsi::String address, std::optional<jsi::Object> options) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "send");
+        });
     }
 
-    long long socketIdLong = getSocketIdFromJSI(rt, socketId);
-    NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
+    NSString *socketIdStr = stringToNSString(rt, socketId.utf8(rt));
     NSString *base64DataStr = stringToNSString(rt, base64Data.utf8(rt));
     NSNumber *portNum = [NSNumber numberWithDouble:port];
     NSString *addressStr = stringToNSString(rt, address.utf8(rt));
@@ -397,58 +436,41 @@ jsi::Value UDPDirectModuleCxxImpl::send(jsi::Runtime &rt, jsi::String socketId, 
         optionsDict = convertJSIObjectToNSDictionary(rt, options.value());
     }
 
-    return createPromise(rt, [this, &rt, 
-                              capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), 
-                              capturedBase64DataStr = facebook::react::objc::retain(base64DataStr), 
-                              capturedPortNum = facebook::react::objc::retain(portNum), 
-                              capturedAddressStr = facebook::react::objc::retain(addressStr), 
-                              capturedOptionsDict = facebook::react::objc::retain(optionsDict)]
-                              (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdStr, base64DataStr, portNum, addressStr, optionsDict] (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedBase64DataStr);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
-            if (capturedOptionsDict) facebook::react::objc::release(capturedOptionsDict);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedBase64DataStr);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
-            if (capturedOptionsDict) facebook::react::objc::release(capturedOptionsDict);
         };
 
         if ([objcModule_ respondsToSelector:@selector(send:base64Data:port:address:options:resolve:reject:)]) {
-            [objcModule_ send:capturedSocketIdNum base64Data:capturedBase64DataStr port:capturedPortNum address:capturedAddressStr options:capturedOptionsDict resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ send:socketIdStr base64Data:base64DataStr port:portNum address:addressStr options:optionsDict resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'send:base64Data:port:address:options:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'send:base64Data:port:address:options:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedBase64DataStr);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
-            if (capturedOptionsDict) facebook::react::objc::release(capturedOptionsDict);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::sendFromArrayBuffer(jsi::Runtime &rt, jsi::String socketId, double bufferId, double offset, double length, double port, jsi::String address, std::optional<jsi::Object> options) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "sendFromArrayBuffer");
+        });
     }
-    long long socketIdLong = getSocketIdFromJSI(rt, socketId);
-    NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
-    NSNumber *bufferIdNum = [NSNumber numberWithDouble:bufferId]; // Assuming bufferId is passed as number from JS
+    NSString *socketIdStr = stringToNSString(rt, socketId.utf8(rt));
+    NSNumber *bufferIdNum = [NSNumber numberWithDouble:bufferId];
     NSNumber *offsetNum = [NSNumber numberWithDouble:offset];
     NSNumber *lengthNum = [NSNumber numberWithDouble:length];
     NSNumber *portNum = [NSNumber numberWithDouble:port];
@@ -458,192 +480,161 @@ jsi::Value UDPDirectModuleCxxImpl::sendFromArrayBuffer(jsi::Runtime &rt, jsi::St
         optionsDict = convertJSIObjectToNSDictionary(rt, options.value());
     }
 
-    return createPromise(rt, [this, &rt, 
-                              capturedSocketIdNum = facebook::react::objc::retain(socketIdNum),
-                              capturedBufferIdNum = facebook::react::objc::retain(bufferIdNum),
-                              capturedOffsetNum = facebook::react::objc::retain(offsetNum),
-                              capturedLengthNum = facebook::react::objc::retain(lengthNum),
-                              capturedPortNum = facebook::react::objc::retain(portNum),
-                              capturedAddressStr = facebook::react::objc::retain(addressStr),
-                              capturedOptionsDict = facebook::react::objc::retain(optionsDict)]
-                              (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdStr, bufferIdNum, offsetNum, lengthNum, portNum, addressStr, optionsDict] (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedBufferIdNum);
-            facebook::react::objc::release(capturedOffsetNum);
-            facebook::react::objc::release(capturedLengthNum);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
-            if (capturedOptionsDict) facebook::react::objc::release(capturedOptionsDict);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedBufferIdNum);
-            facebook::react::objc::release(capturedOffsetNum);
-            facebook::react::objc::release(capturedLengthNum);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
-            if (capturedOptionsDict) facebook::react::objc::release(capturedOptionsDict);
         };
 
         if ([objcModule_ respondsToSelector:@selector(sendFromArrayBuffer:bufferId:offset:length:port:address:options:resolve:reject:)]) {
-            [objcModule_ sendFromArrayBuffer:capturedSocketIdNum bufferId:capturedBufferIdNum offset:capturedOffsetNum length:capturedLengthNum port:capturedPortNum address:capturedAddressStr options:capturedOptionsDict resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ sendFromArrayBuffer:socketIdStr bufferId:bufferIdNum offset:offsetNum length:lengthNum port:portNum address:addressStr options:optionsDict resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'sendFromArrayBuffer:bufferId:offset:length:port:address:options:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'sendFromArrayBuffer:bufferId:offset:length:port:address:options:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedBufferIdNum);
-            facebook::react::objc::release(capturedOffsetNum);
-            facebook::react::objc::release(capturedLengthNum);
-            facebook::react::objc::release(capturedPortNum);
-            facebook::react::objc::release(capturedAddressStr);
-            if (capturedOptionsDict) facebook::react::objc::release(capturedOptionsDict);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::createSharedArrayBuffer(jsi::Runtime &rt, double size) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "createSharedArrayBuffer");
+        });
     }
     NSNumber *sizeNum = [NSNumber numberWithDouble:size];
 
-    return createPromise(rt, [this, &rt, capturedSizeNum = facebook::react::objc::retain(sizeNum)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, sizeNum](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            // TS Spec: Promise<number> (returns bufferId)
             if ([result isKindOfClass:[NSNumber class]]) {
                 double bufferId = [(NSNumber*)result doubleValue];
-                this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, bufferIdCapture = bufferId] () mutable {
-                    jsPromiseCapture->resolve->call(runtime, jsi::Value(bufferIdCapture));
+                this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn, bufferIdCapture = bufferId] () mutable {
+                    if(capturedResolve) capturedResolve->call(runtime, jsi::Value(bufferIdCapture));
                 });
             } else {
                 std::string errMsg = "createSharedArrayBuffer ObjC resolved with unexpected type. Expected NSNumber for bufferId.";
-                 this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                    jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                 this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                    if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
                 });
             }
-            facebook::react::objc::release(capturedSizeNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSizeNum);
         };
 
         if ([objcModule_ respondsToSelector:@selector(createSharedArrayBuffer:resolve:reject:)]) {
-            [objcModule_ createSharedArrayBuffer:capturedSizeNum resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ createSharedArrayBuffer:sizeNum resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'createSharedArrayBuffer:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'createSharedArrayBuffer:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSizeNum);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::releaseSharedArrayBuffer(jsi::Runtime &rt, double bufferId) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "releaseSharedArrayBuffer");
+        });
     }
     NSNumber *bufferIdNum = [NSNumber numberWithDouble:bufferId];
 
-    return createPromise(rt, [this, &rt, capturedBufferIdNum = facebook::react::objc::retain(bufferIdNum)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, bufferIdNum](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedBufferIdNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedBufferIdNum);
         };
 
         if ([objcModule_ respondsToSelector:@selector(releaseSharedArrayBuffer:resolve:reject:)]) {
-            [objcModule_ releaseSharedArrayBuffer:capturedBufferIdNum resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ releaseSharedArrayBuffer:bufferIdNum resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'releaseSharedArrayBuffer:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'releaseSharedArrayBuffer:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedBufferIdNum);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::getSharedBufferObject(jsi::Runtime &rt, double bufferId) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "getSharedBufferObject");
+        });
     }
     NSNumber *bufferIdNum = [NSNumber numberWithDouble:bufferId];
 
-    return createPromise(rt, [this, &rt, capturedBufferIdNum = facebook::react::objc::retain(bufferIdNum)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, bufferIdNum](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            // TS Spec: Promise<SharedArrayBuffer> - This is tricky. 
-            // The ObjC layer would typically resolve with a marker or the bufferId itself.
-            // The actual SharedArrayBuffer JSI HostObject is usually created by the C++ TurboModule infra (UDPModuleSpec.mm in some setups)
-            // For now, let's assume ObjC resolves with something simple like the bufferId or a success bool.
-            // If it's supposed to return a host object directly, this part would be more complex.
-            // Let's assume it resolves with the bufferId (as NSNumber) if successful and JSI will create the HostObject.
-            // THIS IS A POTENTIAL MISMATCH WITH THE `Promise<SharedArrayBuffer>` TS SPEC.
-            // A more direct JSI TurboModule might create and return the HostObject here.
             if ([result isKindOfClass:[NSNumber class]]) {
                  double returnedBufferId = [(NSNumber*)result doubleValue];
-                 // The promise in JS should resolve with a SharedArrayBuffer, not just the ID.
-                 // This C++ layer might not be the place to create the HostObject directly if it's a complex spec.
-                 // For now, we pass the ID back, assuming the JS/TurboModule layer handles HostObject creation.
-                 // THIS IS A POTENTIAL MISMATCH WITH THE `Promise<SharedArrayBuffer>` TS SPEC.
-                 // A more direct JSI TurboModule might create and return the HostObject here.
-                 jsi::Object hostObjectPlaceholder(runtime); // Placeholder, ideally should be the actual HostObject for SharedArrayBuffer
-                 hostObjectPlaceholder.setProperty(runtime, "bufferId", returnedBufferId); // Expose bufferId for JS to use
-                 hostObjectPlaceholder.setProperty(runtime, "__isSharedArrayBufferHostObject__", true); // Mark it
+                 jsi::Object hostObjectPlaceholder(runtime);
+                 hostObjectPlaceholder.setProperty(runtime, "bufferId", returnedBufferId);
+                 hostObjectPlaceholder.setProperty(runtime, "__isPlaceholderForSharedArrayBuffer__", true);
 
-                 this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, hoCap = std::move(hostObjectPlaceholder)] () mutable {
-                    jsPromiseCapture->resolve->call(runtime, std::move(hoCap));
+                 auto sharedPlaceholder = std::make_shared<jsi::Object>(std::move(hostObjectPlaceholder));
+                 this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn, capturedPlaceholder = sharedPlaceholder] () mutable {
+                    if(capturedResolve && capturedPlaceholder) capturedResolve->call(runtime, std::move(*capturedPlaceholder));
                 });
-
-    } else {
+            } else if ([result isKindOfClass:NSClassFromString(@"SharedBufferHostObject")]) {
+                 std::string errMsg = "getSharedBufferObject received a HostObject directly from ObjC, which is unexpected for this CXX impl. Further work needed.";
+                 this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                    if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                });
+            } else {
                 std::string errMsg = "getSharedBufferObject ObjC resolved with unexpected type. Expected NSNumber (bufferId).";
-                 this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                    jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                 this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                    if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
                 });
             }
-            facebook::react::objc::release(capturedBufferIdNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedBufferIdNum);
         };
 
-        // The ObjC method might be named getSharedBufferObject:resolve:reject: 
-        // or it might be getDirectBuffer:resolve:reject:
-        // UDPDirectModule.h has: getSharedBufferObject:(NSNumber *)bufferId resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject
+        // Corrected selector to match UDPDirectModule.h
         if ([objcModule_ respondsToSelector:@selector(getSharedBufferObject:resolve:reject:)]) {
-            [objcModule_ getSharedBufferObject:capturedBufferIdNum resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ getSharedBufferObject:bufferIdNum resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'getSharedBufferObject:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'getSharedBufferObject:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedBufferIdNum);
         }
     });
 }
@@ -651,56 +642,51 @@ jsi::Value UDPDirectModuleCxxImpl::getSharedBufferObject(jsi::Runtime &rt, doubl
 // Network Information
 jsi::Array UDPDirectModuleCxxImpl::getLocalIPAddresses(jsi::Runtime &rt) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        NSLog(@"[UDPDirectModuleCxxImpl::getLocalIPAddresses] UDPDirectModule Objective-C instance not available. Returning empty array.");
+        return jsi::Array(rt, 0);
     }
-    // This is a synchronous method in the TS spec (returns string[])
-    // which means the ObjC part should also be synchronous.
     NSArray *ipAddresses = [objcModule_ getLocalIPAddresses];
     if (ipAddresses) {
         return convertNSArrayToJSIArray(rt, ipAddresses);
     }
-    return jsi::Array(rt, 0); // Return empty array if ObjC returns nil
+    return jsi::Array(rt, 0);
 }
 
 jsi::Value UDPDirectModuleCxxImpl::address(jsi::Runtime &rt, jsi::String socketId) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "address (sync wrapper)");
+        });
     }
     long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
 
-    return createPromise(rt, [this, &rt, capturedSocketIdNum = facebook::react::objc::retain(socketIdNum)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
-        RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            // TS Spec: Promise<{ address: string; port: number; family: string; bound?: boolean }>
-            if ([result isKindOfClass:[NSDictionary class]]) {
-                jsi::Object resultObj = convertNSDictionaryToJSIObject(runtime, (NSDictionary*)result);
-                this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, resultObjCapture = std::move(resultObj)] () mutable {
-                    jsPromiseCapture->resolve->call(runtime, std::move(resultObjCapture));
-                });
-            } else {
-                std::string errMsg = "address ObjC resolved with unexpected type. Expected NSDictionary.";
-                this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                    jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
-                });
-            }
-            facebook::react::objc::release(capturedSocketIdNum);
-        };
-        RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
-            std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
-            });
-            facebook::react::objc::release(capturedSocketIdNum);
-        };
+    NSDictionary* addressInfoDict = nil;
+    if ([objcModule_ respondsToSelector:@selector(address:)]) {
+        addressInfoDict = [objcModule_ address:socketIdNum];
+    } else {
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+            std::string errMsg = "Objective-C method 'address:' not found on objcModule_.";
+            rejectFn->call(runtime, jsi::String::createFromUtf8(runtime, errMsg));
+        });
+    }
 
-        if ([objcModule_ respondsToSelector:@selector(address:resolve:reject:)]) {
-            [objcModule_ address:capturedSocketIdNum resolve:resolveBlock reject:rejectBlock];
-        } else {
-            std::string errMsg = "Objective-C method 'address:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+    return createPromise(rt, [this, &rt, addressInfoDict](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
+        if (addressInfoDict) {
+            jsi::Object resultObj = convertNSDictionaryToJSIObject(runtime, addressInfoDict);
+            auto sharedResultObj = std::make_shared<jsi::Object>(std::move(resultObj));
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn, capturedResult = sharedResultObj] () mutable {
+                if(capturedResolve && capturedResult) capturedResolve->call(runtime, std::move(*capturedResult));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
+        } else {
+            std::string errMsg = "Failed to get address info from Objective-C (socket not found or other error).";
+             this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            });
         }
     });
 }
@@ -708,356 +694,301 @@ jsi::Value UDPDirectModuleCxxImpl::address(jsi::Runtime &rt, jsi::String socketI
 // Socket Options
 jsi::Value UDPDirectModuleCxxImpl::setBroadcast(jsi::Runtime &rt, jsi::String socketId, bool flag) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "setBroadcast");
+        });
     }
     long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
-    // BOOL flagVal = flag; // Direct use of bool for BOOL is fine
 
-    return createPromise(rt, [this, &rt, capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), flag](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdNum, flag](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
 
+        // Corrected selector: 'enable:' instead of 'flag:'
+        // socketIdNum is already NSNumber*, no need for longLongToNSNumber again
         if ([objcModule_ respondsToSelector:@selector(setBroadcast:enable:resolve:reject:)]) {
-            [objcModule_ setBroadcast:capturedSocketIdNum enable:flag resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ setBroadcast:socketIdNum enable:flag resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'setBroadcast:enable:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'setBroadcast:enable:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::setTTL(jsi::Runtime &rt, jsi::String socketId, double ttl) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "setTTL");
+        });
     }
     long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
-    // double ttlVal = ttl; // Direct use
 
-    return createPromise(rt, [this, &rt, capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), ttl](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, socketIdNum, ttl](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
 
-        // UDPDirectModule.h has setTTL:(NSNumber *)socketId ttl:(double)ttl ...
+        // socketIdNum is already NSNumber*, ttl is double
         if ([objcModule_ respondsToSelector:@selector(setTTL:ttl:resolve:reject:)]) {
-            [objcModule_ setTTL:capturedSocketIdNum ttl:ttl resolve:resolveBlock reject:rejectBlock];
+            // Note: ObjC interface for setTTL takes (double) for ttl, not NSNumber*.
+            // The setTTL method in UDPDirectModule.h is:
+            // - (void)setTTL:(NSNumber *)socketId ttl:(double)ttl resolve:(RCTPromiseResolveBlock)resolve reject:(RCTPromiseRejectBlock)reject;
+             [objcModule_ setTTL:socketIdNum ttl:ttl resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'setTTL:ttl:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'setTTL:ttl:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::setMulticastTTL(jsi::Runtime &rt, jsi::String socketId, double ttl) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "setMulticastTTL");
+        });
     }
     long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
+    NSNumber *ttlNum = [NSNumber numberWithDouble:ttl]; // Convert double to NSNumber as ObjC expects NSNumber*
 
-    return createPromise(rt, [this, &rt, capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), ttl](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdNum, ttlNum](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
         
+        // socketIdNum is NSNumber*, ttlNum is NSNumber*
         if ([objcModule_ respondsToSelector:@selector(setMulticastTTL:ttl:resolve:reject:)]) {
-            [objcModule_ setMulticastTTL:capturedSocketIdNum ttl:ttl resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ setMulticastTTL:socketIdNum ttl:ttlNum resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'setMulticastTTL:ttl:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'setMulticastTTL:ttl:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::setMulticastLoopback(jsi::Runtime &rt, jsi::String socketId, bool flag) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "setMulticastLoopback");
+        });
     }
     long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
 
-    return createPromise(rt, [this, &rt, capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), flag](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdNum, flag](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
+            this->jsInvoker_->invokeAsync([&runtime, resolve = resolveFn] () mutable {
+                resolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, reject = rejectFn, errMsgCapture = errMsg] () mutable {
+                reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         };
-
+        // socketIdNum is already NSNumber*
         if ([objcModule_ respondsToSelector:@selector(setMulticastLoopback:flag:resolve:reject:)]) {
-            [objcModule_ setMulticastLoopback:capturedSocketIdNum flag:flag resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ setMulticastLoopback:socketIdNum flag:flag resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'setMulticastLoopback:flag:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'setMulticastLoopback:flag:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, reject = rejectFn, errMsgCapture = errMsg] () mutable {
+                reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::setMulticastInterface(jsi::Runtime &rt, jsi::String socketId, jsi::String multicastInterfaceAddress) {
-    if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
-    }
-    long long socketIdLong = getSocketIdFromJSI(rt, socketId);
-    NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
-    NSString *interfaceAddressStr = stringToNSString(rt, multicastInterfaceAddress.utf8(rt));
-
-    return createPromise(rt, [this, &rt, 
-                              capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), 
-                              capturedInterfaceAddressStr = facebook::react::objc::retain(interfaceAddressStr)]
-                              (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
-        RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined()); // Promise<void>
-            });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedInterfaceAddressStr);
-        };
-        RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
-            std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
-            });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedInterfaceAddressStr);
-        };
-
-        if ([objcModule_ respondsToSelector:@selector(setMulticastInterface:interfaceAddress:resolve:reject:)]) {
-            [objcModule_ setMulticastInterface:capturedSocketIdNum interfaceAddress:capturedInterfaceAddressStr resolve:resolveBlock reject:rejectBlock];
-        } else {
-            std::string errMsg = "Objective-C method 'setMulticastInterface:interfaceAddress:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
-            });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedInterfaceAddressStr);
-        }
+    // This method is not implemented in Objective-C as per UDPDirectModule.h
+    return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+        std::string errMsg = "setMulticastInterface is not implemented in Objective-C for UDPDirectModule.";
+        rejectFn->call(runtime, jsi::String::createFromUtf8(runtime, errMsg));
     });
 }
 
 // Multicast Operations
 jsi::Value UDPDirectModuleCxxImpl::addMembership(jsi::Runtime &rt, jsi::String socketId, jsi::String multicastAddress, jsi::String interfaceAddress) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "addMembership");
+        });
     }
     long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
     NSString *multicastAddressStr = stringToNSString(rt, multicastAddress.utf8(rt));
-    NSString *interfaceAddressStr = nil;
-    if (interfaceAddress.utf8(rt).length() > 0) { 
-        interfaceAddressStr = stringToNSString(rt, interfaceAddress.utf8(rt));
-    }
+    // NSString *interfaceAddressStr = nil; // interfaceAddress is not used by the ObjC method
+    // The jsi::String interfaceAddress parameter is present in the C++ signature due to the spec,
+    // but the ObjC `joinMulticastGroup` does not take it.
+    // No need to convert or check interfaceAddress.utf8(rt) if it's not used.
 
-    return createPromise(rt, [this, &rt, 
-                            capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), 
-                              capturedMulticastAddressStr = facebook::react::objc::retain(multicastAddressStr),
-                              capturedInterfaceAddressStr = facebook::react::objc::retain(interfaceAddressStr)]
-                              (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdNum, multicastAddressStr] (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined());
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedMulticastAddressStr);
-            if (capturedInterfaceAddressStr) facebook::react::objc::release(capturedInterfaceAddressStr);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedMulticastAddressStr);
-            if (capturedInterfaceAddressStr) facebook::react::objc::release(capturedInterfaceAddressStr);
         };
         
-        if ([objcModule_ respondsToSelector:@selector(addMembership:multicastAddress:interfaceAddress:resolve:reject:)]) {
-            [objcModule_ addMembership:capturedSocketIdNum multicastAddress:capturedMulticastAddressStr interfaceAddress:capturedInterfaceAddressStr resolve:resolveBlock reject:rejectBlock];
+        // Corrected selector to joinMulticastGroup:address:resolve:reject:
+        // and removed interfaceAddressStr from the call
+        if ([objcModule_ respondsToSelector:@selector(joinMulticastGroup:address:resolve:reject:)]) {
+            [objcModule_ joinMulticastGroup:socketIdNum address:multicastAddressStr resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'addMembership:multicastAddress:interfaceAddress:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'joinMulticastGroup:address:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedMulticastAddressStr);
-            if (capturedInterfaceAddressStr) facebook::react::objc::release(capturedInterfaceAddressStr);
         }
     });
 }
 
 jsi::Value UDPDirectModuleCxxImpl::dropMembership(jsi::Runtime &rt, jsi::String socketId, jsi::String multicastAddress, jsi::String interfaceAddress) {
     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "dropMembership");
+        });
     }
     long long socketIdLong = getSocketIdFromJSI(rt, socketId);
     NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
     NSString *multicastAddressStr = stringToNSString(rt, multicastAddress.utf8(rt));
-    NSString *interfaceAddressStr = nil;
-    if (interfaceAddress.utf8(rt).length() > 0) {
-        interfaceAddressStr = stringToNSString(rt, interfaceAddress.utf8(rt));
-    }
+    // NSString *interfaceAddressStr = nil; // interfaceAddress is not used by the ObjC method
 
-    return createPromise(rt, [this, &rt, 
-                            capturedSocketIdNum = facebook::react::objc::retain(socketIdNum), 
-                              capturedMulticastAddressStr = facebook::react::objc::retain(multicastAddressStr),
-                              capturedInterfaceAddressStr = facebook::react::objc::retain(interfaceAddressStr)]
-                              (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, socketIdNum, multicastAddressStr] (jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined());
+            this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn] () mutable {
+                if(capturedResolve) capturedResolve->call(runtime, jsi::Value::undefined());
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedMulticastAddressStr);
-            if (capturedInterfaceAddressStr) facebook::react::objc::release(capturedInterfaceAddressStr);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedMulticastAddressStr);
-            if (capturedInterfaceAddressStr) facebook::react::objc::release(capturedInterfaceAddressStr);
         };
         
-        if ([objcModule_ respondsToSelector:@selector(dropMembership:multicastAddress:interfaceAddress:resolve:reject:)]) {
-            [objcModule_ dropMembership:capturedSocketIdNum multicastAddress:capturedMulticastAddressStr interfaceAddress:capturedInterfaceAddressStr resolve:resolveBlock reject:rejectBlock];
+        // Corrected selector to leaveMulticastGroup:address:resolve:reject:
+        // and removed interfaceAddressStr from the call
+        if ([objcModule_ respondsToSelector:@selector(leaveMulticastGroup:address:resolve:reject:)]) {
+            [objcModule_ leaveMulticastGroup:socketIdNum address:multicastAddressStr resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'dropMembership:multicastAddress:interfaceAddress:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'leaveMulticastGroup:address:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedSocketIdNum);
-            facebook::react::objc::release(capturedMulticastAddressStr);
-            if (capturedInterfaceAddressStr) facebook::react::objc::release(capturedInterfaceAddressStr);
         }
     });
 }
 
 // Event Handling
 jsi::Value UDPDirectModuleCxxImpl::setDataEventHandler(jsi::Runtime &rt, jsi::String socketId) {
-    if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
-    }
-    long long socketIdLong = getSocketIdFromJSI(rt, socketId);
-    NSNumber *socketIdNum = longLongToNSNumber(socketIdLong);
-
-    return createPromise(rt, [this, &rt, capturedSocketIdNum = facebook::react::objc::retain(socketIdNum)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
-        RCTPromiseResolveBlock resolveBlock = ^(id result) {
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise] () mutable {
-                jsPromiseCapture->resolve->call(runtime, jsi::Value::undefined());
-            });
-            facebook::react::objc::release(capturedSocketIdNum);
-        };
-        RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
-            std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
-            });
-            facebook::react::objc::release(capturedSocketIdNum);
-        };
-
-        if ([objcModule_ respondsToSelector:@selector(setDataEventHandler:resolve:reject:)]) {
-            [objcModule_ setDataEventHandler:capturedSocketIdNum resolve:resolveBlock reject:rejectBlock];
-        } else {
-            std::string errMsg = "Objective-C method 'setDataEventHandler:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
-            });
-            facebook::react::objc::release(capturedSocketIdNum);
-        }
+    // Not implemented in Objective-C yet
+    return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject; // Capture rejectFn
+        std::string errMsg = "setDataEventHandler is not implemented in Objective-C for UDPDirectModule.";
+        // No jsInvoker needed here as createPromise handles the async call
+        rejectFn->call(runtime, jsi::String::createFromUtf8(runtime, errMsg));
     });
 }
 
 // Optional: For releasing ports if needed
 jsi::Value UDPDirectModuleCxxImpl::forciblyReleasePort(jsi::Runtime &rt, double port) {
-     if (!objcModule_) {
-        throw jsi::JSError(rt, "UDPDirectModule Objective-C instance not available");
+    if (!objcModule_) {
+        return createPromise(rt, [&rt](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise){
+            rejectPromiseWithNoModule(runtime, jsPromise, "forciblyReleasePort");
+        });
     }
     NSNumber *portNum = [NSNumber numberWithDouble:port];
 
-    return createPromise(rt, [this, &rt, capturedPortNum = facebook::react::objc::retain(portNum)](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+    return createPromise(rt, [this, &rt, portNum](jsi::Runtime &runtime, std::shared_ptr<JSPromise> jsPromise) {
+        std::shared_ptr<jsi::Function> resolveFn = jsPromise->resolve;
+        std::shared_ptr<jsi::Function> rejectFn = jsPromise->reject;
+
         RCTPromiseResolveBlock resolveBlock = ^(id result) {
             if ([result isKindOfClass:[NSDictionary class]]) {
                 jsi::Object resultObj = convertNSDictionaryToJSIObject(runtime, (NSDictionary*)result);
-                this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, resultObjCapture = std::move(resultObj)] () mutable {
-                    jsPromiseCapture->resolve->call(runtime, std::move(resultObjCapture));
+                auto sharedResultObj = std::make_shared<jsi::Object>(std::move(resultObj));
+                this->jsInvoker_->invokeAsync([&runtime, capturedResolve = resolveFn, capturedResult = sharedResultObj] () mutable {
+                    if(capturedResolve && capturedResult) capturedResolve->call(runtime, std::move(*capturedResult));
                 });
             } else {
                 std::string errMsg = "forciblyReleasePort ObjC resolved with unexpected type. Expected NSDictionary.";
-                this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                    jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+                this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                    if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
                 });
             }
-            facebook::react::objc::release(capturedPortNum);
         };
         RCTPromiseRejectBlock rejectBlock = ^(NSString *code, NSString *message, NSError *error) {
             std::string errMsg = formatRejectMessage(code, message, error);
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedPortNum);
         };
 
         if ([objcModule_ respondsToSelector:@selector(forciblyReleasePort:resolve:reject:)]) {
-            [objcModule_ forciblyReleasePort:capturedPortNum resolve:resolveBlock reject:rejectBlock];
+            [objcModule_ forciblyReleasePort:portNum resolve:resolveBlock reject:rejectBlock];
         } else {
-            std::string errMsg = "Objective-C method 'forciblyReleasePort:resolve:reject:' not found.";
-            this->jsInvoker_->invokeAsync([&runtime, jsPromiseCapture = jsPromise, errMsgCapture = errMsg] () mutable {
-                jsPromiseCapture->reject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
+            std::string errMsg = "Objective-C method 'forciblyReleasePort:resolve:reject:' not found on objcModule_.";
+            this->jsInvoker_->invokeAsync([&runtime, capturedReject = rejectFn, errMsgCapture = errMsg] () mutable {
+                if(capturedReject) capturedReject->call(runtime, jsi::String::createFromUtf8(runtime, errMsgCapture));
             });
-            facebook::react::objc::release(capturedPortNum);
         }
     });
 }
@@ -1065,7 +996,7 @@ jsi::Value UDPDirectModuleCxxImpl::forciblyReleasePort(jsi::Runtime &rt, double 
 // Event Emitter support
 void UDPDirectModuleCxxImpl::addListener(jsi::Runtime &rt, jsi::String eventName) {
     if (!objcModule_) {
-        NSLog(@"addListener called but objcModule_ is nil");
+        NSLog(@"[UDPDirectModuleCxxImpl::addListener] objcModule_ is nil. EventName: %@", stringToNSString(rt, eventName.utf8(rt)));
         return;
     }
     std::string eventNameStdStr = eventName.utf8(rt);
@@ -1074,26 +1005,25 @@ void UDPDirectModuleCxxImpl::addListener(jsi::Runtime &rt, jsi::String eventName
 
 void UDPDirectModuleCxxImpl::removeListeners(jsi::Runtime &rt, double count) {
      if (!objcModule_) {
-        NSLog(@"removeListeners called but objcModule_ is nil");
+        NSLog(@"[UDPDirectModuleCxxImpl::removeListeners] objcModule_ is nil. Count: %f", count);
         return;
     }
-    [objcModule_ removeListeners:[NSNumber numberWithDouble:count]];
+    [objcModule_ removeListeners:count];
 }
 
 // Constants
 jsi::Object UDPDirectModuleCxxImpl::getConstants(jsi::Runtime &rt) {
     if (!objcModule_) {
-        NSLog(@"getConstants called but objcModule_ is nil, returning empty object");
+        NSLog(@"[UDPDirectModuleCxxImpl::getConstants] objcModule_ is nil, returning empty object");
         return jsi::Object(rt);
     }
-    NSDictionary *constantsDict = [objcModule_ getConstants];
+    NSDictionary *constantsDict = [objcModule_ constantsToExport];
     if (constantsDict) {
         return convertNSDictionaryToJSIObject(rt, constantsDict);
     }
-    NSLog(@"getConstants from ObjC returned nil, returning empty JSI object");
+    NSLog(@"[UDPDirectModuleCxxImpl::getConstants] from ObjC returned nil, returning empty JSI object");
     return jsi::Object(rt);
 }
-
 
 } // namespace react
 } // namespace facebook

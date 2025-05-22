@@ -10,6 +10,8 @@ import { QuicTransport } from '../transport/QuicTransport';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { UdpRemoteInfo } from '../UdpModel';
 import { Buffer } from 'buffer';
+// @ts-ignore
+global.Buffer = global.Buffer || Buffer; // Ensure Buffer is globally available
 import Debug from 'debug';
 
 // Initialize debug but don't enable it - controlled by message bus
@@ -346,13 +348,16 @@ export class DiscoveryProtocol {
       };
       
       // Serialize message - first byte is NetworkServiceType.DISCOVERY_SERVICE
-      const packet = Buffer.concat([
+      const packetBuffer = Buffer.concat([
         Buffer.from([NetworkServiceType.DISCOVERY_SERVICE]), // Service type byte
         Buffer.from(JSON.stringify(message))                // JSON payload
       ]);
       
+      // Convert Buffer to Uint8Array before sending
+      const packetUint8Array = new Uint8Array(packetBuffer);
+
       // Send to broadcast address
-      await this.transport.send(packet, this.config.broadcastAddress, this.config.discoveryPort);
+      await this.transport.send(packetUint8Array, this.config.broadcastAddress, this.config.discoveryPort);
       
       debug('Discovery request sent successfully');
     } catch (error) {
@@ -425,13 +430,16 @@ export class DiscoveryProtocol {
       };
       
       // Serialize message with service type byte
-      const packet = Buffer.concat([
+      const packetBuffer = Buffer.concat([
         Buffer.from([NetworkServiceType.DISCOVERY_SERVICE]), // First byte for service type
         Buffer.from(JSON.stringify(response))               // JSON payload
       ]);
       
+      // Convert Buffer to Uint8Array before sending
+      const packetUint8Array = new Uint8Array(packetBuffer);
+
       // Send response directly to requester
-      await this.transport.send(packet, rinfo.address, rinfo.port);
+      await this.transport.send(packetUint8Array, rinfo.address, rinfo.port);
       
       debug(`Discovery response sent to ${rinfo.address}:${rinfo.port}`);
     } catch (error) {

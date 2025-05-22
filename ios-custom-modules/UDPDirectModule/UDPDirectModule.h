@@ -134,13 +134,6 @@
 // ForwardDeclarations for C++ class
 #ifdef __cplusplus
 class SharedBufferHostObject;
-
-// Forward declare NativeUdpModuleCxxSpecJSI to help with compilation
-namespace facebook {
-namespace react {
-class NativeUdpModuleCxxSpecJSI;
-}
-}
 #endif
 
 NS_ASSUME_NONNULL_BEGIN
@@ -221,6 +214,13 @@ FOUNDATION_EXPORT NSNumber * const UDPSocketStatusError;
  * Required by the RCTTurboModule protocol
  */
 + (NSString *)moduleName;
+
+/**
+ * Set the bridge for the shared instance.
+ * This is crucial for RCTEventEmitter functionality when the module is used as a singleton
+ * and not directly instantiated by the bridge under its final JS name.
+ */
++ (void)setBridgeForSharedInstance:(RCTBridge *)bridge;
 
 /**
  * Create a UDP socket
@@ -423,10 +423,39 @@ FOUNDATION_EXPORT NSNumber * const UDPSocketStatusError;
 /**
  * Method for JSI to explicitly request a SharedBufferHostObject for a given buffer ID.
  * The bufferId would have been obtained from createSharedArrayBuffer or a didReceiveZeroCopyUDPData event.
+ *
+ * @param bufferId The buffer ID
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
  */
 - (void)getSharedBufferObject:(NSNumber *)bufferId
-                      resolve:(RCTPromiseResolveBlock)resolve // Resolves with HostObject (via C++ layer)
+                      resolve:(RCTPromiseResolveBlock)resolve 
                        reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Method for JSI to access a SharedBufferHostObject directly.
+ * Used by the C++ implementation to get a buffer for direct use with JSI.
+ *
+ * @param bufferId The buffer ID
+ * @param runtime JSI runtime reference
+ * @return The SharedBufferHostObject or nil
+ */
+- (id)getSharedBufferObjectForJSI:(NSNumber *)bufferId
+                          runtime:(facebook::jsi::Runtime *)runtime;
+
+/**
+ * Asynchronous version of getSharedBufferObjectForJSI.
+ * This is used when the buffer needs to be fetched asynchronously.
+ *
+ * @param bufferId The buffer ID
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ * @param runtime JSI runtime reference
+ */
+- (void)getSharedBufferObjectAsync:(NSNumber *)bufferId
+                           resolve:(RCTPromiseResolveBlock)resolve
+                            reject:(RCTPromiseRejectBlock)reject
+                           runtime:(facebook::jsi::Runtime *)runtime;
 
 /**
  * Get diagnostic information about the module, sockets, and buffers.
@@ -475,6 +504,48 @@ FOUNDATION_EXPORT NSNumber * const UDPSocketStatusError;
                       reject:(RCTPromiseRejectBlock)reject;
 
 /**
+ * Set multicast interface for a socket.
+ * @param socketId The ID of the socket.
+ * @param multicastInterfaceAddress The interface address to use for multicast.
+ * @param resolve Promise resolve callback.
+ * @param reject Promise reject callback.
+ */
+- (void)setMulticastInterface:(NSNumber *)socketId
+   multicastInterfaceAddress:(NSString *)multicastInterfaceAddress
+                     resolve:(RCTPromiseResolveBlock)resolve
+                      reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Add membership to a multicast group with interface specification.
+ *
+ * @param socketId Socket ID to use
+ * @param multicastAddress Multicast group address to join
+ * @param interfaceAddress Interface address to use (optional, can be nil)
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)addMembership:(NSNumber *)socketId
+     multicastAddress:(NSString *)multicastAddress
+    interfaceAddress:(nullable NSString *)interfaceAddress
+             resolve:(RCTPromiseResolveBlock)resolve
+              reject:(RCTPromiseRejectBlock)reject;
+
+/**
+ * Drop membership from a multicast group with interface specification.
+ *
+ * @param socketId Socket ID to use
+ * @param multicastAddress Multicast group address to leave
+ * @param interfaceAddress Interface address used (optional, can be nil)
+ * @param resolve Promise resolve callback
+ * @param reject Promise reject callback
+ */
+- (void)dropMembership:(NSNumber *)socketId
+      multicastAddress:(NSString *)multicastAddress
+     interfaceAddress:(nullable NSString *)interfaceAddress
+              resolve:(RCTPromiseResolveBlock)resolve
+               reject:(RCTPromiseRejectBlock)reject;
+
+/**
  * Forcibly release a port. (Implementation might be limited)
  * @param port The port number to release.
  * @param resolve Promise resolve callback.
@@ -501,4 +572,4 @@ namespace react {
 }
 }
 
-#endif // __cplusplus
+#endif
