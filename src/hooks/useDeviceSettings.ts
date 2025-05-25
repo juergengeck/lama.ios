@@ -76,25 +76,58 @@ export function useDeviceSettings() {
     return () => {
       console.log('[useDeviceSettings] ===== SERVICE CLEANUP START =====');
       
-      // Only clean up event listeners if we created the service, not if we're using the global one
-      if (deviceService && !globalContext.appModel?.getService?.('deviceSettings')) {
-        console.log('[useDeviceSettings] Cleaning up event listeners');
-        deviceService.onSettingsChanged.emit = () => {};
-        deviceService.onDeviceAdded.emit = () => {};
-        deviceService.onDeviceUpdated.emit = () => {};
-        deviceService.onDeviceRemoved.emit = () => {};
-      } else {
-        console.log('[useDeviceSettings] Using global service, skipping event listener cleanup');
-      }
-      
-      // Remove from global context
       try {
-        if (globalContext.debugServices?.deviceSettingsService === deviceService) {
-          delete globalContext.debugServices.deviceSettingsService;
-          console.log('[useDeviceSettings] Removed service from global context');
+        // More defensive cleanup - check if the service and methods still exist
+        if (deviceService && typeof deviceService === 'object') {
+          console.log('[useDeviceSettings] Cleaning up event listeners');
+          
+          // Safely clean up event listeners
+          try {
+            if (deviceService.onSettingsChanged && typeof deviceService.onSettingsChanged.emit === 'function') {
+              deviceService.onSettingsChanged.emit = () => {};
+            }
+          } catch (error) {
+            console.error('[useDeviceSettings] Error cleaning up onSettingsChanged:', error);
+          }
+          
+          try {
+            if (deviceService.onDeviceAdded && typeof deviceService.onDeviceAdded.emit === 'function') {
+              deviceService.onDeviceAdded.emit = () => {};
+            }
+          } catch (error) {
+            console.error('[useDeviceSettings] Error cleaning up onDeviceAdded:', error);
+          }
+          
+          try {
+            if (deviceService.onDeviceUpdated && typeof deviceService.onDeviceUpdated.emit === 'function') {
+              deviceService.onDeviceUpdated.emit = () => {};
+            }
+          } catch (error) {
+            console.error('[useDeviceSettings] Error cleaning up onDeviceUpdated:', error);
+          }
+          
+          try {
+            if (deviceService.onDeviceRemoved && typeof deviceService.onDeviceRemoved.emit === 'function') {
+              deviceService.onDeviceRemoved.emit = () => {};
+            }
+          } catch (error) {
+            console.error('[useDeviceSettings] Error cleaning up onDeviceRemoved:', error);
+          }
+        } else {
+          console.log('[useDeviceSettings] No valid service to clean up');
+        }
+        
+        // Remove from global context safely
+        try {
+          if (globalContext?.debugServices?.deviceSettingsService === deviceService) {
+            delete globalContext.debugServices.deviceSettingsService;
+            console.log('[useDeviceSettings] Removed service from global context');
+          }
+        } catch (error) {
+          console.error('[useDeviceSettings] Failed to remove service from global context:', error);
         }
       } catch (error) {
-        console.error('[useDeviceSettings] Failed to remove service from global context:', error);
+        console.error('[useDeviceSettings] Error during cleanup:', error);
       }
       
       console.log('[useDeviceSettings] ===== SERVICE CLEANUP END =====');
@@ -179,19 +212,19 @@ export function useDeviceSettings() {
           
           try {
             // Just to be sure, force disable it first
-            if (typeof discoveryModel.setForciblyDisabled === 'function') {
+            if (discoveryModel && typeof (discoveryModel as any).setForciblyDisabled === 'function') {
               console.log('[useDeviceSettings] Setting forciblyDisabled=true directly');
-              discoveryModel.setForciblyDisabled(true);
+              (discoveryModel as any).setForciblyDisabled(true);
             }
             
             // Then stop discovery
-            if (typeof discoveryModel.forceStopDiscovery === 'function') {
+            if (discoveryModel && typeof (discoveryModel as any).forceStopDiscovery === 'function') {
               console.log('[useDeviceSettings] Calling forceStopDiscovery');
-              await discoveryModel.forceStopDiscovery();
+              await (discoveryModel as any).forceStopDiscovery();
               stopSuccess = true;
-            } else if (typeof discoveryModel.stopDiscovery === 'function') {
+            } else if (discoveryModel && typeof (discoveryModel as any).stopDiscovery === 'function') {
               console.log('[useDeviceSettings] Calling stopDiscovery');
-              await discoveryModel.stopDiscovery(true);  // true = release socket
+              await (discoveryModel as any).stopDiscovery(true);  // true = release socket
               stopSuccess = true;
             }
             
@@ -318,19 +351,19 @@ export function useDeviceSettings() {
         console.log('[useDeviceSettings] Doing final verification with direct model reference');
         
         // Make absolutely sure the model is set to the correct state
-        if (typeof discoveryModel.setForciblyDisabled === 'function') {
+        if (discoveryModel && typeof (discoveryModel as any).setForciblyDisabled === 'function') {
           console.log('[useDeviceSettings] Setting forciblyDisabled=true directly (final verification)');
           try {
-            discoveryModel.setForciblyDisabled(true);
+            (discoveryModel as any).setForciblyDisabled(true);
           } catch (error) {
             console.error('[useDeviceSettings] Error in final forciblyDisabled call:', error);
           }
         }
         
         // Check the final state
-        if (typeof discoveryModel.isDiscovering === 'function') {
+        if (discoveryModel && typeof (discoveryModel as any).isDiscovering === 'function') {
           try {
-            const finalState = discoveryModel.isDiscovering();
+            const finalState = (discoveryModel as any).isDiscovering();
             console.log(`[useDeviceSettings] Final model state: isDiscovering()=${finalState}`);
             
             if (finalState) {

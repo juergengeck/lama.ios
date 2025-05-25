@@ -502,7 +502,7 @@ export class VerifiableCredentialModel extends Model {
    * 
    * @param credential The credential to send
    * @param deviceAddress The device's IP address
-   * @param devicePort The device's port (will be overridden to use 49499 for ESP32 devices)
+   * @param devicePort The device's port (will be overridden to use 49497 for ESP32 devices)
    * @returns A promise resolving to a boolean indicating success
    */
   public async flashCredentialToESP32(
@@ -511,8 +511,8 @@ export class VerifiableCredentialModel extends Model {
     devicePort: number
   ): Promise<boolean> {
     try {
-      // Always use port 49499 for ESP32 credentials (dedicated credential port)
-      const credentialPort = 49499;
+      // Always use port 49497 for unified service architecture (all services on one port)
+      const unifiedServicePort = 49497;
       
       // Ensure QUIC model is initialized
       const quicModel = QuicModel.getInstance();
@@ -539,18 +539,103 @@ export class VerifiableCredentialModel extends Model {
         packet.auth_token = authKey;
       }
       
-      console.log(`[VerifiableCredentialModel] Sending credential to ${deviceAddress}:${credentialPort} (overriding provided port ${devicePort})`);
+      console.log(`[VerifiableCredentialModel] Sending credential to ${deviceAddress}:${unifiedServicePort} (unified service, type 2) - overriding provided port ${devicePort}`);
       
-      // Use the QuicModel's sendCredentialPacket method to avoid socket conflicts
-      const result = await quicModel.sendCredentialPacket(
-        JSON.stringify(packet),
-        deviceAddress,
-        credentialPort, // Use a dedicated credential port
-        5000 // timeout in ms
-      );
+      // Create the unified service packet with service type 2 for credentials
+      const serviceType = 2; // Credentials service type
+      const packetJson = JSON.stringify(packet);
+      const servicePacket = Buffer.concat([
+        Buffer.from([serviceType]), // Service type byte (2 = credentials)
+        Buffer.from(packetJson)      // JSON payload
+      ]);
       
-      console.log(`[VerifiableCredentialModel] Credential send result: ${result.success}`);
-      return result.success;
+      // Set up promise to wait for acknowledgment before sending
+      const timeoutPromise = new Promise<boolean>((resolve) => {
+        setTimeout(() => {
+          console.log(`[VerifiableCredentialModel] Timeout waiting for credential acknowledgment from ${deviceAddress}`);
+          resolve(false);
+        }, 10000); // 10 second timeout
+      });
+      
+      const ackPromise = new Promise<boolean>((resolve) => {
+        // Set up UDP event listener for credential responses using QuicTransport 
+        const handleMessage = (data: any, rinfo: any) => {
+          // Check if this is a credential response from our target device
+          if (rinfo.address === deviceAddress) {
+            try {
+              // data should be Buffer or Uint8Array from the transport layer
+              let messageStr: string;
+              
+              if (Buffer.isBuffer(data)) {
+                // Ideal case: data is already a Buffer
+                messageStr = data.toString('utf8');
+              } else if (data instanceof Uint8Array) {
+                // Data is Uint8Array, convert to Buffer first
+                messageStr = Buffer.from(data).toString('utf8');
+              } else if (Array.isArray(data) || (typeof data === 'object' && data.length !== undefined)) {
+                // Fallback: data incorrectly arrived as array of numbers
+                console.warn(`[VerifiableCredentialModel] ⚠️  Data arrived as array instead of Buffer - this is inefficient!`);
+                // Use Buffer.from to properly convert array of bytes
+                messageStr = Buffer.from(data).toString('utf8');
+              } else if (typeof data === 'string') {
+                // Data is already a string
+                messageStr = data;
+              } else {
+                console.error(`[VerifiableCredentialModel] Unexpected data type: ${typeof data}`);
+                messageStr = String(data);
+              }
+              
+              console.log(`[VerifiableCredentialModel] Raw credential response from ${deviceAddress}:`);
+              console.log(`[VerifiableCredentialModel] - Type: ${typeof data}`);
+              console.log(`[VerifiableCredentialModel] - Is Buffer: ${Buffer.isBuffer(data)}`);
+              console.log(`[VerifiableCredentialModel] - Is Uint8Array: ${data instanceof Uint8Array}`);
+              console.log(`[VerifiableCredentialModel] - Is Array: ${Array.isArray(data)}`);
+              console.log(`[VerifiableCredentialModel] - Length: ${data.length}`);
+              console.log(`[VerifiableCredentialModel] - Converted string: "${messageStr}"`);
+              
+              const message = JSON.parse(messageStr);
+              
+              console.log(`[VerifiableCredentialModel] Parsed credential ACK:`, message);
+              
+              if (message.type === 'credential_ack' && message.status === 'success') {
+                console.log(`[VerifiableCredentialModel] ✅ ESP32 at ${deviceAddress} confirmed credential ownership!`);
+                resolve(true);
+              } else {
+                console.log(`[VerifiableCredentialModel] ❌ ESP32 at ${deviceAddress} rejected credential:`, message);
+                resolve(false);
+              }
+            } catch (error) {
+              console.error(`[VerifiableCredentialModel] Error parsing credential message from ${deviceAddress}:`, error);
+              console.log(`[VerifiableCredentialModel] Raw data type: ${typeof data}`);
+              console.log(`[VerifiableCredentialModel] Raw data preview:`, data instanceof Uint8Array || Array.isArray(data) ? Array.from(data).slice(0, 32) : data);
+              // Don't resolve here - let timeout handle it in case there are other messages
+            }
+          }
+        };
+        
+        // Add a temporary service handler for credential responses (service type 2)
+        quicModel.addService(2, handleMessage);
+        
+        // Clean up listener after timeout
+        setTimeout(() => {
+          quicModel.removeService(2);
+        }, 10000);
+      });
+      
+      // Send the credential packet with service type byte
+      await quicModel.send(servicePacket, deviceAddress, unifiedServicePort);
+      console.log(`[VerifiableCredentialModel] Credential packet sent to ${deviceAddress}:${unifiedServicePort} with service type ${serviceType}, waiting for acknowledgment...`);
+      
+      // Wait for acknowledgment or timeout
+      const success = await Promise.race([ackPromise, timeoutPromise]);
+      
+      if (success) {
+        console.log(`[VerifiableCredentialModel] ESP32 at ${deviceAddress} confirmed credential ownership`);
+      } else {
+        console.log(`[VerifiableCredentialModel] ESP32 at ${deviceAddress} did not confirm credential ownership (timeout or rejection)`);
+      }
+      
+      return success;
     } catch (error) {
       console.error(`[VerifiableCredentialModel] Error flashing credential to ESP32:`, error);
       throw new Error('Failed to send credential to device.');

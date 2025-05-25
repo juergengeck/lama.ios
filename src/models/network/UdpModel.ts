@@ -5,9 +5,37 @@
  * for working with UDP sockets in a cross-platform way.
  */
 
-import { NativeModules, NativeEventEmitter, Platform, TurboModuleRegistry } from 'react-native';
+import { NativeModules, Platform, NativeEventEmitter, TurboModuleRegistry, DeviceEventEmitter } from 'react-native';
 import { EventEmitter } from 'events';
 import Debug from 'debug';
+
+// Import the generated TurboModule spec
+import NativeUDPDirectModule from '../../../specs/NativeUDPDirectModule';
+
+// Import proper Buffer implementation from one.core for React Native
+import { fromBase64, toBinaryBuffer, toBase64 } from '../../../node_modules/@refinio/one.core/lib/system/expo/buffer-adapter.js';
+import { fromText } from '../../../node_modules/@refinio/one.core/lib/system/expo/buffer.js';
+
+// Event types for the new RCTEventEmitter architecture
+export type UdpMessageEvent = {
+  socketId: string;
+  data: string;
+  address: string;
+  port: number;
+  family: string;
+  bufferId?: number; // For DirectBuffer support
+};
+
+export type UdpErrorEvent = {
+  socketId: string;
+  message?: string; // For backward compatibility
+  error?: string;   // From TurboModule events
+  tag?: number;     // For send errors
+};
+
+export type UdpCloseEvent = {
+  socketId: string;
+};
 
 // Enable debug logging
 const debug = Debug('one:udp:model');
@@ -72,6 +100,7 @@ export class UdpModel {
   private socketCounter: number = 0;
   private sockets: Map<number | string, UdpSocket> = new Map();
   private nativeModule: any = null; // Initialize to null
+  private eventEmitter: NativeEventEmitter | null = null; // Event emitter for RCTEventEmitter
   // Add initialization promise
   private initPromise: Promise<boolean> | null = null;
   
@@ -155,9 +184,9 @@ export class UdpModel {
         let resolvedModule: any = null;
         let resolvedSource = 'Unknown';
 
-        // Try TurboModuleRegistry ONLY
+        // Try TurboModuleRegistry ONLY for zero-copy performance
         try {
-          debug('Attempting to resolve UDPDirectModule via TurboModuleRegistry.get()...');
+          debug('Attempting to resolve UDPDirectModule via TurboModuleRegistry...');
           resolvedModule = TurboModuleRegistry.get('UDPDirectModule');
           if (resolvedModule) {
             resolvedSource = 'TurboModuleRegistry';
@@ -174,6 +203,15 @@ export class UdpModel {
         if (resolvedModule) {
           this.nativeModule = resolvedModule;
           this._logResolvedNativeModuleDetails(this.nativeModule, resolvedSource);
+          
+          // Set up event handling for the TurboModule architecture
+          // TurboModules with EventEmitter support provide events directly
+          if (resolvedModule.onMessage && resolvedModule.onError && resolvedModule.onClose) {
+            debug('TurboModule has EventEmitter support built-in');
+          } else {
+            debug('TurboModule does not have EventEmitter support, will use direct events');
+          }
+          
           this.initialized = true;
           debug('UdpModel native module reference set via TurboModuleRegistry. Initialized state: %s', this.initialized);
           return true;
@@ -290,17 +328,83 @@ export class UdpModel {
     // Create event emitter for the socket
     const socketEmitter = new EventEmitter();
     
-    // Create NativeEventEmitter for listening to events from native module
-    const nativeEventEmitter = new NativeEventEmitter(NativeModules.UDPDirectModule);
+    // Use TurboModule EventEmitter for event handling
+    console.log(`[UdpModel] Setting up TurboModule event listeners for socket ${socketId}`);
+    if (!this.nativeModule) {
+      throw new Error('Native module not available - model not properly initialized');
+    }
     
-    // Listen for message events from the native module
-    const messageSubscription = nativeEventEmitter.addListener('message', (event) => {
-      if (event && event.socketId === socketId && event.data) {
+    // For TurboModules with emitDeviceEvent, listen to global device events
+    // Listen for message events
+    console.log(`[UdpModel] Adding DeviceEventEmitter listeners for socket ${socketId}`);
+    let messageSubscription: any = null;
+    let errorSubscription: any = null;
+    let closeSubscription: any = null;
+    
+    // Listen for 'message' device events from the TurboModule
+    messageSubscription = DeviceEventEmitter.addListener('message', async (event: UdpMessageEvent) => {
+      console.log(`[UdpModel] *** MESSAGE EVENT RECEIVED for socket ${socketId} ***`, event);
+      if (event && event.socketId === String(socketId) && event.data) {
         try {
-          // Convert data from base64 if needed
+          // Handle DirectBuffer or regular data
           let data: Uint8Array;
-          if (typeof event.data === 'string') {
-            data = Buffer.from(event.data, 'base64');
+          
+          // Check if this is a DirectBuffer event (has bufferId)
+          if ('bufferId' in event && typeof event.bufferId === 'number') {
+            console.log(`[UdpModel] Processing DirectBuffer with bufferId: ${event.bufferId}`);
+            
+            try {
+              // Use native module to get the actual buffer data
+              if (this.nativeModule && typeof this.nativeModule.getSharedBufferObject === 'function') {
+                const bufferObject = await this.nativeModule.getSharedBufferObject(event.bufferId);
+                console.log(`[UdpModel] Got buffer object:`, { 
+                  type: typeof bufferObject, 
+                  keys: bufferObject ? Object.keys(bufferObject) : 'null'
+                });
+                
+                if (bufferObject && bufferObject.buffer) {
+                  // Create Uint8Array from the buffer
+                  data = new Uint8Array(bufferObject.buffer, bufferObject.byteOffset || 0, bufferObject.byteLength);
+                  console.log(`[UdpModel] Created Uint8Array from DirectBuffer, length: ${data.length}`);
+                } else {
+                  console.warn(`[UdpModel] DirectBuffer object invalid, falling back to base64 data`);
+                  // Fallback to simple base64 to bytes conversion
+                  const base64String = event.data;
+                  const binaryString = atob(base64String);
+                  data = new Uint8Array(binaryString.length);
+                  for (let i = 0; i < binaryString.length; i++) {
+                    data[i] = binaryString.charCodeAt(i);
+                  }
+                }
+              } else {
+                console.warn(`[UdpModel] getSharedBufferObject not available, falling back to base64 data`);
+                // Fallback to simple base64 to bytes conversion
+                const base64String = event.data;
+                const binaryString = atob(base64String);
+                data = new Uint8Array(binaryString.length);
+                for (let i = 0; i < binaryString.length; i++) {
+                  data[i] = binaryString.charCodeAt(i);
+                }
+              }
+            } catch (bufferError) {
+              console.error(`[UdpModel] Error getting DirectBuffer data:`, bufferError);
+              // Fallback to simple base64 to bytes conversion
+              const base64String = event.data;
+              const binaryString = atob(base64String);
+              data = new Uint8Array(binaryString.length);
+              for (let i = 0; i < binaryString.length; i++) {
+                data[i] = binaryString.charCodeAt(i);
+              }
+            }
+          } else if (typeof event.data === 'string') {
+            // Regular base64 data processing - use simple conversion to avoid TypedArray issues
+            console.log(`[UdpModel] Processing base64 data, length: ${event.data.length}`);
+            const base64String = event.data;
+            const binaryString = atob(base64String);
+            data = new Uint8Array(binaryString.length);
+            for (let i = 0; i < binaryString.length; i++) {
+              data[i] = binaryString.charCodeAt(i);
+            }
           } else {
             data = event.data as Uint8Array;
           }
@@ -313,33 +417,73 @@ export class UdpModel {
             size: data.length
           };
           
+          console.log(`[UdpModel] Emitting message event for socket ${socketId}:`, { 
+            dataLength: data.length, 
+            dataPreview: data.slice(0, 32), 
+            remoteInfo 
+          });
           socketEmitter.emit('message', data, remoteInfo);
         } catch (error) {
           debug(`Error processing message for socket ${socketId}: %o`, error);
+          console.error(`[UdpModel] Error processing message for socket ${socketId}:`, error);
         }
+      } else {
+        console.log(`[UdpModel] Message event ignored for socket ${socketId}:`, { 
+          hasEvent: !!event, 
+          socketIdMatch: event?.socketId === String(socketId), 
+          hasData: !!event?.data,
+          eventSocketId: event?.socketId,
+          expectedSocketId: socketId
+        });
+      }
+    });
+    console.log(`[UdpModel] DeviceEventEmitter message listener added for socket ${socketId}`);
+    
+    // Listen for 'error' device events
+    errorSubscription = DeviceEventEmitter.addListener('error', (event: UdpErrorEvent) => {
+      console.log(`[UdpModel] Error event received for socket ${socketId}:`, event);
+      if (event && event.socketId === String(socketId)) {
+        socketEmitter.emit('error', new Error(event.error || 'Unknown UDP socket error'));
       }
     });
     
-    // Listen for error events
-    const errorSubscription = nativeEventEmitter.addListener('error', (event) => {
-      if (event && event.socketId === socketId) {
-        socketEmitter.emit('error', new Error(event.message || 'Unknown UDP socket error'));
-      }
-    });
-    
-    // Listen for close events
-    const closeSubscription = nativeEventEmitter.addListener('close', (event) => {
-      if (event && event.socketId === socketId) {
+    // Listen for 'close' device events
+    closeSubscription = DeviceEventEmitter.addListener('close', (event: UdpCloseEvent) => {
+      console.log(`[UdpModel] Close event received for socket ${socketId}:`, event);
+      if (event && event.socketId === String(socketId)) {
         // Clean up event listeners
-        messageSubscription.remove();
-        errorSubscription.remove();
-        closeSubscription.remove();
+        if (messageSubscription && messageSubscription.remove) messageSubscription.remove();
+        if (errorSubscription && errorSubscription.remove) errorSubscription.remove();
+        if (closeSubscription && closeSubscription.remove) closeSubscription.remove();
         
         socketEmitter.emit('close');
         // Clean up socket reference
         this.sockets.delete(socketId);
       }
     });
+    
+    // CRITICAL FIX: Enable data event handler on the native module
+    // This is required for the native module to send 'message' events back to JavaScript
+    try {
+      console.log(`[UdpModel] Enabling data event handler for socket ${socketId}`);
+      const result = this.nativeModule.setDataEventHandler(String(socketId));
+      
+      // Check if result is a Promise
+      if (result && typeof result.then === 'function') {
+        result
+          .then(() => {
+            console.log(`[UdpModel] Data event handler enabled for socket ${socketId}`);
+          })
+          .catch((error: any) => {
+            console.error(`[UdpModel] Failed to enable data event handler for socket ${socketId}:`, error);
+          });
+      } else {
+        // Synchronous call
+        console.log(`[UdpModel] Data event handler enabled for socket ${socketId} (sync)`);
+      }
+    } catch (error) {
+      console.error(`[UdpModel] Error calling setDataEventHandler for socket ${socketId}:`, error);
+    }
     
     // Create the socket wrapper object
     const socket: UdpSocket = Object.assign(socketEmitter, {
@@ -350,7 +494,7 @@ export class UdpModel {
         const attemptBind = async (isRetry: boolean = false): Promise<void> => {
           debug(`Binding socket ${socketId} to ${address || '0.0.0.0'}:${port}${isRetry ? ' (retry)' : ''}`);
           try {
-            await NativeModules.UDPDirectModule.bind(socketId, port, address || '0.0.0.0');
+            await this.nativeModule.bind(socketId, port, address || '0.0.0.0');
             
             // Update address info after binding
             addressInfo = {
@@ -390,7 +534,7 @@ export class UdpModel {
                   // Not calling attemptBind recursively to avoid complex promise chains / deep stacks.
                   // Instead, let this attempt fail, and the caller can decide to retry attemptBind.
                   // For the immediate retry, we directly call the native method again.
-                  await NativeModules.UDPDirectModule.bind(socketId, port, address || '0.0.0.0');
+                  await this.nativeModule.bind(socketId, port, address || '0.0.0.0');
                   addressInfo = {
                     address: address || '0.0.0.0',
                     port,
@@ -433,7 +577,7 @@ export class UdpModel {
         debug(`Closing socket ${socketId}`);
         
         try {
-          await NativeModules.UDPDirectModule.close(socketId);
+          await this.nativeModule.close(socketId);
           this.sockets.delete(socketId);
           debug(`Socket ${socketId} closed`);
         } catch (error) {
@@ -447,7 +591,7 @@ export class UdpModel {
         debug(`Sending data to ${address}:${port} from socket ${socketId}`);
         
         try {
-          const nativeModule = NativeModules.UDPDirectModule;
+          const nativeModule = this.nativeModule;
           if (!nativeModule) {
             throw new Error('UDPDirectModule is not available.');
           }
@@ -484,13 +628,19 @@ export class UdpModel {
 
             let dataBytes: Uint8Array;
             if (typeof data === 'string') {
-              dataBytes = Buffer.from(data); // Assuming UTF-8 encoding for strings
+              const textBuffer = fromText(data, 'utf8');
+              dataBytes = new Uint8Array(textBuffer);
             } else {
               dataBytes = data; // Assumed to be Uint8Array
             }
 
             debug(`Using nativeModule.send with base64 encoded data for raw data (size: ${dataBytes.length}).`);
-            const base64Data = Buffer.from(dataBytes).toString('base64');
+            
+            // Use direct base64 encoding to avoid one.core buffer type issues
+            // Convert Uint8Array to base64 using btoa
+            const binaryString = String.fromCharCode.apply(null, Array.from(dataBytes));
+            const base64Data = btoa(binaryString);
+            
             await nativeModule.send(socketId, base64Data, port, address, {}); // Passing empty options
           }
           
@@ -506,7 +656,7 @@ export class UdpModel {
         debug(`Setting broadcast flag to ${flag} for socket ${socketId}`);
         
         try {
-          await NativeModules.UDPDirectModule.setBroadcast(socketId, flag);
+          await this.nativeModule.setBroadcast(socketId, flag);
           debug(`Broadcast flag set to ${flag} for socket ${socketId}`);
         } catch (error) {
           debug(`Error setting broadcast flag for socket ${socketId}: %o`, error);
@@ -519,8 +669,8 @@ export class UdpModel {
         debug(`Setting address reuse flag to ${flag} for socket ${socketId}`);
         
         try {
-          if (typeof NativeModules.UDPDirectModule.setReuseAddr === 'function') {
-            await NativeModules.UDPDirectModule.setReuseAddr(socketId, flag);
+          if (typeof this.nativeModule.setReuseAddr === 'function') {
+            await this.nativeModule.setReuseAddr(socketId, flag);
             debug(`Address reuse flag set to ${flag} for socket ${socketId}`);
           } else {
             debug(`setReuseAddr not supported on this platform`);
@@ -538,12 +688,12 @@ export class UdpModel {
     });
       
     // Add port reuse method if supported on the platform
-    if (Platform.OS === 'ios' && typeof NativeModules.UDPDirectModule.setReusePort === 'function') {
+    if (Platform.OS === 'ios' && typeof this.nativeModule.setReusePort === 'function') {
       (socket as any).setReusePort = async (flag: boolean): Promise<void> => {
         debug(`Setting port reuse flag to ${flag} for socket ${socketId}`);
         
         try {
-          await NativeModules.UDPDirectModule.setReusePort(socketId, flag);
+          await this.nativeModule.setReusePort(socketId, flag);
           debug(`Port reuse flag set to ${flag} for socket ${socketId}`);
         } catch (error) {
           debug(`Error setting port reuse flag for socket ${socketId}: %o`, error);
@@ -553,12 +703,12 @@ export class UdpModel {
     }
     
     // Add multicast support if available in the native module
-    if (typeof NativeModules.UDPDirectModule.addMembership === 'function') {
+    if (typeof this.nativeModule.addMembership === 'function') {
       (socket as any).addMembership = async (multicastAddress: string, interfaceAddress: string = '0.0.0.0'): Promise<void> => {
         debug(`Adding socket ${socketId} to multicast group ${multicastAddress}`);
         
         try {
-          await NativeModules.UDPDirectModule.addMembership(socketId, multicastAddress, interfaceAddress);
+          await this.nativeModule.addMembership(socketId, multicastAddress, interfaceAddress);
           debug(`Socket ${socketId} added to multicast group ${multicastAddress}`);
         } catch (error) {
           debug(`Error adding socket ${socketId} to multicast group: %o`, error);
@@ -567,12 +717,12 @@ export class UdpModel {
       };
     }
 
-    if (typeof NativeModules.UDPDirectModule.dropMembership === 'function') {
+    if (typeof this.nativeModule.dropMembership === 'function') {
       (socket as any).dropMembership = async (multicastAddress: string, interfaceAddress: string = '0.0.0.0'): Promise<void> => {
         debug(`Removing socket ${socketId} from multicast group ${multicastAddress}`);
         
         try {
-          await NativeModules.UDPDirectModule.dropMembership(socketId, multicastAddress, interfaceAddress);
+          await this.nativeModule.dropMembership(socketId, multicastAddress, interfaceAddress);
           debug(`Socket ${socketId} removed from multicast group ${multicastAddress}`);
         } catch (error) {
           debug(`Error removing socket ${socketId} from multicast group: %o`, error);
@@ -581,12 +731,12 @@ export class UdpModel {
       };
     }
     
-    if (typeof NativeModules.UDPDirectModule.setMulticastTTL === 'function') {
+    if (typeof this.nativeModule.setMulticastTTL === 'function') {
       (socket as any).setMulticastTTL = async (ttl: number): Promise<void> => {
         debug(`Setting multicast TTL to ${ttl} for socket ${socketId}`);
         
         try {
-          await NativeModules.UDPDirectModule.setMulticastTTL(socketId, ttl);
+          await this.nativeModule.setMulticastTTL(socketId, ttl);
           debug(`Multicast TTL set to ${ttl} for socket ${socketId}`);
         } catch (error) {
           debug(`Error setting multicast TTL for socket ${socketId}: %o`, error);
@@ -595,12 +745,12 @@ export class UdpModel {
       };
     }
     
-    if (typeof NativeModules.UDPDirectModule.setMulticastLoopback === 'function') {
+    if (typeof this.nativeModule.setMulticastLoopback === 'function') {
       (socket as any).setMulticastLoopback = async (flag: boolean): Promise<void> => {
         debug(`Setting multicast loopback to ${flag} for socket ${socketId}`);
         
         try {
-          await NativeModules.UDPDirectModule.setMulticastLoopback(socketId, flag);
+          await this.nativeModule.setMulticastLoopback(socketId, flag);
           debug(`Multicast loopback set to ${flag} for socket ${socketId}`);
         } catch (error) {
           debug(`Error setting multicast loopback for socket ${socketId}: %o`, error);
@@ -632,13 +782,25 @@ export class UdpModel {
     }
     
     try {
+      // CRITICAL: Remove all DeviceEventEmitter listeners FIRST to prevent crashes
+      try {
+        console.log('[UdpModel] Removing all DeviceEventEmitter listeners during shutdown');
+        DeviceEventEmitter.removeAllListeners('message');
+        DeviceEventEmitter.removeAllListeners('error');
+        DeviceEventEmitter.removeAllListeners('close');
+        console.log('[UdpModel] DeviceEventEmitter listeners removed successfully');
+      } catch (error) {
+        debug('Error removing DeviceEventEmitter listeners: %o', error);
+        console.warn('[UdpModel] Error removing DeviceEventEmitter listeners:', error);
+      }
+      
       // Close all sockets
       const socketIds = Array.from(this.sockets.keys());
       
       for (const socketId of socketIds) {
         try {
           const socket = this.sockets.get(socketId);
-          if (socket) {
+          if (socket && typeof socket.close === 'function') {
             debug(`Closing socket ${socketId} during shutdown`);
             await socket.close();
           }
@@ -651,11 +813,46 @@ export class UdpModel {
       // Clear all sockets
       this.sockets.clear();
       
+      // Clean up native module references
+      try {
+        if (this.nativeModule && typeof this.nativeModule.closeAllSockets === 'function') {
+          console.log('[UdpModel] Calling native closeAllSockets during shutdown');
+          await this.nativeModule.closeAllSockets();
+        }
+      } catch (error) {
+        debug('Error calling native closeAllSockets: %o', error);
+        console.warn('[UdpModel] Error calling native closeAllSockets:', error);
+      }
+      
+      // Clean up event emitter (legacy RCTEventEmitter)
+      try {
+        if (this.eventEmitter && typeof this.eventEmitter.removeAllListeners === 'function') {
+          // Remove listeners for all known events
+          const commonEvents = ['message', 'error', 'close'];
+          commonEvents.forEach(eventName => {
+            try {
+              this.eventEmitter!.removeAllListeners(eventName);
+            } catch (error) {
+              debug(`Error removing listeners for event ${eventName}: %o`, error);
+            }
+          });
+        }
+      } catch (error) {
+        debug('Error cleaning up event emitter: %o', error);
+        console.warn('[UdpModel] Error cleaning up event emitter:', error);
+      }
+      
+      // Clear native module reference
+      this.nativeModule = null;
+      this.eventEmitter = null;
+      
       this.initialized = false;
       debug('UdpModel shutdown completed');
     } catch (error) {
       debug('Error during UdpModel shutdown: %o', error);
       console.error('[UdpModel] Error during shutdown:', error);
+      // Force set initialized to false even on error to prevent stuck state
+      this.initialized = false;
       throw error;
     }
   }
@@ -668,15 +865,39 @@ export class UdpModel {
   }
 
   /**
+   * Get local IP addresses
+   */
+  public async getLocalIPAddresses(): Promise<string[]> {
+    if (!this.initialized || !this.nativeModule) {
+      throw new Error('UdpModel not initialized');
+    }
+
+    try {
+      if (typeof this.nativeModule.getLocalIPAddresses === 'function') {
+        const addresses = await this.nativeModule.getLocalIPAddresses();
+        debug('Retrieved local IP addresses:', addresses);
+        return Array.isArray(addresses) ? addresses : [];
+      } else {
+        console.warn('[UdpModel] getLocalIPAddresses not available in native module');
+        return [];
+      }
+    } catch (error) {
+      debug('Error getting local IP addresses: %o', error);
+      console.error('[UdpModel] Error getting local IP addresses:', error);
+      return [];
+    }
+  }
+
+  /**
    * Diagnose socket issues - useful for debugging
    */
   public diagnoseSocket(socketId: number | string): Promise<string> {
-    if (typeof NativeModules.UDPDirectModule?.diagnoseSocket !== 'function') {
+    if (!this.nativeModule || typeof this.nativeModule.diagnoseSocket !== 'function') {
       return Promise.resolve('Socket diagnostics not supported');
     }
     
     try {
-      return NativeModules.UDPDirectModule.diagnoseSocket(socketId);
+      return this.nativeModule.diagnoseSocket(socketId);
     } catch (error) {
       return Promise.resolve(`Error diagnosing socket: ${String(error)}`);
     }
@@ -687,26 +908,39 @@ export class UdpModel {
    * This is a static method to ensure it can be called even if model initialization fails
    */
   public static async forceReleasePort(port: number): Promise<{ released: boolean; closedCount: number }> {
-    if (typeof NativeModules.UDPDirectModule?.forciblyReleasePort === 'function') {
+    // Get the TurboModule instance for this static method
+    let nativeModule: any = null;
+    try {
+      nativeModule = TurboModuleRegistry.get('UDPDirectModule');
+    } catch (error) {
+      console.warn(`[UdpModel] Could not get TurboModule for forceReleasePort:`, error);
+      return { released: false, closedCount: 0 };
+    }
+    
+    if (nativeModule && typeof nativeModule.forciblyReleasePort === 'function') {
       try {
         debug(`Calling native forciblyReleasePort for port ${port}`);
-        const result = await NativeModules.UDPDirectModule.forciblyReleasePort(port);
+        const result = await nativeModule.forciblyReleasePort(port);
         debug(`Native forciblyReleasePort for port ${port} result: ${JSON.stringify(result)}`);
         
         // Check the actual structure returned by the native module
-        if (result && typeof result.success === 'number') {
-          if (result.success === 1) {
-            // Assuming success: 1 means at least one socket was closed.
-            // The native module doesn't provide an explicit closedCount in this structure.
-            return { released: true, closedCount: 1 }; 
-          } else {
-            // Native module indicated failure (e.g., success: 0 or other)
-            return { released: false, closedCount: 0 };
+        if (result && typeof result === 'object') {
+          // New native implementation returns { released: boolean, closedCount: number }
+          if (typeof result.released === 'boolean' && typeof result.closedCount === 'number') {
+            return { released: result.released, closedCount: result.closedCount };
           }
-        } else {
-          console.warn(`[UdpModel] Native forciblyReleasePort for port ${port} returned unexpected result format:`, result);
-          return { released: false, closedCount: 0 };
+          // Legacy fallback for old success-based format
+          else if (typeof result.success === 'number') {
+            if (result.success === 1) {
+              return { released: true, closedCount: 1 }; 
+            } else {
+              return { released: false, closedCount: 0 };
+            }
+          }
         }
+        
+        console.warn(`[UdpModel] Native forciblyReleasePort for port ${port} returned unexpected result format:`, result);
+        return { released: false, closedCount: 0 };
       } catch (error) {
         console.warn(`[UdpModel] Error calling native forciblyReleasePort for port ${port}:`, error);
         return { released: false, closedCount: 0 };

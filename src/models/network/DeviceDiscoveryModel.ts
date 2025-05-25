@@ -317,18 +317,18 @@ export class DeviceDiscoveryModel extends Model {
   }
 
   private handleDeviceDiscovered(device: Device): void {
-    console.log(`[DeviceDiscoveryModel] Device discovered: ${device.deviceId} (${device.deviceName}, ${device.deviceType})`);
-    debug(`Device discovered: ${device.deviceId}, ${device.deviceName}`);
+    console.log(`[DeviceDiscoveryModel] Device discovered: ${device.id} (${device.name}, ${device.type})`);
+    debug(`Device discovered: ${device.id}, ${device.name}`);
     
     // Check if device is a valid credential already
     if (this._credentialVerifier) {
-      const hasCredential = this._credentialVerifier.hasValidCredential(device.deviceId);
+      const hasCredential = this._credentialVerifier.hasValidCredential(device.id);
       device.hasValidCredential = hasCredential;
       
       if (!hasCredential) {
         // Start credential verification process if needed
-        this._credentialVerifier.startVerification(device.deviceId).catch(err => {
-          console.error(`[DeviceDiscoveryModel] Error starting credential verification for ${device.deviceId}:`, err);
+        this._credentialVerifier.startVerification(device.id).catch(err => {
+          console.error(`[DeviceDiscoveryModel] Error starting credential verification for ${device.id}:`, err);
         });
       }
     }
@@ -337,8 +337,8 @@ export class DeviceDiscoveryModel extends Model {
   }
 
   private handleDeviceUpdated(device: Device): void {
-    debug(`Device updated: ${device.deviceId}, ${device.deviceName}`);
-    console.log(`[DeviceDiscoveryModel] Device updated: ${device.deviceId} (${device.deviceName}, ${device.deviceType})`);
+    debug(`Device updated: ${device.id}, ${device.name}`);
+    console.log(`[DeviceDiscoveryModel] Device updated: ${device.id} (${device.name}, ${device.type})`);
     this.onDeviceUpdated.emit(device);
   }
 
@@ -511,13 +511,36 @@ export class DeviceDiscoveryModel extends Model {
       discoveryProtocolAvailable: !!this._discoveryProtocol,
       discoveryConfig: this._config,
       devices: this.getDevices().map(d => ({
-        id: d.deviceId,
-        name: d.deviceName,
-        type: d.deviceType,
+        id: d.id,
+        name: d.name,
+        type: d.type,
         hasCredential: d.hasValidCredential || false
       }))
     };
     
     return JSON.stringify(info, null, 2);
+  }
+
+  /**
+   * Register device ownership information
+   * This method is called after a verifiable credential has been successfully sent to a device
+   * 
+   * @param deviceId The ID of the device
+   * @param ownerPersonId The Person ID of the owner
+   */
+  public async registerDeviceOwner(deviceId: string, ownerPersonId: string): Promise<void> {
+    debug(`Registering device owner: ${deviceId} -> ${ownerPersonId}`);
+    console.log(`[DeviceDiscoveryModel] Registering device owner: ${deviceId} -> ${ownerPersonId}`);
+    
+    // Find the device and update its owner information
+    const device = this.getDevice(deviceId);
+    if (device) {
+      device.owner = ownerPersonId;
+      device.hasValidCredential = true;
+      console.log(`[DeviceDiscoveryModel] Updated device ${deviceId} with owner ${ownerPersonId}`);
+      this.onDeviceUpdated.emit(device);
+    } else {
+      console.warn(`[DeviceDiscoveryModel] Device ${deviceId} not found, cannot register owner`);
+    }
   }
 }

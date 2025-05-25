@@ -130,12 +130,7 @@
   "codegenConfig": {
     "name": "AppSpecs",
     "type": "modules",
-    "jsSrcsDir": "specs",
-    "ios": {
-      "modulesProvider": {
-        "UDPDirectModule": "UDPDirectModuleTurboProvider"
-      }
-    }
+    "jsSrcsDir": "specs"
   },
   "expo": {
     "plugins": [

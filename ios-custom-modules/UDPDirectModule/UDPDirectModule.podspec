@@ -39,19 +39,21 @@ Pod::Spec.new do |s|
   s.authors        = { 'Your Name' => 'your.email@example.com' } # Replace with your details
   s.platforms      = { :ios => "13.0" }
   s.source         = { :path => '.' }
-  s.source_files   = "**/*.{h,m,mm,cpp,c}"
+  s.source_files   = "UDPDirectModuleCxxImpl.{h,mm}", "UDPModuleTurbo.{h,mm}", "UDPSocketManager.{h,mm}", "UDPErrorCodes.h", "SharedBufferHostObject.{h,mm}"
+  s.exclude_files  = "UDPDirectModule.{h,mm}"
 
   # Core dependencies - React-Core should bring in other necessary React Native pods.
   s.dependency 'React-Core'
   s.dependency 'CocoaAsyncSocket'
 
   s.pod_target_xcconfig = {
-    'CLANG_CXX_LANGUAGE_STANDARD' => 'c++17',
-    'HEADER_SEARCH_PATHS' => header_paths_list.join(' '),
-    'OTHER_CPLUSPLUSFLAGS' => '-DFOLLY_NO_CONFIG -DFOLLY_MOBILE=1 -DFOLLY_USE_LIBCPP=1 -Wno-comma -Wno-shorten-64-to-32',
-    # GCC_PREPROCESSOR_DEFINITIONS will be handled by the withPodfileFixForFrameworkIssues.js plugin
-    'CLANG_ENABLE_MODULES' => 'YES',
+    "USE_HEADERMAP" => "YES",
+    "CLANG_CXX_LANGUAGE_STANDARD" => "c++20",
+    "CLANG_CXX_LIBRARY" => "libc++",
+    'HEADER_SEARCH_PATHS' => header_paths_list.join(' ')
   }
+
+  install_modules_dependencies(s)
 
   s.requires_arc = true
 end 

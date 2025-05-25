@@ -4,6 +4,10 @@ import { useAppModel } from '../../hooks/useAppModel';
 import { showContacts } from '../../scripts/debugContacts';
 import { diagnoseContactCreation } from '../../utils/contactUtils';
 
+// ESP32 debugging tools
+import { testESP32Discovery, quickESP32Test, safeESP32NetworkScan } from '../../commands/testESP32Discovery';
+import { ESP32DebugHelper } from '../../debug/ESP32DebugHelper';
+
 /**
  * A debug component that provides tools for developers
  */
@@ -17,6 +21,44 @@ export const DebugTools = () => {
       await showContacts(appModel);
     } else {
       console.error('AppModel not available for debugging');
+    }
+  };
+
+  // ESP32 debugging handlers
+  const handleQuickESP32Test = async () => {
+    console.log('[DebugTools] Running quick ESP32 test...');
+    await quickESP32Test();
+  };
+
+  const handleSafeNetworkScan = async () => {
+    console.log('[DebugTools] Running safe ESP32 network scan...');
+    await safeESP32NetworkScan();
+  };
+
+  const handleFullESP32Diagnostics = async () => {
+    console.log('[DebugTools] Running comprehensive ESP32 diagnostics...');
+    await testESP32Discovery();
+  };
+
+  // NEW: UDP Reception Test
+  const handleUDPReceptionTest = async () => {
+    console.log('[DebugTools] Testing UDP data reception (the fix)...');
+    try {
+      const result = await ESP32DebugHelper.quickUDPReceptionTest();
+      console.log('UDP Reception Test Results:\n' + result);
+    } catch (error) {
+      console.error('UDP Reception Test failed:', error);
+    }
+  };
+
+  // NEW: ESP32 Discovery Reception Test
+  const handleESP32DiscoveryReceptionTest = async () => {
+    console.log('[DebugTools] Testing ESP32 discovery response reception...');
+    try {
+      const result = await ESP32DebugHelper.testESP32DiscoveryReception();
+      console.log('ESP32 Discovery Reception Test Results:\n' + result);
+    } catch (error) {
+      console.error('ESP32 Discovery Reception Test failed:', error);
     }
   };
 
@@ -98,6 +140,54 @@ export const DebugTools = () => {
         />
       </View>
       
+      {/* ESP32 Debugging Section */}
+      <Text style={styles.sectionTitle}>ESP32 Discovery Debugging</Text>
+      
+      <View style={styles.buttonContainer}>
+        <Button 
+          title="⚡ Quick Network Test" 
+          onPress={handleQuickESP32Test} 
+          color="#007AFF"
+        />
+      </View>
+      
+      <View style={styles.buttonContainer}>
+        <Button 
+          title="🔍 Safe Network Scan" 
+          onPress={handleSafeNetworkScan} 
+          color="#34C759"
+        />
+      </View>
+      
+      <View style={styles.buttonContainer}>
+        <Button 
+          title="🔬 Full ESP32 Diagnostics" 
+          onPress={handleFullESP32Diagnostics} 
+          color="#FF9500"
+        />
+      </View>
+      
+      <View style={styles.buttonContainer}>
+        <Button 
+          title="�� UDP Reception Test" 
+          onPress={handleUDPReceptionTest} 
+          color="#FF9500"
+        />
+      </View>
+      
+      <View style={styles.buttonContainer}>
+        <Button 
+          title="🔍 ESP32 Discovery Reception Test" 
+          onPress={handleESP32DiscoveryReceptionTest} 
+          color="#FF9500"
+        />
+      </View>
+      
+      <Text style={styles.debugHint}>
+        ESP32 (192.168.178.57) is sending responses but mobile may not be receiving them.
+        Check console output for detailed debugging information.
+      </Text>
+      
       {diagnosticResult && (
         <ScrollView style={styles.diagnosticResult}>
           <Text style={styles.sectionTitle}>Contact Diagnosis Result:</Text>
@@ -151,5 +241,11 @@ const styles = StyleSheet.create({
     fontFamily: 'monospace',
     fontSize: 12,
     marginBottom: 2,
+  },
+  debugHint: {
+    fontSize: 12,
+    marginTop: 8,
+    marginBottom: 8,
+    color: '#666',
   }
 }); 

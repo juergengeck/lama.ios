@@ -271,6 +271,12 @@ await UDPDirectModule.releaseBufferWithId(bufferId);
    - Cause: Incorrect IP address, port, or network connectivity
    - Solution: Verify IP addresses, ports, and network reachability
 
+6. **App Reload Crashes (Fixed)**
+   - Previous Issue: App would crash during reload when UDP sockets were active
+   - Cause: Race condition between async socket cleanup and C++ object destruction
+   - Solution: Implemented synchronous cleanup in destructor with delegate queue draining
+   - Status: **Resolved** - App reload now works safely with active UDP sockets
+
 ### Debugging Tips
 
 1. **Enable verbose logging**
@@ -284,130 +290,56 @@ await UDPDirectModule.releaseBufferWithId(bufferId);
 3. **Test with a simple echo server**
    - This can help isolate whether the issue is with the client or server
 
+4. **App Reload Testing**
+   - Test app reload functionality (Cmd+R in development) to ensure no crashes
+   - Look for cleanup log messages during reload:
+     ```
+     [UDPDirectModuleCxxImpl] Destructor called
+     [UDPDirectModuleCxxImpl] Callbacks cleared before socket cleanup
+     [UDPDirectModuleCxxImpl] All sockets closed synchronously on delegate queue
+     [UDPDirectModuleCxxImpl] Socket manager safely released
+     ```
+   - Verify UDP functionality works correctly after reload
+
 ## Forcibly Releasing a Port
 
 In some scenarios, particularly during development or after unexpected application termination, a UDP port might remain in use by a socket that the application believes is closed. This can lead to "Address already in use" errors when attempting to bind a new socket to that port.
 
 The `UDPDirectModule` JSI interface defines an optional method `forciblyReleasePort?(port: number): Promise<{ released: boolean; closedCount: number }>` intended to address this.
 
-### Problem
+### Implementation Status
 
-Currently, the `forceReleasePort` method is declared in the JavaScript interface (`ios-custom-modules/UDPDirectModule/js/NativeUdpModule.ts`) but is **not implemented in the native iOS code**. This means calls from JavaScript to `UDPDirectModule.forceReleasePort()` will result in the JavaScript layer returning `{ released: false, closedCount: 0 }` because the native function is not found.
+The `forciblyReleasePort` method is **now fully implemented** in the native iOS code. It provides the following functionality:
 
-### Proposed Native Implementation
+- Identifies all sockets bound to the specified port
+- Forcibly closes any active sockets on that port
+- Returns accurate information about the operation: `{ released: boolean, closedCount: number }`
+- Thread-safe operation using the socket manager's delegate queue
 
-To make this function effective, the following native Objective-C/C++ code should be implemented within `ios-custom-modules/UDPDirectModule/UDPDirectModule.mm` and correctly exposed through the JSI/TurboModule system.
+### Usage Example
 
-**1. Method Declaration (ensure it's in `UDPDirectModule.h` or relevant JSI spec):**
-
-The JSI layer will bridge the JavaScript call to a native method. If using TurboModules, ensure the C++ spec (`UDPModuleTurbo.h` or similar) includes:
-```cpp
-// Example in a C++ JSI spec
-jsi::Value forciblyReleasePort(jsi::Runtime& rt, jsi::Number port); 
-```
-Or, if it's directly exposed as an Objective-C method callable by React Native's TurboModule system, its signature might be:
-
-```objective-c
-// In UDPDirectModule.h (if it's an exported Objective-C method)
-// - (void)forciblyReleasePort:(double)port resolver:(RCTPromiseResolveBlock)resolve rejecter:(RCTPromiseRejectBlock)reject;
-// For TurboModules, it's often defined in a C++ spec and implemented in the .mm file.
+```javascript
+// Force release all sockets on port 8080
+const result = await UDPDirectModule.forciblyReleasePort(8080);
+console.log(`Released: ${result.released}, Closed sockets: ${result.closedCount}`);
 ```
 
-**2. Method Implementation (in `UDPDirectModule.mm`):**
+### Implementation Details
 
-This method should iterate through all managed `GCDAsyncUdpSocket` instances, identify those bound to the specified port, and close them.
+The native implementation includes the following key features:
 
-```objective-c
-// Conceptual implementation for UDPDirectModule.mm
+1. **Thread-Safe Operation**: Uses `dispatch_sync` on the socket manager's delegate queue
+2. **Port Matching**: Iterates through all active sockets to find those bound to the specified port
+3. **Graceful Closure**: Uses the socket manager's `closeSocket` method for proper cleanup
+4. **Accurate Reporting**: Returns both success status and the actual count of closed sockets
+5. **Error Handling**: Comprehensive error handling with detailed logging
 
-/*
- * Ensure this method is correctly exposed via your TurboModule setup.
- * The exact way to get the promise resolver/rejector or return a JSI value
- * depends on your specific TurboModule C++ spec and binding.
- * The following is an Objective-C method that could be called by such a JSI binding.
- */
-- (void)forciblyReleasePort:(double)portNumber // Changed from (double)port to (double)portNumber to avoid conflict
-                       resolver:(RCTPromiseResolveBlock)resolve 
-                       rejecter:(RCTPromiseRejectBlock)reject 
-{
-    RCTLogInfo(@"[UDPDirectModule] NATIVE forciblyReleasePort called for port: %.0f", portNumber);
-    __block int closedCount = 0;
-    __block bool released = false;
+### Technical Notes
 
-    // Ensure this operation is performed on the module's dedicated serial queue
-    dispatch_async(self.methodQueue, ^{
-        @try {
-            NSMutableArray<GCDAsyncUdpSocket *> *socketsToClose = [NSMutableArray array];
-            
-            // Safely iterate over sockets
-            // self->_asyncSockets should be an NSMutableDictionary mapping socketId (NSNumber) to GCDAsyncUdpSocket
-            if (self->_asyncSockets) {
-                NSArray *socketIds = [self->_asyncSockets allKeys];
-                for (NSNumber *socketId in socketIds) {
-                    GCDAsyncUdpSocket *socket = self->_asyncSockets[socketId];
-                    if (socket && [socket localPort] == (uint16_t)portNumber) {
-                        RCTLogInfo(@"[UDPDirectModule] Found socket %@ on port %.0f. Current state: isClosed=%@", 
-                                   socketId, portNumber, [socket isClosed] ? @"YES" : @"NO");
-                        if (![socket isClosed]) {
-                            [socketsToClose addObject:socket];
-                        }
-                    }
-                }
-            }
-
-            for (GCDAsyncUdpSocket *socketToClose in socketsToClose) {
-                NSNumber *socketIdToLog = nil;
-                // Find the ID for logging purposes
-                for (NSNumber *key in [self->_asyncSockets allKeysForObject:socketToClose]) {
-                    socketIdToLog = key;
-                    break; 
-                }
-                RCTLogInfo(@"[UDPDirectModule] Closing socket %@ (instance: %p) on port %.0f", socketIdToLog, socketToClose, portNumber);
-                
-                // Important: Retain the socket before closing if it might be deallocated
-                // by delegate methods immediately upon calling close.
-                // GCDAsyncUdpSocket's close method is asynchronous in terms of its delegate callbacks.
-                [socketToClose close]; 
-                
-                // Note: The actual removal from _asyncSockets and _socketStatus
-                // should ideally be handled in the `udpSocketDidClose:withError:` delegate method
-                // to prevent race conditions and ensure proper cleanup.
-                // If `udpSocketDidClose` is not reliably cleaning up for force-closed sockets,
-                // you might need to add explicit removal here, but it's less ideal.
-                
-                closedCount++;
-                released = true; 
-            }
-            
-            if (closedCount > 0) {
-                RCTLogInfo(@"[UDPDirectModule] Attempted to close %d socket(s) on port %.0f", closedCount, portNumber);
-            } else {
-                RCTLogInfo(@"[UDPDirectModule] No active sockets found or closed on port %.0f", portNumber);
-            }
-            
-            resolve(@{@"released": @(released), @"closedCount": @(closedCount)});
-
-        } @catch (NSException *exception) {
-            RCTLogError(@"[UDPDirectModule] Exception in forciblyReleasePort: %@", exception);
-            reject(@"udp_force_release_error", [NSString stringWithFormat:@"Exception in forciblyReleasePort: %@", exception.reason], nil);
-        }
-    }); // End of dispatch_async
-}
-```
-
-**3. JSI/TurboModule Registration:**
-
-- Ensure the C++ JSI class (e.g., in `UDPDirectModuleCxxImpl.mm` or `UDPModuleTurbo.mm`) that implements the `UDPDirectModuleSpecJSI` interface calls this Objective-C method.
-- The JSI method will need to handle the conversion from `jsi::Number` to `double` for the port and package the `NSDictionary` result back into a `jsi::Object`.
-
-**Important Considerations for Native Implementation:**
-
-- **Thread Safety:** All operations on shared collections like `_asyncSockets` and `_socketStatus` must be thread-safe, typically by dispatching to the module's `methodQueue`. The example above includes `dispatch_async(self.methodQueue, ^{ ... });`.
-- **Socket Delegate (`udpSocketDidClose:withError:`):** The `GCDAsyncUdpSocketDelegate` method `udpSocketDidClose:withError:` is crucial. It should be responsible for cleaning up the socket from `_asyncSockets` and other tracking dictionaries when a socket is closed, whether normally or forcibly. If this delegate isn't reliably called or doesn't fully clean up after a `[socket close]` initiated by `forciblyReleasePort`, the `_asyncSockets` dictionary might retain stale entries.
-- **Error Handling:** Robust error handling should be included.
-- **Testing:** Thoroughly test this native functionality on actual devices and simulators after implementation.
-
-By implementing `forciblyReleasePort` natively, the JavaScript layer's attempt to free up ports will become effective, helping to resolve persistent "Address already in use" errors.
+- The method is exposed through the JSI/TurboModule system as `forciblyReleasePort(port: number)`
+- It accesses internal socket dictionaries through readonly properties for thread safety
+- Socket cleanup is handled by the existing delegate methods to maintain consistency
+- All operations are logged for debugging purposes
 
 ## Migration from react-native-udp
 
@@ -446,6 +378,28 @@ The implementation uses several techniques to ensure memory safety:
 2. **Smart Pointers** - For C++ resources
 3. **Explicit Resource Cleanup** - For system resources like sockets
 4. **Thread Safety** - Synchronized access to shared resources
+5. **App Reload Safety** - Enhanced cleanup during React Native app reload
+
+### App Reload Crash Protection
+
+A critical race condition was identified and fixed where UDP module cleanup during React Native app reload could cause crashes. The issue occurred when:
+
+1. React Native invalidated TurboModules during app reload
+2. Asynchronous socket cleanup allowed delegate callbacks to fire after C++ object destruction
+3. Delayed callbacks attempted to access destroyed C++ objects, causing crashes
+
+**Solution Implemented:**
+
+- **Synchronous Cleanup**: Added `closeAllSocketsSynchronously()` method that immediately closes all sockets and cleans up data structures
+- **Enhanced Destructor**: The C++ destructor now uses synchronous cleanup and drains the delegate queue to prevent race conditions
+- **Callback Safety**: All socket callbacks include validity checks to prevent execution on destroyed objects
+
+**Key Changes:**
+- `UDPSocketManager` exposes `delegateQueue` property for cleanup coordination
+- `closeAllSocketsSynchronously` provides immediate socket closure without async delegates
+- Enhanced destructor safety prevents callback execution after object destruction
+
+This ensures the UDP module handles app reload gracefully without crashes while maintaining high performance during normal operation.
 
 ### TurboModule Integration
 
@@ -460,6 +414,18 @@ This provides:
 1. **Type Safety** - Strongly typed method signatures
 2. **Performance** - Direct native calls without serialization
 3. **JSI Integration** - Direct memory access capabilities
+
+## Recent Improvements
+
+1. **App Reload Safety (Completed)** - Fixed critical race condition that caused crashes during React Native app reload
+   - Added synchronous socket cleanup in destructor
+   - Enhanced delegate queue draining to prevent callback execution after object destruction
+   - Ensures graceful handling of active UDP sockets during development reload cycles
+
+2. **forciblyReleasePort Implementation (Completed)** - Fully implemented native port release functionality
+   - Thread-safe operation with proper socket identification
+   - Accurate reporting of closed socket count
+   - Resolves "Address already in use" errors during development
 
 ## Future Improvements
 

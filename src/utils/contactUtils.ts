@@ -471,7 +471,7 @@ async function createProfileAndSomeoneForPerson(
  * @returns A promise resolving to the Someone object (existing or created).
  * @throws If retrieval or creation fails unexpectedly.
  */
-async function ensureContactExists(
+export async function ensureContactExists(
   personId: SHA256IdHash<Person>,
   leuteModel: LeuteModel,
   profileOptions: {

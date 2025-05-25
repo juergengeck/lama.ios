@@ -89,6 +89,7 @@ export interface Device {
   lastSeen: number;
   capabilities: string[];
   hasValidCredential?: boolean;
+  owner?: string; // Person ID of the device owner
 }
 
 /**

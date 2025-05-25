@@ -370,24 +370,54 @@ export class DiscoveryProtocol {
   /**
    * Handle incoming discovery messages
    */
-  private handleDiscoveryMessage(data: Buffer, rinfo: UdpRemoteInfo): void {
+  private handleDiscoveryMessage(data: Buffer | Uint8Array, rinfo: UdpRemoteInfo): void {
     debug(`Received discovery message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
+    console.log(`[DiscoveryProtocol] Processing message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
     
     try {
+      // Convert to Buffer if it's a Uint8Array
+      let buffer: Buffer;
+      if (data instanceof Uint8Array && !(data instanceof Buffer)) {
+        buffer = Buffer.from(data);
+        console.log(`[DiscoveryProtocol] Converted Uint8Array to Buffer (${buffer.length} bytes)`);
+      } else {
+        buffer = data as Buffer;
+      }
+      
+      let jsonData: Buffer;
+      
+      // Check if the message starts with a service type byte
+      if (buffer.length > 1 && buffer[0] === NetworkServiceType.DISCOVERY_SERVICE) {
+        // Skip the service type byte and parse the JSON payload
+        jsonData = buffer.slice(1);
+        console.log(`[DiscoveryProtocol] Message has service type byte, parsing JSON payload (${jsonData.length} bytes)`);
+      } else {
+        // Try parsing the entire buffer as JSON (fallback for direct JSON)
+        jsonData = buffer;
+        console.log(`[DiscoveryProtocol] No service type byte, parsing entire buffer as JSON`);
+      }
+      
       // Parse message
       let message: DiscoveryMessage;
       try {
-        message = JSON.parse(data.toString());
+        const jsonString = jsonData.toString('utf8');
+        console.log(`[DiscoveryProtocol] JSON string to parse: ${jsonString.substring(0, 100)}${jsonString.length > 100 ? '...' : ''}`);
+        message = JSON.parse(jsonString);
+        console.log(`[DiscoveryProtocol] Successfully parsed message:`, message);
       } catch (parseError) {
+        console.error(`[DiscoveryProtocol] JSON parse error:`, parseError);
         debug('JSON parse error:', parseError);
         return;
       }
       
       // Validate message
       if (!message.deviceId || !message.type) {
+        console.warn(`[DiscoveryProtocol] Invalid discovery message - missing deviceId or type:`, message);
         debug('Invalid discovery message:', message);
         return;
       }
+      
+      console.log(`[DiscoveryProtocol] Valid ${message.type} from device ${message.deviceId}`);
       
       // Handle based on message type
       if (message.type === 'discovery_request') {
@@ -397,9 +427,11 @@ export class DiscoveryProtocol {
       } else if (message.type === 'discovery_response') {
         this.handleDiscoveryResponse(message, rinfo);
       } else {
+        console.warn(`[DiscoveryProtocol] Unknown discovery message type: ${message.type}`);
         debug(`Unknown discovery message type: ${message.type}`);
       }
     } catch (error) {
+      console.error(`[DiscoveryProtocol] Error handling discovery message:`, error);
       debug('Error handling discovery message:', error);
     }
   }

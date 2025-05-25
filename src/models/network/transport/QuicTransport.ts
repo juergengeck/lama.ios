@@ -284,19 +284,33 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
     }
     
     try {
+      // Clear service handlers first
+      this.serviceHandlers.clear();
+      
       // Close socket
       await this.socket.close();
       this.socket = null;
       this.initialized = false;
       
-      // Clear service handlers
-      this.serviceHandlers.clear();
+      // Remove all event listeners
+      try {
+        this.removeAllListeners();
+      } catch (error) {
+        debug('Error removing event listeners:', error);
+        console.warn('[QuicTransport] Error removing event listeners:', error);
+      }
       
       this.emit('close');
       debug('Transport closed successfully');
     } catch (error) {
       debug('Error closing transport:', error);
       this._stats.errors++;
+      
+      // Force cleanup even on error
+      this.socket = null;
+      this.initialized = false;
+      this.serviceHandlers.clear();
+      
       throw error;
     }
   }

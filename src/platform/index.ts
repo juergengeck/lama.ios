@@ -53,9 +53,9 @@ function resolveNativeUdpModule(): any {
     return resolvedNativeUdpModule;
   }
 
-  const module = TurboModuleRegistry.get('UDPDirectModule') || NativeModules.UDPDirectModule;
+  const module = TurboModuleRegistry.get('UDPDirectModule');
   if (!module) {
-    debug('CRITICAL: UDPDirectModule not found via TurboModuleRegistry or NativeModules.');
+    debug('CRITICAL: UDPDirectModule not found via TurboModuleRegistry.');
     // This error will be caught by initializePlatformServices if it occurs during its execution.
     throw new Error('UDPDirectModule native module not found. UDP support is unavailable.');
   }

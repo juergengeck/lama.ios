@@ -399,7 +399,33 @@ export class AppModel implements Model {
             throw new Error(`LeuteModel verification failed: ${error instanceof Error ? error.message : String(error)}`);
         }
         
-        // 3.5 Initialize and register DeviceSettingsService
+        // 3.5 CRITICAL: Set up trust certificates like one.leute (BEFORE ConnectionsModel)
+        console.log('[AppModel] Setting up trust certificates');
+        try {
+            const myMainId = await this.leuteModel.myMainIdentity();
+            await this.leuteModel.trust.certify(
+                'RightToDeclareTrustedKeysForEverybodyCertificate',
+                { beneficiary: myMainId }
+            );
+            console.log('[AppModel] Trust certificates configured successfully');
+        } catch (error) {
+            console.error('[AppModel] Error setting up trust certificates:', error);
+            // Continue anyway - this might not be critical in all environments
+        }
+        
+        // 3.6 CRITICAL: Create Everyone group like one.leute (BEFORE ConnectionsModel)
+        console.log('[AppModel] Creating Everyone group');
+        try {
+            this.everyoneGroup = await GroupModel.constructFromLatestProfileVersionByGroupName(
+                LeuteModel.EVERYONE_GROUP_NAME
+            );
+            console.log('[AppModel] Everyone group created successfully');
+        } catch (error) {
+            console.error('[AppModel] Error creating Everyone group:', error);
+            // Continue anyway - will try to create during connections.init()
+        }
+        
+        // 3.7 Initialize and register DeviceSettingsService
         await this.initializeDeviceSettingsService();
         
         // 4. NOW initialize ChannelManager - following one.leute's sequence exactly
@@ -445,13 +471,36 @@ export class AppModel implements Model {
             // Continue despite AIAssistantModel initialization failure
         }
         
-        // 10. Transition to initialized state
-        this.state.triggerEvent('init');
+        // 10. Transition to initialized state - ONLY if not already initialized
+        if (this.state.currentState === 'Uninitialised') {
+            this.state.triggerEvent('init');
+            console.log('[AppModel] State transition: Uninitialised -> Initialised');
+        } else {
+            console.log('[AppModel] Already in Initialised state, no transition needed');
+        }
+        
         this.isInitialized = true;
         console.log('[AppModel] Successfully initialized, state is now Initialised');
         
         // Notify any listeners that we're ready
         this.onReady.emit();
+        
+        // CRITICAL: Prevent any backwards state transitions after successful initialization
+        console.log('[AppModel] Initialization complete - blocking any backwards state transitions');
+        
+        // Override state machine to prevent backwards transitions after successful init
+        const originalTriggerEvent = this.state.triggerEvent.bind(this.state);
+        this.state.triggerEvent = (event: "shutdown" | "init") => {
+            if (event === 'shutdown' && this.isInitialized) {
+                console.warn('[AppModel] Ignoring shutdown event - preventing backwards state transition after successful initialization');
+                return;
+            }
+            if (event === 'init' && this.state.currentState === 'Initialised') {
+                console.warn('[AppModel] Ignoring init event - already in Initialised state');
+                return;
+            }
+            return originalTriggerEvent(event);
+        };
         
         // Initialize DeviceDiscoveryModel
         this._deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
@@ -548,7 +597,17 @@ export class AppModel implements Model {
         try {
             console.log('[AppModel] Initializing dependent models');
             
-            // Initialize TopicModel
+            // CRITICAL: Initialize ConnectionsModel FIRST (before TopicModel)
+            if (this.connections) {
+                console.log('[AppModel] Initializing ConnectionsModel');
+                // Pass the Everyone group to connections.init() like one.leute does
+                await this.connections.init(this.everyoneGroup);
+                console.log('[AppModel] ConnectionsModel initialized successfully');
+            } else {
+                throw new Error('[AppModel] ConnectionsModel is not available for initialization');
+            }
+            
+            // Initialize TopicModel (after ConnectionsModel)
             if (this.topicModel) {
                 console.log('[AppModel] Initializing TopicModel');
                 await this.topicModel.init();
@@ -735,6 +794,26 @@ export class AppModel implements Model {
             
             // Shut down all models in reverse initialization order
             await safeShutdown('AIAssistantModel', this.aiAssistantModel);
+            
+            // CRITICAL: Shut down network models to clean up DeviceEventEmitter listeners
+            await safeShutdown('DeviceDiscoveryModel', this._deviceDiscoveryModel);
+            await safeShutdown('QuicModel', this._quicModel);
+            
+            // Also ensure UdpModel is shut down
+            try {
+                console.log('[AppModel] Ensuring UdpModel shutdown...');
+                const UdpModel = (await import('./network/UdpModel')).UdpModel;
+                const udpModel = UdpModel.getInstance();
+                if (udpModel.isInitialized()) {
+                    await udpModel.shutdown();
+                    console.log('[AppModel] UdpModel shutdown completed');
+                } else {
+                    console.log('[AppModel] UdpModel not initialized, skipping shutdown');
+                }
+            } catch (error) {
+                console.error('[AppModel] Error shutting down UdpModel:', error);
+            }
+            
             await safeShutdown('JournalModel', this.journalModel);
             await safeShutdown('QuestionnaireModel', this.questionnaireModel);
             await safeShutdown('TopicModel', this.topicModel);
@@ -766,9 +845,17 @@ export class AppModel implements Model {
             console.log(`[AppModel] Using auth instance's state machine, current state: ${auth.authState.currentState}`);
             this.authState = auth.authState;
             
-            // Add our own listener for logging
+            // Add our own listener for logging with protection against backwards transitions
             const disconnect = this.authState.onStateChange.listen((newState: AuthState, oldState: AuthState) => {
                 console.log(`[AppModel] Auth state changed: ${oldState} -> ${newState}`);
+                
+                // Warn about backwards transitions that could indicate problems
+                if (oldState === 'logged_in' && newState === 'logging_in') {
+                    console.warn('[AppModel] BACKWARDS AUTH TRANSITION DETECTED: logged_in -> logging_in - this may indicate a race condition or multiple login attempts');
+                }
+                if (oldState === 'logged_in' && newState === 'logged_out') {
+                    console.warn('[AppModel] Auth regression: logged_in -> logged_out - this may indicate a session problem');
+                }
             });
             
             // Store disconnect function for cleanup
@@ -1161,9 +1248,15 @@ export class AppModel implements Model {
                 this.glueTopic = await this.topicModel.createGlueTopic();
                 console.log('[AppModel] GlueTopic created successfully');
                 
-                // Set channel settings directly
+                // CRITICAL: Set channel settings directly for automatic contact creation
                 if (this.glueTopic && this.glueTopic.channel) {
                     this.configureChannelSettings(this.glueTopic);
+                    // DOUBLE CHECK: Ensure profile registration is enabled
+                    this._channelManager.setChannelSettingsRegisterSenderProfileAtLeute(
+                        this.glueTopic.channel, 
+                        true
+                    );
+                    console.log('[AppModel] GlueTopic profile registration enabled for automatic contact creation');
                 }
             } catch (error) {
                 console.error('[AppModel] Error creating GlueTopic:', error);
@@ -1172,6 +1265,14 @@ export class AppModel implements Model {
         } else {
             console.log('[AppModel] Using existing GlueTopic');
             this.glueTopic = glueTopic;
+            // CRITICAL: Ensure existing GlueTopic has profile registration enabled
+            if (this.glueTopic && this.glueTopic.channel) {
+                this._channelManager.setChannelSettingsRegisterSenderProfileAtLeute(
+                    this.glueTopic.channel, 
+                    true
+                );
+                console.log('[AppModel] Existing GlueTopic profile registration enabled for automatic contact creation');
+            }
         }
         
         console.log('[AppModel] System topics setup completed successfully');

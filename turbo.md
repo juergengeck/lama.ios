@@ -747,3 +747,82 @@ ios-custom-modules/
 ```
 
 This approach eliminates circular dependencies and clarifies the relationship between components while maintaining the necessary functionality.
+
+# TurboModule Refactoring Plan for UDPDirectModule
+
+The goal is to refactor the `UDPDirectModule` to rely solely on the C++ TurboModule (`UDPDirectModuleCxxImpl`) as the primary interface to JavaScript. All Objective-C UDP logic will be encapsulated in a new helper class, `UDPSocketManager`.
+
+## Refactoring Steps
+
+1.  **Create `UDPSocketManager.h` and `UDPSocketManager.mm`** (Done)
+    *   Defines an Objective-C class to encapsulate `GCDAsyncUdpSocket` creation, management, and delegate handling.
+    *   Uses Objective-C blocks (callbacks) to communicate events (data received, errors, socket closures) back to its C++ owner.
+    *   This class is *not* a React Native module itself.
+
+2.  **Modify `UDPDirectModuleCxxImpl.h`** (Done - Initial Pass)
+    *   Remove `__weak UDPDirectModule* objcModule_;`.
+    *   Add forward declaration for `UDPSocketManager`.
+    *   Add `std::unique_ptr<UDPSocketManager> socketManager_;`.
+    *   Update constructor to `UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::CallInvoker> jsInvoker);`.
+    *   Remove secondary constructor.
+    *   Add `std::shared_ptr<facebook::react::CallInvoker> jsInvoker_;`.
+    *   Add destructor `~UDPDirectModuleCxxImpl()`.
+    *   Prototype helper methods: `emitDeviceEvent`, `JSErrorFromNSError`, `setupSocketManagerCallbacks`.
+
+3.  **Implement Core Logic in `UDPDirectModuleCxxImpl.mm`**
+    *   **Constructor/Destructor**:
+        *   Implement `UDPDirectModuleCxxImpl(std::shared_ptr<facebook::react::CallInvoker> jsInvoker)`:
+            *   Store `jsInvoker`.
+            *   Create a `dispatch_queue_t` for `UDPSocketManager`.
+            *   Instantiate `socketManager_ = std::make_unique<UDPSocketManager>(initWithDelegateQueue: queue);`.
+            *   Call `setupSocketManagerCallbacks(*this->rt_);` (or pass runtime if available, otherwise will need to handle runtime access carefully in callbacks).
+        *   Implement `~UDPDirectModuleCxxImpl()`:
+            *   Ensure `socketManager_` is properly released (unique_ptr handles this, but be mindful of Obj-C ARC if `socketManager_` holds strong refs to C++ via blocks that capture `this`).
+    *   **`setupSocketManagerCallbacks` Method**:
+        *   Define C++ lambdas for each callback property in `UDPSocketManager` (`onDataReceived`, `onSocketClosed`, `onSendSuccess`, `onSendFailure`).
+        *   These lambdas will:
+            *   Convert Objective-C data (NSNumber, NSData, NSError) to JSI types (jsi::Value, jsi::String, jsi::Object, jsi::ArrayBuffer).
+            *   For `onDataReceived`, create a `SharedBufferHostObject` for the received data.
+            *   Call `emitDeviceEvent` to send the event to JavaScript.
+        *   Assign these lambdas to the `socketManager_` properties (e.g., `socketManager_->onDataReceived = ...;`).
+    *   **JSI Method Implementations**:
+        *   Refactor all overridden JSI methods (e.g., `createSocket`, `bind`, `send`, `close`, socket option methods, buffer methods) to:
+            *   Convert JSI arguments to Objective-C types.
+            *   Call the corresponding methods on the `socketManager_` instance.
+            *   For methods returning promises:
+                *   If the `socketManager_` method is synchronous and returns success/failure or data (e.g., `createSocketWithOptions:error:`, `getSocketAddress:`), resolve/reject the JSI promise directly based on the result.
+                *   If the `socketManager_` operation is asynchronous (like `sendData:onSocket:...` which relies on delegate callbacks), the promise resolution/rejection will happen within the C++ lambdas set up in `setupSocketManagerCallbacks`. This often involves storing the JSI promise's `resolve` and `reject` functions in a map keyed by a tag or socket ID, and then invoking them when the corresponding `onSendSuccess` or `onSendFailure` callback fires.
+            *   Convert return values from Objective-C (e.g., `NSDictionary`, `NSArray`, `NSNumber`) to JSI types (`jsi::Object`, `jsi::Array`, `jsi::Value`).
+            *   Use `JSErrorFromNSError` to convert `NSError*` from `socketManager_` into JSI errors for promise rejections.
+    *   **`SharedBufferHostObject` Creation**:
+        *   For `getSharedBufferObject` (called by JS to get a host object for a *created* buffer): `socketManager_->createManagedBufferOfSize:` will return a buffer ID. Use this ID and `socketManager_->getModifiableBufferWithId:` to create the `SharedBufferHostObject`.
+        *   For received data (in `onDataReceived` C++ lambda): `socketManager_` provides a buffer ID. Use this ID and `socketManager_->getModifiableBufferWithId:` to create the `SharedBufferHostObject`. The `UDPSocketManager` will also call `jsDidAcquireReceivedBuffer` and `jsDidReleaseBufferId` appropriately.
+        *   **Event Emitter Implementation**:
+            *   Implement `addListener(jsi::Runtime &rt, jsi::String eventName)` and `removeListeners(jsi::Runtime &rt, double count)`. For TurboModules, these usually just increment/decrement an internal listener count. The actual event dispatch often uses `RCTDeviceEventEmitter` (or a similar global event emitter accessible from JSI).
+            *   Implement `emitDeviceEvent(jsi::Runtime &rt, const std::string &eventName, std::function<void(jsi::Object &eventData)> P)`:
+                *   This helper will take the event name and a lambda to populate the event data object.
+                *   It will use `jsInvoker_->invokeAsync` to ensure the event is emitted on the JS thread.
+                *   Inside the `invokeAsync` lambda: `rt.global().getPropertyAsFunction(rt, "RCTDeviceEventEmitter").call(rt, "emit", jsi::String::createFromUtf8(rt, eventName), eventPayloadObject);`
+        *   **`getConstants`**:
+            *   Return any constants required by the JS side (e.g., error codes). This can be hardcoded or fetched from `UDPSocketManager` if appropriate.
+        *   **Helper `JSErrorFromNSError`**:
+            *   Implement this to take an `NSError*` and a prefix, and return a `jsi::JSError` or a `jsi::Value` representing an error object.
+
+4.  **Update `UDPModuleTurbo.mm` (TurboModule Provider)**
+    *   Modify the `getTurboModule` method:
+        *   It should now create `UDPDirectModuleCxxImpl` using only the `params.jsInvoker`:
+            `return std::make_shared<facebook::react::UDPDirectModuleCxxImpl>(params.jsInvoker);`
+        *   The `params.bridge` is no longer passed.
+    *   Remove any code related to the old `UDPDirectModule` singleton if it was being accessed or managed here.
+
+5.  **Delete Old `UDPDirectModule.h` and `UDPDirectModule.mm`**
+    *   Once all functionality is successfully migrated to `UDPSocketManager` and `UDPDirectModuleCxxImpl`, these files can be safely deleted from the `ios-custom-modules/UDPDirectModule/` directory and from the Xcode project/CocoaPods if they were explicitly listed.
+
+6.  **Resolve Linter/Build Issues with `UDPDirectModuleSpecJSI.h`**
+    *   Ensure that the C++ Codegen process correctly generates `UDPDirectModuleSpecJSI.h`.
+    *   Verify that `#include "UDPDirectModuleSpecJSI.h"` in `UDPDirectModuleCxxImpl.h` (or `.mm`) correctly finds this generated header. This often involves checking Xcode Header Search Paths.
+    *   Confirm that `UDPDirectModuleCxxImpl` accurately implements all pure virtual methods defined in `NativeUdpModuleCxxSpecJSI` (the base class from the generated spec) with the correct JSI signatures. Mismatches here are a common source of build errors and the linter errors you've observed.
+
+7.  **Testing and Debugging**
+    *   Thoroughly test all functionalities: socket creation, binding, sending/receiving data (string and ArrayBuffer/SharedArrayBuffer), multicast operations, event emissions, and error handling.
+    *   Use logging (`RCTLogInfo`, `NSLog`, C++ `std::cout` or a logging library) extensively during development.

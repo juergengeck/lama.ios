@@ -44,6 +44,7 @@ import { Person } from '@refinio/one.core/lib/recipes.js';
 import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
 import VerifiableCredentialModel from '@src/models/credentials/VerifiableCredentialModel';
 import { ModelService } from '@src/services/ModelService';
+import { QuicModel } from '@src/models/network/QuicModel';
 
 // Import type definitions directly from our own types
 import type { ESP32DeviceSettings } from '@src/types/device';
@@ -63,6 +64,9 @@ interface DeviceListItem {
   enabled: boolean;
   personId?: SHA256IdHash<unknown>; // Using unknown instead of any to avoid implicit any usage
   ownerId?: SHA256IdHash<unknown>; // Using unknown instead of any
+  redLedStatus?: 'on' | 'off' | 'unknown'; // Red LED status for ESP32 devices
+  blueLedStatus?: 'on' | 'off' | 'unknown'; // Blue LED status for ESP32 devices
+  isDiscovering?: boolean; // Track if device is in discovery mode (for flashing animation)
 }
 
 /**
@@ -90,6 +94,9 @@ export function DeviceListScreen() {
   // Discovery model reference - established ONCE at mount, never changes
   const discoveryModelRef = React.useRef(DeviceDiscoveryModel.getInstance());
   
+  // Persistent service handler reference to avoid accumulation
+  const ledServiceHandlerRef = React.useRef<((data: any, rinfo: any) => void) | null>(null);
+  
   // Local state
   const [devices, setDevices] = useState<DeviceListItem[]>([]);
   const [refreshing, setRefreshing] = useState(false);
@@ -100,9 +107,18 @@ export function DeviceListScreen() {
   // Initialize flag used to prevent multiple updates in a single render cycle
   const isUpdatingRef = React.useRef(false);
   
+  // Cache for LED status requests to prevent redundant calls
+  const ledStatusRequestCache = React.useRef<Map<string, number>>(new Map());
+  const LED_STATUS_CACHE_DURATION = 30000; // Cache LED status requests for 30 seconds
+  
+  // Device timeout tracking - mark devices as disconnected if not seen recently
+  const DEVICE_TIMEOUT_MS = 60000; // 60 seconds timeout for device connectivity
+  
   // Memoize filtered devices to prevent unnecessary recalculations
   const filteredDevices = useMemo(() => {
-    return devices.filter(device => {
+    console.log(`[DeviceListScreen] Filtering ${devices.length} devices with searchQuery="${searchQuery}" and filterType="${filterType}"`);
+    
+    const filtered = devices.filter(device => {
       // Apply text search
       const matchesSearch = searchQuery 
         ? device.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -110,13 +126,19 @@ export function DeviceListScreen() {
           device.address.toLowerCase().includes(searchQuery.toLowerCase())
         : true;
       
-      // Apply type filter
-      const matchesTypeFilter = filterType
+      // Apply type filter - FIXED: null should show all devices
+      const matchesTypeFilter = filterType && filterType !== ''
         ? device.type === filterType
         : true;
       
-      return matchesSearch && matchesTypeFilter;
+      const passes = matchesSearch && matchesTypeFilter;
+      console.log(`[DeviceListScreen] Device ${device.id} (${device.type}): search=${matchesSearch}, typeFilter=${matchesTypeFilter}, passes=${passes}`);
+      
+      return passes;
     });
+    
+    console.log(`[DeviceListScreen] Filtered result: ${filtered.length} devices`);
+    return filtered;
   }, [devices, searchQuery, filterType]);
   
   /**
@@ -195,6 +217,9 @@ export function DeviceListScreen() {
           
           if (existingIndex >= 0) {
             // Update existing device
+            const existingDevice = combinedDevices[existingIndex];
+            const wasConnected = existingDevice.connected;
+            
             const updatedDevice: DeviceListItem = {
               ...combinedDevices[existingIndex],
               name: device.name || combinedDevices[existingIndex].name,
@@ -203,8 +228,17 @@ export function DeviceListScreen() {
               port: device.port || combinedDevices[existingIndex].port,
               capabilities: device.capabilities || combinedDevices[existingIndex].capabilities,
               lastSeen: Date.now(),
-              connected: true
+              connected: true,
+              enabled: true,
+              redLedStatus: device.type === 'ESP32' || device.id.startsWith('esp32-') ? 'unknown' : undefined,
+              blueLedStatus: device.type === 'ESP32' || device.id.startsWith('esp32-') ? 'unknown' : undefined,
+              isDiscovering: isDiscoveryRunning && (device.type === 'ESP32' || device.id.startsWith('esp32-'))
             };
+            
+            // Log connectivity changes
+            if (!wasConnected && updatedDevice.connected) {
+              console.log(`[DeviceListScreen] ✅ Device ${device.id} came online`);
+            }
             
             // Handle potential ownerId property from the device discovery model
             if ('ownerId' in device) {
@@ -224,8 +258,13 @@ export function DeviceListScreen() {
               capabilities: device.capabilities || [],
               lastSeen: Date.now(),
               connected: true,
-              enabled: true
+              enabled: true,
+              redLedStatus: device.type === 'ESP32' || device.id.startsWith('esp32-') ? 'unknown' : undefined,
+              blueLedStatus: device.type === 'ESP32' || device.id.startsWith('esp32-') ? 'unknown' : undefined,
+              isDiscovering: isDiscoveryRunning && (device.type === 'ESP32' || device.id.startsWith('esp32-'))
             };
+            
+            console.log(`[DeviceListScreen] 🆕 New device discovered: ${device.id}`);
             
             // Handle potential ownerId property from the device discovery model
             if ('ownerId' in device) {
@@ -250,14 +289,63 @@ export function DeviceListScreen() {
         return a.name.localeCompare(b.name);
       });
       
-      setDevices(combinedDevices);
-      console.log(`[DeviceListScreen] Loaded ${combinedDevices.length} devices`);
+      // Apply device timeout logic - mark devices as disconnected if not seen recently
+      const currentTime = Date.now();
+      const devicesWithTimeout = combinedDevices.map(device => {
+        if (device.connected && device.lastSeen) {
+          const timeSinceLastSeen = currentTime - device.lastSeen;
+          if (timeSinceLastSeen > DEVICE_TIMEOUT_MS) {
+            console.log(`[DeviceListScreen] ⏰ Device ${device.id} (${device.name}) timed out (${Math.round(timeSinceLastSeen/1000)}s since last seen), marking as disconnected`);
+            return {
+              ...device,
+              connected: false
+            };
+          }
+        }
+        return device;
+      });
+      
+      setDevices(devicesWithTimeout);
+      console.log(`[DeviceListScreen] Loaded ${devicesWithTimeout.length} devices (${devicesWithTimeout.filter(d => d.connected).length} connected)`);
+      
+      // Request LED status from ESP32 devices (only for newly discovered devices or those with unknown status)
+      devicesWithTimeout.forEach(device => {
+        if (device.type === 'ESP32' && device.connected) {
+          const lastRequestTime = ledStatusRequestCache.current.get(device.id) || 0;
+          const timeSinceLastRequest = currentTime - lastRequestTime;
+          
+          // Only request status if:
+          // 1. We've never requested it before, OR
+          // 2. It's been more than 30 seconds since last request, OR
+          // 3. Status is completely unknown (both red and blue)
+          const shouldRequestStatus = 
+            lastRequestTime === 0 || 
+            timeSinceLastRequest >= LED_STATUS_CACHE_DURATION ||
+            (device.redLedStatus === 'unknown' && device.blueLedStatus === 'unknown');
+            
+          if (shouldRequestStatus) {
+            console.log(`[DeviceListScreen] Requesting LED status for ${device.id} (last request: ${timeSinceLastRequest}ms ago)`);
+            
+            // Update cache to prevent redundant requests
+            ledStatusRequestCache.current.set(device.id, currentTime);
+            
+            // Request LED status in background, don't await to avoid blocking UI
+            requestLEDStatus(device).catch(error => {
+              console.log(`[DeviceListScreen] Background LED status request failed for ${device.id}:`, error);
+              // Remove from cache on failure so it can be retried
+              ledStatusRequestCache.current.delete(device.id);
+            });
+          } else {
+            console.log(`[DeviceListScreen] Skipping LED status request for ${device.id} (cached, ${timeSinceLastRequest}ms ago)`);
+          }
+        }
+      });
     } catch (error) {
       console.error('[DeviceListScreen] Error loading devices:', error);
     } finally {
       isUpdatingRef.current = false;
     }
-  }, [deviceSettings, getDevices]);
+  }, [deviceSettings, getDevices, isDiscoveryRunning]);
   
   // ONE-TIME INITIALIZATION EFFECT - runs only once at mount
   useEffect(() => {
@@ -280,41 +368,195 @@ export function DeviceListScreen() {
     const unsubscribers: Array<() => void> = [];
     
     // Device discovered event
-    const onDeviceDiscovered = discoveryModel.onDeviceDiscovered.listen(() => {
-      if (!isUpdatingRef.current) loadDevices();
-    });
-    unsubscribers.push(() => onDeviceDiscovered());
+    try {
+      const onDeviceDiscovered = discoveryModel.onDeviceDiscovered.listen(() => {
+        console.log('[DeviceListScreen] 🔍 Device discovered event triggered');
+        if (!isUpdatingRef.current) loadDevices();
+      });
+      unsubscribers.push(() => {
+        try {
+          onDeviceDiscovered();
+        } catch (error) {
+          console.error('[DeviceListScreen] Error unsubscribing from onDeviceDiscovered:', error);
+        }
+      });
+    } catch (error) {
+      console.error('[DeviceListScreen] Error setting up onDeviceDiscovered listener:', error);
+    }
     
     // Device updated event
-    const onDeviceUpdated = discoveryModel.onDeviceUpdated.listen(() => {
-      if (!isUpdatingRef.current) loadDevices();
-    });
-    unsubscribers.push(() => onDeviceUpdated());
+    try {
+      const onDeviceUpdated = discoveryModel.onDeviceUpdated.listen(() => {
+        console.log('[DeviceListScreen] 🔄 Device updated event triggered');
+        if (!isUpdatingRef.current) loadDevices();
+      });
+      unsubscribers.push(() => {
+        try {
+          onDeviceUpdated();
+        } catch (error) {
+          console.error('[DeviceListScreen] Error unsubscribing from onDeviceUpdated:', error);
+        }
+      });
+    } catch (error) {
+      console.error('[DeviceListScreen] Error setting up onDeviceUpdated listener:', error);
+    }
     
     // Device lost event
-    const onDeviceLost = discoveryModel.onDeviceLost.listen(() => {
-      if (!isUpdatingRef.current) loadDevices();
-    });
-    unsubscribers.push(() => onDeviceLost());
+    try {
+      const onDeviceLost = discoveryModel.onDeviceLost.listen(() => {
+        console.log('[DeviceListScreen] ❌ Device lost event triggered');
+        if (!isUpdatingRef.current) loadDevices();
+      });
+      unsubscribers.push(() => {
+        try {
+          onDeviceLost();
+        } catch (error) {
+          console.error('[DeviceListScreen] Error unsubscribing from onDeviceLost:', error);
+        }
+      });
+    } catch (error) {
+      console.error('[DeviceListScreen] Error setting up onDeviceLost listener:', error);
+    }
     
     // Discovery started event
-    const onDiscoveryStarted = discoveryModel.onDiscoveryStarted.listen(() => {
-      if (!isUpdatingRef.current) setIsDiscoveryRunning(true);
-    });
-    unsubscribers.push(() => onDiscoveryStarted());
+    try {
+      const onDiscoveryStarted = discoveryModel.onDiscoveryStarted.listen(() => {
+        if (!isUpdatingRef.current) setIsDiscoveryRunning(true);
+      });
+      unsubscribers.push(() => {
+        try {
+          onDiscoveryStarted();
+        } catch (error) {
+          console.error('[DeviceListScreen] Error unsubscribing from onDiscoveryStarted:', error);
+        }
+      });
+    } catch (error) {
+      console.error('[DeviceListScreen] Error setting up onDiscoveryStarted listener:', error);
+    }
     
     // Discovery stopped event
-    const onDiscoveryStopped = discoveryModel.onDiscoveryStopped.listen(() => {
-      if (!isUpdatingRef.current) setIsDiscoveryRunning(false);
+    try {
+      const onDiscoveryStopped = discoveryModel.onDiscoveryStopped.listen(() => {
+        if (!isUpdatingRef.current) setIsDiscoveryRunning(false);
+      });
+      unsubscribers.push(() => {
+        try {
+          onDiscoveryStopped();
+        } catch (error) {
+          console.error('[DeviceListScreen] Error unsubscribing from onDiscoveryStopped:', error);
+        }
+      });
+    } catch (error) {
+      console.error('[DeviceListScreen] Error setting up onDiscoveryStopped listener:', error);
+    }
+    
+    // Set up permanent LED status broadcast listener
+    try {
+      const quicModel = QuicModel.getInstance();
+      if (quicModel) {
+        // Add permanent service handler for LED status broadcasts (service type 3)
+        const handleLEDStatusBroadcast = (data: any, rinfo: any) => {
+          let messageStr: string = '';
+          try {
+            // Handle different data formats (Buffer, Uint8Array, Array)
+            
+            if (Buffer.isBuffer(data)) {
+              // Skip service type byte and convert to string
+              messageStr = data.slice(1).toString('utf8');
+            } else if (data instanceof Uint8Array) {
+              // Convert Uint8Array to string, skip service type byte
+              messageStr = Buffer.from(data).slice(1).toString('utf8');
+            } else if (Array.isArray(data)) {
+              // Convert array of bytes to string, skip service type byte
+              messageStr = Buffer.from(data).slice(1).toString('utf8');
+            } else if (typeof data === 'string') {
+              messageStr = data;
+            } else {
+              return; // Skip unknown data types
+            }
+            
+            console.log(`[DeviceListScreen] Received LED broadcast from ${rinfo.address}: ${messageStr}`);
+            
+            // Safety check: if JSON doesn't start with {, try to fix it
+            if (messageStr && !messageStr.startsWith('{') && messageStr.includes('"type"')) {
+              console.log(`[DeviceListScreen] Fixing malformed JSON by adding opening brace`);
+              messageStr = '{' + messageStr;
+            }
+            
+            const response = JSON.parse(messageStr);
+            
+            if (response.type === 'led_status') {
+              if (response.status === 'auto_resume') {
+                console.log(`[DeviceListScreen] LED auto-resume broadcast: Blue=${response.blue_led}`);
+              } else if (response.status === 'success') {
+                console.log(`[DeviceListScreen] LED command response: Blue=${response.blue_led}`);
+              } else {
+                console.log(`[DeviceListScreen] LED status update: Blue=${response.blue_led} (status: ${response.status})`);
+              }
+              
+              // Find and update the device that sent this response/broadcast
+              setDevices(prevDevices => 
+                prevDevices.map(d => 
+                  d.address === rinfo.address && d.type === 'ESP32'
+                    ? { 
+                        ...d, 
+                        blueLedStatus: response.blue_led === 'on' ? 'on' : 'off'
+                      }
+                    : d
+                )
+              );
+            }
+          } catch (parseError) {
+            console.error(`[DeviceListScreen] Error parsing LED broadcast:`, parseError);
+            console.error(`[DeviceListScreen] Raw messageStr was: "${messageStr}"`);
+          }
+        };
+        
+        // Add the permanent service handler
+        quicModel.addService(3, handleLEDStatusBroadcast);
+        
+        // Add cleanup function
+        unsubscribers.push(() => {
+          try {
+            quicModel.removeService(3);
+          } catch (error) {
+            console.error('[DeviceListScreen] Error removing LED service handler:', error);
+          }
+        });
+      }
+    } catch (error) {
+      console.error('[DeviceListScreen] Error setting up LED broadcast listener:', error);
+    }
+    
+    // Set up periodic cleanup of timed-out devices
+    const deviceTimeoutInterval = setInterval(() => {
+      if (!isUpdatingRef.current) {
+        console.log('[DeviceListScreen] 🕐 Running periodic device timeout check');
+        loadDevices(); // This will apply timeout logic and update connected status
+      }
+    }, 30000); // Check every 30 seconds
+    
+    // Add cleanup for the interval
+    unsubscribers.push(() => {
+      clearInterval(deviceTimeoutInterval);
     });
-    unsubscribers.push(() => onDiscoveryStopped());
     
     // Return cleanup function
     return () => {
       console.log('[DeviceListScreen] Cleaning up event listeners');
-      unsubscribers.forEach(unsubscribe => unsubscribe());
+      try {
+        unsubscribers.forEach((unsubscribe, index) => {
+          try {
+            unsubscribe();
+          } catch (error) {
+            console.error(`[DeviceListScreen] Error calling unsubscriber ${index}:`, error);
+          }
+        });
+      } catch (error) {
+        console.error('[DeviceListScreen] Error during event listener cleanup:', error);
+      }
     };
-  }, []); // Empty dependency array - run once at mount only
+  }, []);
   
   // Update discovery status when settings change, but with manual dependency tracking
   const deviceEnabledRef = useRef(deviceSettings?.discoveryEnabled);
@@ -418,7 +660,7 @@ export function DeviceListScreen() {
                 
                 console.log(`[DeviceListScreen] Created ownership credential: ${credential.id}`);
 
-                // Send the credential to the device
+                // Send the credential to the device and wait for ESP32 confirmation
                 const success = await credentialModel.sendCredentialToDevice(
                   credential,
                   device.address,
@@ -426,15 +668,15 @@ export function DeviceListScreen() {
                 );
 
                 if (!success) {
-                  throw new Error('Failed to send credential to device.');
+                  throw new Error('ESP32 device did not confirm ownership. Please try again.');
                 }
 
-                console.log(`[DeviceListScreen] Successfully sent credential to device at ${device.address}:${device.port}`);
+                console.log(`[DeviceListScreen] ESP32 confirmed credential acceptance at ${device.address}:${device.port}`);
                 
-                // Register the device owner in the discovery model
+                // Only register the device owner AFTER ESP32 confirms ownership
                 await discoveryModel.registerDeviceOwner(device.id, ownerPersonId);
 
-                console.log(`[DeviceListScreen] Ownership process completed for device ${device.id}`);
+                console.log(`[DeviceListScreen] Ownership process completed for device ${device.id} - ESP32 confirmed ownership`);
                 
                 // Refresh the list to show potential changes (like ownerId)
                 if (!isUpdatingRef.current) {
@@ -588,12 +830,140 @@ Last seen: ${device.lastSeen ? new Date(device.lastSeen).toLocaleString() : 'Nev
   }, [t]);
   
   /**
+   * Request LED status from ESP32 device
+   */
+  const requestLEDStatus = useCallback(async (device: DeviceListItem) => {
+    if (device.type !== 'ESP32') {
+      return; // Only ESP32 devices have LEDs
+    }
+    
+    try {
+      console.log(`[DeviceListScreen] Requesting LED status from ESP32 device: ${device.id}`);
+      
+      // Get QuicModel instance
+      const quicModel = QuicModel.getInstance();
+      if (!quicModel.isInitialized()) {
+        await quicModel.init();
+      }
+      
+      // Create LED status request packet
+      const statusRequest = {
+        type: 'led_control',
+        command: 'status',
+        device_id: device.id,
+        timestamp: Date.now()
+      };
+      
+      // Create unified service packet with service type 3 for LED control
+      const serviceType = 3; // LED control service type
+      const commandJson = JSON.stringify(statusRequest);
+      const servicePacket = Buffer.concat([
+        Buffer.from([serviceType]), // Service type byte (3 = LED control)
+        Buffer.from(commandJson)     // JSON payload
+      ]);
+      
+      // Set up promise to wait for LED status response
+      const responsePromise = new Promise<boolean>((resolve) => {
+        const timeoutId = setTimeout(() => {
+          console.log(`[DeviceListScreen] Timeout waiting for LED response from ${device.address}`);
+          resolve(false);
+        }, 500); // 500ms timeout for local network operations
+        
+        // The persistent service handler will handle all LED responses
+        // No need to add/remove handlers here since it's already set up
+      });
+      
+      // Send LED status request to ESP32
+      await quicModel.send(servicePacket, device.address, 49497);
+      console.log(`[DeviceListScreen] LED status request sent to ${device.id}`);
+      
+      // Wait for response
+      await responsePromise;
+      
+    } catch (error) {
+      console.error(`[DeviceListScreen] Error requesting LED status from device ${device.id}:`, error);
+      // Don't show alert for status requests as they're background operations
+    }
+  }, []);
+
+  /**
+   * Toggle ESP32 Blue LED status
+   */
+  const handleToggleBlueLED = useCallback(async (device: DeviceListItem) => {
+    if (device.type !== 'ESP32') {
+      return; // Only ESP32 devices have LEDs
+    }
+    
+    try {
+      console.log(`[DeviceListScreen] Toggling Blue LED for ESP32 device: ${device.id}`);
+      
+      // Get QuicModel instance
+      const quicModel = QuicModel.getInstance();
+      if (!quicModel.isInitialized()) {
+        await quicModel.init();
+      }
+      
+      // Determine new LED state
+      const currentStatus = device.blueLedStatus || 'unknown';
+      const newStatus = currentStatus === 'on' ? 'blue_off' : 'blue_on';
+      
+      // Create LED control packet
+      const ledCommand = {
+        type: 'led_control',
+        command: newStatus,
+        device_id: device.id,
+        timestamp: Date.now()
+      };
+      
+      console.log(`[DeviceListScreen] Sending Blue LED ${newStatus} command to ${device.address}:49497`);
+      
+      // Create unified service packet with service type 3 for LED control
+      const serviceType = 3; // LED control service type
+      const commandJson = JSON.stringify(ledCommand);
+      const servicePacket = Buffer.concat([
+        Buffer.from([serviceType]), // Service type byte (3 = LED control)
+        Buffer.from(commandJson)     // JSON payload
+      ]);
+      
+      // Set up promise to wait for LED status response
+      const responsePromise = new Promise<boolean>((resolve) => {
+        const timeoutId = setTimeout(() => {
+          console.log(`[DeviceListScreen] Timeout waiting for LED response from ${device.address}`);
+          resolve(false);
+        }, 500); // 500ms timeout for local network operations
+        
+        // The persistent service handler will handle all LED responses
+        // No need to add/remove handlers here since it's already set up
+      });
+      
+      // Send LED command to ESP32
+      await quicModel.send(servicePacket, device.address, 49497);
+      console.log(`[DeviceListScreen] LED command sent, waiting for response...`);
+      
+      // Wait for response
+      const success = await responsePromise;
+      
+      if (!success) {
+        console.warn(`[DeviceListScreen] No response received from ESP32 for LED command`);
+      }
+      
+    } catch (error) {
+      console.error(`[DeviceListScreen] Error toggling Blue LED for device ${device.id}:`, error);
+      Alert.alert(
+        t('error.title'),
+        `Failed to toggle Blue LED: ${error instanceof Error ? error.message : 'Unknown error'}`
+      );
+    }
+  }, [t]);
+  
+  /**
    * Get icon for device type
    */
   const getDeviceIcon = useCallback((type: string) => {
     switch (type.toLowerCase()) {
       case 'esp32':
-        return 'flash';
+        // For ESP32, we'll show LED controls instead of an icon
+        return 'led-outline';
       case 'mobile':
         return 'cellphone';
       case 'desktop':
@@ -620,13 +990,15 @@ Last seen: ${device.lastSeen ? new Date(device.lastSeen).toLocaleString() : 'Nev
     const ownerInfo = item.ownerId ? `\n${t('owner')}: ${item.ownerId.substring(0, 10)}...` : '';
     const description = `${t('type')}: ${item.type} • ${item.connected ? t('online') : t('offline')}\n${item.address}:${item.port} • ${t('lastSeen')}: ${lastSeen}${ownerInfo}`;
 
-    // Determine initial toggle state and disabled status
+    // Determine switch state based on ownership
     const currentUserPersonId = getInstanceOwnerIdHash() as SHA256IdHash<Person>;
     const isOwnedByCurrentUser = item.ownerId === currentUserPersonId;
     const isOwnedBySomeoneElse = !!item.ownerId && item.ownerId !== currentUserPersonId;
 
-    const switchValue = false; // Always start OFF visually
-    const switchDisabled = isLoading || !!item.ownerId; // Disable if loading or if any ownerId is set
+    // Switch should be ON when owned by current user, OFF when not owned
+    const switchValue = isOwnedByCurrentUser;
+    // Disable switch only when owned by someone else (not when owned by current user)
+    const switchDisabled = isLoading || isOwnedBySomeoneElse;
 
     return (
       <Surface style={themedStyles.card} elevation={1}>
@@ -636,7 +1008,77 @@ Last seen: ${device.lastSeen ? new Date(device.lastSeen).toLocaleString() : 'Nev
           descriptionNumberOfLines={3} // Increased lines for owner info
           left={() => (
             <Pressable onPress={() => handleViewDeviceDetails(item)} style={{ paddingHorizontal: 16, justifyContent: 'center' }}>
-              <MaterialCommunityIcons name={icon} size={24} color={theme.colors.onSurfaceVariant} />
+              {/* LED Controls for ESP32 devices - Replace flash icon */}
+              {item.type === 'ESP32' ? (
+                <View style={{ 
+                  flexDirection: 'column', 
+                  alignItems: 'center', 
+                  justifyContent: 'center',
+                  gap: 4 
+                }}>
+                  {/* Red LED - Shows Device Connection Status (not controllable) */}
+                  <View
+                    style={{
+                      padding: 6,
+                      justifyContent: 'center',
+                      alignItems: 'center'
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: 7,
+                        backgroundColor: 
+                          item.connected ? '#FF4444' : '#FFFFFF', // Red when connected, white when disconnected
+                        borderWidth: 1.5,
+                        borderColor: 
+                          item.connected ? '#CC0000' : '#CCCCCC',
+                        shadowColor: item.connected ? '#FF4444' : 'transparent',
+                        shadowOffset: { width: 0, height: 0 },
+                        shadowOpacity: item.connected ? 0.8 : 0,
+                        shadowRadius: 6,
+                        elevation: item.connected ? 6 : 0
+                      }}
+                    />
+                  </View>
+                  
+                  {/* Blue LED Control - Controllable */}
+                  <Pressable
+                    onPress={() => handleToggleBlueLED(item)}
+                    style={{
+                      padding: 6,
+                      justifyContent: 'center',
+                      alignItems: 'center'
+                    }}
+                    disabled={isLoading}
+                  >
+                    <View
+                      style={{
+                        width: 14,
+                        height: 14,
+                        borderRadius: 7,
+                        backgroundColor: 
+                          item.blueLedStatus === 'on' ? '#0066FF' : // Blue when ON
+                          item.blueLedStatus === 'off' ? '#FFFFFF' : // White when OFF
+                          '#888888', // Gray when unknown
+                        borderWidth: 1.5,
+                        borderColor: 
+                          item.blueLedStatus === 'on' ? '#0044CC' :
+                          item.blueLedStatus === 'off' ? '#CCCCCC' :
+                          '#666666',
+                        shadowColor: item.blueLedStatus === 'on' ? '#0066FF' : 'transparent',
+                        shadowOffset: { width: 0, height: 0 },
+                        shadowOpacity: item.blueLedStatus === 'on' ? 0.8 : 0,
+                        shadowRadius: 6,
+                        elevation: item.blueLedStatus === 'on' ? 6 : 0
+                      }}
+                    />
+                  </Pressable>
+                </View>
+              ) : (
+                <MaterialCommunityIcons name={icon} size={24} color={theme.colors.onSurfaceVariant} />
+              )}
             </Pressable>
           )}
           right={() => (
@@ -660,7 +1102,7 @@ Last seen: ${device.lastSeen ? new Date(device.lastSeen).toLocaleString() : 'Nev
         />
       </Surface>
     );
-  }, [themedStyles, isLoading, t, getDeviceIcon, handleToggleDeviceEnabled, handleRemoveDevice, handleViewDeviceDetails]);
+  }, [themedStyles, isLoading, t, getDeviceIcon, handleToggleDeviceEnabled, handleRemoveDevice, handleViewDeviceDetails, handleToggleBlueLED]);
   
   /**
    * Render device types filter chips
@@ -672,8 +1114,8 @@ Last seen: ${device.lastSeen ? new Date(device.lastSeen).toLocaleString() : 'Nev
     return (
       <View style={{ flexDirection: 'row', padding: 16, flexWrap: 'wrap' }}>
         <Chip
-          selected={filterType === ''}
-          onPress={() => setFilterType('')}
+          selected={filterType === null || filterType === ''}
+          onPress={() => setFilterType(null)}
           style={{ marginRight: 8, marginBottom: 8 }}
         >
           {t('allDevices')}

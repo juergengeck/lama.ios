@@ -51,7 +51,7 @@ export function AppProvider({ children }: AppProviderProps) {
         // Stop device discovery to clean up resources
         try {
           const deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
-          if (deviceDiscoveryModel.isDiscovering()) {
+          if (deviceDiscoveryModel && typeof deviceDiscoveryModel.isDiscovering === 'function' && deviceDiscoveryModel.isDiscovering()) {
             console.log('[AppProvider] Stopping device discovery on app background');
             deviceDiscoveryModel.stopDiscovery().catch(error => {
               console.error('[AppProvider] Error stopping discovery on app background:', error);
@@ -71,7 +71,13 @@ export function AppProvider({ children }: AppProviderProps) {
     
     // Cleanup function
     return () => {
-      subscription.remove();
+      try {
+        if (subscription && typeof subscription.remove === 'function') {
+          subscription.remove();
+        }
+      } catch (error) {
+        console.error('[AppProvider] Error removing app state listener:', error);
+      }
     };
   }, []);
 

@@ -16,9 +16,9 @@ const SOURCE_DIR_RELATIVE_TO_PROJECT_ROOT = path.join('ios-custom-modules', MODU
 const DEST_DIR_RELATIVE_TO_IOS_DIR = MODULE_NAME; // Place it in ios/UDPDirectModule
 
 /**
- * Helper function to recursively copy a directory
+ * Helper function to recursively copy a directory, excluding problematic directories
  */
-const copyDirRecursive = (srcDir, destDir) => {
+const copyDirRecursive = (srcDir, destDir, excludedDirs = ['ios', 'Pods', 'build', 'node_modules', '.git', '.expo']) => {
   if (!fs.existsSync(destDir)) {
     fs.mkdirSync(destDir, { recursive: true });
   }
@@ -26,11 +26,17 @@ const copyDirRecursive = (srcDir, destDir) => {
   const entries = fs.readdirSync(srcDir, { withFileTypes: true });
   
   for (const entry of entries) {
+    // Skip excluded directories
+    if (entry.isDirectory() && excludedDirs.includes(entry.name)) {
+      console.log(`[UDPDirectModule] Skipping excluded directory: ${entry.name}`);
+      continue;
+    }
+    
     const srcPath = path.join(srcDir, entry.name);
     const destPath = path.join(destDir, entry.name);
     
     if (entry.isDirectory()) {
-      copyDirRecursive(srcPath, destPath);
+      copyDirRecursive(srcPath, destPath, excludedDirs);
     } else {
       fs.copyFileSync(srcPath, destPath);
       console.log(`[UDPDirectModule] Copied ${srcPath} to ${destPath}`);
@@ -64,13 +70,21 @@ const withUDPDirectModuleIOSSources = (config) => {
 
       // Copy all module files including subdirectories
       const filesToCopy = fs.readdirSync(sourceDir, { withFileTypes: true });
+      const excludedDirs = ['ios', 'Pods', 'build', 'node_modules', '.git', '.expo'];
+      
       for (const entry of filesToCopy) {
+        // Skip excluded directories
+        if (entry.isDirectory() && excludedDirs.includes(entry.name)) {
+          console.log(`[UDPDirectModule] Skipping excluded directory: ${entry.name}`);
+          continue;
+        }
+        
         const srcFile = path.join(sourceDir, entry.name);
         
         if (entry.isDirectory()) {
           // Handle subdirectories recursively
           const destSubDir = path.join(destDir, entry.name);
-          copyDirRecursive(srcFile, destSubDir);
+          copyDirRecursive(srcFile, destSubDir, excludedDirs);
           console.log(`[UDPDirectModule] Copied directory ${entry.name} recursively`);
         } else {
           const destFile = path.join(destDir, entry.name);

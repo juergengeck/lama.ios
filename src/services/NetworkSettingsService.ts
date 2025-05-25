@@ -100,11 +100,13 @@ export class NetworkSettingsService {
       }
     );
     
-    // Monitor connection establishment from pairing service
+    // Monitor connection establishment from pairing service  
     const pairingConnectionListener = this._pairingService.onConnectionEstablished.listen(
-      (remotePersonId: SHA256IdHash<Person>) => {
+      async (remotePersonId: SHA256IdHash<Person>) => {
         console.log(`[NetworkSettingsService] Connection established with person: ${remotePersonId}`);
-        // Also verify GlueTopic access rights when a new connection is established
+        console.log(`[NetworkSettingsService] Contact creation is handled automatically by one.models PairingManager during pairing`);
+        
+        // Verify GlueTopic access rights when a new connection is established
         this.verifyGlueTopicAccess();
       }
     );

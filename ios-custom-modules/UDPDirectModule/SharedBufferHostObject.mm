@@ -1,9 +1,9 @@
-// Silence warnings about std::allocator members being deprecated in C++17
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-
 // Include our compatibility headers first
 #include "compat/UDPDirectModuleCompat.h"
+
+// Include necessary C++20 headers
+#include <memory>
+#include <functional>
 
 /**
  * ========================================================================
@@ -34,7 +34,7 @@
 #import <React/RCTLog.h>
 #import "compat/UDPDirectModuleCompat.h"
 #import "SharedBufferHostObject.h"
-#import "UDPDirectModule.h"
+#import "UDPSocketManager.h"
 #import "ExternalMutableBuffer.h"
 
 // For jsi::Function::createFromHostFunction and other JSI utilities
@@ -138,11 +138,11 @@ static NSData* _Nullable __unused convertJSIBufferToNSData(Runtime& rt, const Ob
 // Constructor - store given CallInvoker if provided.
 SharedBufferHostObject::SharedBufferHostObject(
     facebook::jsi::Runtime& runtime,
-    UDPDirectModule *module, 
+    UDPSocketManager *manager, 
     int bufferId,
     std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker
 )
-    : runtime_(runtime), module_(module), bufferId_(bufferId) {
+    : runtime_(runtime), socketManager_(manager), bufferId_(bufferId) {
     if (jsCallInvoker) {
         jsCallInvoker_ = jsCallInvoker;
     }
@@ -157,11 +157,11 @@ SharedBufferHostObject::~SharedBufferHostObject() {
 
 // Helper to get the native buffer
 NSMutableData* SharedBufferHostObject::getNativeBuffer() {
-  if (!module_) {
-    RCTLogError(@"SharedBufferHostObject: module_ is null in getNativeBuffer for bufferId %d", bufferId_);
+  if (!socketManager_) {
+    RCTLogError(@"SharedBufferHostObject: socketManager_ is null in getNativeBuffer for bufferId %d", bufferId_);
     return nil;
   }
-  return [module_ getModifiableBufferWithId:@(bufferId_)];
+  return [socketManager_ getModifiableBufferWithId:@(bufferId_)];
 }
 
 // JSI getProperty anmes
@@ -189,9 +189,9 @@ Value SharedBufferHostObject::get(Runtime& rt, const PropNameID& name) {
             0, // Argument count for the JS function getDirectArrayBuffer()
             // Lambda for the host function:
             [this](Runtime& runtime, const Value& thisVal, const Value* args, size_t count) -> Value {
-                // Critical: Ensure module_ is valid before use
-                if (!module_) {
-                    throw JSError(runtime, "SharedBufferHostObject: Native module instance is null.");
+                // Critical: Ensure socketManager_ is valid before use
+                if (!socketManager_) {
+                    throw JSError(runtime, "SharedBufferHostObject: Native socket manager instance is null.");
                 }
 
                 // For simplicity here, we assume getModifiableBufferWithId is safe or dispatched internally by module.
@@ -201,7 +201,7 @@ Value SharedBufferHostObject::get(Runtime& rt, const PropNameID& name) {
                 // auto strongModule = module_; // Capture module by value if it could be nilled, or ensure it cannot.
                 
                 // Obtain native buffer
-                NSMutableData* buffer = [module_ getModifiableBufferWithId:@(bufferId_)];
+                NSMutableData* buffer = [socketManager_ getModifiableBufferWithId:@(bufferId_)];
                 if (!buffer) {
                     throw JSError(runtime, "Buffer not found or no longer available");
                 }
@@ -209,19 +209,16 @@ Value SharedBufferHostObject::get(Runtime& rt, const PropNameID& name) {
                 void* data = buffer.mutableBytes;
                 size_t size = buffer.length;
 
-                // Use manual `new` instead of `std::make_shared` to avoid allocator-related copy/move
-                // requirements that were triggering build errors with libc++'s implementation.
-                std::shared_ptr<ExternalMutableBuffer> externalBuffer{
-                    new ExternalMutableBuffer(
-                        data,
-                        size,
-                        [module = module_, idCopy = bufferId_]() {
-                            if (module) {
-                                [module jsDidReleaseBufferId:@(idCopy)];
-                            }
-                        }
-                    )
+                // Create the finalizer function first to avoid lambda capture issues
+                auto finalizer = [manager = socketManager_, idCopy = bufferId_]() {
+                    if (manager) {
+                        [manager jsDidReleaseBufferId:@(idCopy)];
+                    }
                 };
+                
+                // Use direct allocation to avoid std::construct_at issues
+                std::shared_ptr<ExternalMutableBuffer> externalBuffer = 
+                    std::shared_ptr<ExternalMutableBuffer>(new ExternalMutableBuffer(data, size, std::move(finalizer)));
 
                 // Construct ArrayBuffer backed by external buffer
                 auto arrayBuffer = ArrayBuffer(runtime, externalBuffer);

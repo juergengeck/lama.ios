@@ -65,16 +65,10 @@
 #include <memory>
 #include <vector>
 
-// Forward declaration of UDPDirectModule using correct Objective-C syntax
-#ifdef __OBJC__
-@class UDPDirectModule;
-#else
-// For C++ code without Objective-C support
-#ifdef __cplusplus
-struct objc_object;
-typedef struct objc_object UDPDirectModule;
-#endif
-#endif
+// Forward declarations
+namespace facebook { namespace jsi { class Runtime; } }
+namespace facebook { namespace react { class CallInvoker; } }
+@class UDPSocketManager; // Forward declare UDPSocketManager
 
 /**
  * SharedBufferHostObject
@@ -89,21 +83,21 @@ public:
    * Constructor
    *
    * @param runtime The JSI runtime
-   * @param module The UDPDirectModule instance
+   * @param manager The UDPSocketManager instance
    * @param bufferId The ID of the buffer in the native module
    * @param jsCallInvoker The jsCallInvoker for the module
    */
   SharedBufferHostObject(
     facebook::jsi::Runtime& runtime,
-    UDPDirectModule* module,
+    UDPSocketManager *manager,
     int bufferId,
-    std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker
+    std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker = nullptr
   );
   
   /**
    * Destructor - ensures proper cleanup of resources
    */
-  ~SharedBufferHostObject();
+  ~SharedBufferHostObject() override;
   
   /**
    * Get JSI properties for this host object
@@ -144,7 +138,7 @@ public:
   
 private:
   facebook::jsi::Runtime& runtime_; // Store runtime for creating JSI objects
-  UDPDirectModule* module_;
+  UDPSocketManager *socketManager_;
   int bufferId_;
   std::shared_ptr<facebook::react::CallInvoker> jsCallInvoker_;
 };
