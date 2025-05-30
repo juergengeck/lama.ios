@@ -29,7 +29,6 @@ import { Namespaces } from '@src/i18n/namespaces';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import { useIsFocused } from '@react-navigation/native';
 
 // Import the background image
 const darkBackgroundImage = require('@src/assets/images/new_organic_pattern_dark.png');
@@ -191,8 +190,6 @@ export const Chat: React.FC<ChatProps> = ({
   
   // Keep track of pending LLM request IDs
   const pendingRequestIdRef = useRef<string | null>(null);
-  
-  const isFocused = useIsFocused();
   
   // Simple scrollToBottom function that uses MessageList's native implementation
   const scrollToBottom = useCallback(() => {

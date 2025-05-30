@@ -1,6 +1,5 @@
 import React from 'react';
 import { View, StyleSheet } from 'react-native';
-import { useTheme } from '@react-navigation/native';
 import { useTranslation } from 'react-i18next';
 import { Text } from './Themed';
 import { Button } from './Button';

@@ -1,113 +1,270 @@
-# Channel Event System Debugging
+# Debug Output for Chum Connections in one.core
 
-This document describes the debugging enhancements implemented in the message bus system to help diagnose event propagation issues between `ChannelManager` and `TopicModel`.
+## ⚠️ CRITICAL: Why You Don't See Debug Output
 
-## Overview of Changes
+**If you're not seeing any debug output from one.core, this is why:**
 
-The following components have been enhanced with comprehensive debug logging:
+one.core has a **logger override system** (`src/system/expo/logger-override.ts`) that **blocks ALL MessageBus messages by default**. This system:
 
-1. **ChannelManager.processNewVersion**: Added detailed tracking of channel event processing
-2. **OEvent Class**: Added capabilities to name events and track listener registration/emission
-3. **TopicModel Initialization**: Added debug for channel event listener registration
-4. **TopicModel.addTopicToRegistry**: Added tracking of event flow during topic registration
-5. **ChannelManager.createChannel**: Added detailed debug messages for channel creation process
-6. **TopicModel.createNewTopic**: Added extensive logging for the topic creation process and promise handling
-7. **ObjectEventDispatcher**: Added logging for event registration, dispatch, and execution of handlers
+1. **Overrides every MessageBus instance** created in your app
+2. **Blocks all `MessageBus.send()` calls** unless logging is explicitly enabled
+3. **Defaults to `loggingEnabled = false`** and `logLevel = 'none'`
+4. **Silently drops all debug messages** without any indication
 
-## Enhanced Message Bus Integration
+### The Fix: You MUST Enable Logging First
 
-We've added detailed debug messages across the full event propagation path with distinctive log tags:
+Before you'll see any debug output, you must explicitly enable logging:
 
-- `[CHANNEL_EVENT]` - Standard channel event logs
-- `[CHANNEL_EVENT_DETAILED]` - Detailed step-by-step logs for channel operations
-- `[TOPIC_EVENT]` - Standard topic model event logs
-- `[TOPIC_EVENT_DETAILED]` - Detailed logs for topic operations
-- `[EVENT_DEBUG]` - Debug messages for the OEvent system
-- `[OBJECT_EVENTS]` - Standard logs for ObjectEventDispatcher operations
-- `[OBJECT_EVENTS_DETAILED]` - Detailed logs for ChannelInfo object processing
+```typescript
+import { initExpoSystem } from 'one.core/system/expo/init';
 
-## Debugging Details
+// REQUIRED: Enable debug logging first
+await initExpoSystem({
+  logLevel: 'debug',        // ← This is REQUIRED
+  enableNetworkDebug: true
+});
+```
 
-### ChannelManager Debug Enhancements
+Or manually:
+```typescript
+import { setLogLevel, enableLogging } from 'one.core/system/expo/logging-config';
 
-The `ChannelManager.processNewVersion` method now includes detailed debug logging with the `[CHANNEL_EVENT]` prefix:
+// REQUIRED: Enable logging manually
+setLogLevel('debug');
+enableLogging();
+```
 
-- **Start of Processing**: Logs when event processing begins with channel ID and version info
-- **Cache Updates**: Logs when channel cache is updated
-- **Head Comparison**: Logs details about comparing channel versions
-- **Change Detection**: Logs when new entries are found
-- **Event Emission**: Logs before and after emitting events, including listener count
-- **Error Handling**: Detailed error logging with full context
+**Without this step, you will see ZERO debug output**, even though all the logging code exists and is working - it's just being blocked at the MessageBus level.
 
-### ChannelManager.createChannel Enhancements
+## Overview
 
-The `createChannel` method now includes detailed logging:
+one.core provides extensive debug output capabilities for chum connections that can be activated and provided to apps. The system uses a sophisticated MessageBus-based logging architecture that provides detailed insights into connection establishment, data synchronization, error tracking, and performance metrics.
 
-- **Entry/Exit Points**: Logs at the start and end of the method
-- **Parameter Validation**: Logs parameter values and validation
-- **Storage Operations**: Logs each step of channel creation in storage
-- **Cache Updates**: Logs cache operations for channel info
-- **Error Details**: Enhanced error handling with detailed context
+## Debug Output Capabilities
 
-### OEvent Class Debug Capabilities
+### 1. **MessageBus-Based Logging System**
+The core uses a sophisticated MessageBus system that provides detailed logging for all chum operations:
 
-The `OEvent` class now includes:
+- **Chum Sync**: Logs connection establishment, data transfer, errors, and completion
+- **Chum Importer**: Logs object imports, root hash processing, and synchronization status  
+- **Chum Exporter**: Logs service registration, data exports, and connection lifecycle
+- **Connection Management**: Logs WebSocket creation, encryption, and protocol handshakes
 
-- **Event Naming**: New methods to name events (`setEventName`) for easier identification in logs
-- **Debug Toggling**: Method to enable/disable debugging per event (`enableDebug`)
-- **Listener Tracking**: Logging when listeners are added or removed with current count
-- **Emission Tracking**: Logging of event emissions with argument summary
-- **Error Reporting**: Enhanced error logs for event handler failures
+### 2. **Activation Methods**
 
-### TopicModel Debug Enhancements
+#### **For Expo Apps:**
+```typescript
+import { initExpoSystem } from 'one.core/system/expo/init';
+import { startLogger } from 'one.core/logger';
 
-The `TopicModel.init` method now includes:
+// Method 1: Initialize with debug logging
+await initExpoSystem({
+  logLevel: 'debug',
+  enableNetworkDebug: true
+});
 
-- **Initialization Tracking**: Logs when initialization starts and completes
-- **Event Listener Setup**: Logs before and after setting up channel event listeners
-- **Diagnostic Listener**: Adds a dedicated listener to verify channel updates are received
-- **Listener Count Verification**: Logs current listener count on `channelManager.onUpdated` event
+// Method 2: Start logger with specific types
+startLogger({
+  includeInstanceName: true,
+  includeTimestamp: true,
+  types: ['debug', 'log', 'alert', 'error']
+});
+```
 
-### Topic Creation Debug Enhancements
+#### **Via Environment Variables:**
+```bash
+# Enable network debugging
+ONE_NETWORK_DEBUG=true
+ONE_NETWORK_DEBUG_LEVEL=debug
+```
 
-The `createNewTopic` method now includes detailed logging:
+### 3. **Available Debug Information**
 
-- **Promise Creation**: Logs the setup of the `channelUpdatePromise`
-- **Listener Registration**: Logs when the event listener is registered
-- **Channel Creation**: Logs before and after calling `createChannel`
-- **Promise Resolution**: Logs when the promise resolves with the channel info
-- **Topic Storage**: Logs the storage of the topic object
-- **Registry Updates**: Logs adding the topic to the registry
-- **Access Rights**: Logs the application of access rights
-- **Event Emission**: Logs the emission of the `onNewTopicEvent`
+The system provides detailed logging for:
 
-### ObjectEventDispatcher Debug Enhancements
+- **Connection IDs and lifecycle**: `[${connection.connId}] CHUM OPTIONS: {...}`
+- **Data transfer progress**: Object counts, blob/clob transfers, synchronization status
+- **Protocol details**: Handshakes, encryption, message exchanges
+- **Error tracking**: Comprehensive error logging with context
+- **Performance metrics**: Transfer statistics, timing information
+- **Network operations**: WebSocket creation, QUIC transport, packet inspection
 
-Added extensive logging to the core event system:
+### 4. **App Integration**
 
-- **Handler Registration**: Logs when handlers are registered for events
-- **Event Processing**: Logs detailed information about ChannelInfo object processing
-- **Handler Execution**: Logs the execution of handlers for ChannelInfo objects
-- **Error Tracking**: Captures and logs errors in handler execution
+Apps can access debug output by:
 
-## Using the Debug Output
+```typescript
+import { createMessageBus } from 'one.core/message-bus';
 
-When analyzing the logs, look for:
+// Create app's message bus instance
+const AppMessageBus = createMessageBus('your-app');
 
-1. **Creation Process**: Follow channel creation from `createChannel` to `processNewVersion`
-2. **Event Chain**: Follow the object event from storage through ObjectEventDispatcher to ChannelManager
-3. **Promise Resolution**: Check if the `channelUpdatePromise` in `createNewTopic` is resolving properly
-4. **Listener Registration**: Verify listeners are registered before events are emitted
-5. **Handler Execution**: Confirm handlers are being called when ChannelInfo objects are processed
+// Subscribe to chum debug messages
+AppMessageBus.on('debug', (source, ...messages) => {
+  if (source.includes('chum')) {
+    console.log(`Chum Debug [${source}]:`, ...messages);
+  }
+});
 
-The enhanced logs will show the complete flow of events and identify exactly where the breakdown is occurring:
+// Subscribe to all log types from chum components
+['log', 'debug', 'alert', 'error'].forEach(type => {
+  AppMessageBus.on(type, (source, ...messages) => {
+    if (source.includes('chum') || source.includes('websocket')) {
+      console.log(`[${type.toUpperCase()}] ${source}:`, ...messages);
+    }
+  });
+});
+```
 
-1. Is the channel being created successfully?
-2. Is the object event reaching the ObjectEventDispatcher?
-3. Is the ChannelManager's processNewVersion method being called?
-4. Is the ChannelManager emitting the onUpdated event?
-5. Are the TopicModel's listeners receiving the events?
+### 5. **Specific Chum Debug Output Examples**
 
-## Implementation Notes
+The system logs detailed information like:
+- `[123456] Chum, local: Alice, remote: Bob, import: true, export: true`
+- `[123456] EXPORTER STARTED`
+- `[123456] Received root hashes: {...}`
+- `[123456] Import root hash: {...}`
+- `[123456] FINAL new Chum object: {...}`
+- `[123456] END of chum-sync, Chum object HASH abc123`
 
-These debug enhancements maintain the existing application behavior while providing comprehensive visibility into the event system. The logs are designed to be easily filtered by prefix tags to focus on specific areas of interest. 
+### 6. **Network-Level Debugging**
+
+For deeper network analysis:
+```typescript
+import { createNetworkLogger } from 'one.core/system/expo/network-debug';
+
+const logger = createNetworkLogger('chum-connection');
+logger.debug('Connection details', connectionInfo);
+logger.info('Data transfer progress', transferStats);
+```
+
+## Log Levels
+
+The system supports four logging levels:
+
+1. **debug** - Detailed information for debugging (most verbose)
+2. **info** - General information about application flow
+3. **warn** - Warning messages for potential issues
+4. **error** - Error messages for critical issues
+
+## Configuration Options
+
+### Runtime Configuration
+```typescript
+import { 
+    setLogLevel, 
+    getLogLevel, 
+    enableLogging, 
+    disableLogging 
+} from 'one.core/system/expo/logging-config';
+
+// Set the logging level
+setLogLevel('debug');
+
+// Get the current logging level
+const currentLevel = getLogLevel();
+
+// Enable/disable logging
+enableLogging();
+disableLogging();
+```
+
+### Environment Variables
+```bash
+# Enable network debugging
+ONE_NETWORK_DEBUG=true
+
+# Set the logging level (debug, info, warn, error)
+ONE_NETWORK_DEBUG_LEVEL=debug
+```
+
+## Debugging WebSocket Duplication Issues
+
+For the specific WebSocket duplication bug, enable these debug outputs:
+
+```typescript
+// Enable comprehensive logging
+startLogger({
+  includeInstanceName: true,
+  includeTimestamp: true,
+  types: ['debug', 'log', 'alert', 'error']
+});
+
+// Subscribe to WebSocket-specific messages
+AppMessageBus.on('debug', (source, ...messages) => {
+  if (source.includes('websocket') || source.includes('connection')) {
+    console.log(`WebSocket Debug [${source}]:`, ...messages);
+  }
+});
+
+// Monitor connection creation
+AppMessageBus.on('log', (source, ...messages) => {
+  if (messages.some(msg => 
+    typeof msg === 'string' && 
+    (msg.includes('createWebSocket') || msg.includes('connection'))
+  )) {
+    console.log(`Connection Event [${source}]:`, ...messages);
+  }
+});
+```
+
+## Key Components with Debug Output
+
+### Chum Sync (`chum-sync`)
+- Connection establishment and teardown
+- Import/export coordination
+- Error handling and recovery
+- Final synchronization results
+
+### Chum Importer (`chum-importer`)
+- Object import progress
+- Root hash processing
+- Protocol version checking
+- Synchronization completion
+
+### Chum Exporter (`chum-exporter`)
+- Service registration
+- Data export operations
+- Connection lifecycle management
+
+### WebSocket (`websocket`, `websocket-promisifier`)
+- Connection creation and management
+- Message exchange logging
+- Connection state changes
+- Error conditions
+
+## Performance Considerations
+
+- **Debug level logging** can impact performance and generate large amounts of log data
+- Use **info** or **warn** levels in production-like environments
+- Use **debug** level only for troubleshooting specific issues
+- Consider filtering by component name to reduce noise
+
+## Best Practices
+
+1. **Use appropriate log levels** for your messages
+2. **Include context** with your log messages (connection IDs, timestamps, etc.)
+3. **Filter by component** to focus on specific areas
+4. **Monitor connection IDs** to track individual connection lifecycles
+5. **Clean up logging resources** when shutting down the application
+
+## Troubleshooting Common Issues
+
+### WebSocket Duplication
+- Monitor connection creation timestamps
+- Track connection IDs to identify duplicates
+- Watch for `Promise.all` patterns that might create multiple connections
+- Check for retry/fallback logic that could spawn additional connections
+
+### Synchronization Failures
+- Monitor chum import/export progress
+- Check for protocol version mismatches
+- Watch for connection drops during data transfer
+- Track error messages in chum objects
+
+### Performance Issues
+- Monitor transfer statistics
+- Track object counts and sizes
+- Watch for timeout conditions
+- Check network-level debugging for packet inspection
+
+This comprehensive debug system allows apps to monitor chum connections in real-time, track data synchronization, diagnose connection issues, and analyze performance metrics. The logging is configurable by level and can be enabled/disabled as needed for production vs. development environments. 

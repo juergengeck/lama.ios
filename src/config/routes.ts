@@ -1,5 +1,4 @@
-import { Redirect } from 'expo-router';
-import { useInstance } from '@src/providers/app/useInstance';
+// Routes configuration file - exports route paths only
 
 type Routes = {
   auth: {
@@ -8,6 +7,7 @@ type Routes = {
   };
   tabs: {
     index: string;
+    contacts: string;
     journal: string;
     profile: string;
     settings: string;
@@ -41,8 +41,9 @@ export const routes: Routes = {
     signup: '/(auth)/signup',
   },
   tabs: {
-    index: '/(tabs)',
-    journal: '/(tabs)/journal',
+    index: '/(tabs)/home',
+    contacts: '/(tabs)/contacts',
+    journal: '/(tabs)/journal', 
     profile: '/(tabs)/profile',
     settings: '/(screens)/settings',
   },
@@ -64,28 +65,10 @@ export const routes: Routes = {
     quicTest: '/(screens)/quic-test',
     addContact: '/(screens)/contacts/add-contact',
     editContact: '/(screens)/contacts/edit',
-    contactDetails: '/(screens)/contacts',
+    contactDetails: '/(screens)/contacts/someone',
     deviceList: '/(screens)/device-list',
   },
 };
 
-/**
- * Root route component that redirects to the appropriate route based on auth state
- */
-export default function Root() {
-  const { isAuthenticated, authState } = useInstance();
-  
-  console.log('[Routes] Current auth state:', authState);
-  
-  // During initialization, don't redirect yet
-  if (authState === undefined) {
-    console.log('[Routes] Auth state undefined, waiting for initialization');
-    return null;
-  }
-  
-  // Show welcome page if not authenticated
-  const targetRoute = isAuthenticated ? routes.tabs.index : routes.screens.welcome;
-  console.log('[Routes] Redirecting to:', targetRoute);
-  
-  return <Redirect href={targetRoute} />;
-} 
+// Note: Root component removed - app/index.tsx handles all routing logic
+// to avoid dual redirect conflicts that cause React Navigation format errors 

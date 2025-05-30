@@ -15,7 +15,7 @@ import { View, StyleSheet, KeyboardAvoidingView, Platform, TouchableOpacity, Tex
 import { Text, useTheme } from 'react-native-paper';
 import { Link, useRouter } from 'expo-router';
 import { getAuthenticator } from '@src/initialization';
-import { routes } from '@app/routes';
+import { routes } from '@src/config/routes';
 import { AuthLogo } from '@src/components/auth/AuthLogo';
 import { APP_CONFIG } from '@src/config/app';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
@@ -51,8 +51,24 @@ export default function SignupPage() {
         return;
       }
       
-      await authenticator.loginOrRegister(username, password, APP_CONFIG.name);
-      router.replace(routes.tabs.index);
+      // Import the enhanced loginOrRegister function and credential storage
+      const { loginOrRegisterWithKeys, storeCredentials } = await import('@src/initialization');
+      await loginOrRegisterWithKeys(authenticator, username, password, APP_CONFIG.name);
+      
+      console.log('[Signup] Registration successful');
+      console.log('[Signup] Auth state after registration:', authenticator.authState.currentState);
+      
+      // Store credentials after successful registration
+      try {
+        await storeCredentials(username, password);
+        console.log('[Signup] Credentials stored successfully');
+      } catch (credentialError) {
+        console.error('[Signup] Failed to store credentials:', credentialError);
+        // Don't fail the registration if credential storage fails
+      }
+      
+      // Navigation will be handled automatically by auth state change
+      // OneProvider will render the app once model is ready
     } catch (err) {
       console.error('[Signup] Signup failed:', err);
       if (err instanceof Error) {

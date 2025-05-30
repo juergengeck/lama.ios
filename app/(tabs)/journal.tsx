@@ -9,7 +9,7 @@ import ErrorView from '@src/components/ErrorView';
 import CalendarScreen from '../(screens)/calendar';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
 import { Namespaces } from '@src/i18n/namespaces';
-import { routes } from '@app/routes';
+import { routes } from '@src/config/routes';
 
 export default function JournalScreen() {
     const { instance, isAuthenticated } = useInstance();

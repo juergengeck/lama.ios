@@ -22,7 +22,7 @@ import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js'
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import type AIAssistantModel from '../../models/AIAssistantModel';
 import { getProfileDisplayName } from '../../utils/contactUtils';
-import { routes } from '../../../app/routes';
+import { routes } from '../../config/routes';
 import LamaIcon from '@src/assets/images/lama.one.svg';
 import { AppModel } from '../../models/AppModel';
 import { useAppModel } from '../../hooks/useAppModel';

@@ -297,10 +297,8 @@ export class DeviceDiscoveryModel extends Model {
       debug('DeviceDiscoveryModel initialized successfully.');
       console.log('[DeviceDiscoveryModel] Initialization complete. Discovery forcibly disabled:', this._forciblyDisabled);
       
-      if (!this._forciblyDisabled) {
-        // Auto-start discovery if not forcibly disabled
-        await this.startDiscovery();
-      }
+      // DO NOT auto-start discovery here - let the settings service control when discovery starts
+      // The settings service will call startDiscovery() if discovery is enabled in settings
       
       return true;
     } catch (error) {
@@ -434,6 +432,33 @@ export class DeviceDiscoveryModel extends Model {
       // Force flag to false even on error to avoid stuck state
       this._isDiscovering = false;
       throw error;
+    }
+  }
+
+  /**
+   * Force stop discovery - more aggressive stop that ensures discovery is disabled
+   * This method sets forciblyDisabled first, then stops discovery
+   */
+  public async forceStopDiscovery(): Promise<void> {
+    console.log('[DeviceDiscoveryModel] Force stopping discovery...');
+    
+    // First, set forcibly disabled to prevent restart
+    this._forciblyDisabled = true;
+    console.log('[DeviceDiscoveryModel] Set forciblyDisabled=true');
+    
+    // Then stop discovery if it's running
+    if (this._isDiscovering) {
+      try {
+        await this.stopDiscovery();
+        console.log('[DeviceDiscoveryModel] Force stop completed successfully');
+      } catch (error) {
+        console.error('[DeviceDiscoveryModel] Error during force stop:', error);
+        // Force the flags to false even on error
+        this._isDiscovering = false;
+        throw error;
+      }
+    } else {
+      console.log('[DeviceDiscoveryModel] Discovery was not running, force stop completed');
     }
   }
 

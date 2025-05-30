@@ -41,23 +41,11 @@ export const AUTH_CONFIG = {
 
 earlyDebug('AUTH_CONFIG loaded');
 
-// Server configuration
-export const COMMSERVER_URL = process.env.NODE_ENV === 'development'
-    ? 'ws://localhost:8080'
-    : 'wss://comm10.dev.refinio.one/';
+earlyDebug(`Configuration loaded for ${process.env.NODE_ENV} environment`);
 
-// Glue channel configuration
-export const GLUE_CHANNEL = process.env.NODE_ENV === 'development'
-    ? 'ws://localhost:8080/glue'
-    : 'wss://comm10.dev.refinio.one/glue';
-
-earlyDebug(`Server URLs configured for ${process.env.NODE_ENV} environment`);
-
-// Export configuration object
+// Export configuration object (server URLs are in src/config/server.ts)
 export const CONFIG = {
   ...APP_CONFIG,
-  COMMSERVER_URL,
-  GLUE_CHANNEL,
 } as const;
 
 earlyDebug('Configuration complete');

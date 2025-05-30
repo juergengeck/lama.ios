@@ -434,11 +434,13 @@ async function createProfileAndSomeoneForPerson(
     }
     
     // 4. Create Someone object using SomeoneModel.constructWithNewSomeone
-    // SomeoneModel.constructWithNewSomeone needs someoneId and mainProfile
+    // Since Someone objects are versioned with someoneId as the ID field, we need to provide
+    // a deterministic someoneId based on the Person to ensure content addressing works correctly.
+    // Using the Person ID ensures that multiple Someone objects for the same Person will have the same ID hash.
     console.log(`[createProfileAndSomeoneForPerson] Creating Someone for Person ${personId} using SomeoneModel.constructWithNewSomeone`);
     const someone = await SomeoneModel.constructWithNewSomeone(
-      personId,       // someoneId - use the personId as the someoneId
-      profileIdHash   // mainProfile - use the profile we just created
+      personId,     // Use Person ID as someoneId for content addressing - keep as SHA256IdHash
+      profileIdHash // mainProfile - use the profile we just created
     );
     
     if (!someone || !someone.idHash) {
@@ -446,6 +448,24 @@ async function createProfileAndSomeoneForPerson(
     }
     
     console.log(`[createProfileAndSomeoneForPerson] Successfully created Someone ${someone.idHash}`);
+    
+    // Now we need to add the Person identity to the Someone object
+    if (someone && typeof someone.addIdentity === 'function') {
+      await someone.addIdentity(personId);
+      await someone.saveAndLoad();
+      console.log(`[createProfileAndSomeoneForPerson] Added Person identity ${personId} to Someone ${someone.idHash}`);
+    } else {
+      console.warn(`[createProfileAndSomeoneForPerson] Someone object does not have addIdentity method, using alternative approach`);
+      // Alternative approach: ensure the Someone has the correct person relationship
+      if (someone && someone.identities && typeof someone.identities === 'function') {
+        const identities = await someone.identities();
+        if (!identities.has(personId)) {
+          // Manually add the identity if needed
+          identities.set(personId, new Set([profileIdHash]));
+          await someone.saveAndLoad();
+        }
+      }
+    }
     
     // 5. Add the Someone to contacts
     console.log(`[createProfileAndSomeoneForPerson] Adding Someone ${someone.idHash} to contacts`);
@@ -1416,3 +1436,7 @@ function extractPerson(personResult: any): PersonWithEmail | undefined {
     name: person.name || 'Unknown Person'
   };
 }
+
+// NOTE: removeDuplicateContacts function removed as it's no longer needed.
+// With proper content addressing using deterministic someoneId values,
+// duplicate Someone objects for the same Person should not occur.

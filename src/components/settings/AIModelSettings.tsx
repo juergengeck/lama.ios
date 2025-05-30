@@ -17,7 +17,6 @@ import * as FileSystem from 'expo-file-system';
 import * as DocumentPicker from 'expo-document-picker';
 import { AppModel } from '@refinio/one.models/lib/models/App.js';
 import { useTheme } from '@src/providers/app/AppTheme';
-import { useNavigation } from '@react-navigation/native';
 import { Asset } from 'expo-asset';
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob';
 import { getStorageDir } from '@refinio/one.core/lib/system/storage-base';
@@ -223,7 +222,6 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
   const { t: tButtons } = useTranslation('buttons');
   const { theme, isLoading: themeLoading } = useTheme();
   const paperTheme = usePaperTheme();
-  const navigation = useNavigation();
   const { model, isInitializing } = useModel();
   const appModel = model as unknown as AppModel;
   const { styles: themedStyles } = useTheme();

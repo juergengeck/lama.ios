@@ -66,8 +66,7 @@ export function checkAllModules(moduleNames: string[]) {
 export function debugCriticalModules() {
   return checkAllModules([
     'RNLlama',     // llama.rn TurboModule
-    'UDPModule',   // UDP implementation
-    'UDPDirectModule' // Direct UDP buffer implementation
+    'UDPDirectModule' // Direct UDP buffer implementation (replaces old UDPModule)
   ]);
 }
 

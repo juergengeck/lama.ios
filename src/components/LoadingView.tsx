@@ -1,6 +1,6 @@
 import React from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
-import { useTheme } from '@react-navigation/native';
+import { useTheme } from 'react-native-paper';
 import { Text } from './Themed';
 
 interface LoadingViewProps {

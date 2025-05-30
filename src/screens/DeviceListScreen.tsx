@@ -39,7 +39,6 @@ import { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import MaterialCommunityIcons from '@expo/vector-icons/MaterialCommunityIcons';
-import { useNavigation } from '@react-navigation/native';
 import { Person } from '@refinio/one.core/lib/recipes.js';
 import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
 import VerifiableCredentialModel from '@src/models/credentials/VerifiableCredentialModel';
@@ -78,7 +77,6 @@ export function DeviceListScreen() {
   const { styles: themedStyles } = useAppTheme();
   const router = useRouter();
   const insets = useSafeAreaInsets();
-  const navigation = useNavigation();
   
   // Device settings hook
   const { 

@@ -35,8 +35,6 @@
     "@react-native-community/netinfo": "11.4.1",
     "@react-native-community/slider": "4.5.6",
     "@react-native-picker/picker": "2.11.0",
-    "@react-navigation/native": "^7.0.14",
-    "@react-navigation/stack": "^7.2.10",
     "@refinio/one.core": "file:../one.core",
     "@refinio/one.models": "file:../one.models",
     "@rneui/base": "^4.0.0-rc.7",

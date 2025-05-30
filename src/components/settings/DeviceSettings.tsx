@@ -8,8 +8,8 @@ import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { DeviceDiscoveryModel, QuicModel } from '@src/models/network';
 import { navigateToUDPDiagnostic } from '../../navigation/add-udp-diagnostic';
 import { useRouter } from 'expo-router';
-import { routes } from '../../../app/routes';
-import { useFocusEffect } from '@react-navigation/native';
+import { routes } from '../../config/routes';
+import { useFocusEffect } from 'expo-router';
 
 /**
  * DeviceSettings component for managing device discovery and connected devices

@@ -5,29 +5,56 @@
  * This enables debugging of internal state changes and events across the app.
  */
 
-// DISABLE ALL LOGGING EXCEPT CHANNEL-RELATED LOGGING
-// Set environment variables as early as possible
-process.env.ONE_CORE_DEBUG = 'false';
+// CRITICAL: Enable one.core logging first - this is required to see any debug output
+// one.core has a logger override system that blocks ALL MessageBus messages by default
+import { setLogLevel, enableLogging } from '@refinio/one.core/lib/system/expo/logging-config.js';
+import { startLogger } from '@refinio/one.core/lib/logger.js';
+
+// STEP 1: Enable one.core logging system (REQUIRED)
+try {
+  setLogLevel('debug');
+  enableLogging();
+  console.log('🚨🚨🚨 [ONE_CORE_LOGGING] Successfully enabled one.core debug logging 🚨🚨🚨');
+} catch (error) {
+  console.error('🚨🚨🚨 [ONE_CORE_LOGGING] Failed to enable one.core logging:', error);
+}
+
+// STEP 2: Start the one.core logger with comprehensive settings
+try {
+  startLogger({
+    includeInstanceName: true,
+    includeTimestamp: true,
+    types: ['debug', 'log', 'alert', 'error']
+  });
+  console.log('🚨🚨🚨 [ONE_CORE_LOGGER] Successfully started one.core logger 🚨🚨🚨');
+} catch (error) {
+  console.error('🚨🚨🚨 [ONE_CORE_LOGGER] Failed to start one.core logger:', error);
+}
+
+// Enable one.core debugging for troubleshooting while filtering noise
+process.env.ONE_CORE_DEBUG = 'true';
 process.env.ONE_CORE_PROMISE_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
-process.env.ONE_MODELS_DEBUG = 'false';  // Disable one.models debugging
+process.env.ONE_MODELS_DEBUG = 'true';
 process.env.ONE_CORE_LOCK_DEBUG = 'false';
 process.env.ONE_CORE_VERSION_DEBUG = 'false';
 process.env.ONE_CORE_STORAGE_DEBUG = 'false';
 process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
-process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
-process.env.ONE_CORE_NETWORK_DEBUG = 'false';
+process.env.ONE_CORE_TRANSPORT_DEBUG = 'true';
+process.env.ONE_CORE_NETWORK_DEBUG = 'true';
 process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
-process.env.DEBUG = '-*'; // Disable all debug namespaces
+process.env.DEBUG = 'one:*,chum:*,websocket:*,connection:*,handshake:*,-*serialize*,-*lock*,-*promise*,-*version*';
 process.env.NODE_DEBUG = '';
-process.env.DEBUG_COLORS = 'true';  // Enable colors for better readability
-process.env.ONE_MODELS_CHANNEL_DEBUG = 'false';  // Disable channel debugging
-process.env.ONE_MODELS_CHANNEL_VERBOSE = 'false';  // Disable verbose channel logging
-process.env.ONE_MODELS_DEBUG_LEVEL = 'none';  // Set debug level to disable all logs
-process.env.MESSAGE_BUS_DEBUG = 'false';
-process.env.CHANNEL_MANAGER_DEBUG = 'false';  // Disable channel manager debugging
-process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
+process.env.DEBUG_COLORS = 'true';
+process.env.ONE_MODELS_CHANNEL_DEBUG = 'true';
+process.env.ONE_MODELS_CHANNEL_VERBOSE = 'true';
+process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';
+process.env.MESSAGE_BUS_DEBUG = 'true';
+process.env.CHANNEL_MANAGER_DEBUG = 'true';
+process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'true';
+process.env.ONE_NETWORK_DEBUG = 'true';
+process.env.ONE_NETWORK_DEBUG_LEVEL = 'debug';
 
 import { createMessageBus as createOneCoreBus } from '@refinio/one.core/lib/message-bus.js';
 import Debug from 'debug';
@@ -35,73 +62,73 @@ import Debug from 'debug';
 // Define the MessageHandlerCb type to match the expected callback structure
 type MessageHandlerCb = (source: string, ...messages: unknown[]) => void;
 
-// Define the log level filtering - use environment variable if available
-const getLogLevelFromEnv = (): string => {
-  // First check for LAMA_LOG_LEVEL environment variable
-  if (process.env.LAMA_LOG_LEVEL) {
-    return process.env.LAMA_LOG_LEVEL.toLowerCase();
-  }
-  // If not set, use 'none' to disable all logging
-  return 'none';
-};
-
-// Define the log level filtering - use environment variable if available
-let currentLogLevel = getLogLevelFromEnv();
-const LOG_LEVELS: Record<string, number> = {
-  none: 6,    // Special level to disable ALL logging
-  error: 5,
-  alert: 4,
-  warning: 3,
-  log: 2,
-  info: 1,
-  debug: 0
-};
-
 // Create a SINGLE message bus instance for monitoring
-const messageBusMonitor = createOneCoreBus('lama-monitor');
+const messageBusMonitor = createOneCoreBus('lama-chum-monitor');
 
-// Disable all message buses early
-Debug.disable();
+// Enable debug logging for troubleshooting
+Debug.enable('one:*,chum:*,websocket:*,connection:*,handshake:*,-*serialize*,-*lock*,-*promise*,-*version*');
 
-// Configure debug logging based on log level
-if (currentLogLevel === 'none') {
-  // Ensure all debug logging is disabled
-  Debug.disable();
-  process.env.DEBUG = '-*';
-  process.env.ONE_CORE_DEBUG = 'false';
-  process.env.ONE_CORE_PROMISE_DEBUG = 'false';
-  process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
-  process.env.ONE_MODELS_DEBUG = 'false';
-  process.env.ONE_CORE_LOCK_DEBUG = 'false';
-  process.env.ONE_CORE_VERSION_DEBUG = 'false';
-  process.env.ONE_CORE_STORAGE_DEBUG = 'false';
-  process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
-  process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
-  process.env.ONE_CORE_NETWORK_DEBUG = 'false';
-  process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
-  process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
-  process.env.NODE_DEBUG = '';
-} else if (currentLogLevel === 'debug') {
-  // Enable only specific app namespaces with comprehensive exclusions
-  Debug.enable([
-    'one:app:*',
-    '-one:core:*',
-    '-one:models:*',
-    '-one:*:serialize*',
-    '-one:*:lock*',
-    '-one:*:promise*',
-    '-one:*:version*',
-    '-*serialize*',
-    '-*lock*',
-    '-*promise*',
-    '-*version*',
-    '-expo:*',
-    '-util:*'
-  ].join(' '));
-} else {
-  // Enable only app-specific error logging
-  Debug.enable('one:app:error');
-}
+// STEP 3: Set up CHUM message interception
+console.log('🚨🚨🚨 [CHUM_MONITOR] Setting up CHUM message interception 🚨🚨🚨');
+
+// Subscribe to all CHUM-related debug messages
+['debug', 'log', 'alert', 'error'].forEach(type => {
+  messageBusMonitor.on(type, ((source: string, ...messages: unknown[]) => {
+    // Filter for CHUM, WebSocket, and Connection related messages
+    if (source.includes('chum') || 
+        source.includes('websocket') || 
+        source.includes('connection') ||
+        source.includes('ConnectionSetup') ||
+        source.includes('ConnectToInstanceProtocol') ||
+        source.includes('ExchangeInstanceIds') ||
+        source.includes('CommunicationInitiationProtocolMessages')) {
+      
+      const timestamp = new Date().toISOString();
+      console.log(`🚨🚨🚨 [${timestamp}] [CHUM_${type.toUpperCase()}] [${source}] 🚨🚨🚨`, ...messages);
+      
+      // Special handling for specific CHUM message types
+      messages.forEach((message, index) => {
+        if (typeof message === 'object' && message !== null) {
+          try {
+            const messageStr = JSON.stringify(message, null, 2);
+            if (messageStr.includes('command') || 
+                messageStr.includes('instance_id_object') ||
+                messageStr.includes('person_information') ||
+                messageStr.includes('authentication_token')) {
+              console.log(`🚨🚨🚨 [CHUM_MESSAGE_CONTENT] [${source}] Message ${index + 1}:`, messageStr);
+            }
+          } catch (e) {
+            console.log(`🚨🚨🚨 [CHUM_MESSAGE_CONTENT] [${source}] Message ${index + 1}: [Non-serializable object]`);
+          }
+        }
+      });
+    }
+  }) as MessageHandlerCb);
+});
+
+// Subscribe to WebSocket-specific messages for connection tracking
+messageBusMonitor.on('debug', ((source: string, ...messages: unknown[]) => {
+  if (source.includes('websocket') || source.includes('connection')) {
+    const timestamp = new Date().toISOString();
+    console.log(`🚨🚨🚨 [${timestamp}] [WEBSOCKET_DEBUG] [${source}] 🚨🚨🚨`, ...messages);
+  }
+}) as MessageHandlerCb);
+
+// Monitor connection creation specifically
+messageBusMonitor.on('log', ((source: string, ...messages: unknown[]) => {
+  if (messages.some(msg => 
+    typeof msg === 'string' && 
+    (msg.includes('createWebSocket') || 
+     msg.includes('connection') ||
+     msg.includes('connectWithEncryption') ||
+     msg.includes('connectUsingInvitation'))
+  )) {
+    const timestamp = new Date().toISOString();
+    console.log(`🚨🚨🚨 [${timestamp}] [CONNECTION_EVENT] [${source}] 🚨🚨🚨`, ...messages);
+  }
+}) as MessageHandlerCb);
+
+console.log('🚨🚨🚨 [CHUM_MONITOR] CHUM message interception setup complete 🚨🚨🚨');
 
 // Initialize monitoring with minimal logging
 setupMonitoring();
@@ -133,9 +160,11 @@ const formatMessage = (type: string, source: string, ...args: unknown[]): string
 
 // Should the message be logged based on current log level
 const shouldLog = (type: string, source?: string, ...args: unknown[]): boolean => {
-  // For 'none' level, reject everything
-  if (currentLogLevel === 'none') {
-    return false;
+  // Always allow CHUM-related messages
+  if (source && (source.includes('chum') || 
+                 source.includes('websocket') || 
+                 source.includes('connection'))) {
+    return true;
   }
   
   // Reject channel and topic related logs
@@ -203,52 +232,7 @@ const shouldLog = (type: string, source?: string, ...args: unknown[]): boolean =
     return false;
   }
   
-  // Always reject these noisy message types regardless of log level
-  if (lowerType.includes('serialize') || 
-      lowerType.includes('lock') || 
-      lowerType.includes('promise') ||
-      lowerType.includes('versionmap') ||
-      lowerType.includes('versionmerge') ||
-      lowerType.includes('util/promise') ||
-      lowerType.includes('one.core') ||
-      lowerType.includes('one.models') ||
-      lowerType.includes('[serialize:') ||
-      lowerType.includes('expo/promise') ||
-      lowerType.includes('versiontree') ||
-      lowerType.includes('debug') ||
-      lowerType.includes('util/') ||
-      lowerType.includes('using platform') ||
-      lowerType.includes('firstnodehash') ||
-      lowerType.includes('secondnodehash') ||
-      lowerType.includes('constructversiontree') ||
-      lowerType.includes('fully released') ||
-      lowerType.includes('acquiring lock')) {
-    return false;
-  }
-  
-  // Only allow critical errors and specific app model messages
-  if (currentLogLevel === 'error' && !type.includes('error') && !type.includes('Alert')) {
-    return false;
-  }
-  
-  // For warning level, only allow warnings, errors, and specific app model messages
-  if (currentLogLevel === 'warning' && 
-      !type.includes('error') && 
-      !type.includes('warning') && 
-      !type.includes('Alert') &&
-      !type.includes('AppModel') && 
-      !type.includes('fail')) {
-    return false;
-  }
-  
-  // Special case: Always show ChannelManager logs
-  if (type.includes('ChannelManager')) {
-    return true;
-  }
-  
-  const baseType = type.includes(':') ? type.split(':')[0] : type;
-  const messageLevel = LOG_LEVELS[baseType] || 0;
-  return messageLevel >= (LOG_LEVELS[currentLogLevel] || 0);
+  return true;
 };
 
 /**
@@ -256,12 +240,7 @@ const shouldLog = (type: string, source?: string, ...args: unknown[]): boolean =
  * Using a single monitoring instance to avoid duplication
  */
 function setupMonitoring() {
-  // If log level is set to 'none', don't set up any handlers
-  if (currentLogLevel === 'none') {
-    return;
-  }
-  
-  // Set up handlers only for critical message types
+  // Set up handlers for critical message types
   ['error', 'alert', 'warning'].forEach(type => {
     messageBusMonitor.on(type, ((source: string, ...args: unknown[]) => {
       if (shouldLog(type)) {
@@ -323,49 +302,38 @@ export function debugLog(type: string, source: string, message: string, ...args:
 }
 
 // Create placeholder functions that are no-ops when level is 'none'
-function setLogLevel(level: string) {
-  if (level in LOG_LEVELS) {
-    currentLogLevel = level;
-    console.log(`Log level set to: ${level}`);
-  } else {
-    console.error(`Invalid log level: ${level}. Valid levels are: ${Object.keys(LOG_LEVELS).join(', ')}`);
-  }
+function setLocalLogLevel(level: string) {
+  console.log(`Log level set to: ${level}`);
 }
 
 function sendTestMessage() {
-  if (currentLogLevel === 'none') return;
   messageBusMonitor.send('test', 'Message bus monitoring test');
 }
 
 function enableDetailedChannelLogging() {
-  if (currentLogLevel === 'none') return;
   console.log('Detailed channel logging not implemented in minimal mode');
 }
 
 function enableDetailedTopicLogging() {
-  if (currentLogLevel === 'none') return;
   console.log('Detailed topic logging not implemented in minimal mode');
 }
 
 function enableModelStateLogging() {
-  if (currentLogLevel === 'none') return;
   console.log('Model state logging not implemented in minimal mode');
 }
 
 function monitorTopicCreation() {
-  if (currentLogLevel === 'none') return;
   console.log('Topic creation monitoring not implemented in minimal mode');
 }
 
 function enableChannelEventDebug() {
-  if (currentLogLevel === 'none') return;
   console.log('Channel event debugging not implemented in minimal mode');
 }
 
 // Export utility functions
 export default {
   debugLog,
-  setLogLevel,
+  setLogLevel: setLocalLogLevel,
   sendTestMessage,
   enableDetailedChannelLogging,
   enableDetailedTopicLogging,

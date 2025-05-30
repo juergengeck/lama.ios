@@ -7,7 +7,7 @@
 
 import { ModelService } from './ModelService';
 import { SHA256IdHash, ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { Person, Instance } from '@refinio/one.core/lib/recipes.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 import type { ConnectionInfo } from '@refinio/one.models/lib/misc/ConnectionEstablishment/LeuteConnectionsModule.js';
@@ -15,14 +15,17 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { getPairingService } from './PairingService';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 import type { AppModel } from '../models/AppModel';
+import { getInstanceIdHash, getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
+import { createAccess } from '@refinio/one.core/lib/access.js';
+import { SET_ACCESS_MODE } from '@refinio/one.core/lib/storage-base-common.js';
 
 // Default server URLs
 const DEFAULT_PROD_SERVER = 'wss://comm10.dev.refinio.one';
 const DEFAULT_DEV_SERVER = 'ws://localhost:8080';
 
 export class LeuteConnectService {
+  private static _instance: LeuteConnectService | null = null;
   private _appModel: AppModel;
-  private _connectionsModel: ConnectionsModel;
   private _connectionState: boolean = false;
   private _connectionTimestamp: number = 0;
   private _reconnecting: boolean = false;
@@ -32,11 +35,9 @@ export class LeuteConnectService {
   
   // Events
   public readonly onConnectionStateChanged = new OEvent<(isConnected: boolean) => void>();
+  public readonly onConnectionError = new OEvent<(error: Error) => void>();
   public readonly onConnectionsChanged = new OEvent<(connections: ConnectionInfo[]) => void>();
   public readonly onPairingSuccess = new OEvent<(remotePersonId: SHA256IdHash<Person>) => void>();
-  
-  // Singleton instance
-  private static _instance: LeuteConnectService | null = null;
   
   // Cleanup functions
   private _cleanupListeners: Array<() => void> = [];
@@ -46,7 +47,6 @@ export class LeuteConnectService {
    */
   private constructor() {
     this._appModel = ModelService.getModel()!;
-    this._connectionsModel = this._appModel.connections;
     
     // Set up event listeners for ConnectionsModel
     this._setupConnectionListeners();
@@ -84,7 +84,7 @@ export class LeuteConnectService {
    */
   private _verifyConnectionState(): void {
     try {
-      const modelState = this._connectionsModel.onlineState;
+      const modelState = this._appModel.connections.onlineState;
       
       // Check if states are inconsistent
       if (modelState !== this._connectionState) {
@@ -98,7 +98,7 @@ export class LeuteConnectService {
       }
       
       // Check active connections to validate online state
-      const connections = this._connectionsModel.connectionsInfo();
+      const connections = this._appModel.connections.connectionsInfo();
       const activeConnections = connections.filter(conn => {
         return conn && typeof conn === 'object' && (conn as any).isConnected === true;
       }).length;
@@ -120,7 +120,7 @@ export class LeuteConnectService {
       console.log('[LeuteConnectService] Disconnecting from leute.one service...');
       
       // Disconnect by disabling all connections
-      await this._connectionsModel.disableAllConnections();
+      await this._appModel.connections.disableAllConnections();
       
       // Reset connection state
       this._connectionState = false;
@@ -390,7 +390,7 @@ export class LeuteConnectService {
    * Get current connection state
    */
   public get isConnected(): boolean {
-    const modelState = this._connectionsModel?.onlineState || false;
+    const modelState = this._appModel.connections.onlineState || false;
     
     // If either internal state or model state is true, consider connected
     // This helps prevent false negatives during state transitions
@@ -435,8 +435,8 @@ export class LeuteConnectService {
   private _setupConnectionListeners(): void {
     try {
       // Listen for online/offline state changes
-      if (this._connectionsModel && this._connectionsModel.onOnlineStateChange) {
-        const onlineListener = this._connectionsModel.onOnlineStateChange.listen((isOnline: boolean) => {
+      if (this._appModel.connections && this._appModel.connections.onOnlineStateChange) {
+        const onlineListener = this._appModel.connections.onOnlineStateChange.listen((isOnline: boolean) => {
           console.log(`[LeuteConnectService] ConnectionsModel online state changed: ${isOnline}`);
           // Update internal state
           this._connectionState = isOnline;
@@ -454,33 +454,61 @@ export class LeuteConnectService {
       }
 
       // Listen for connection changes
-      if (this._connectionsModel && this._connectionsModel.onConnectionsChange) {
-        const connectionsListener = this._connectionsModel.onConnectionsChange.listen(() => {
-          console.log('[LeuteConnectService] RAW ConnectionsModel.onConnectionsChange event received.');
+      if (this._appModel.connections && this._appModel.connections.onConnectionsChange) {
+        const connectionsListener = this._appModel.connections.onConnectionsChange.listen(() => {
+          console.log('[LeuteConnectService] 🔄 RAW ConnectionsModel.onConnectionsChange event received.');
           
           let connections: ConnectionInfo[] = [];
           try {
-            connections = this._connectionsModel.connectionsInfo();
-            console.log('[LeuteConnectService] connectionsInfo() returned:', JSON.stringify(connections, null, 2));
+            connections = this._appModel.connections.connectionsInfo();
+            
+            // Enhanced logging for connection state analysis
+            console.log(`[LeuteConnectService] 📊 Connection analysis: ${connections.length} total connections`);
+            console.log(`[LeuteConnectService] 🌐 ConnectionsModel.onlineState: ${this._appModel.connections.onlineState}`);
+            console.log(`[LeuteConnectService] 🔗 Internal connection state: ${this._connectionState}`);
+            
+            // Detailed analysis of each connection
+            connections.forEach((conn, index) => {
+              console.log(`[LeuteConnectService] Connection ${index + 1}:`, {
+                id: conn.id,
+                protocolName: conn.protocolName,
+                isConnected: conn.isConnected,
+                isInternetOfMe: conn.isInternetOfMe,
+                enabled: conn.enabled,
+                remotePersonId: conn.remotePersonId?.substring(0, 16) + '...',
+                remoteInstanceId: conn.remoteInstanceId?.substring(0, 16) + '...',
+                activeRoutes: conn.routes?.filter(r => r.active).length || 0,
+                totalRoutes: conn.routes?.length || 0
+              });
+            });
             
             // Use conn.isConnected property based on linter suggestion
             const activeConnections = connections.filter(conn => {
-              return conn && typeof conn === 'object' && (conn as any).isConnected === true;
-            }).length;
+              const isActive = conn && typeof conn === 'object' && (conn as any).isConnected === true;
+              if (isActive) {
+                console.log(`[LeuteConnectService] ✅ Active connection found: ${conn.id} (${conn.protocolName})`);
+              }
+              return isActive;
+            });
             
-            console.log(`[LeuteConnectService] Processed active connections count: ${activeConnections}`);
+            console.log(`[LeuteConnectService] 📈 Active connections count: ${activeConnections.length}`);
             
-            if (activeConnections > 0 && !this._connectionState) {
-              console.log('[LeuteConnectService] Correcting connection state to true based on active connections');
+            // Update connection state based on active connections
+            if (activeConnections.length > 0 && !this._connectionState) {
+              console.log('[LeuteConnectService] 🔄 Correcting connection state to TRUE based on active connections');
               this._connectionState = true;
               this.onConnectionStateChanged.emit(true);
+            } else if (activeConnections.length === 0 && this._connectionState) {
+              console.log('[LeuteConnectService] 🔄 Correcting connection state to FALSE - no active connections');
+              this._connectionState = false;
+              this.onConnectionStateChanged.emit(false);
             }
             
-            console.log('[LeuteConnectService] Emitting onConnectionsChanged with processed data.');
+            console.log('[LeuteConnectService] 📤 Emitting onConnectionsChanged with processed data.');
             this.onConnectionsChanged.emit(connections);
           } catch (error) {
-            console.error('[LeuteConnectService] Error processing connection change:', error);
-            console.log('[LeuteConnectService] Emitting onConnectionsChanged with EMPTY array due to error.');
+            console.error('[LeuteConnectService] ❌ Error processing connection change:', error);
+            console.log('[LeuteConnectService] 📤 Emitting onConnectionsChanged with EMPTY array due to error.');
             this.onConnectionsChanged.emit([]);
           }
         });

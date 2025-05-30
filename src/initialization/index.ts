@@ -1,22 +1,29 @@
-// Enable channel-related debug output, but disable other debug output
-process.env.ONE_CORE_DEBUG = 'false';
+// Enable comprehensive one.core debug output for troubleshooting
+process.env.ONE_CORE_DEBUG = 'true';
 process.env.ONE_CORE_PROMISE_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
-process.env.ONE_MODELS_DEBUG = 'true';  // Enable one.models debugging
+process.env.ONE_MODELS_DEBUG = 'true';
 process.env.ONE_CORE_LOCK_DEBUG = 'false';
 process.env.ONE_CORE_VERSION_DEBUG = 'false';
 process.env.ONE_CORE_STORAGE_DEBUG = 'false';
 process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
-process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
-process.env.ONE_CORE_NETWORK_DEBUG = 'false';
+process.env.ONE_CORE_TRANSPORT_DEBUG = 'true';
+process.env.ONE_CORE_NETWORK_DEBUG = 'true';
 process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
-process.env.DEBUG = 'one:models:channel*,one:*:channel*,*channel*'; // Enable channel debug namespaces only
+process.env.DEBUG = 'one:*,chum:*,websocket:*,connection:*,handshake:*,-*serialize*,-*lock*,-*promise*,-*version*';
 process.env.NODE_DEBUG = '';
-process.env.ONE_MODELS_CHANNEL_DEBUG = 'true';  // Enable channel debugging
-process.env.ONE_MODELS_CHANNEL_VERBOSE = 'true';  // Enable verbose channel logging
-process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';  // Set debug level to show all channel logs
-process.env.CHANNEL_MANAGER_DEBUG = 'true';  // Enable channel manager debugging
+process.env.ONE_MODELS_CHANNEL_DEBUG = 'true';
+process.env.ONE_MODELS_CHANNEL_VERBOSE = 'true';
+process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';
+process.env.CHANNEL_MANAGER_DEBUG = 'true';
+// Enable comprehensive network debugging
+process.env.ONE_NETWORK_DEBUG = 'true';
+process.env.ONE_NETWORK_DEBUG_LEVEL = 'debug';
+process.env.ONE_CHUM_DEBUG = 'true';
+process.env.ONE_PROTOCOL_DEBUG = 'true';
+process.env.ONE_SYNC_DEBUG = 'true';
+process.env.ONE_HANDSHAKE_DEBUG = 'true';
 
 /**
  * Core module initialization
@@ -99,6 +106,13 @@ let authInstance: MultiUser | undefined = undefined;
 
 // Track if we're logged in
 let isLoggedIn = false;
+let isModelInitializing = false;
+
+// Add protection against multiple auth handler attachment
+let handlersAttached = false;
+
+// Add protection against multiple login attempts
+let loginInProgress = false;
 
 // Declare variables for object events and platform initialization status
 let objectEventsInitialized = false;
@@ -120,6 +134,73 @@ import { initStorage, closeStorage } from '@refinio/one.core/lib/system/expo/sto
 
 // Import InitStorageOptions type
 import type { InitStorageOptions } from '@refinio/one.core/lib/storage-base-common.js';
+
+// Note: Using one.core functions for key generation to ensure consistency with LLMManager
+
+import * as SecureStore from 'expo-secure-store';
+
+/**
+ * Enhanced loginOrRegister that provides explicit keys during registration
+ * This fixes the React Native key generation issue by ensuring proper keys are provided
+ */
+export async function loginOrRegisterWithKeys(
+  auth: MultiUser, 
+  email: string, 
+  secret: string, 
+  instanceName: string
+): Promise<void> {
+  const { instanceExists } = await import('@refinio/one.core/lib/instance.js');
+  
+  if (await instanceExists(instanceName, email)) {
+    console.log('[Initialization] Instance exists, logging in...');
+    await auth.login(email, secret, instanceName);
+  } else {
+    console.log('[Initialization] Instance does not exist, registering with explicit keys...');
+    
+    // Generate explicit keys using one.core functions (same as LLMManager)
+    const { createKeyPair } = await import('@refinio/one.core/lib/crypto/encryption.js');
+    const { createSignKeyPair } = await import('@refinio/one.core/lib/crypto/sign.js');
+    
+    console.log('[Initialization] Creating explicit key pairs for registration');
+    const encryptionKeyPair = createKeyPair();
+    const signKeyPair = createSignKeyPair();
+    
+    // Validate that keys were created properly
+    if (!encryptionKeyPair.secretKey || !encryptionKeyPair.publicKey) {
+      throw new Error('Failed to create encryption key pair');
+    }
+    if (!signKeyPair.secretKey || !signKeyPair.publicKey) {
+      throw new Error('Failed to create signing key pair');
+    }
+    
+    console.log('[Initialization] Key pairs validated, calling register with explicit keys');
+    console.log(`[Initialization] Encryption key length: ${encryptionKeyPair.secretKey.length}`);
+    console.log(`[Initialization] Signing key length: ${signKeyPair.secretKey.length}`);
+    
+    await auth.register(
+      email, 
+      secret, 
+      instanceName, 
+      encryptionKeyPair.secretKey, 
+      signKeyPair.secretKey
+    );
+    
+    console.log('[Initialization] Registration completed successfully with explicit keys');
+    console.log('[Initialization] Note: Secret key verification will happen after login when storage is available');
+  }
+  
+  // CRITICAL FIX: Unlock the keychain immediately after authentication
+  console.log('[Initialization] 🔓 Unlocking keychain with user secret...');
+  try {
+    const { unlockOrCreateKeyChain } = await import('@refinio/one.core/lib/keychain/keychain.js');
+    await unlockOrCreateKeyChain(secret);
+    console.log('[Initialization] ✅ Keychain unlocked successfully');
+  } catch (keychainError) {
+    console.error('[Initialization] ❌ Failed to unlock keychain:', keychainError);
+    console.error('[Initialization] This will prevent pairing from working correctly');
+    // Don't throw here - let the app continue but warn about the issue
+  }
+}
 
 /**
  * Get the global authenticator instance
@@ -156,6 +237,9 @@ export async function clearModel(): Promise<void> {
   isLoggedIn = false;
 }
 
+// Note: Previously had EnhancedMultiUser wrapper to fix key generation issues,
+// but this has been fixed upstream in one.models, so we can use MultiUser directly
+
 /**
  * Create a new authenticator instance
  * This happens BEFORE login - minimal setup only
@@ -167,7 +251,7 @@ export async function createInstance(): Promise<MultiUser> {
     return authInstance;
   }
 
-  console.log('[Initialization] Creating minimal authenticator instance');
+  console.log('[Initialization] Creating minimal authenticator instance with standard MultiUser');
   
   try {
     // Ensure platform is initialized first
@@ -176,7 +260,7 @@ export async function createInstance(): Promise<MultiUser> {
       await initializePlatform();
     }
     
-    // Create auth instance with minimal setup
+    // Create auth instance using standard MultiUser (fixed upstream)
     authInstance = new MultiUser({
       directory: APP_CONFIG.name,
       recipes: [
@@ -199,16 +283,13 @@ export async function createInstance(): Promise<MultiUser> {
     // Attach handlers once - only the first time we create the instance
     await attachAuthHandlers(authInstance);
     
-    console.log('[Initialization] Authenticator instance created');
+    console.log('[Initialization] Standard MultiUser authenticator instance created');
     return authInstance;
   } catch (error) {
     console.error('[Initialization] Error creating authenticator instance:', error);
     throw error;
   }
 }
-
-// Track if handlers have been attached to prevent multiple attachments
-let handlersAttached = false;
 
 /**
  * Attach login/logout handlers to the authenticator
@@ -236,41 +317,64 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
     console.log('[Initialization] Attaching onLogin handler');
     auth.onLogin(async (instanceName, _secret) => {
       console.log(`[Initialization] Login handler triggered for instance: ${instanceName}`);
-      isLoggedIn = true;
       
-      // A. Initialize storage *after* login, *before* model initialization
-      try {
-        const instanceId = getInstanceIdHash(); // Get the instance ID hash after login
-        if (!instanceId) {
-          throw new Error('Instance ID hash not available after login');
-        }
-        console.log(`[Initialization] Initializing storage for instance: ${instanceId}`);
-        // Ensure all required options are provided, especially instanceIdHash
-        const storageOptions: InitStorageOptions = {
-           instanceIdHash: instanceId,
-           name: APP_CONFIG.name, // Use app name for directory
-           encryptStorage: false, // Example: disable encryption
-           secretForStorageKey: _secret // Pass the login secret
-           // Add other options like wipeStorage if needed, e.g., wipeStorage: false
-        };
-        await initStorage(storageOptions); // Pass the options object
-        console.log('[Initialization] Storage system initialized');
-      } catch (error) {
-        console.error('[Initialization] Failed to initialize storage:', error);
-        isLoggedIn = false; // Prevent further initialization if storage fails
-        return; // Stop execution here
+      // Prevent multiple concurrent login attempts
+      if (loginInProgress) {
+        console.warn('[Initialization] Login already in progress, ignoring duplicate login handler call');
+        return;
       }
       
-      // B. Initialize model after storage is ready
+      if (isLoggedIn) {
+        console.warn('[Initialization] Already logged in, ignoring duplicate login handler call');
+        return;
+      }
+      
+      loginInProgress = true;
+      
       try {
-        console.log('[Initialization] Initializing model after successful login and storage setup');
-        await initModel(auth);
-        console.log('[Initialization] Model initialized successfully after login');
-      } catch (error: any) { // Use any or unknown
-        console.error('[Initialization] Failed to initialize model after login:', error);
-        isLoggedIn = false;
-        // Consider closing storage if model init fails?
-        // await closeStorage(); 
+        isLoggedIn = true;
+        
+        // A. Initialize storage *after* login, *before* model initialization
+        try {
+          const instanceId = getInstanceIdHash(); // Get the instance ID hash after login
+          if (!instanceId) {
+            throw new Error('Instance ID hash not available after login');
+          }
+          console.log(`[Initialization] Initializing storage for instance: ${instanceId}`);
+          // Ensure all required options are provided, especially instanceIdHash
+          const storageOptions: InitStorageOptions = {
+             instanceIdHash: instanceId,
+             name: APP_CONFIG.name, // Use app name for directory
+             encryptStorage: false, // Example: disable encryption
+             secretForStorageKey: _secret // Pass the login secret
+             // Add other options like wipeStorage if needed, e.g., wipeStorage: false
+          };
+          await initStorage(storageOptions); // Pass the options object
+          console.log('[Initialization] Storage system initialized');
+        } catch (error) {
+          console.error('[Initialization] Failed to initialize storage:', error);
+          isLoggedIn = false; // Prevent further initialization if storage fails
+          loginInProgress = false;
+          return; // Stop execution here
+        }
+        
+        // B. Initialize model after storage is ready
+        try {
+          console.log('[Initialization] Initializing model after successful login and storage setup');
+          await initModel(auth);
+          console.log('[Initialization] Model initialized successfully after login');
+          
+          // D. Verify secret keys after model initialization
+          console.log('[Initialization] Performing post-login secret key verification...');
+          await verifySecretKeysAfterLogin();
+        } catch (error: any) { // Use any or unknown
+          console.error('[Initialization] Failed to initialize model after login:', error);
+          isLoggedIn = false;
+          // Consider closing storage if model init fails?
+          // await closeStorage(); 
+        }
+      } finally {
+        loginInProgress = false;
       }
     });
     
@@ -280,7 +384,15 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
       const wasLoggedIn = isLoggedIn; // Store previous state
       isLoggedIn = false; // Update state immediately
       
-      // A. Shutdown the model first
+      // A. Clear stored credentials first
+      try {
+        await clearStoredCredentials();
+        console.log('[Initialization] Stored credentials cleared during logout');
+      } catch (error) {
+        console.error('[Initialization] Error clearing credentials during logout:', error);
+      }
+      
+      // B. Shutdown the model
       const model = ModelService.getModel();
       if (model) {
         console.log('[Initialization] Shutting down model...');
@@ -294,7 +406,7 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
         }
       }
       
-      // B. Close storage only if the user was actually logged in before
+      // C. Close storage only if the user was actually logged in before
       if (wasLoggedIn) {
           console.log('[Initialization] Closing storage...');
           try {
@@ -348,25 +460,45 @@ const initializeMessageBus = async () => {
 };
 
 /**
- * Initialize the model after successful login
+ * Main model initialization after successful login
  */
 export async function initModel(auth?: MultiUser): Promise<AppModel> {
-  console.log('[initModel] Starting model initialization...');
-  if (!auth) {
-    throw new Error('[initModel] Authenticator instance is required');
+  // Prevent multiple simultaneous model initializations
+  if (isModelInitializing) {
+    console.log('[initModel] Model initialization already in progress, waiting...');
+    while (isModelInitializing && !ModelService.getModel()) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    const existingModel = ModelService.getModel();
+    if (existingModel) {
+      console.log('[initModel] Found existing model from concurrent initialization');
+      return existingModel;
+    }
   }
   
-  // Check if already initialized - return existing model if available
+  // Check if model already exists and is initialized
   const existingModel = ModelService.getModel();
-  if (existingModel) {
-     console.log('[initModel] Model already initialized. Returning existing instance.');
-     return existingModel;
+  if (existingModel && existingModel.state?.currentState === 'Initialised') {
+    console.log('[initModel] Model already exists and is initialized, returning existing model');
+    return existingModel;
   }
-
+  
+  // Mark as initializing
+  isModelInitializing = true;
+  
   try {
+    console.log('[initModel] Starting model initialization...');
+    if (!auth) {
+      throw new Error('[initModel] Authenticator instance is required');
+    }
+    
     console.log('[initModel] Ensuring platform is loaded...');
     await ensurePlatformLoaded(); 
     console.log('[initModel] Platform loaded.');
+    
+    // Note: Removed explicit one.core initialization 
+    // one.core embraces circular dependencies with ambient datatypes
+    // and handles its own initialization order naturally
     
     // Initialize network components before any models that might use them
     console.log('[initModel] Initializing network components...');
@@ -435,6 +567,8 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
     console.error('[initModel] CRITICAL ERROR during model initialization:', error);
     ModelService.clearModel(); 
     throw error; 
+  } finally {
+    isModelInitializing = false;
   }
 }
 
@@ -498,6 +632,27 @@ export async function initializePlatform(): Promise<void> {
 
   try {
     console.log('[Initialization] Starting platform initialization');
+    
+    // CRITICAL: Initialize crypto helpers FIRST (fixes "no PRNG" error)
+    console.log('[Initialization] Initializing crypto helpers...');
+    try {
+      await initCryptoHelpers();
+      console.log('[Initialization] Crypto helpers initialized successfully');
+    } catch (error) {
+      console.error('[Initialization] Failed to initialize crypto helpers:', error);
+      throw error; // This is critical - pairing will fail without PRNG
+    }
+    
+    // CRITICAL: Initialize platform-specific features SECOND
+    console.log('[Initialization] Initializing platform-specific features (WebSocket, QUIC, etc.)');
+    try {
+      const { initPlatform } = await import('../platform/init');
+      await initPlatform();
+      console.log('[Initialization] Platform-specific features initialized successfully');
+    } catch (error) {
+      console.error('[Initialization] Failed to initialize platform features:', error);
+      // Continue with initialization - this is not critical for basic functionality
+    }
     
     // Disable debug logging from one.core
     try {
@@ -723,6 +878,184 @@ export async function createTestJournalEntry(): Promise<boolean> {
         console.error('[Test] Error creating test journal entry:', error);
         return false;
     }
+}
+
+/**
+ * Check for stored credentials and attempt automatic login
+ * This should be called during app initialization to restore user sessions
+ */
+export async function attemptCredentialRestore(auth: MultiUser): Promise<boolean> {
+  try {
+    console.log('[Initialization] Checking for stored credentials...');
+    
+    // Use simple, valid keys for SecureStore
+    const emailKey = 'lama_email';
+    const secretKey = 'lama_secret';
+    
+    console.log(`[Initialization] Using keys: ${emailKey}, ${secretKey}`);
+    
+    const storedEmail = await SecureStore.getItemAsync(emailKey);
+    const storedSecret = await SecureStore.getItemAsync(secretKey);
+    
+    if (!storedEmail || !storedSecret) {
+      console.log('[Initialization] No stored credentials found');
+      return false;
+    }
+    
+    console.log('[Initialization] Found stored credentials, attempting automatic login...');
+    
+    try {
+      await loginOrRegisterWithKeys(auth, storedEmail, storedSecret, APP_CONFIG.name);
+      console.log('[Initialization] Automatic login successful');
+      
+      // CRITICAL FIX: Also unlock keychain during automatic login
+      console.log('[Initialization] 🔓 Unlocking keychain during automatic login...');
+      try {
+        const { unlockOrCreateKeyChain } = await import('@refinio/one.core/lib/keychain/keychain.js');
+        await unlockOrCreateKeyChain(storedSecret);
+        console.log('[Initialization] ✅ Keychain unlocked successfully during automatic login');
+      } catch (keychainError) {
+        console.error('[Initialization] ❌ Failed to unlock keychain during automatic login:', keychainError);
+        console.error('[Initialization] This will prevent pairing from working correctly');
+      }
+      
+      return true;
+    } catch (error) {
+      console.error('[Initialization] Automatic login failed:', error);
+      
+      // Clear invalid credentials
+      await clearStoredCredentials();
+      return false;
+    }
+  } catch (error) {
+    console.error('[Initialization] Error during credential restoration:', error);
+    return false;
+  }
+}
+
+/**
+ * Store user credentials securely after successful authentication
+ */
+export async function storeCredentials(email: string, secret: string): Promise<void> {
+  try {
+    // Use simple, valid keys for SecureStore
+    const emailKey = 'lama_email';
+    const secretKey = 'lama_secret';
+    
+    await SecureStore.setItemAsync(emailKey, email);
+    await SecureStore.setItemAsync(secretKey, secret);
+    console.log('[Initialization] Credentials stored successfully');
+  } catch (error) {
+    console.error('[Initialization] Failed to store credentials:', error);
+    throw error;
+  }
+}
+
+/**
+ * Clear stored credentials (used on logout or when credentials are invalid)
+ */
+export async function clearStoredCredentials(): Promise<void> {
+  try {
+    // Use simple, valid keys for SecureStore
+    const emailKey = 'lama_email';
+    const secretKey = 'lama_secret';
+    
+    await SecureStore.deleteItemAsync(emailKey);
+    await SecureStore.deleteItemAsync(secretKey);
+    console.log('[Initialization] Stored credentials cleared');
+  } catch (error) {
+    console.error('[Initialization] Error clearing stored credentials:', error);
+  }
+}
+
+/**
+ * Check if user has stored credentials (without attempting login)
+ */
+export async function hasStoredCredentials(): Promise<boolean> {
+  try {
+    // Use simple, valid keys for SecureStore
+    const emailKey = 'lama_email';
+    const secretKey = 'lama_secret';
+    
+    const storedEmail = await SecureStore.getItemAsync(emailKey);
+    const storedSecret = await SecureStore.getItemAsync(secretKey);
+    return !!(storedEmail && storedSecret);
+  } catch (error) {
+    console.error('[Initialization] Error checking stored credentials:', error);
+    return false;
+  }
+}
+
+/**
+ * Verify secret keys are accessible after login and storage initialization
+ */
+async function verifySecretKeysAfterLogin(): Promise<void> {
+  try {
+    console.log('[Initialization] Verifying secret key accessibility after login...');
+    
+    const { hasDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+    const { getInstanceIdHash } = await import('@refinio/one.core/lib/instance.js');
+    
+    // Get the current instance's person ID
+    const instanceId = getInstanceIdHash();
+    if (instanceId) {
+      // Check if default keys exist
+      const hasKeys = await hasDefaultKeys(instanceId);
+      console.log(`[Initialization] Has default keys after login: ${hasKeys}`);
+      
+      // Try to create crypto API to verify secret keys are accessible
+      try {
+        const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+        const cryptoApi = await createCryptoApiFromDefaultKeys(instanceId);
+        const hasWorkingCrypto = !!(cryptoApi && typeof cryptoApi.encrypt === 'function' && typeof cryptoApi.decrypt === 'function');
+        console.log(`[Initialization] Secret keys accessible via crypto API: ${hasWorkingCrypto}`);
+        
+        if (!hasKeys || !hasWorkingCrypto) {
+          console.error('[Initialization] ❌ CRITICAL: Secret keys not accessible after login!');
+          console.error('[Initialization] This will prevent pairing from working correctly');
+          console.error(`[Initialization] Has keys: ${hasKeys}, Working crypto: ${hasWorkingCrypto}`);
+        } else {
+          console.log('[Initialization] ✅ Secret keys verified and accessible');
+        }
+      } catch (cryptoError: unknown) {
+        const errorMessage = cryptoError instanceof Error ? cryptoError.message : String(cryptoError);
+        console.error(`[Initialization] ❌ Failed to create crypto API: ${errorMessage}`);
+        console.error('[Initialization] This indicates secret keys are not properly stored or accessible');
+      }
+    } else {
+      console.warn('[Initialization] No instance ID available for key verification');
+    }
+  } catch (keyVerificationError: unknown) {
+    const errorMessage = keyVerificationError instanceof Error ? keyVerificationError.message : String(keyVerificationError);
+    console.error(`[Initialization] Key verification failed: ${errorMessage}`);
+  }
+}
+
+/**
+ * Logout the current user and clear all stored data
+ */
+export async function logout(): Promise<void> {
+  try {
+    console.log('[Initialization] Starting logout process...');
+    
+    const auth = getAuthenticator();
+    if (!auth) {
+      console.warn('[Initialization] No authenticator available for logout');
+      return;
+    }
+    
+    // Clear stored credentials first
+    await clearStoredCredentials();
+    
+    // Trigger logout through the authenticator
+    // This will trigger the onLogout handler which clears the model and storage
+    await auth.logout();
+    
+    console.log('[Initialization] Logout completed successfully');
+  } catch (error) {
+    console.error('[Initialization] Error during logout:', error);
+    throw error;
+  }
 }
 
 export default {

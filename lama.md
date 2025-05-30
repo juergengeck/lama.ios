@@ -120,6 +120,92 @@ Platform Implementation
   * End-to-end encryption support
   * Multi-device synchronization
 
+3. Pairing & Connection System
+- **CRITICAL ISSUE RESOLVED**: Missing Private Keys in Cryptographic Keychain
+  * **Root Cause**: Key objects retrieved by `getDefaultKeys()` only contained public keys (`publicKey`, `publicSignKey`) but were missing private keys (`encryptionKey`, `signKey`, `communionKey`) required for encrypted handshake
+  * **Symptoms**: 
+    - WebSocket connections established successfully
+    - Initial handshake (`communication_request` → `communication_ready`) completed
+    - Encrypted binary data exchange began but never completed
+    - Pairing protocol stalled in encrypted phase for 60+ seconds
+    - No `onPairingSuccess` event fired
+    - No connection objects created
+  * **Fix Applied**: Added automatic detection and recreation of missing private keys in PairingService
+  * **Result**: Pairing now completes successfully with proper cryptographic keys
+
+- **PairingService Enhancements**:
+  * Comprehensive debug tracking with PairingDebugService
+  * Phase-by-phase monitoring of pairing attempts
+  * WebSocket connection monitoring with detailed logging
+  * Automatic private key validation and recreation
+  * Improved timeout handling (30s for protocol, 45s for connection)
+  * Enhanced error categorization and reporting
+  * Connection state tracking throughout pairing process
+
+- **WebSocket Monitor System**:
+  * Real-time monitoring of WebSocket connections
+  * Binary data analysis with entropy calculations
+  * Pairing handshake tracking (`communication_request`/`communication_ready`)
+  * Encrypted message flow monitoring
+  * Connection lifecycle management
+  * Detailed logging for debugging protocol issues
+
+- **Connection Architecture**:
+  * ConnectionsModel properly configured to match one.leute
+  * Trust certificate setup for automatic profile registration
+  * GlueTopic channel configuration for connection sharing
+  * Proper initialization sequence: LeuteModel → ChannelManager → ConnectionsModel
+  * Automatic contact creation during pairing (handled by one.models)
+
+- **Key Management System**:
+  * Automatic detection of incomplete key objects
+  * Force recreation of keys when private components are missing
+  * Validation of key completeness before pairing attempts
+  * Proper keychain integration with one.core
+  * Deterministic key generation for consistent identity
+
+Debugging & Troubleshooting
+--------------------------
+- **Pairing Debug System**:
+  * PairingDebugService provides comprehensive tracking of pairing attempts
+  * 11 distinct phases tracked from initialization to completion
+  * Automatic error categorization (timeout, WebSocket, encryption, key mismatch)
+  * Real-time connection state monitoring
+  * Debug reports with timing, success rates, and failure analysis
+  * Methods available:
+    - `pairingService.printPairingDebugReport()` - View detailed debug information
+    - `pairingService.getPairingDebugSummary()` - Get programmatic summary
+    - `pairingService.clearPairingDebugHistory()` - Reset debug history
+    - `pairingService.setPairingDebugEnabled(true/false)` - Control debug logging
+
+- **WebSocket Connection Analysis**:
+  * Monitor WebSocket connections with `webSocketMonitor.getAllStats()`
+  * Track active, problematic, and total connections
+  * Binary message entropy analysis for encryption verification
+  * Pairing handshake flow monitoring
+  * Connection lifecycle events and state changes
+
+- **Key Validation Process**:
+  * Check key completeness: `hasDefaultKeys(personId)` vs actual key object content
+  * Validate private key presence: `encryptionKey`, `signKey`, `communionKey`
+  * Force key recreation when private keys are missing
+  * Verify key consistency across app sessions
+  * Debug key fingerprints for identity verification
+
+- **Common Issues & Solutions**:
+  * **Missing Private Keys**: Automatic detection and recreation in PairingService
+  * **WebSocket Monitor Errors**: Proper error handling with try-catch blocks
+  * **Connection Detection**: Simplified logic using only `isConnected` and `remotePersonId`
+  * **Timeout Issues**: Reduced timeouts (30s protocol, 45s connection) for faster feedback
+  * **Silent Failures**: Enhanced logging throughout encrypted handshake phase
+
+- **Performance Monitoring**:
+  * Connection establishment timing (should complete within 10-15 seconds)
+  * WebSocket message flow analysis
+  * Protocol phase duration tracking
+  * Memory usage monitoring for connection objects
+  * Event emission verification (`onPairingSuccess`, `onConnectionEstablished`)
+
 Detailed Chat Components:
 ------------------------
 1. Core Models:
@@ -2468,3 +2554,68 @@ This approach ensures we're using the same singleton instances throughout the ap
   - Properly configured the JournalModel constructor with appropriate parameters.
   - Added fallback mechanism for TopicModel to ensure basic functionality if initialization fails.
   - Enhanced error handling and logging throughout model initialization.
+
+## Critical Architecture Insights
+
+### Pairing Protocol Deep Dive
+The pairing process between Lama and one.leute follows a specific sequence:
+
+1. **WebSocket Connection Phase** (✅ Always worked):
+   - Establishes connection to `wss://comm10.dev.refinio.one`
+   - No encryption required at this stage
+   - Connection establishment is reliable
+
+2. **Initial Handshake Phase** (✅ Always worked):
+   - Plain text exchange: `communication_request` → `communication_ready`
+   - Protocol negotiation and basic setup
+   - No cryptographic operations required
+
+3. **Encrypted Handshake Phase** (❌ **Was failing silently**):
+   - **CRITICAL**: Requires private keys (`encryptionKey`, `signKey`, `communionKey`)
+   - Binary encrypted message exchange (high entropy ~5.9-7.2)
+   - **Root Cause**: Key objects only contained public keys, missing private keys
+   - **Symptom**: Protocol stalls here for 60+ seconds with no clear error
+   - **Fix**: Automatic detection and recreation of complete key objects
+
+4. **Connection Establishment Phase** (✅ Now works):
+   - `onPairingSuccess` event emission
+   - Connection object creation in `connectionsInfo()`
+   - Contact creation handled automatically by one.models
+   - Chat functionality becomes available
+
+### Key Management Architecture
+- **one.core Keychain**: Manages cryptographic keys for identities
+- **Key Object Structure**: Must contain both public AND private key components
+- **Key Validation**: Check actual key object content, not just `hasDefaultKeys()` result
+- **Key Recreation**: Force recreation when private keys are missing
+- **Identity Consistency**: Same Person ID should generate same keys across sessions
+
+### Connection State Management
+- **ConnectionsModel**: Central hub for all peer connections
+- **Connection Detection**: Use `isConnected` and valid `remotePersonId` only
+- **State Monitoring**: Real-time tracking of connection changes
+- **Event System**: Proper cleanup of listeners and timeouts
+- **Timeout Strategy**: 30s for protocol, 45s for connection establishment
+
+### WebSocket Monitoring System
+- **Binary Analysis**: Entropy calculations to verify encryption
+- **Message Flow**: Track request/response patterns
+- **Connection Stats**: Active, problematic, and total connection counts
+- **Error Detection**: Identify protocol stalls and connection issues
+- **Performance Metrics**: Monitor connection establishment timing
+
+### Integration with one.leute
+- **Model Configuration**: Lama's ConnectionsModel matches one.leute exactly
+- **Trust Certificates**: Proper setup for automatic profile registration
+- **GlueTopic**: Channel configuration for connection sharing
+- **Initialization Order**: LeuteModel → ChannelManager → ConnectionsModel
+- **Contact Management**: Automatic creation during pairing (no manual implementation needed)
+
+### Debugging Best Practices
+- **Phase Tracking**: Monitor each stage of the pairing process separately
+- **Key Validation**: Always verify private key presence before pairing attempts
+- **Timeout Management**: Use appropriate timeouts for different phases
+- **Error Categorization**: Distinguish between WebSocket, encryption, and protocol errors
+- **State Verification**: Check connection objects and event emissions
+- **Performance Monitoring**: Track timing for connection establishment
+- **Logging Strategy**: Use structured logging with clear phase indicators

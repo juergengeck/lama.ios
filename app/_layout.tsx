@@ -11,7 +11,7 @@ import '@src/i18n/config';
 import React, { useEffect, useState, useCallback } from 'react';
 import { View, StyleSheet, ActivityIndicator } from 'react-native';
 import * as SplashScreen from 'expo-splash-screen';
-import { initializePlatform, createInstance, getAuthenticator } from '@src/initialization';
+import { initializePlatform, createInstance, getAuthenticator, attemptCredentialRestore } from '@src/initialization';
 import { AppThemeProvider } from '@src/providers/app/AppTheme';
 import { Text } from 'react-native-paper';
 import { Stack } from 'expo-router';
@@ -87,15 +87,38 @@ export default function RootLayout() {
         const { auth } = await getInitPromise();
         if (!isMounted) return;
         
-        // Get initial auth state
+        // Attempt credential restoration if not already logged in
         const initialState = auth.authState.currentState;
-        console.log('[RootLayout] Setting initial auth state:', initialState);
+        console.log('[RootLayout] Initial auth state:', initialState);
+        
+        // TEMPORARILY DISABLED: Skip automatic credential restoration for pairing testing
+        // This forces the app to show the login screen instead of auto-logging in
+        console.log('[RootLayout] SKIPPING automatic credential restoration for pairing testing');
+        /*
+        if (initialState !== 'logged_in') {
+          console.log('[RootLayout] Attempting credential restoration...');
+          try {
+            const restored = await attemptCredentialRestore(auth);
+            if (restored) {
+              console.log('[RootLayout] Credential restoration successful');
+            } else {
+              console.log('[RootLayout] No valid stored credentials found');
+            }
+          } catch (error) {
+            console.error('[RootLayout] Credential restoration failed:', error);
+          }
+        }
+        */
+        
+        // Get final auth state after potential restoration
+        const finalState = auth.authState.currentState;
+        console.log('[RootLayout] Final auth state after restoration:', finalState);
         
         // Set auth instance for OneProvider
         setAuth(auth);
         
         // Set auth state in component
-        setAuthState(initialState);
+        setAuthState(finalState);
         
         // Set up listener for future auth state changes
         unsubscribe = auth.authState.onStateChange.listen((_, toState) => {

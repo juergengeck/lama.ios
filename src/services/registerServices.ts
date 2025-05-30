@@ -45,14 +45,8 @@ export function registerServices(appModel: any, customDeviceSettingsService?: an
     let deviceSettingsService = customDeviceSettingsService;
     
     if (!deviceSettingsService) {
-      // Check if we have access to the model's propertyTree for persistence
-      if (appModel && appModel.propertyTree) {
-        debug('Creating DeviceSettingsService with model');
-        deviceSettingsService = createDeviceSettingsService(appModel);
-      } else {
-        debug('Creating default DeviceSettingsService');
-        deviceSettingsService = createDefaultDeviceSettingsService();
-      }
+      debug('Creating DeviceSettingsService with model');
+      deviceSettingsService = createDeviceSettingsService(appModel);
     }
     
     // Initialize LeuteConnectService
@@ -97,20 +91,36 @@ export function registerServices(appModel: any, customDeviceSettingsService?: an
     
     // Register services with global context for debugging
     if (__DEV__) {
+      // Get PairingService and initialize handler manually to prevent circular dependencies
+      const pairingService = getPairingService();
+      
+      console.log('[registerServices] PairingService initialized without manual handlers to prevent stack overflow');
+      
       (global as any).services = {
         deviceSettings: deviceSettingsService,
         modelService: ModelService,
         network: networkSettingsService,
         leute: leuteConnectService,
-        pairing: getPairingService(),
+        pairing: pairingService,
         
-        // Add a helper function to connect to URLs with key mismatch handling
+        // Add helper functions for debugging
         connectToUrl: async (url: string) => {
           try {
             console.log('[services.connectToUrl] Attempting to connect to:', url);
             return await leuteConnectService.connectToServer(url);
           } catch (error) {
             console.error('[services.connectToUrl] Connection failed:', error);
+            return false;
+          }
+        },
+        
+        // Add manual contact creation for debugging
+        createContactForDetectedPerson: async () => {
+          try {
+            console.log('[services.createContactForDetectedPerson] Creating contact for detected Person ID');
+            return await pairingService.createContactForDetectedPerson();
+          } catch (error) {
+            console.error('[services.createContactForDetectedPerson] Failed:', error);
             return false;
           }
         }

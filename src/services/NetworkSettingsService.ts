@@ -93,12 +93,7 @@ export class NetworkSettingsService {
       }
     );
     
-    // Monitor pairing success
-    const pairingListener = this._leuteConnectService.onPairingSuccess.listen(
-      (remotePersonId: SHA256IdHash<Person>) => {
-        this.onPairingSuccess.emit(remotePersonId);
-      }
-    );
+    console.log('[NetworkSettingsService] Relying on built-in automatic contact creation via one.models');
     
     // Monitor connection establishment from pairing service  
     const pairingConnectionListener = this._pairingService.onConnectionEstablished.listen(
@@ -471,13 +466,19 @@ export class NetworkSettingsService {
    * @returns Whether the invitation was accepted successfully
    */
   public async acceptInvitationFromUrl(url: string): Promise<boolean> {
+    const serviceAttemptId = `service_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    console.log(`⚙️ [${serviceAttemptId}] NetworkSettingsService.acceptInvitationFromUrl CALLED with URL:`, url);
+    
     const invitation = this._pairingService.extractInvitationFromUrl(url);
     if (!invitation) {
-      console.error('[NetworkSettingsService] Failed to extract invitation from URL');
+      console.error(`⚙️ [${serviceAttemptId}] Failed to extract invitation from URL`);
       return false;
     }
     
-    return await this.acceptInvitation(invitation);
+    console.log(`⚙️ [${serviceAttemptId}] Extracted invitation, calling acceptInvitation`);
+    const result = await this.acceptInvitation(invitation);
+    console.log(`⚙️ [${serviceAttemptId}] acceptInvitation returned:`, result);
+    return result;
   }
   
   /**

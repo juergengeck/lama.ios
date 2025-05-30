@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, Text, Button, StyleSheet, Alert, ActivityIndicator } from 'react-native';
 import { getAppModelInstance } from '../../models/AppModel';
-import { useTheme } from '@react-navigation/native';
+import { useTheme } from 'react-native-paper';
 
 const AIModelSettings = () => {
   const [isProcessing, setIsProcessing] = useState(false);
@@ -33,7 +33,7 @@ const AIModelSettings = () => {
   
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Text style={[styles.title, { color: theme.colors.text }]}>AI Model Settings</Text>
+      <Text style={[styles.title, { color: theme.colors.onBackground }]}>AI Model Settings</Text>
       
       <View style={styles.buttonContainer}>
         <Button 

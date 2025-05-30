@@ -34,7 +34,7 @@ import { useTranslation } from 'react-i18next';
 // Import camera components correctly for SDK 50
 import CameraView from 'expo-camera/build/CameraView';
 import type { BarcodeScanningResult } from 'expo-camera/build/Camera.types';
-import { routes } from '../../app/routes';
+import { routes } from '../config/routes';
 // Import UDP Diagnostic function
 import { runUDPDiagnostic } from '../tools/UDPDiagnostic';
 
@@ -123,6 +123,12 @@ export const NetworkSettingsScreen: React.FC = () => {
   const [qrScanError, setQrScanError] = useState<string | null>(null);
   const [cameraPermission, setCameraPermission] = useState<boolean>(true); // Simplify for now
 
+  // Device discovery state - moved to top level to fix hooks violation
+  const [discoveredDevices, setDiscoveredDevices] = useState<any[]>([]);
+  
+  // Person name resolution cache - resolves SHA256IdHash to display names
+  const [personNames, setPersonNames] = useState<Map<string, string>>(new Map());
+
   // Check and request permissions are implemented elsewhere in the app
   // This is a simplified implementation for the demo
   
@@ -139,6 +145,7 @@ export const NetworkSettingsScreen: React.FC = () => {
     toggleAutoConnect,
     toggleLeuteConnectionsEnabled,
     runNetworkDiagnostics,
+    acceptInvitationFromUrl,
     connections: liveConnections
   } = useNetworkSettings();
   
@@ -151,8 +158,17 @@ export const NetworkSettingsScreen: React.FC = () => {
   
   // Process and connect to invitation
   const connectToInvitation = async (invitationUrl: string) => {
-    console.log('Connecting to invitation:', invitationUrl);
+    const attemptId = `attempt_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    console.log(`🔍 [${attemptId}] connectToInvitation CALLED with URL:`, invitationUrl);
+    console.log(`🔍 [${attemptId}] Current processing state:`, isProcessingInvitation);
     
+    // Check if already processing to prevent duplicates
+    if (isProcessingInvitation) {
+      console.warn(`🔍 [${attemptId}] DUPLICATE CALL DETECTED - already processing invitation, ignoring`);
+      return;
+    }
+    
+    console.log(`🔍 [${attemptId}] Setting processing state to true`);
     // Set processing state
     setIsProcessingInvitation(true);
     
@@ -231,47 +247,22 @@ export const NetworkSettingsScreen: React.FC = () => {
                       console.error('Error configuring connection settings:', settingsError);
                     }
                     
-                    // Add direct connection attempt using the invitation URL
-                    try {
-                      // Initialize connection using LeuteConnectService for proper event handling
-                      const { getLeuteConnectService } = await import('../services/LeuteConnectService');
-                      const leuteConnectService = getLeuteConnectService();
-                      
-                      // First, try direct invitation acceptance using PairingService
-                      console.log('Attempting to accept invitation from URL directly');
-                      let invitationSuccess = false;
-                      try {
-                        invitationSuccess = await leuteConnectService.acceptInvitationFromUrl(invitationUrl);
-                        if (invitationSuccess) {
-                          console.log('Successfully initiated invitation acceptance via PairingService');
-                          // No need to wait or connect again, PairingService initiated the connection.
-                          // Status updates will come via events.
-                        } else {
-                          console.warn('acceptInvitationFromUrl returned false, connection might not establish.');
-                        }
-                      } catch (inviteError) {
-                        console.error('Error accepting invitation directly:', inviteError);
-                        // Decide how to proceed if initial acceptance fails
-                        // Maybe try the fallback below, or alert the user?
-                      }
-
-                      // Show an alert indicating connection attempt has started
+                    // Use the hook's acceptInvitationFromUrl method to avoid duplicate service calls
+                    console.log('Attempting to accept invitation from URL via hook');
+                    const invitationSuccess = await acceptInvitationFromUrl(invitationUrl);
+                    
+                    if (invitationSuccess) {
+                      console.log('Successfully initiated invitation acceptance');
                       Alert.alert(
                         'Connection Initiated',
                         'Attempting to establish connection via invitation. Status will update automatically.'
                       );
-
-                    } catch (error) {
-                      console.error('Error in connection attempt:', error);
+                    } else {
+                      console.warn('acceptInvitationFromUrl returned false, connection might not establish.');
                       Alert.alert(
-                        'Connection Error',
-                        `Failed to initiate connection attempt: ${error instanceof Error ? error.message : 'Unknown error'}`
+                        'Connection Warning',
+                        'Connection attempt initiated but success is uncertain. Please check connection status.'
                       );
-                      // Ensure state is reset on error
-                      setIsProcessingInvitation(false);
-                    } finally {
-                      // Ensure processing state is always reset
-                      setIsProcessingInvitation(false);
                     }
                   } catch (error) {
                     console.error('Error in connection attempt:', error);
@@ -341,6 +332,147 @@ export const NetworkSettingsScreen: React.FC = () => {
       Alert.alert('Network Error', error);
     }
   }, [error]);
+
+  // Device discovery effects - moved to top level to fix hooks violation
+  useEffect(() => {
+    const loadDiscoveredDevices = async () => {
+      try {
+        const { ModelService } = await import('../services/ModelService');
+        const appModel = ModelService.getModel();
+        
+        if (appModel?.deviceDiscoveryModel) {
+          const devices = appModel.deviceDiscoveryModel.getDevices();
+          setDiscoveredDevices(devices || []);
+        }
+      } catch (error) {
+        console.error('[NetworkSettings] Error loading discovered devices:', error);
+      }
+    };
+    
+    loadDiscoveredDevices();
+    
+    // Set up device discovery listener if available
+    const setupDeviceListener = async () => {
+      try {
+        const { ModelService } = await import('../services/ModelService');
+        const appModel = ModelService.getModel();
+        
+        if (appModel?.deviceDiscoveryModel) {
+          const listener = appModel.deviceDiscoveryModel.onDeviceDiscovered.listen((device) => {
+            setDiscoveredDevices(prev => {
+              const existing = prev.find(d => d.id === device.id);
+              if (existing) {
+                return prev.map(d => d.id === device.id ? device : d);
+              } else {
+                return [...prev, device];
+              }
+            });
+          });
+          
+          return () => {
+            if (typeof listener === 'function') {
+              listener();
+            }
+          };
+        }
+      } catch (error) {
+        console.error('[NetworkSettings] Error setting up device listener:', error);
+      }
+    };
+    
+    setupDeviceListener();
+  }, []);
+
+  // Effect to resolve person names from connection data
+  useEffect(() => {
+    const resolvePersonNames = async () => {
+      try {
+        const { ModelService } = await import('../services/ModelService');
+        const appModel = ModelService.getModel();
+        
+        if (!appModel?.leuteModel) {
+          console.log('[NetworkSettings] LeuteModel not available for name resolution');
+          return;
+        }
+        
+        // Get all unique person IDs from live connections
+        const personIds = new Set<string>();
+        liveConnections.forEach((conn: any) => {
+          if (conn.remotePersonId && conn.remotePersonId !== 'unknown') {
+            personIds.add(conn.remotePersonId);
+          }
+        });
+        
+        // Resolve names for each person ID
+        const newPersonNames = new Map<string, string>();
+        
+        for (const personId of personIds) {
+          try {
+            // Try to get Someone object for this person
+            const someone = await appModel.leuteModel.getSomeone(personId);
+            if (someone) {
+              // Get the profile for this Someone
+              const profiles = await appModel.leuteModel.getProfiles(someone.idHash);
+              if (profiles && profiles.length > 0) {
+                // Use the default profile (first one)
+                const profile = profiles[0];
+                
+                // Extract display name from profile
+                let displayName = 'Unknown Person';
+                
+                // Try to get name from profile data
+                if (profile.personDescriptions && profile.personDescriptions.length > 0) {
+                  const nameDesc = profile.personDescriptions.find((desc: any) => 
+                    desc.name || desc.displayName || desc.givenName || desc.familyName
+                  );
+                  if (nameDesc) {
+                    displayName = nameDesc.name || nameDesc.displayName || 
+                      `${nameDesc.givenName || ''} ${nameDesc.familyName || ''}`.trim() ||
+                      'Connected Person';
+                  }
+                }
+                
+                // Fallback: try to get name from Someone object itself
+                if (displayName === 'Unknown Person' && someone.name) {
+                  displayName = someone.name;
+                }
+                
+                // Final fallback: use truncated person ID but make it friendly
+                if (displayName === 'Unknown Person') {
+                  displayName = `Person ${personId.substring(0, 8)}`;
+                }
+                
+                newPersonNames.set(personId, displayName);
+                console.log(`[NetworkSettings] Resolved person ${personId.substring(0, 8)} → "${displayName}"`);
+              } else {
+                // No profile found, use friendly fallback
+                newPersonNames.set(personId, `Person ${personId.substring(0, 8)}`);
+              }
+            } else {
+              // No Someone object found, this person is not in our contacts
+              newPersonNames.set(personId, `Unknown Person ${personId.substring(0, 8)}`);
+            }
+          } catch (error) {
+            console.warn(`[NetworkSettings] Failed to resolve name for person ${personId}:`, error);
+            // Use friendly fallback on error
+            newPersonNames.set(personId, `Person ${personId.substring(0, 8)}`);
+          }
+        }
+        
+        // Update the person names cache
+        setPersonNames(newPersonNames);
+        console.log(`[NetworkSettings] Resolved ${newPersonNames.size} person names`);
+        
+      } catch (error) {
+        console.error('[NetworkSettings] Error in name resolution:', error);
+      }
+    };
+    
+    // Only resolve names if we have connections
+    if (liveConnections.length > 0) {
+      resolvePersonNames();
+    }
+  }, [liveConnections]); // Re-run when connections change
   
   // Connect to invitation link action
   const handleConnectPress = () => {
@@ -443,6 +575,87 @@ export const NetworkSettingsScreen: React.FC = () => {
     // Define type for live connection data item (should match ConnectionInfo)
     // Use 'any' for now if exact type is complex or unknown
     type LiveConnection = any;
+    
+    // Separate connections by type for proper display
+    const deviceConnections = liveConnections.filter((conn: LiveConnection) => {
+      // Internet of Me: Direct QUIC/UDP connections (devices)
+      // These typically have local IP addresses or are marked as device connections
+      const serverUrl = conn.serverUrl || conn.url || '';
+      const isWebSocketRelay = serverUrl.includes('wss://') || serverUrl.includes('ws://');
+      const isDeviceConnection = !isWebSocketRelay && (
+        conn.isDeviceConnection ||
+        conn.connectionType === 'device' ||
+        (serverUrl && (serverUrl.includes('192.168.') || serverUrl.includes('10.') || serverUrl.includes('127.')))
+      );
+      return isDeviceConnection;
+    });
+    
+    // GROUP PEOPLE CONNECTIONS BY PERSON ID (content-addressed deduplication)
+    // In one.core's content-addressed database, each person has a unique SHA256IdHash
+    // Multiple connections to the same person should be grouped, not shown as duplicates
+    const rawPeopleConnections = liveConnections.filter((conn: LiveConnection) => {
+      // Internet of People: WebSocket relay connections (people)
+      // These go through communication servers like comm10.dev.refinio.one
+      const serverUrl = conn.serverUrl || conn.url || '';
+      const isWebSocketRelay = serverUrl.includes('wss://') || serverUrl.includes('ws://');
+      const hasRemotePersonId = !!conn.remotePersonId;
+      return isWebSocketRelay || hasRemotePersonId;
+    });
+
+    // Deduplicate people connections by person ID
+    const connectionsByPerson = new Map<string, LiveConnection[]>();
+    
+    rawPeopleConnections.forEach((conn: LiveConnection) => {
+      const personId = conn.remotePersonId || 'unknown';
+      if (!connectionsByPerson.has(personId)) {
+        connectionsByPerson.set(personId, []);
+      }
+      connectionsByPerson.get(personId)!.push(conn);
+    });
+
+    // Create deduplicated connections with aggregated status AND RESOLVE NAMES
+    const peopleConnections = Array.from(connectionsByPerson.entries()).map(([personId, connections]) => {
+      // Find the best status: connected > partially connected > disconnected
+      const connectedConnections = connections.filter(c => c.isConnected === true);
+      const hasConnected = connectedConnections.length > 0;
+      const hasDisconnected = connections.some(c => c.isConnected === false);
+      
+      // Use the most recent connected connection, or the first one if none are connected
+      const primaryConnection = connectedConnections[0] || connections[0];
+      
+      return {
+        ...primaryConnection,
+        // Aggregate connection status
+        isConnected: hasConnected,
+        isPartiallyConnected: hasConnected && hasDisconnected,
+        connectionCount: connections.length,
+        allConnections: connections,
+        // Enhanced display info
+        personId: personId,
+        statusSummary: hasConnected && hasDisconnected ? 
+          `${connectedConnections.length} connected, ${connections.length - connectedConnections.length} disconnected` :
+          hasConnected ? `${connections.length} connection(s)` : 'Disconnected',
+        // RESOLVE DISPLAY NAME from cache
+        displayName: personNames.get(personId) || `Person ${personId.substring(0, 8)}`
+      };
+    });
+
+    // For Internet of Me, we use the discoveredDevices state that's managed at component level
+
+    // Combine device connections from ConnectionsModel and DeviceDiscoveryModel
+    const allDeviceConnections = [
+      ...deviceConnections,
+      ...discoveredDevices.map(device => ({
+        id: device.id,
+        deviceName: device.name || device.id,
+        deviceType: device.type || 'Device',
+        isConnected: device.hasValidCredential || false,
+        address: device.address,
+        port: device.port,
+        lastSeen: device.lastSeen,
+        connectionType: 'device'
+      }))
+    ];
 
     return (
       <ScrollView style={styles.tabContent}>
@@ -514,21 +727,27 @@ export const NetworkSettingsScreen: React.FC = () => {
               <Text style={styles.tableHeaderText}>Status</Text>
             </View>
             
-            {liveConnections.length === 0 ? (
+            {allDeviceConnections.length === 0 ? (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyStateText}>0–0 of 0</Text>
               </View>
             ) : (
               <FlatList
-                data={liveConnections}
+                data={allDeviceConnections}
                 keyExtractor={(item) => item.id || item.url || Math.random().toString()}
-                renderItem={({ item }) => (
-                  <View style={styles.tableRow}>
-                    <Text style={styles.deviceName}>{item.remotePersonId ? `Person: ${item.remotePersonId.substring(0, 8)}...` : 
-                     item.serverUrl || item.url || 'Unknown Connection'}</Text>
-                    <View style={[styles.statusIndicator, { backgroundColor: item.isConnected ? '#4CAF50' : '#F44336' }]} />
-                  </View>
-                )}
+                                  renderItem={({ item }) => (
+                    <View style={styles.tableRow}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.deviceName}>
+                          {item.deviceName || item.name || 'Unknown Device'}
+                        </Text>
+                        <Text style={styles.deviceDetails}>
+                          {item.deviceType || item.type || 'Device'} • {item.address}:{item.port}
+                        </Text>
+                      </View>
+                      <View style={[styles.statusIndicator, { backgroundColor: item.isConnected ? '#4CAF50' : '#F44336' }]} />
+                    </View>
+                  )}
               />
             )}
             
@@ -542,7 +761,7 @@ export const NetworkSettingsScreen: React.FC = () => {
               </View>
               
               <Text style={styles.paginationText}>
-                {liveConnections ? `${liveConnections.length} connection(s)` : 'Loading...'}
+                {allDeviceConnections ? `${allDeviceConnections.length} connection(s)` : 'Loading...'}
               </Text>
               
               <View style={styles.paginationControls}>
@@ -585,14 +804,25 @@ export const NetworkSettingsScreen: React.FC = () => {
               <Text style={styles.tableHeaderText}>Status</Text>
             </View>
             
-            {(liveConnections && liveConnections.length > 0) ? (
-              liveConnections.map((connection: LiveConnection) => (
-                <View key={connection.id || connection.url || Math.random()} style={styles.tableRow}>
-                  <Text style={styles.personName}>
-                    {connection.remotePersonId ? `Person: ${connection.remotePersonId.substring(0, 8)}...` : 
-                     connection.serverUrl || connection.url || 'Unknown Connection'}
-                  </Text>
-                  <View style={[styles.statusIndicator, { backgroundColor: connection.isConnected ? '#4CAF50' : '#F44336' }]} />
+            {(peopleConnections && peopleConnections.length > 0) ? (
+              peopleConnections.map((connection: LiveConnection) => (
+                <View key={connection.personId || connection.id || Math.random()} style={styles.tableRow}>
+                  <View style={{ flex: 1 }}>
+                    <Text style={styles.personName}>
+                      {connection.displayName || 'Unknown Person'}
+                    </Text>
+                    <Text style={styles.personDetails}>
+                      {connection.statusSummary} • via {connection.serverUrl || connection.url || 'Unknown Server'}
+                    </Text>
+                  </View>
+                  <View style={[
+                    styles.statusIndicator, 
+                    { 
+                      backgroundColor: connection.isConnected ? '#4CAF50' : '#F44336',
+                      borderWidth: connection.isPartiallyConnected ? 2 : 0,
+                      borderColor: '#FF9800'
+                    }
+                  ]} />
                 </View>
               ))
             ) : (
@@ -615,7 +845,7 @@ export const NetworkSettingsScreen: React.FC = () => {
               </View>
               
               <Text style={styles.paginationText}>
-                {liveConnections ? `${liveConnections.length} connection(s)` : 'Loading...'}
+                {peopleConnections ? `${peopleConnections.length} connection(s)` : 'Loading...'}
               </Text>
               
               <View style={styles.paginationControls}>
@@ -905,12 +1135,22 @@ const connectionStyles = StyleSheet.create({
     backgroundColor: '#fff',
   },
   deviceName: {
-    flex: 1,
     fontSize: 16,
+    fontWeight: '500',
+  },
+  deviceDetails: {
+    fontSize: 14,
+    color: '#757575',
+    marginTop: 2,
   },
   personName: {
-    flex: 1,
     fontSize: 16,
+    fontWeight: '500',
+  },
+  personDetails: {
+    fontSize: 14,
+    color: '#757575',
+    marginTop: 2,
   },
   addToIoMButton: {
     width: 40,

@@ -1,4 +1,4 @@
-import type { AppModel } from '../models/AppModel';
+import { AppModel } from '../models/AppModel';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
@@ -51,4 +51,6 @@ export class ModelService {
   static getChannelManager(): ChannelManager | undefined {
     return modelInstance?.channelManager;
   }
+
+
 } 

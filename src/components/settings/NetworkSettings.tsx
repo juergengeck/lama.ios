@@ -4,7 +4,7 @@ import { List, Switch, ActivityIndicator, useTheme, Text } from 'react-native-pa
 import { useTranslation } from 'react-i18next';
 import { useRouter } from 'expo-router';
 import { useNetworkSettings } from '@src/hooks/useNetworkSettings';
-import { routes } from '../../../app/routes';
+import { routes } from '../../config/routes';
 
 /**
  * NetworkSettings component

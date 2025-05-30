@@ -170,17 +170,25 @@ export const useNetworkSettings = () => {
   
   // Accept a pairing invitation from a URL
   const acceptInvitationFromUrl = useCallback(async (url: string): Promise<boolean> => {
+    const hookAttemptId = `hook_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
+    console.log(`🎣 [${hookAttemptId}] useNetworkSettings.acceptInvitationFromUrl CALLED with URL:`, url);
+    console.log(`🎣 [${hookAttemptId}] Current loading state:`, isLoading);
+    
     setIsLoading(true);
     setError(null);
     
     try {
+      console.log(`🎣 [${hookAttemptId}] Calling networkSettingsService.acceptInvitationFromUrl`);
       const success = await networkSettingsService.acceptInvitationFromUrl(url);
+      console.log(`🎣 [${hookAttemptId}] networkSettingsService.acceptInvitationFromUrl returned:`, success);
       return success;
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
+      console.error(`🎣 [${hookAttemptId}] Error in acceptInvitationFromUrl:`, errorMessage);
       setError(`Error accepting invitation from URL: ${errorMessage}`);
       return false;
     } finally {
+      console.log(`🎣 [${hookAttemptId}] Setting loading state to false`);
       setIsLoading(false);
     }
   }, []);
