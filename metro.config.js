@@ -39,6 +39,7 @@ config.resolver.extraNodeModules = {
   '@app': path.resolve(projectRoot, 'app'),
   '@src': path.resolve(projectRoot, 'src'),
   '@': path.resolve(projectRoot, 'src'),
+  // Workspace development: prioritize local packages when available
   '@refinio/one.core': path.resolve(workspaceRoot, 'one.core'),
   '@refinio/one.models': path.resolve(workspaceRoot, 'one.models'),
   'expo-asset': path.resolve(projectRoot, 'node_modules/expo-asset'),
@@ -54,10 +55,41 @@ config.resolver.extraNodeModules = {
   'react': path.resolve(projectRoot, 'node_modules/react')
 };
 
-// Force Metro to prioritize node_modules over other locations
+// Force Metro to prioritize extraNodeModules mappings over node_modules discovery
+// This ensures consistent resolution to workspace packages
 config.resolver.nodeModulesPaths = [
   path.resolve(projectRoot, 'node_modules'),
 ];
+
+// Ensure consistent module resolution to prevent dual-path resolution
+config.resolver.resolverMainFields = ['react-native', 'browser', 'main'];
+config.resolver.platforms = ['ios', 'android', 'native', 'web'];
+
+// Add resolver configuration to handle workspace packages consistently
+config.resolver.resolveRequest = (context, moduleName, platform) => {
+  // For @refinio packages, ensure we always resolve to the workspace version
+  // This prevents Metro from mixing workspace and node_modules versions
+  if (moduleName.startsWith('@refinio/one.core') || moduleName.startsWith('@refinio/one.models')) {
+    const workspacePath = moduleName.startsWith('@refinio/one.core') 
+      ? path.resolve(workspaceRoot, 'one.core')
+      : path.resolve(workspaceRoot, 'one.models');
+    
+    // Check if this is a submodule import like '@refinio/one.core/lib/...'
+    if (moduleName.includes('/lib/')) {
+      const subPath = moduleName.split('/lib/')[1];
+      const fullPath = path.join(workspacePath, 'lib', subPath);
+      
+      // Return the resolved path to ensure consistent resolution
+      return {
+        filePath: fullPath,
+        type: 'sourceFile'
+      };
+    }
+  }
+  
+  // Fall back to default resolution for all other modules
+  return context.resolveRequest(context, moduleName, platform);
+};
 
 // Add the paths for our sibling projects - only include directories that exist
 config.watchFolders = [

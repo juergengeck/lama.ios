@@ -34,7 +34,7 @@ export default function ChatFileSelector({ loading, onFileChange }: Props) {
   const handleImagePick = async () => {
     closeMenu();
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsMultipleSelection: true,
     });
 
@@ -73,7 +73,7 @@ export default function ChatFileSelector({ loading, onFileChange }: Props) {
     }
 
     const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
     });
 
     if (!result.canceled && result.assets) {

@@ -9,7 +9,7 @@
  * Note: This component uses the updated expo-camera API (v16+) for SDK 50
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { 
   View, 
   Text, 
@@ -37,6 +37,13 @@ import type { BarcodeScanningResult } from 'expo-camera/build/Camera.types';
 import { routes } from '../config/routes';
 // Import UDP Diagnostic function
 import { runUDPDiagnostic } from '../tools/UDPDiagnostic';
+// Import QRCode for generating invitation QR codes
+import QRCode from 'react-native-qrcode-svg';
+// Import Expo Clipboard for copying invitation data (fixes TurboModule issue)
+import * as Clipboard from 'expo-clipboard';
+import { InviteManager } from '@src/models/contacts/InviteManager';
+import { ModelService } from '@src/services/ModelService';
+import type { SomeoneConnectionSummary } from '../types/someone';
 
 // Create a simple UDP diagnostics component
 const UDPDiagnosticsComponent = ({ maxPackets = 100 }: { maxPackets?: number }) => {
@@ -117,6 +124,11 @@ export const NetworkSettingsScreen: React.FC = () => {
   const [invitationLink, setInvitationLink] = useState('');
   const [isProcessingInvitation, setIsProcessingInvitation] = useState(false);
   
+  // Add Person invitation state
+  const [isInvitePersonVisible, setIsInvitePersonVisible] = useState(false);
+  const [inviteQRData, setInviteQRData] = useState<string | null>(null);
+  const [isGeneratingInvite, setIsGeneratingInvite] = useState(false);
+  
   // QR Scanner state
   const [isQRScannerVisible, setIsQRScannerVisible] = useState(false);
   const [scanned, setScanned] = useState(false);
@@ -126,9 +138,6 @@ export const NetworkSettingsScreen: React.FC = () => {
   // Device discovery state - moved to top level to fix hooks violation
   const [discoveredDevices, setDiscoveredDevices] = useState<any[]>([]);
   
-  // Person name resolution cache - resolves SHA256IdHash to display names
-  const [personNames, setPersonNames] = useState<Map<string, string>>(new Map());
-
   // Check and request permissions are implemented elsewhere in the app
   // This is a simplified implementation for the demo
   
@@ -144,9 +153,9 @@ export const NetworkSettingsScreen: React.FC = () => {
     toggleDiscovery,
     toggleAutoConnect,
     toggleLeuteConnectionsEnabled,
-    runNetworkDiagnostics,
     acceptInvitationFromUrl,
-    connections: liveConnections
+    connections: liveConnections,
+    someoneConnections
   } = useNetworkSettings();
   
   // Use device settings for additional device-specific settings
@@ -156,53 +165,37 @@ export const NetworkSettingsScreen: React.FC = () => {
     toggleAddOnlyConnectedDevices
   } = useDeviceSettings();
   
-  // Process and connect to invitation
+  // Local network diagnostics function  
+  const runNetworkDiagnostics = () => {
+    const networkSettingsService = require('../services/NetworkSettingsService').getNetworkSettingsService();
+    return networkSettingsService.runNetworkDiagnostics?.() || { status: 'not available' };
+  };
+  
+  // Process invitation URL
   const connectToInvitation = async (invitationUrl: string) => {
-    const attemptId = `attempt_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    console.log(`🔍 [${attemptId}] connectToInvitation CALLED with URL:`, invitationUrl);
-    console.log(`🔍 [${attemptId}] Current processing state:`, isProcessingInvitation);
-    
-    // Check if already processing to prevent duplicates
-    if (isProcessingInvitation) {
-      console.warn(`🔍 [${attemptId}] DUPLICATE CALL DETECTED - already processing invitation, ignoring`);
-      return;
-    }
-    
+    const attemptId = `attempt_${Date.now()}`;
+    console.log(`🔍 [${attemptId}] Starting invitation processing for URL:`, invitationUrl);
     console.log(`🔍 [${attemptId}] Setting processing state to true`);
     // Set processing state
     setIsProcessingInvitation(true);
     
-    // Parse the invitation URL
     try {
-      // Extract the connection information from the URL
-      // The format is: https://leute.dev.refinio.one/invites/inviteDevice/?invited=true/#{"token":"...","publicKey":"...","url":"..."}
-      const hashIndex = invitationUrl.indexOf('#');
-      if (hashIndex === -1) {
-        throw new Error('Invalid invitation URL: missing connection data');
+      // Get the AppModel
+      const { ModelService } = await import('../services/ModelService');
+      const appModel = ModelService.getModel();
+      
+      if (!appModel) {
+        throw new Error('AppModel not available');
+      }
+
+      if (!appModel.inviteManager) {
+        throw new Error('InviteManager not available - app may not be fully initialized');
       }
       
-      // Extract the JSON part from the URL (it's URL encoded)
-      const jsonStr = decodeURIComponent(invitationUrl.substring(hashIndex + 1));
-      console.log('Extracted JSON data:', jsonStr);
-      
-      // Parse the JSON data
-      let connectionData;
-      try {
-        connectionData = JSON.parse(jsonStr);
-        console.log('Parsed connection data:', connectionData);
-      } catch (err) {
-        throw new Error('Invalid invitation data format');
-      }
-      
-      // Validate the required fields
-      if (!connectionData.token || !connectionData.publicKey || !connectionData.url) {
-        throw new Error('Missing required connection information');
-      }
-      
-      // First display a confirmation dialog with the extracted data
+      // Display a confirmation dialog first
       Alert.alert(
-        'Connect Device', 
-        `Do you want to connect to this device?\n\nServer: ${connectionData.url}\nToken: ${connectionData.token.substring(0, 8)}...`,
+        'Connect to Person', 
+        `Do you want to connect to this person?\n\nInvitation: ${invitationUrl.substring(0, 50)}...`,
         [
           {
             text: 'Cancel',
@@ -213,71 +206,28 @@ export const NetworkSettingsScreen: React.FC = () => {
             text: 'Connect',
             onPress: async () => {
               try {
-                // Import the connection module dynamically to avoid TypeScript errors
-                const { ModelService } = await import('../services/ModelService');
-                const appModel = ModelService.getModel();
+                console.log('[NetworkSettings] Processing invitation via AppModel InviteManager');
                 
-                if (appModel && appModel.connections) {
-                  console.log('Got connections model, attempting to connect');
-                  
-                  try {
-                    // Store the connection token and URL in our app settings
-                    // This uses our known working network settings hooks
-                    console.log('Preparing to process connection invitation');
-                    
-                    // Configure connection settings properly without affecting discovery
-                    try {
-                      // Ensure ConnectionsModel is properly configured for connections
-                      if (appModel.connections) {
-                        // Enable new routes which is needed for connections to work properly
-                        appModel.connections.newRoutesEnabled = true;
-                        console.log('Enabled new routes in ConnectionsModel');
-                      }
-                      
-                      // Make sure NetworkSettingsService is aware of connection state
-                      const networkSettingsService = require('../services/NetworkSettingsService')
-                        .getNetworkSettingsService();
-                      
-                      if (networkSettingsService) {
-                        console.log('Synchronizing NetworkSettingsService state');
-                        // Force state refresh to ensure proper state representation
-                        await networkSettingsService.runNetworkDiagnostics();
-                      }
-                    } catch (settingsError) {
-                      console.error('Error configuring connection settings:', settingsError);
-                    }
-                    
-                    // Use the hook's acceptInvitationFromUrl method to avoid duplicate service calls
-                    console.log('Attempting to accept invitation from URL via hook');
-                    const invitationSuccess = await acceptInvitationFromUrl(invitationUrl);
-                    
-                    if (invitationSuccess) {
-                      console.log('Successfully initiated invitation acceptance');
-                      Alert.alert(
-                        'Connection Initiated',
-                        'Attempting to establish connection via invitation. Status will update automatically.'
-                      );
-                    } else {
-                      console.warn('acceptInvitationFromUrl returned false, connection might not establish.');
-                      Alert.alert(
-                        'Connection Warning',
-                        'Connection attempt initiated but success is uncertain. Please check connection status.'
-                      );
-                    }
-                  } catch (error) {
-                    console.error('Error in connection attempt:', error);
-                    Alert.alert('Connection Error', 'Failed to establish connection. Please try again.');
-                    setIsProcessingInvitation(false);
-                  }
-                } else {
-                  console.log('Connection model not available, using fallback approach');
-                  // Just show a message that discovery is enabled
-                  Alert.alert('Discovery Enabled', 'Device discovery is enabled. The device will appear in your list if it is detected.');
+                // Extract invitation from URL and connect - pass the URL parameter
+                const invitation = InviteManager.extractInvitationFromHash(invitationUrl);
+                if (!invitation) {
+                  throw new Error('Failed to extract invitation data from URL');
                 }
+                
+                console.log('[NetworkSettings] Successfully extracted invitation data:', {
+                  hasToken: !!invitation.token,
+                  hasPublicKey: !!invitation.publicKey,
+                  hasUrl: !!invitation.url
+                });
+                
+                // Connect using the extracted invitation
+                await appModel.inviteManager!.connectUsingInvitation(invitation);
+                
+                console.log('[NetworkSettings] ✅ Successfully connected via invitation');
               } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : String(error);
-                console.error('Connection error:', errorMessage);
-                Alert.alert('Connection Error', errorMessage);
+                console.error('[NetworkSettings] Error processing invitation:', error);
+                Alert.alert('Connection Error', 'Failed to establish connection. Please check the invitation link and try again.');
+              } finally {
                 setIsProcessingInvitation(false);
               }
             }
@@ -286,9 +236,56 @@ export const NetworkSettingsScreen: React.FC = () => {
       );
     } catch (error) {
       const errorMessage = error instanceof Error ? error.message : String(error);
-      console.error('Error parsing invitation:', errorMessage);
+      console.error('Error processing invitation:', errorMessage);
       Alert.alert('Invitation Error', errorMessage);
       setIsProcessingInvitation(false);
+    }
+  };
+  
+  // Generate person invitation
+  const generatePersonInvitation = async () => {
+    setIsGeneratingInvite(true);
+    try {
+      const { ModelService } = await import('../services/ModelService');
+      const appModel = ModelService.getModel();
+      
+      if (!appModel || !appModel.leuteModel) {
+        throw new Error('LeuteModel not available');
+      }
+
+      if (!appModel.inviteManager) {
+        throw new Error('InviteManager not available - app may not be fully initialized');
+      }
+      
+      // Generate invitation URL using AppModel's InviteManager
+      const inviteUrl = await appModel.inviteManager.generateInvitationUrl();
+      setInviteQRData(inviteUrl);
+      console.log('[NetworkSettings] Generated invitation URL for person');
+      
+    } catch (error) {
+      console.error('[NetworkSettings] Failed to generate person invitation:', error);
+      Alert.alert('Error', 'Failed to generate invitation. Please try again.');
+    } finally {
+      setIsGeneratingInvite(false);
+    }
+  };
+  
+  // Handle add person button press
+  const handleAddPersonPress = () => {
+    setIsInvitePersonVisible(true);
+    generatePersonInvitation();
+  };
+  
+  // Copy invitation data to clipboard
+  const copyInvitationData = async () => {
+    if (inviteQRData) {
+      try {
+        await Clipboard.setStringAsync(inviteQRData);
+        Alert.alert('Copied!', 'Invitation link copied to clipboard. You can now share it via message or email.');
+      } catch (error) {
+        console.error('Failed to copy to clipboard:', error);
+        Alert.alert('Error', 'Failed to copy invitation data.');
+      }
     }
   };
   
@@ -383,96 +380,21 @@ export const NetworkSettingsScreen: React.FC = () => {
     setupDeviceListener();
   }, []);
 
-  // Effect to resolve person names from connection data
-  useEffect(() => {
-    const resolvePersonNames = async () => {
-      try {
-        const { ModelService } = await import('../services/ModelService');
-        const appModel = ModelService.getModel();
-        
-        if (!appModel?.leuteModel) {
-          console.log('[NetworkSettings] LeuteModel not available for name resolution');
-          return;
-        }
-        
-        // Get all unique person IDs from live connections
-        const personIds = new Set<string>();
-        liveConnections.forEach((conn: any) => {
-          if (conn.remotePersonId && conn.remotePersonId !== 'unknown') {
-            personIds.add(conn.remotePersonId);
-          }
-        });
-        
-        // Resolve names for each person ID
-        const newPersonNames = new Map<string, string>();
-        
-        for (const personId of personIds) {
-          try {
-            // Try to get Someone object for this person
-            const someone = await appModel.leuteModel.getSomeone(personId);
-            if (someone) {
-              // Get the profile for this Someone
-              const profiles = await appModel.leuteModel.getProfiles(someone.idHash);
-              if (profiles && profiles.length > 0) {
-                // Use the default profile (first one)
-                const profile = profiles[0];
-                
-                // Extract display name from profile
-                let displayName = 'Unknown Person';
-                
-                // Try to get name from profile data
-                if (profile.personDescriptions && profile.personDescriptions.length > 0) {
-                  const nameDesc = profile.personDescriptions.find((desc: any) => 
-                    desc.name || desc.displayName || desc.givenName || desc.familyName
-                  );
-                  if (nameDesc) {
-                    displayName = nameDesc.name || nameDesc.displayName || 
-                      `${nameDesc.givenName || ''} ${nameDesc.familyName || ''}`.trim() ||
-                      'Connected Person';
-                  }
-                }
-                
-                // Fallback: try to get name from Someone object itself
-                if (displayName === 'Unknown Person' && someone.name) {
-                  displayName = someone.name;
-                }
-                
-                // Final fallback: use truncated person ID but make it friendly
-                if (displayName === 'Unknown Person') {
-                  displayName = `Person ${personId.substring(0, 8)}`;
-                }
-                
-                newPersonNames.set(personId, displayName);
-                console.log(`[NetworkSettings] Resolved person ${personId.substring(0, 8)} → "${displayName}"`);
-              } else {
-                // No profile found, use friendly fallback
-                newPersonNames.set(personId, `Person ${personId.substring(0, 8)}`);
-              }
-            } else {
-              // No Someone object found, this person is not in our contacts
-              newPersonNames.set(personId, `Unknown Person ${personId.substring(0, 8)}`);
-            }
-          } catch (error) {
-            console.warn(`[NetworkSettings] Failed to resolve name for person ${personId}:`, error);
-            // Use friendly fallback on error
-            newPersonNames.set(personId, `Person ${personId.substring(0, 8)}`);
-          }
-        }
-        
-        // Update the person names cache
-        setPersonNames(newPersonNames);
-        console.log(`[NetworkSettings] Resolved ${newPersonNames.size} person names`);
-        
-      } catch (error) {
-        console.error('[NetworkSettings] Error in name resolution:', error);
+  // Memoize deduplicated Someone connections to avoid performance warnings
+  const deduplicatedSomeoneConnections = useMemo(() => {
+    const deduplicatedSomeoneMap = new Map<string, SomeoneConnectionSummary>();
+    someoneConnections.forEach((someone, index) => {
+      const personId = someone.someone.personId;
+      if (!deduplicatedSomeoneMap.has(personId)) {
+        // Use the first Someone object for each unique Person ID
+        deduplicatedSomeoneMap.set(personId, someone);
+      } else {
+        console.warn(`[NetworkSettings] Skipping duplicate Someone for Person ID: ${personId.slice(0, 8)}...`);
       }
-    };
+    });
     
-    // Only resolve names if we have connections
-    if (liveConnections.length > 0) {
-      resolvePersonNames();
-    }
-  }, [liveConnections]); // Re-run when connections change
+    return Array.from(deduplicatedSomeoneMap.values());
+  }, [someoneConnections]);
   
   // Connect to invitation link action
   const handleConnectPress = () => {
@@ -521,6 +443,87 @@ export const NetworkSettingsScreen: React.FC = () => {
               </View>
             </CameraView>
           </View>
+        </SafeAreaView>
+      </Modal>
+    );
+  };
+  
+  // Person Invitation Modal
+  const renderPersonInvitationModal = () => {
+    return (
+      <Modal
+        visible={isInvitePersonVisible}
+        animationType="slide"
+        onRequestClose={() => {
+          setIsInvitePersonVisible(false);
+          setInviteQRData(null);
+        }}
+      >
+        <SafeAreaView style={styles.inviteModalContainer}>
+          <View style={styles.inviteModalHeader}>
+            <TouchableOpacity
+              style={styles.inviteModalCloseButton}
+              onPress={() => {
+                setIsInvitePersonVisible(false);
+                setInviteQRData(null);
+              }}
+            >
+              <Ionicons name="close" size={28} color="#007aff" />
+            </TouchableOpacity>
+            <Text style={styles.inviteModalTitle}>Invite Person</Text>
+          </View>
+          
+          <ScrollView style={styles.inviteModalContent}>
+            <Text style={styles.inviteDescription}>
+              Share this QR code or invitation link with someone to add them to your network. They can scan the QR code or click the link to connect.
+            </Text>
+            
+            {isGeneratingInvite ? (
+              <View style={styles.inviteLoadingContainer}>
+                <ActivityIndicator size="large" color="#007aff" />
+                <Text style={styles.inviteLoadingText}>Generating invitation...</Text>
+              </View>
+            ) : inviteQRData ? (
+              <View style={styles.qrCodeContainer}>
+                <QRCode
+                  value={inviteQRData}
+                  size={250}
+                  color="#000"
+                  backgroundColor="#fff"
+                />
+                <Text style={styles.inviteInstructions}>
+                  Have the person scan this QR code with their camera or QR scanner app
+                </Text>
+                
+                <View style={styles.buttonRow}>
+                  <TouchableOpacity 
+                    style={styles.regenerateButton}
+                    onPress={generatePersonInvitation}
+                  >
+                    <Text style={styles.regenerateButtonText}>Generate New Code</Text>
+                  </TouchableOpacity>
+                  
+                  <TouchableOpacity 
+                    style={styles.copyButton}
+                    onPress={copyInvitationData}
+                  >
+                    <Ionicons name="copy-outline" size={20} color="#fff" />
+                    <Text style={styles.copyButtonText}>Copy</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            ) : (
+              <View style={styles.inviteErrorContainer}>
+                <Text style={styles.inviteErrorText}>Failed to generate invitation code</Text>
+                <TouchableOpacity 
+                  style={styles.retryButton}
+                  onPress={generatePersonInvitation}
+                >
+                  <Text style={styles.retryButtonText}>Try Again</Text>
+                </TouchableOpacity>
+              </View>
+            )}
+          </ScrollView>
         </SafeAreaView>
       </Modal>
     );
@@ -582,65 +585,16 @@ export const NetworkSettingsScreen: React.FC = () => {
       // These typically have local IP addresses or are marked as device connections
       const serverUrl = conn.serverUrl || conn.url || '';
       const isWebSocketRelay = serverUrl.includes('wss://') || serverUrl.includes('ws://');
-      const isDeviceConnection = !isWebSocketRelay && (
-        conn.isDeviceConnection ||
-        conn.connectionType === 'device' ||
-        (serverUrl && (serverUrl.includes('192.168.') || serverUrl.includes('10.') || serverUrl.includes('127.')))
-      );
+      const isDeviceConnection = !isWebSocketRelay;
       return isDeviceConnection;
     });
-    
-    // GROUP PEOPLE CONNECTIONS BY PERSON ID (content-addressed deduplication)
-    // In one.core's content-addressed database, each person has a unique SHA256IdHash
-    // Multiple connections to the same person should be grouped, not shown as duplicates
-    const rawPeopleConnections = liveConnections.filter((conn: LiveConnection) => {
-      // Internet of People: WebSocket relay connections (people)
-      // These go through communication servers like comm10.dev.refinio.one
+
+    const relayConnections = liveConnections.filter((conn: LiveConnection) => {
+      // Leute connections: WebSocket relay connections (like edda.one)
       const serverUrl = conn.serverUrl || conn.url || '';
       const isWebSocketRelay = serverUrl.includes('wss://') || serverUrl.includes('ws://');
-      const hasRemotePersonId = !!conn.remotePersonId;
-      return isWebSocketRelay || hasRemotePersonId;
+      return isWebSocketRelay;
     });
-
-    // Deduplicate people connections by person ID
-    const connectionsByPerson = new Map<string, LiveConnection[]>();
-    
-    rawPeopleConnections.forEach((conn: LiveConnection) => {
-      const personId = conn.remotePersonId || 'unknown';
-      if (!connectionsByPerson.has(personId)) {
-        connectionsByPerson.set(personId, []);
-      }
-      connectionsByPerson.get(personId)!.push(conn);
-    });
-
-    // Create deduplicated connections with aggregated status AND RESOLVE NAMES
-    const peopleConnections = Array.from(connectionsByPerson.entries()).map(([personId, connections]) => {
-      // Find the best status: connected > partially connected > disconnected
-      const connectedConnections = connections.filter(c => c.isConnected === true);
-      const hasConnected = connectedConnections.length > 0;
-      const hasDisconnected = connections.some(c => c.isConnected === false);
-      
-      // Use the most recent connected connection, or the first one if none are connected
-      const primaryConnection = connectedConnections[0] || connections[0];
-      
-      return {
-        ...primaryConnection,
-        // Aggregate connection status
-        isConnected: hasConnected,
-        isPartiallyConnected: hasConnected && hasDisconnected,
-        connectionCount: connections.length,
-        allConnections: connections,
-        // Enhanced display info
-        personId: personId,
-        statusSummary: hasConnected && hasDisconnected ? 
-          `${connectedConnections.length} connected, ${connections.length - connectedConnections.length} disconnected` :
-          hasConnected ? `${connections.length} connection(s)` : 'Disconnected',
-        // RESOLVE DISPLAY NAME from cache
-        displayName: personNames.get(personId) || `Person ${personId.substring(0, 8)}`
-      };
-    });
-
-    // For Internet of Me, we use the discoveredDevices state that's managed at component level
 
     // Combine device connections from ConnectionsModel and DeviceDiscoveryModel
     const allDeviceConnections = [
@@ -785,9 +739,9 @@ export const NetworkSettingsScreen: React.FC = () => {
           </>
         )}
         
-        {/* Internet of People Section */}
+        {/* Other People Section */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionHeaderText}>INTERNET OF PEOPLE</Text>
+          <Text style={styles.sectionHeaderText}>OTHER PEOPLE</Text>
           <TouchableOpacity onPress={() => setInternetOfPeopleExpanded(!internetOfPeopleExpanded)}>
             <Ionicons 
               name={internetOfPeopleExpanded ? "chevron-up" : "chevron-down"} 
@@ -804,22 +758,24 @@ export const NetworkSettingsScreen: React.FC = () => {
               <Text style={styles.tableHeaderText}>Status</Text>
             </View>
             
-            {(peopleConnections && peopleConnections.length > 0) ? (
-              peopleConnections.map((connection: LiveConnection) => (
-                <View key={connection.personId || connection.id || Math.random()} style={styles.tableRow}>
+            {(deduplicatedSomeoneConnections && deduplicatedSomeoneConnections.length > 0) ? (
+              deduplicatedSomeoneConnections.map((connection: SomeoneConnectionSummary) => (
+                <View key={connection.someone.personId || connection.someone.someoneId || Math.random()} style={styles.tableRow}>
                   <View style={{ flex: 1 }}>
                     <Text style={styles.personName}>
-                      {connection.displayName || 'Unknown Person'}
+                      {connection.someone.displayName || 'Unknown Contact'}
                     </Text>
                     <Text style={styles.personDetails}>
-                      {connection.statusSummary} • via {connection.serverUrl || connection.url || 'Unknown Server'}
+                      {connection.summary.activeConnections > 0 
+                        ? `${connection.summary.activeConnections} connected, ${connection.summary.totalConnections - connection.summary.activeConnections} disconnected`
+                        : 'Disconnected'} • {connection.connections[0]?.isInternetOfMe ? 'Direct Connection' : 'Communication Server'}
                     </Text>
                   </View>
                   <View style={[
                     styles.statusIndicator, 
                     { 
-                      backgroundColor: connection.isConnected ? '#4CAF50' : '#F44336',
-                      borderWidth: connection.isPartiallyConnected ? 2 : 0,
+                      backgroundColor: connection.summary.activeConnections > 0 ? '#4CAF50' : '#F44336',
+                      borderWidth: connection.summary.activeConnections > 0 && connection.summary.activeConnections < connection.summary.totalConnections ? 2 : 0,
                       borderColor: '#FF9800'
                     }
                   ]} />
@@ -845,7 +801,7 @@ export const NetworkSettingsScreen: React.FC = () => {
               </View>
               
               <Text style={styles.paginationText}>
-                {peopleConnections ? `${peopleConnections.length} connection(s)` : 'Loading...'}
+                {deduplicatedSomeoneConnections ? `${deduplicatedSomeoneConnections.length} connection(s)` : 'Loading...'}
               </Text>
               
               <View style={styles.paginationControls}>
@@ -856,6 +812,15 @@ export const NetworkSettingsScreen: React.FC = () => {
                   <Ionicons name="chevron-forward" size={24} color="#757575" />
                 </TouchableOpacity>
               </View>
+            </View>
+            
+            <View style={styles.buttonContainer}>
+              <TouchableOpacity 
+                style={styles.addButton}
+                onPress={handleAddPersonPress}
+              >
+                <Text style={styles.addButtonText}>ADD PERSON</Text>
+              </TouchableOpacity>
             </View>
           </>
         )}
@@ -974,6 +939,9 @@ export const NetworkSettingsScreen: React.FC = () => {
       
       {/* QR Scanner Modal */}
       {renderQRScanner()}
+      
+      {/* Person Invitation Modal */}
+      {renderPersonInvitationModal()}
     </SafeAreaView>
   );
 };
@@ -1381,6 +1349,127 @@ const diagnosticsStyles = StyleSheet.create({
   }
 });
 
+// Add invitation modal styles
+const invitationModalStyles = StyleSheet.create({
+  inviteModalContainer: {
+    flex: 1,
+    backgroundColor: '#f6f6f6',
+  },
+  inviteModalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 16,
+    backgroundColor: '#fff',
+    borderBottomWidth: 1,
+    borderBottomColor: '#e0e0e0',
+  },
+  inviteModalCloseButton: {
+    padding: 8,
+  },
+  inviteModalTitle: {
+    fontSize: 18,
+    fontWeight: '600',
+    marginLeft: 16,
+    color: '#000',
+  },
+  inviteModalContent: {
+    flex: 1,
+    padding: 16,
+  },
+  inviteDescription: {
+    fontSize: 16,
+    color: '#424242',
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 22,
+  },
+  inviteLoadingContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+  },
+  inviteLoadingText: {
+    fontSize: 16,
+    color: '#757575',
+    marginTop: 16,
+  },
+  qrCodeContainer: {
+    alignItems: 'center',
+    backgroundColor: '#fff',
+    borderRadius: 12,
+    padding: 24,
+    marginVertical: 16,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.1,
+    shadowRadius: 4,
+    elevation: 3,
+  },
+  inviteInstructions: {
+    fontSize: 14,
+    color: '#757575',
+    textAlign: 'center',
+    marginTop: 16,
+    marginBottom: 24,
+    lineHeight: 20,
+  },
+  buttonRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 12,
+  },
+  regenerateButton: {
+    backgroundColor: '#007aff',
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    flex: 1,
+    alignItems: 'center',
+  },
+  regenerateButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  copyButton: {
+    backgroundColor: '#007aff',
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  copyButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '500',
+  },
+  inviteErrorContainer: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 40,
+  },
+  inviteErrorText: {
+    fontSize: 16,
+    color: '#F44336',
+    textAlign: 'center',
+    marginBottom: 24,
+  },
+  retryButton: {
+    backgroundColor: '#F44336',
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+  },
+  retryButtonText: {
+    color: '#fff',
+    fontSize: 16,
+    fontWeight: '500',
+  },
+});
+
 // Combine all styles into one object
 const styles = {
   ...commonStyles,
@@ -1388,7 +1477,8 @@ const styles = {
   ...discoveryStyles,
   ...advancedStyles,
   ...qrScannerStyles,
-  ...diagnosticsStyles
+  ...diagnosticsStyles,
+  ...invitationModalStyles
 };
 
 export default NetworkSettingsScreen; 

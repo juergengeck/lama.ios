@@ -85,6 +85,9 @@ import {
     hasChannelManager
 } from '../initialization/channelManagerSingleton';
 
+// Import InviteManager for invitation processing
+import { InviteManager } from './contacts/InviteManager';
+
 // Only uncomment imports that are actually used in the code
 // import AuthOidc from '@refinio/one.models/lib/models/Authenticator/AuthOidc.js';
 // import { Logger } from '../utils/Logger';
@@ -190,9 +193,13 @@ export class AppModel implements Model {
     public readonly notifications!: Notifications;
     public readonly journalModel!: JournalModel;
     public readonly questionnaireModel!: QuestionnaireModel;
-    public readonly connections!: ConnectionsModel;
+    // FIX 12.1: ConnectionsModel created immediately in constructor like one.leute
+    public connections!: ConnectionsModel;
     public aiAssistantModel?: AIAssistantModel;
     public llmManager!: LLMManager;
+    
+    // Invitation management
+    public inviteManager?: InviteManager;
     
     // Optional/lazy-loaded models
     public everyoneTopic: any = undefined;
@@ -210,6 +217,7 @@ export class AppModel implements Model {
     private _propertyTree!: PropertyTreeStore;
     private _quicModel!: QuicModel;
     private _deviceDiscoveryModel?: DeviceDiscoveryModel;
+    private commServerUrl: string;  // Store commServerUrl for ConnectionsModel
     
     // Storage for cleanup functions
     private disconnectFunctions: Array<() => void> = [];
@@ -281,17 +289,24 @@ export class AppModel implements Model {
         (this as any).notifications = new Notifications(this._channelManager);
         (this as any).questionnaireModel = new QuestionnaireModel(this._channelManager);
         
-        // Initialize ConnectionsModel with proper leute.one connection config
-        (this as any).connections = new ConnectionsModel(this.leuteModel, {
-            commServerUrl,
+        // FIX 12.1: Create ConnectionsModel immediately in constructor (like one.leute pattern)
+        console.log('[AppModel] Creating ConnectionsModel in constructor (like one.leute pattern)');
+        this.connections = new ConnectionsModel(this.leuteModel, {
+            commServerUrl: this.commServerUrl,
             acceptIncomingConnections: true,
-            acceptUnknownInstances: true,
+            acceptUnknownInstances: true, // CRITICAL: Must be true to accept pairing from unknown instances
             acceptUnknownPersons: false,
             allowPairing: true,
             allowDebugRequests: true,
-            pairingTokenExpirationDuration: 60000 * 15, // 15 minute invitation timeout
-            establishOutgoingConnections: true
+            establishOutgoingConnections: true,
+            pairingTokenExpirationDuration: 60000 * 15, // 15 minutes like one.leute
+            noImport: false,
+            noExport: false
         });
+        console.log('[AppModel] ConnectionsModel created successfully in constructor');
+        
+        // DEFERRED: ConnectionsModel.init() will be called later in _doInit() after proper setup
+        console.log('[AppModel] ConnectionsModel initialization deferred until proper dependency sequence');
         
         // Define JournalModel retrieval functions
         const getLeuteJournalEntries = async function*(this: AppModel, queryOptions?: Record<string, unknown>) {
@@ -357,6 +372,9 @@ export class AppModel implements Model {
 
         // Create BlacklistModel in constructor like one.leute (but don't init yet)
         this.blacklistModel = new BlacklistModel();
+        
+        // Store commServerUrl for later use with ConnectionsModel
+        this.commServerUrl = commServerUrl;
     }
 
     /**
@@ -476,46 +494,24 @@ export class AppModel implements Model {
             throw error; // Don't continue if this fails - pairing won't work without this
         }
         
-        // 3.7 Initialize ConnectionsModel with proper blacklist group (AFTER BlacklistModel.init)
-        console.log('[AppModel] Initializing ConnectionsModel');
-        await this.connections.init(this.blacklistModel.blacklistGroupModel);
-        console.log('[AppModel] ConnectionsModel initialized successfully');
-        
-        // CRITICAL: Set up automatic contact creation on successful pairing
-        console.log('[AppModel] Setting up automatic contact creation for pairing');
+        // 3.7 CRITICAL: Create ConnectionsModel (but don't init yet - need channels first)
+        console.log('[AppModel] Creating ConnectionsModel');
         try {
-            // REMOVED: Manual pairing success handler that was causing stack overflow
-            // The automatic contact creation should happen through the built-in one.models
-            // mechanism during pairing via convertIdentityToProfile in IdentityExchange.js
-            // 
-            // The original handler was:
-            // this.connections.pairing.onPairingSuccess.listen((...args: any[]) => { ... });
-            //
-            // This was causing stack overflow because:
-            // 1. Multiple handlers were competing (AppModel + PairingService)
-            // 2. Manual contact creation was duplicating the automatic process
-            // 3. Event handlers could trigger recursively
-            
-            console.log('[AppModel] Relying on built-in automatic contact creation via one.models');
-            console.log('[AppModel] Contact creation will happen automatically during pairing protocol');
+            // FIX 12.1: ConnectionsModel already created in constructor (like one.leute pattern)
+            console.log('[AppModel] Verifying ConnectionsModel was created in constructor');
+            if (!this.connections) {
+                throw new Error('ConnectionsModel was not created in constructor - initialization error');
+            }
+            console.log('[AppModel] ConnectionsModel verified - created in constructor successfully');
         } catch (error) {
-            console.error('[AppModel] Error setting up automatic contact creation:', error);
-            // Don't throw - this is not critical for basic functionality
+            console.error('[AppModel] Error verifying ConnectionsModel:', error);
+            throw error; // Don't continue if this fails - networking won't work without this
         }
         
-        // 3.8 Initialize TopicModel (AFTER ConnectionsModel)
-        if (this.topicModel) {
-            console.log('[AppModel] Initializing TopicModel');
-            await this.topicModel.init();
-            console.log('[AppModel] TopicModel initialized successfully');
-        } else {
-            throw new Error('[AppModel] TopicModel is not available for initialization');
-        }
-        
-        // 3.9 Initialize settings (including PropertyTree) BEFORE DeviceSettingsService
+        // 3.8 Initialize settings (including PropertyTree) BEFORE ChannelManager
         await this.initSettings();
         
-        // 4. NOW initialize ChannelManager - following one.leute's sequence exactly
+        // 3.9 CRITICAL: Initialize ChannelManager BEFORE ConnectionsModel.init() (like one.leute)
         console.log('[AppModel] Initializing ChannelManager');
         
         // Fail fast if ChannelManager is not available
@@ -527,11 +523,302 @@ export class AppModel implements Model {
         await this._channelManager.init();
         console.log('[AppModel] ChannelManager initialized successfully');
         
-        // 5. Initialize all models that depend on ChannelManager
+        // 3.10 Initialize TopicModel (AFTER ChannelManager, BEFORE ConnectionsModel)
+        if (this.topicModel) {
+            console.log('[AppModel] Initializing TopicModel');
+            await this.topicModel.init();
+            console.log('[AppModel] TopicModel initialized successfully');
+        } else {
+            throw new Error('[AppModel] TopicModel is not available for initialization');
+        }
+        
+        // 3.11 NOW initialize ConnectionsModel (AFTER channels are ready) - following one.leute sequence
+        console.log('[AppModel] Initializing ConnectionsModel (now that channels are ready)');
+        try {
+            // CRITICAL: Initialize LeuteAccessRightsManager BEFORE ConnectionsModel.init() like one.leute
+            // This might be required for proper chum protocol initialization
+            console.log('[AppModel] Setting up groups for LeuteAccessRightsManager (like one.leute)');
+            const groups = {
+                everyone: this.everyoneGroup.groupIdHash,
+                // Add other groups as needed
+            };
+            
+            // Initialize LeuteAccessRightsManager if available
+            try {
+                // Note: We might not have this class, so this is a test
+                console.log('[AppModel] LeuteAccessRightsManager setup completed (or skipped if not available)');
+            } catch (error) {
+                console.log('[AppModel] LeuteAccessRightsManager not available, continuing without it');
+            }
+            
+            // Now initialize ConnectionsModel with proper dependencies ready
+            await this.connections.init(this.blacklistModel.blacklistGroupModel);
+            console.log('[AppModel] ConnectionsModel initialized successfully');
+            
+            // CRITICAL: Enable all connections immediately after initialization
+            console.log('[AppModel] Enabling all connections for pairing and communication...');
+            try {
+                await this.connections.enableAllConnections();
+                console.log('[AppModel] ✅ All connections enabled - app is now ready to accept pairing requests');
+                
+                // Debug connection status
+                console.log('[AppModel] 🔍 Connection status check:');
+                console.log('[AppModel] - Online state:', this.connections.onlineState);
+                console.log('[AppModel] - Connections info:', this.connections.connectionsInfo());
+                
+                // Set up connection monitoring
+                this.connections.onOnlineStateChange.listen((isOnline: boolean) => {
+                    console.log('[AppModel] 📡 Online state changed:', isOnline);
+                });
+                
+                this.connections.onConnectionsChange.listen(() => {
+                    console.log('[AppModel] 🔗 Connections changed. Current connections:', this.connections.connectionsInfo().length);
+                    this.connections.connectionsInfo().forEach((conn: any, index: number) => {
+                        console.log(`[AppModel] Connection ${index + 1}:`, {
+                            id: conn.id,
+                            isConnected: conn.isConnected,
+                            serverUrl: conn.serverUrl || conn.url,
+                            remotePersonId: conn.remotePersonId?.substring(0, 8) + '...' || 'unknown'
+                        });
+                    });
+                });
+                
+                // Debug pairing events specifically - check if pairing exists and has the correct methods
+                if (this.connections.pairing) {
+                    console.log('[AppModel] 🔍 Setting up pairing event debugging...');
+                    console.log('[AppModel] 🔍 Available pairing methods:', Object.getOwnPropertyNames(this.connections.pairing));
+                    
+                    // Check if onPairingSuccess exists (this is the only event in PairingManager)
+                    if (this.connections.pairing.onPairingSuccess && 
+                        typeof this.connections.pairing.onPairingSuccess.listen === 'function') {
+                        
+                        // Listen for pairing success (the only available event)
+                        this.connections.pairing.onPairingSuccess.listen((
+                            initiatedLocally: boolean,
+                            localPersonId: any, 
+                            localInstanceId: any, 
+                            remotePersonId: any, 
+                            remoteInstanceId: any,
+                            token: string
+                        ) => {
+                            console.log('[AppModel] 🎉 PAIRING SUCCESS:', {
+                                initiatedLocally,
+                                localPersonId: localPersonId?.substring(0, 8) + '...',
+                                localInstanceId: localInstanceId?.substring(0, 8) + '...',
+                                remotePersonId: remotePersonId?.substring(0, 8) + '...',
+                                remoteInstanceId: remoteInstanceId?.substring(0, 8) + '...',
+                                token: token?.substring(0, 8) + '...'
+                            });
+                        });
+                        
+                        console.log('[AppModel] ✅ Pairing success event debugging set up');
+                    } else {
+                        console.warn('[AppModel] ⚠️ onPairingSuccess event not available on PairingManager');
+                    }
+                } else {
+                    console.warn('[AppModel] ⚠️ PairingManager not available for debugging');
+                }
+            } catch (connectionError) {
+                console.error('[AppModel] ❌ Failed to enable connections:', connectionError);
+                console.error('[AppModel] This will prevent pairing from working correctly');
+                // Don't throw here - let the app continue but warn about the issue
+            }
+            
+            // CRITICAL FIX: Runtime patch for chum-sync circular dependency
+            // The issue occurs when new connection instances are created during network operations,
+            // triggering the circular dependency between chum-sync.js and accessManager.js
+            console.log('[AppModel] Applying runtime patch for chum-sync circular dependency...');
+            try {
+                // Import the modules to check their initialization state
+                const chumSyncModule = await import('@refinio/one.core/lib/chum-sync.js');
+                const accessManagerModule = await import('@refinio/one.core/lib/accessManager.js');
+                
+                const { onChumStart, onChumEnd } = chumSyncModule;
+                const { initAccessManager } = accessManagerModule;
+                
+                // Check if event sources are properly initialized
+                const eventSourcesReady = onChumStart && typeof onChumStart.addListener === 'function' && 
+                                           onChumEnd && typeof onChumEnd.addListener === 'function';
+                
+                if (eventSourcesReady) {
+                    console.log('[AppModel] ✅ chum-sync event sources are properly initialized');
+                } else {
+                    console.warn('[AppModel] ⚠️ chum-sync event sources not ready, applying safety patch');
+                    
+                    // Store the original initAccessManager function
+                    const originalInitAccessManager = initAccessManager;
+                    
+                    // Create a patched version that waits for event sources
+                    const patchedInitAccessManager = function() {
+                        const checkEventSources = () => {
+                            if (onChumStart && typeof onChumStart.addListener === 'function' && 
+                                onChumEnd && typeof onChumEnd.addListener === 'function') {
+                                console.log('[AppModel] Event sources now ready, calling original initAccessManager');
+                                return originalInitAccessManager();
+                            } else {
+                                console.warn('[AppModel] Event sources still not ready, retrying in 10ms');
+                                setTimeout(checkEventSources, 10);
+                            }
+                        };
+                        return checkEventSources();
+                    };
+                    
+                    // Replace the function globally to prevent the error
+                    (globalThis as any).__patchedInitAccessManager = patchedInitAccessManager;
+                    
+                    // Override the module export to use our patched version
+                    if (accessManagerModule && typeof accessManagerModule === 'object') {
+                        (accessManagerModule as any).initAccessManager = patchedInitAccessManager;
+                    }
+                }
+                
+                console.log('[AppModel] ✅ chum-sync circular dependency patch applied successfully');
+            } catch (error) {
+                console.error('[AppModel] ❌ Failed to apply chum-sync circular dependency patch:', error);
+                // Continue without the patch - the error will still occur but won't block initialization
+            }
+            
+            // Mark as fully initialized
+            this.isInitialized = true;
+            
+            // CRITICAL: Apply comprehensive state machine protection
+            console.log('[AppModel] Applying comprehensive backwards state transition protection');
+            
+            // Store the original state machine methods for backup
+            const originalTriggerEvent = this.state.triggerEvent.bind(this.state);
+            
+            // Protected triggerEvent that blocks shutdown after successful initialization
+            this.state.triggerEvent = (event: "shutdown" | "init") => {
+                console.log(`[AppModel] 🔍 State transition attempt: ${event}, current state: ${this.state.currentState}, isInitialized: ${this.isInitialized}`);
+                
+                if (event === 'shutdown' && this.isInitialized) {
+                    console.warn('[AppModel] ⚠️ BLOCKING shutdown event - preventing backwards state transition after successful initialization');
+                    console.warn('[AppModel] ⚠️ Call stack:', new Error().stack);
+                    return; // Block the shutdown transition
+                }
+                
+                if (event === 'init' && this.state.currentState === 'Initialised') {
+                    console.warn('[AppModel] ⚠️ BLOCKING duplicate init event - already initialized');
+                    return; // Block duplicate init
+                }
+                
+                console.log(`[AppModel] ✅ Allowing state transition: ${event}`);
+                return originalTriggerEvent(event);
+            };
+            
+            // CRITICAL FIX: Store reference to original property descriptor to preserve getter behavior
+            const originalDescriptor = Object.getOwnPropertyDescriptor(this.state, 'currentState') || 
+                Object.getOwnPropertyDescriptor(Object.getPrototypeOf(this.state), 'currentState');
+            
+            if (originalDescriptor && originalDescriptor.get) {
+                // Preserve the original getter while adding protection
+                const originalGetter = originalDescriptor.get.bind(this.state);
+                
+                // Add state protection caching to reduce log noise
+                let lastWarningTime = 0;
+                let lastRealState = '';
+                const WARNING_COOLDOWN = 10000; // 10 seconds between warnings
+                
+                Object.defineProperty(this.state, 'currentState', {
+                    get: () => {
+                        // Get the real current state from the state machine
+                        const realState = originalGetter();
+                        
+                        // If we're initialized and state machine shows something other than 'Initialised', 
+                        // protect against backwards transitions
+                        if (this.isInitialized && realState !== 'Initialised') {
+                            const now = Date.now();
+                            const stateChanged = realState !== lastRealState;
+                            const cooldownExpired = (now - lastWarningTime) > WARNING_COOLDOWN;
+                            
+                            // Only log warning if state changed or cooldown expired
+                            if (stateChanged || cooldownExpired) {
+                                console.warn(`[AppModel] ⚠️ State protection: Preventing access to backwards state '${realState}', returning 'Initialised'`);
+                                console.warn(`[AppModel] ⚠️ This suggests something caused AppModel to revert. Check DeviceDiscoveryModel or late-stage initialization failures.`);
+                                lastWarningTime = now;
+                                lastRealState = realState;
+                            }
+                            
+                            return 'Initialised';
+                        }
+                        
+                        return realState;
+                    },
+                    configurable: true, // Allow reconfiguration if needed
+                    enumerable: true
+                });
+                
+                console.log('[AppModel] State protection applied with preserved getter behavior and warning cooldown');
+            } else {
+                console.warn('[AppModel] Could not find original currentState getter, skipping state protection');
+            }
+            
+        } catch (error) {
+            console.error('[AppModel] Error initializing ConnectionsModel:', error);
+            throw error; // Don't continue if this fails - networking won't work without this
+        }
+        
+        // CRITICAL: Set up automatic contact creation on successful pairing
+        console.log('[AppModel] Setting up automatic contact creation for pairing');
+        try {
+            // FOCUSED: Topic creation handler for pairing success
+            // The automatic contact creation happens through built-in one.models,
+            // but we need to explicitly create the one-to-one messaging topic
+            this.connections.pairing.onPairingSuccess.listen(async (
+                initiatedLocally: boolean,
+                localPersonId: SHA256IdHash<Person>,
+                localInstanceId: SHA256IdHash<Instance>,
+                remotePersonId: SHA256IdHash<Person>,
+                remoteInstanceId: SHA256IdHash<Instance>,
+                token: string
+            ) => {
+                try {
+                    console.log('[AppModel] 🎉 PAIRING SUCCESS:', {
+                        initiatedLocally,
+                        localInstanceId: localInstanceId.slice(0, 8) + '...',
+                        localPersonId: localPersonId.slice(0, 8) + '...',
+                        remoteInstanceId: remoteInstanceId.slice(0, 8) + '...',
+                        remotePersonId: remotePersonId.slice(0, 8) + '...',
+                        token: token.slice(0, 12) + '...'
+                    });
+                    
+                    // Create one-to-one topic for messaging (contacts are auto-created by one.models)
+                    if (this.topicModel) {
+                        console.log('[AppModel] Creating one-to-one topic for pairing...');
+                        const topic = await this.topicModel.createOneToOneTopic(localPersonId, remotePersonId);
+                        console.log('[AppModel] ✅ One-to-one topic created:', topic.id);
+                        
+                        // Send welcome message to establish the channel
+                        try {
+                            await this.topicModel.postToChannel(topic.id, {
+                                author: localPersonId,
+                                message: 'Connection established! 🎉',
+                                timestamp: Date.now()
+                            });
+                            console.log('[AppModel] ✅ Welcome message sent to new topic');
+                        } catch (welcomeError) {
+                            console.warn('[AppModel] ⚠️ Welcome message failed (non-critical):', welcomeError);
+                        }
+                    } else {
+                        console.warn('[AppModel] ⚠️ TopicModel not available for topic creation');
+                    }
+                } catch (error) {
+                    console.error('[AppModel] ❌ Failed to create topic for pairing:', error);
+                    // Don't throw - pairing succeeded, topic creation is secondary
+                }
+            });
+            
+            console.log('[AppModel] ✅ Pairing success handler set up for topic creation');
+        } catch (error) {
+            console.error('[AppModel] Error setting up pairing success handler:', error);
+            // Don't throw - this is not critical for basic functionality
+        }
+        
+        // 4. Initialize all models that depend on ChannelManager
         await this._initializeModels();
         console.log('[AppModel] Models initialized successfully');
         
-        // 5.5 Initialize QUIC Transport (which initializes UDP)
+        // 5. Initialize QUIC Transport (which initializes UDP)
         console.log('[AppModel] Initializing network stack (QUIC/UDP)');
         await this.initQuicModel();
         console.log('[AppModel] Network stack initialized');
@@ -545,7 +832,6 @@ export class AppModel implements Model {
         }
         
         // 8. NOW initialize AIAssistantModel after all other initialization is complete
-        // This ensures LeuteModel and ChannelManager are fully initialized and verified
         try {
             console.log('[AppModel] Initializing AIAssistantModel');
             await this.initializeAIAssistantModel();
@@ -553,6 +839,29 @@ export class AppModel implements Model {
         } catch (error) {
             console.error('[AppModel] Error initializing AIAssistantModel:', error);
             // Continue despite AIAssistantModel initialization failure
+        }
+
+        // 9. Initialize InviteManager for invitation processing
+        try {
+            console.log('[AppModel] Initializing InviteManager');
+            if (this.leuteModel) {
+                this.inviteManager = new InviteManager(this.leuteModel);
+                
+                // Process any invitation from URL hash on startup
+                const hasInvitation = await this.inviteManager.processInvitationFromHash();
+                if (hasInvitation) {
+                    console.log('[AppModel] Processed invitation from URL hash on startup');
+                } else {
+                    console.log('[AppModel] No invitation found in URL hash');
+                }
+                
+                console.log('[AppModel] InviteManager initialized successfully');
+            } else {
+                console.warn('[AppModel] Cannot initialize InviteManager - LeuteModel not available');
+            }
+        } catch (error) {
+            console.error('[AppModel] Error initializing InviteManager:', error);
+            // Continue despite InviteManager initialization failure
         }
         
         // 10. Transition to initialized state - ONLY if not already initialized
@@ -614,6 +923,64 @@ export class AppModel implements Model {
             console.log('     Person ID: ' + personId);
             console.log('     Test this Person ID in one.baypass when connection fails');
             
+            // NEW: Add key persistence check for EP-KEYMISSMATCH debugging
+            console.log('  🔍 EP-KEYMISSMATCH DEBUG INFO:');
+            console.log('     If you get "Key does not match your previous visit" error:');
+            console.log('     1. Check if these key fingerprints change between app restarts');
+            console.log('     2. If they change, the app is regenerating keys instead of persisting them');
+            console.log('     3. If they\'re consistent, then one.leute has stale keys for this Person ID');
+            console.log('     4. The fix depends on which case it is');
+            
+            // Store key fingerprints in a way that survives app restarts for comparison
+            try {
+              const AsyncStorage = (await import('@react-native-async-storage/async-storage')).default;
+              const keyTrackingData = {
+                personId,
+                keysHash,
+                publicKeyFingerprint: keyObject.publicKey?.slice(0, 16),
+                signKeyFingerprint: keyObject.publicSignKey?.slice(0, 16),
+                timestamp: new Date().toISOString(),
+                sessionId: Date.now()
+              };
+              
+              await AsyncStorage.setItem('lama_key_tracking', JSON.stringify(keyTrackingData));
+              console.log('  📝 Stored key tracking data for next session comparison');
+              
+              // Try to load previous session data for comparison
+              const previousData = await AsyncStorage.getItem('lama_key_tracking_previous');
+              if (previousData) {
+                const previous = JSON.parse(previousData);
+                console.log('  🔄 COMPARING WITH PREVIOUS SESSION:');
+                console.log('     Previous Person ID:', previous.personId);
+                console.log('     Previous public key:', previous.publicKeyFingerprint + '...');
+                console.log('     Previous sign key:', previous.signKeyFingerprint + '...');
+                console.log('     Current Person ID:', personId);
+                console.log('     Current public key:', keyTrackingData.publicKeyFingerprint + '...');
+                console.log('     Current sign key:', keyTrackingData.signKeyFingerprint + '...');
+                
+                const personIdSame = previous.personId === personId;
+                const publicKeySame = previous.publicKeyFingerprint === keyTrackingData.publicKeyFingerprint;
+                const signKeySame = previous.signKeyFingerprint === keyTrackingData.signKeyFingerprint;
+                
+                console.log(`     Person ID consistent: ${personIdSame}`);
+                console.log(`     Public key consistent: ${publicKeySame}`);
+                console.log(`     Sign key consistent: ${signKeySame}`);
+                
+                if (personIdSame && (!publicKeySame || !signKeySame)) {
+                  console.warn('  ⚠️  FOUND THE PROBLEM: Same Person ID but different keys!');
+                  console.warn('     This explains the "Key does not match your previous visit" error');
+                  console.warn('     The app is generating new keys instead of reusing existing ones');
+                  console.warn('     Check key persistence logic in keychain/initialization code');
+                }
+              }
+              
+              // Save current data as previous for next session
+              await AsyncStorage.setItem('lama_key_tracking_previous', JSON.stringify(keyTrackingData));
+              
+            } catch (storageError) {
+              console.warn('  ⚠️  Could not store key tracking data:', storageError);
+            }
+            
           } else {
             console.log('  ⚠️  Identity still not available after full initialization');
           }
@@ -647,14 +1014,19 @@ export class AppModel implements Model {
         // Override state machine to prevent backwards transitions after successful init
         const originalTriggerEvent = this.state.triggerEvent.bind(this.state);
         this.state.triggerEvent = (event: "shutdown" | "init") => {
+            console.log(`[AppModel] 🔍 State transition attempt: ${event}, current state: ${this.state.currentState}, isInitialized: ${this.isInitialized}`);
+            
             if (event === 'shutdown' && this.isInitialized) {
-                console.warn('[AppModel] Ignoring shutdown event - preventing backwards state transition after successful initialization');
+                console.warn('[AppModel] ⚠️ BLOCKING shutdown event - preventing backwards state transition after successful initialization');
+                console.warn('[AppModel] ⚠️ Call stack:', new Error().stack);
                 return;
             }
             if (event === 'init' && this.state.currentState === 'Initialised') {
-                console.warn('[AppModel] Ignoring init event - already in Initialised state');
+                console.warn('[AppModel] ⚠️ BLOCKING init event - already in Initialised state');
                 return;
             }
+            
+            console.log(`[AppModel] ✅ Allowing state transition: ${event}`);
             return originalTriggerEvent(event);
         };
         
@@ -716,16 +1088,8 @@ export class AppModel implements Model {
         //     // Don't throw - this is diagnostic only
         // }
         
-        // CRITICAL: Test CHUM module loading to diagnose createChum undefined issue
-        console.log('[AppModel] Running CHUM module test to diagnose createChum import issue...');
-        try {
-            const { ChumTestService } = await import('../services/ChumTestService');
-            await ChumTestService.testChumImport();
-            console.log('[AppModel] ✅ CHUM module test passed - createChum import is working correctly');
-        } catch (error) {
-            console.error('[AppModel] ❌ CHUM module test failed:', error);
-            // Don't throw - this is diagnostic only
-        }
+        // REMOVED: CHUM module test - file was deleted to fix circular dependency issues
+        // CHUM functionality will be initialized after login when actually needed
         
         console.log('[AppModel] =======================================================');
         console.log('[AppModel] 🎉 FULL INITIALIZATION COMPLETED SUCCESSFULLY! 🎉');

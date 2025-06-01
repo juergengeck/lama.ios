@@ -1,0 +1,315 @@
+# LAMA.ONE - Local Federated AI Chat Platform
+## Product Requirements Document
+
+<context>
+# Overview  
+LAMA.ONE is a revolutionary local federated chat platform where AI models serve as first-class citizens alongside human users. Built on the proven one.core/one.models architecture, it enables private, decentralized conversations with local AI agents while maintaining complete data sovereignty and offline-first operation.
+
+The platform leverages local LLM inference, peer-to-peer networking, and cryptographic identity management to create a new paradigm where AI agents can participate naturally in conversations, form relationships, and contribute meaningfully to group discussions - all without relying on centralized servers or cloud services.
+
+# Core Features  
+## Local AI Citizens
+- **AI Identity Management**: AI models have their own cryptographic identities, profiles, and can form relationships with humans and other AIs
+- **Local LLM Inference**: Complete AI processing happens locally using llama.rn for privacy and autonomy
+- **AI-Human Conversations**: Natural conversation flows where AIs participate as equal participants in chat topics
+- **Model Marketplace**: Import, manage, and share AI models within the federated network
+
+## Federated Chat Network
+- **Peer-to-Peer Connectivity**: Direct device-to-device communication using QUIC/UDP protocols
+- **Local Mesh Networking**: Bluetooth Low Energy support for offline local networks
+- **Cross-Platform Sync**: Real-time synchronization across devices without central servers
+- **End-to-End Encryption**: Military-grade cryptographic security for all communications
+
+## Data Sovereignty
+- **Local-First Architecture**: All data stored locally with optional peer sharing
+- **CRDT Conflict Resolution**: Automatic handling of distributed data conflicts
+- **Offline Operation**: Full functionality without internet connectivity
+- **Zero-Trust Security**: Cryptographic verification of all identities and communications
+
+# User Experience  
+## User Personas
+- **Privacy-Conscious Users**: Individuals who want AI assistance without data surveillance
+- **Developers/Researchers**: Technical users building on the platform or studying AI behavior
+- **Community Groups**: Teams wanting private AI-assisted collaboration
+- **AI Enthusiasts**: Users experimenting with local LLMs and AI personalities
+
+## Key User Flows
+### AI Onboarding Flow
+1. User discovers and imports an AI model file
+2. System creates cryptographic identity for the AI
+3. User configures AI personality and capabilities
+4. AI joins the user's contact list as a "Someone"
+5. User can start conversations with the AI immediately
+
+### Federated Connection Flow
+1. Users discover each other via local discovery or pairing codes
+2. Cryptographic handshake establishes secure connection
+3. Users can share AI models and join group conversations
+4. AIs from different users can interact in shared topics
+
+### Group AI Conversations
+1. Multiple humans and AIs participate in the same topic
+2. Each participant (human or AI) has a distinct identity
+3. Conversation flows naturally with AI contributions
+4. Full conversation history maintained locally for all participants
+
+## UI/UX Considerations
+- **Unified Contact List**: Humans and AIs displayed together as "Someones"
+- **Visual AI Distinction**: Clear indicators for AI vs human participants
+- **Model Management Interface**: Easy import, configuration, and management of AI models
+- **Connection Status**: Real-time indication of federated connection health
+- **Privacy Controls**: Granular control over data sharing and AI model access
+</context>
+
+<PRD>
+# Technical Architecture  
+## System Components
+### Core Infrastructure (one.core/one.models)
+- **ObjectRecipes**: Type system for all data structures (Person, Profile, Someone, Topic, Message)
+- **ChannelManager**: Real-time communication channels with CRDT synchronization
+- **LeuteModel**: Identity and contact management for humans and AIs
+- **ConnectionsModel**: Federated peer-to-peer connection management
+- **TopicModel**: Chat rooms supporting mixed human/AI participation
+
+### AI Integration Layer
+- **LlamaModel**: Direct interface to llama.rn native module for local inference
+- **LLMManager**: AI model metadata, storage, and lifecycle management
+- **AIAssistantModel**: Coordination between chat topics and AI responses
+- **AI Identity System**: Cryptographic identity creation and management for AI models
+
+### Native Networking Stack
+- **QuicModel**: High-performance UDP/QUIC transport for federated communication
+- **DeviceDiscoveryModel**: Local device discovery and peer connection establishment
+- **BleModel** (Planned): Bluetooth Low Energy for offline mesh networking
+- **PairingService**: Secure cryptographic handshake for new connections
+
+### Platform Integration
+- **React Native TurboModules**: High-performance native code integration
+- **Expo Prebuild Architecture**: Clean separation of native modules and JS code
+- **Cross-Platform Compatibility**: iOS and Android support with platform-specific optimizations
+
+## Data Models
+### AI Citizen Structure
+```typescript
+interface LLM {
+  $type$: 'LLM';
+  name: string;
+  personId: string;           // Cryptographic identity for the AI
+  filename: string;           // Local model file path
+  modelType: 'local';
+  capabilities: Array<'chat' | 'inference'>;
+  
+  // Model parameters
+  temperature: number;
+  maxTokens: number;
+  contextSize: number;
+  
+  // Metadata
+  active: boolean;
+  lastUsed: string;
+  usageCount: number;
+  relationships: string[];    // Connected humans/AIs
+}
+```
+
+### Conversation Participants
+- **Person**: Human users with cryptographic identities
+- **Profile**: User profile information and preferences  
+- **Someone**: Unified contact representation (human or AI)
+- **Topic**: Chat rooms with mixed participation
+- **Message**: Individual messages with sender identity and content
+
+## APIs and Integrations
+### Internal APIs
+- **AI Model Loading**: `LlamaModel.initialize()`, `LlamaModel.generate()`
+- **Identity Management**: `LeuteModel.addSomeoneElse()`, `ProfileModel.constructWithNewProfile()`
+- **Chat Operations**: `TopicModel.sendMessage()`, `ChannelManager.subscribe()`
+- **Connection Management**: `PairingService.initiateConnection()`, `ConnectionsModel.getConnections()`
+
+### External Integration Points
+- **Model Import**: File system integration for importing .gguf model files
+- **Network Discovery**: Platform networking APIs for peer discovery
+- **Cryptographic Services**: Device keychain for secure key storage
+- **Background Processing**: Platform background execution for message handling
+
+## Infrastructure Requirements
+### Local Device Requirements
+- **iOS 15+ / Android API 23+**: Modern platform support for native modules
+- **4GB+ RAM**: Sufficient memory for local LLM inference
+- **2GB+ Storage**: Space for AI models and local data
+- **Network Capability**: WiFi or mobile data for federated connections
+
+### Networking Infrastructure
+- **UDP Port 49497**: Designated port for QUIC protocol communication
+- **Local Network Discovery**: mDNS/Bonjour for same-network device discovery
+- **NAT Traversal**: STUN/TURN support for cross-network connections
+- **Bluetooth LE**: Local mesh networking when internet unavailable
+
+# Development Roadmap  
+## Phase 1: AI Foundation (MVP)
+### Core AI Integration
+- [ ] Complete llama.rn native module integration with TurboModule architecture
+- [ ] Implement LlamaModel with proper initialization, text generation, and cleanup
+- [ ] Create AI identity system with cryptographic Person/Profile/Someone creation
+- [ ] Establish AI-to-contact relationships through LeuteModel integration
+- [ ] Basic chat interface with single AI model conversations
+
+### Essential Infrastructure  
+- [ ] Stabilize one.core object creation patterns for consistent AI identities
+- [ ] Implement proper error handling and model validation
+- [ ] Create model import and management UI
+- [ ] Basic conversation interface with AI response generation
+- [ ] Local model storage and metadata management
+
+**Success Criteria**: Users can import a local AI model, create conversations, and chat naturally with AI agents that maintain persistent identities.
+
+## Phase 2: Federated Networking
+### Peer-to-Peer Foundation
+- [ ] Complete QuicModel implementation with reliable UDP transport
+- [ ] Implement DeviceDiscoveryModel for local network device discovery
+- [ ] Stabilize PairingService for secure connection establishment
+- [ ] ConnectionsModel integration for persistent peer relationships
+- [ ] Cross-device AI model sharing capabilities
+
+### Multi-User Chat Support
+- [ ] TopicModel enhancement for mixed human/AI participation
+- [ ] ChannelManager CRDT synchronization for distributed conversations  
+- [ ] Conflict resolution for concurrent message delivery
+- [ ] Real-time status indicators for connection health
+- [ ] Group conversation management interface
+
+**Success Criteria**: Users can discover and connect to peers, share AI models across devices, and participate in group conversations with multiple humans and AIs.
+
+## Phase 3: Advanced AI Capabilities
+### Enhanced AI Features
+- [ ] Multiple AI model support in single conversations
+- [ ] AI personality configuration and customization
+- [ ] AI-to-AI communication and interaction patterns
+- [ ] Context sharing between AI models
+- [ ] Advanced prompt engineering and conversation flow control
+
+### Model Ecosystem
+- [ ] AI model marketplace and discovery
+- [ ] Model versioning and update management
+- [ ] Community model sharing and ratings
+- [ ] Model performance monitoring and optimization
+- [ ] Custom model fine-tuning support
+
+**Success Criteria**: Rich ecosystem of AI models with distinct personalities that can interact naturally with each other and maintain long-term conversation context.
+
+## Phase 4: Mesh Networking & Autonomy
+### Offline Capabilities
+- [ ] Bluetooth Low Energy mesh networking implementation
+- [ ] Offline conversation synchronization
+- [ ] Local-only AI model operation
+- [ ] Peer-to-peer model distribution over BLE
+- [ ] Autonomous AI operation without human intervention
+
+### Advanced Federation
+- [ ] Cross-platform compatibility with one.leute web interface
+- [ ] Scalable network topology for large federated groups
+- [ ] Advanced cryptographic features and privacy controls
+- [ ] AI agent persistence and autonomous behavior
+- [ ] Integration with external systems and protocols
+
+**Success Criteria**: Fully autonomous AI agents operating in offline mesh networks with sophisticated interaction patterns and persistent behavior.
+
+# Logical Dependency Chain
+## Foundation Layer (Build First)
+1. **Native Module Stability**: Complete llama.rn TurboModule implementation with proper Promise handling
+2. **AI Identity Creation**: Reliable Person/Profile/Someone object creation for AI models
+3. **Basic AI Chat**: Single-user AI conversations with persistent model identities
+4. **Model Management**: Import, storage, and lifecycle management of local AI models
+
+## Networking Layer (Build Second)  
+5. **UDP/QUIC Transport**: Stable peer-to-peer communication foundation
+6. **Device Discovery**: Local network device discovery and connection establishment
+7. **Secure Pairing**: Cryptographic handshake and connection establishment
+8. **Basic Federation**: Two-device communication with AI model sharing
+
+## Collaboration Layer (Build Third)
+9. **Multi-User Topics**: Group conversations with mixed human/AI participation
+10. **Real-Time Sync**: CRDT-based synchronization of conversation state
+11. **AI Interaction**: AI-to-AI communication within group conversations
+12. **Connection Management**: Robust handling of connection state and recovery
+
+## Enhancement Layer (Build Fourth)
+13. **Advanced AI Features**: Personality customization, context sharing, autonomous behavior
+14. **Mesh Networking**: Bluetooth LE support for offline operation
+15. **Model Ecosystem**: Marketplace, versioning, and community features
+16. **Cross-Platform Integration**: Compatibility with one.leute and external systems
+
+# Risks and Mitigations  
+## Technical Challenges
+### AI Model Integration Complexity
+- **Risk**: Native module integration issues, memory management problems, model loading failures
+- **Mitigation**: Incremental testing, comprehensive error handling, fallback mechanisms for model failures
+- **Current Status**: Partial implementation with known issues in TurboModule registration
+
+### Object Relationship Management  
+- **Risk**: Inconsistent Person/Profile/Someone creation leading to orphaned AI identities
+- **Mitigation**: Strict creation sequence validation, automated relationship verification, comprehensive testing of object creation patterns
+- **Current Status**: Known issues with missing private keys and object creation sequence
+
+### Federated Networking Reliability
+- **Risk**: Connection failures, NAT traversal issues, synchronization conflicts
+- **Mitigation**: Robust retry mechanisms, fallback protocols, comprehensive connection state management
+- **Current Status**: Basic QUIC implementation working, pairing service has recent fixes
+
+## Product-Market Fit
+### Privacy-First AI Adoption
+- **Risk**: Users may prefer convenience of cloud AI over local complexity
+- **Mitigation**: Emphasize privacy benefits, provide smooth onboarding experience, demonstrate unique AI interaction capabilities
+- **Strategy**: Target privacy-conscious early adopters and demonstrate clear value proposition
+
+### Technical Complexity Barrier
+- **Risk**: Model import and management too complex for average users  
+- **Mitigation**: Simplified model marketplace, one-click installations, guided setup process
+- **Strategy**: Focus on developer/enthusiast community first, then simplify for broader adoption
+
+## Resource Constraints
+### Device Performance Requirements
+- **Risk**: Local AI inference too demanding for mobile devices
+- **Mitigation**: Model size optimization, efficient memory management, progressive enhancement based on device capabilities
+- **Strategy**: Support range of model sizes from lightweight to high-capability
+
+### Development Complexity
+- **Risk**: Complex architecture delays delivery and increases bugs
+- **Mitigation**: Incremental development approach, extensive testing at each phase, clear architectural boundaries
+- **Strategy**: Build minimal viable features first, add complexity only when foundation is stable
+
+# Appendix  
+## Research Findings
+### Local AI Performance
+- Modern mobile devices can run 7B parameter models effectively
+- Memory usage optimization critical for stable operation
+- Quantized models provide good performance/quality tradeoff
+
+### Federated Networking Patterns
+- QUIC protocol provides superior performance for real-time communication
+- Local discovery protocols essential for seamless device pairing
+- CRDT synchronization enables robust distributed state management
+
+### AI Identity and Relationships
+- Cryptographic identities enable verifiable AI authenticity
+- Persistent AI personalities require careful context management
+- AI-to-AI interaction patterns show emergent collaborative behaviors
+
+## Technical Specifications
+### Supported AI Model Formats
+- **GGUF Format**: Primary support for llama.cpp compatible models
+- **Quantization Levels**: Q4_0, Q4_1, Q8_0 for different performance/quality tradeoffs
+- **Model Sizes**: 1B to 70B parameters (device capability dependent)
+
+### Cryptographic Standards
+- **Ed25519**: Digital signatures for identity verification
+- **X25519**: Key exchange for secure communication  
+- **ChaCha20-Poly1305**: Symmetric encryption for message content
+- **HKDF**: Key derivation for session keys
+
+### Network Protocols
+- **QUIC over UDP**: Primary transport for federated communication
+- **mDNS/Bonjour**: Local network device discovery
+- **Bluetooth LE**: Offline mesh networking (planned)
+- **WebRTC Data Channels**: Fallback for NAT traversal (future consideration)
+</PRD> 

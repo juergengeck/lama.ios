@@ -82,7 +82,7 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
   const handleImagePick = async () => {
     closeMenu();
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
     });
 
     if (!result.canceled && result.assets) {
@@ -103,7 +103,7 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
     }
 
     const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
     });
 
     if (!result.canceled && result.assets) {

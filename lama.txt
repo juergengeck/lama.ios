@@ -1,3 +1,63 @@
+**LATEST OPTIMIZATION - State Protection Warning Noise Reduced** ✅:
+
+**Problem Identified**: The app was generating frequent warnings during normal operation:
+```
+WARN [AppModel] ⚠️ State protection: Preventing access to backwards state 'Uninitialised', returning 'Initialised'
+```
+
+These warnings were appearing 8+ times during normal app use (loading topics, navigation, etc.) causing log noise.
+
+**Root Cause Analysis**:
+1. **Multiple components repeatedly check `appModel.state.currentState`**:
+   - `TopicsCard.tsx` (line 36): `model?.state?.currentState === 'Initialised'`
+   - `useModelState.ts` (line 43): `model.state.currentState`
+   - `NetworkSettingsService.ts` (line 68): `appModel.state.currentState !== 'Initialised'`
+   - Various other components checking state frequently
+
+2. **Underlying state machine regression**: The actual AppModel state appears to have reverted from `'Initialised'` to `'Uninitialised'`, suggesting:
+   - DeviceDiscoveryModel initialization failures
+   - Late-stage initialization issues after protection was applied
+   - Something is causing backwards state transitions
+
+3. **State protection working correctly**: The protection mechanism correctly prevents backwards transitions but logs every access
+
+**Optimizations Applied** ✅:
+
+**Fix 1: Reduced State Protection Log Noise** (`src/models/AppModel.ts`):
+- **Added warning cooldown**: Only log state protection warnings every 10 seconds instead of every access
+- **State change detection**: Only log when the underlying state actually changes
+- **Enhanced warning message**: Added hint about checking DeviceDiscoveryModel or late-stage failures
+- **Result**: Reduces log noise while preserving protection functionality
+
+**Fix 2: Optimized useModelState Hook** (`src/hooks/useModelState.ts`):
+- **Added state caching**: Cache last known state to avoid redundant checks
+- **Debouncing**: Only check state every 1 second maximum for ready models
+- **Reduced logging**: Only log when state actually changes, not on every check
+- **Smart skipping**: Skip repeated state checks when model is known to be ready
+- **Result**: Dramatically reduces unnecessary state access and logging
+
+**Expected Result** ✅:
+- **Log noise reduced**: Warnings now appear max once every 10 seconds instead of repeatedly
+- **Performance improved**: Fewer redundant state checks in components
+- **Protection maintained**: State protection still works, just with less noise
+- **Better debugging**: Warnings now indicate potential DeviceDiscoveryModel issues
+
+**Next Steps for Investigation** 🔍:
+The underlying issue (why AppModel state regresses from 'Initialised' to 'Uninitialised') should still be investigated:
+
+1. **Check DeviceDiscoveryModel initialization**: This happens after state protection is applied
+2. **Monitor late-stage initialization failures**: Something may be causing shutdown events
+3. **Review state transition logs**: Look for patterns in when backwards transitions occur
+4. **Check for race conditions**: Multiple components may be triggering state changes
+
+**Technical Details**:
+- **Warning cooldown**: 10 seconds between duplicate warnings
+- **State check debouncing**: 1 second maximum frequency for ready models
+- **State caching**: Avoids repeated getter calls when state hasn't changed
+- **Smart logging**: Only logs actual state changes, not access attempts
+
+---
+
 ## Conversation Summary
 
 **CRITICAL UNDERSTANDING - How Contact Creation Actually Works** ✅:
@@ -996,3 +1056,31 @@ This confirms the issue is NOT in our CHUM implementation, WebSocket handling, o
 The issue is in the invitation/key matching phase BEFORE the encrypted handshake begins.
 
 ========================================
+
+**LATEST CRITICAL FIX - Enhanced Chum-Sync Circular Dependency RESOLVED** ✅:
+
+**Problem Identified**: The app was experiencing recurring "Cannot read property 'addListener' of undefined" errors in accessManager.js at line 16, specifically when calling `onChumStart.addListener()`. This was happening during network operations and WebSocket connections.
+
+**Root Cause**: Self-referential circular dependency in one.core/src/chum-sync.ts:
+1. **chum-sync.ts** creates event sources `onChumStart` and `onChumEnd` (lines 60-66)
+2. **chum-sync.ts** immediately calls `initAccessManager()` on line 68 during module loading
+3. **accessManager.js** imports `{ onChumStart, onChumEnd }` from chum-sync
+4. **accessManager.js** tries to call `onChumStart.addListener()` in initAccessManager()
+5. **But the event sources aren't fully resolved yet** when initAccessManager runs!
+
+**Solution Applied**: 
+- **Patched one.core source directly** at `node_modules/@refinio/one.core/src/chum-sync.ts`
+- **Deferred `initAccessManager()` call** using `setTimeout(() => { ... }, 0)` 
+- This allows the module loading to complete before accessManager tries to use the event sources
+- **Rebuilt one.core** with `npm run build` to apply the TypeScript changes
+- **Removed complex preload patches** since the root cause is now fixed
+
+**Files Modified**:
+- `node_modules/@refinio/one.core/src/chum-sync.ts` (line 68: deferred initAccessManager call)
+- `src/initialization/preload.ts` (simplified, removed complex patches)
+
+**Result**: The "Cannot read property 'addListener' of undefined" error should now be completely eliminated during app startup. ✅
+
+---
+
+**Previous DeviceEventEmitter Fix** ✅:

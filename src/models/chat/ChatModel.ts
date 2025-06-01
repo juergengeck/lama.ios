@@ -478,44 +478,47 @@ export class ChatModel {
     }
 
     try {
-      // Get current user ID
-      const myId = await this.leuteModel.myMainIdentity();
-      if (!myId) {
-        throw new Error('No user identity available');
-      }
-
-      // Get the topic and channel ID
       const topicId = this.currentTopicRoom.topic.id;
       console.log(`[ChatModel.sendMessage] Sending message to topic ${topicId}`);
 
-      // Check if channel exists and create it if it doesn't
+      // Determine the proper channel owner like one.leute does
+      let channelOwner: SHA256IdHash<Person> | undefined = undefined;
+      
       try {
-        console.log(`[ChatModel.sendMessage] Verifying channel exists for topic ${topicId}`);
-        const channelExists = await this.channelManager.hasChannel(topicId, myId);
+        // Get matching channel infos to determine the proper owner
+        const channelInfos = await this.channelManager.getMatchingChannelInfos({channelId: topicId});
+        const myPersonId = await this.leuteModel.myMainIdentity();
         
-        if (!channelExists) {
-          console.log(`[ChatModel.sendMessage] Channel ${topicId} does not exist, creating it`);
-          await this.channelManager.createChannel(topicId, myId);
-          console.log(`[ChatModel.sendMessage] Channel ${topicId} created successfully`);
-        } else {
-          console.log(`[ChatModel.sendMessage] Channel ${topicId} exists`);
+        // Use one.leute's owner priority logic:
+        // 1. myPersonId (if any channel is owned by me)
+        // 2. any existing owner (if not undefined) 
+        // 3. undefined (meaning no owner)
+        for (const channelInfo of channelInfos) {
+          if (channelInfo.owner === myPersonId) {
+            channelOwner = myPersonId;
+            console.log(`[ChatModel.sendMessage] Using my identity as channel owner: ${myPersonId?.toString().substring(0, 8)}`);
+            break;
+          } else if (channelOwner === undefined) {
+            channelOwner = channelInfo.owner;
+            console.log(`[ChatModel.sendMessage] Using existing channel owner: ${channelInfo.owner?.toString().substring(0, 8) || 'undefined'}`);
+          }
         }
-      } catch (channelError) {
-        console.error(`[ChatModel.sendMessage] Error checking/creating channel:`, channelError);
-        // Continue anyway - the postToChannel call will fail if the channel really doesn't exist
+        
+        console.log(`[ChatModel.sendMessage] Final channel owner determined: ${channelOwner?.toString().substring(0, 8) || 'undefined'}`);
+      } catch (ownerError) {
+        console.warn(`[ChatModel.sendMessage] Error determining channel owner, will use undefined:`, ownerError);
+        channelOwner = undefined;
       }
 
-      // Create message object with certificate using the helper function
-      const message = await createUserMessageWithCertificate(text, myId);
+      // Use TopicRoom.sendMessage with the correct parameter order
+      // TopicRoom.sendMessage(message, author, channelOwner)
+      // - message: the text to send
+      // - author: the sender (should be my main identity, not undefined)
+      // - channelOwner: the channel owner (properly determined above)
+      const myPersonId = await this.leuteModel.myMainIdentity();
+      await this.currentTopicRoom.sendMessage(text, myPersonId, channelOwner);
 
-      // Send to channel
-      await this.channelManager.postToChannel(
-        topicId,
-        message,
-        myId, // Add the channelOwner explicitly
-        undefined, // metadata
-        myId // author
-      );
+      console.log(`[ChatModel.sendMessage] Message sent successfully to topic ${topicId}`);
 
       // Refresh messages to include the new one
       await this.refreshMessages();
@@ -550,44 +553,53 @@ export class ChatModel {
     }
 
     try {
-      // Get current user ID
-      const myId = await this.leuteModel.myMainIdentity();
-      if (!myId) {
-        throw new Error('No user identity available');
-      }
-
-      // Get the topic and channel ID
       const topicId = this.currentTopicRoom.topic.id;
       console.log(`[ChatModel.sendMessageWithAttachments] Sending message to topic ${topicId}`);
 
-      // Check if channel exists and create it if it doesn't
+      // Determine the proper channel owner like one.leute does
+      let channelOwner: SHA256IdHash<Person> | undefined = undefined;
+      
       try {
-        console.log(`[ChatModel.sendMessageWithAttachments] Verifying channel exists for topic ${topicId}`);
-        const channelExists = await this.channelManager.hasChannel(topicId, myId);
+        // Get matching channel infos to determine the proper owner
+        const channelInfos = await this.channelManager.getMatchingChannelInfos({channelId: topicId});
+        const myPersonId = await this.leuteModel.myMainIdentity();
         
-        if (!channelExists) {
-          console.log(`[ChatModel.sendMessageWithAttachments] Channel ${topicId} does not exist, creating it`);
-          await this.channelManager.createChannel(topicId, myId);
-          console.log(`[ChatModel.sendMessageWithAttachments] Channel ${topicId} created successfully`);
-        } else {
-          console.log(`[ChatModel.sendMessageWithAttachments] Channel ${topicId} exists`);
+        // Use one.leute's owner priority logic:
+        // 1. myPersonId (if any channel is owned by me)
+        // 2. any existing owner (if not undefined) 
+        // 3. undefined (meaning no owner)
+        for (const channelInfo of channelInfos) {
+          if (channelInfo.owner === myPersonId) {
+            channelOwner = myPersonId;
+            console.log(`[ChatModel.sendMessageWithAttachments] Using my identity as channel owner: ${myPersonId?.toString().substring(0, 8)}`);
+            break;
+          } else if (channelOwner === undefined) {
+            channelOwner = channelInfo.owner;
+            console.log(`[ChatModel.sendMessageWithAttachments] Using existing channel owner: ${channelInfo.owner?.toString().substring(0, 8) || 'undefined'}`);
+          }
         }
-      } catch (channelError) {
-        console.error(`[ChatModel.sendMessageWithAttachments] Error checking/creating channel:`, channelError);
-        // Continue anyway - the postToChannel call will fail if the channel really doesn't exist
+        
+        console.log(`[ChatModel.sendMessageWithAttachments] Final channel owner determined: ${channelOwner?.toString().substring(0, 8) || 'undefined'}`);
+      } catch (ownerError) {
+        console.warn(`[ChatModel.sendMessageWithAttachments] Error determining channel owner, will use undefined:`, ownerError);
+        channelOwner = undefined;
       }
 
-      // Create message object with certificate using the helper function
-      const message = await createUserMessageWithCertificate(text || '', myId, attachmentHashes || []);
-
-      // Send to channel
-      await this.channelManager.postToChannel(
-        topicId,
-        message,
-        myId, // Add the channelOwner explicitly
-        undefined, // metadata
-        myId // author
+      // Use TopicRoom.sendMessageWithAttachmentAsHash with the correct parameter order
+      // sendMessageWithAttachmentAsHash(message, attachments, author, channelOwner)
+      // - message: the text to send  
+      // - attachments: array of attachment hashes
+      // - author: the sender (should be my main identity)
+      // - channelOwner: the channel owner (properly determined above)
+      const myPersonId = await this.leuteModel.myMainIdentity();
+      await this.currentTopicRoom.sendMessageWithAttachmentAsHash(
+        text || '', 
+        attachmentHashes || [], 
+        myPersonId, // author (my main identity, not undefined)
+        channelOwner // proper channel owner
       );
+
+      console.log(`[ChatModel.sendMessageWithAttachments] Message with attachments sent successfully to topic ${topicId}`);
 
       // Refresh messages to include the new one
       await this.refreshMessages();

@@ -1,43 +1,27 @@
-import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
-import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
-import { getLeuteConnectService, LeuteConnectService } from './LeuteConnectService';
-import { getPairingService, PairingService } from './PairingService';
-import { DeviceSettingsService } from './DeviceSettingsService';
 import { ModelService } from './ModelService';
-import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import GroupModel from '@refinio/one.models/lib/models/Leute/GroupModel.js';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 
 /**
- * Network Settings Service
+ * NetworkSettingsService
  * 
- * Centralizes management of all network-related settings:
- * - Device discovery settings
- * - Leute.one connection settings
- * - Pairing and invitations
- * - GlueTopic access rights verification
+ * React interface for network settings and connection operations.
+ * Delegates to ConnectionsModel which is now safely preloaded in phase 1.
+ * 
+ * NOTE: Now that chum-sync loading is fixed, we can safely call ConnectionsModel methods.
  */
 export class NetworkSettingsService {
-  private _deviceSettingsService: DeviceSettingsService | null = null;
-  private _leuteConnectService: LeuteConnectService;
-  private _pairingService: PairingService;
-  
-  // Internal state tracking
-  private _internalLeuteConnected: boolean = false;
-  private _internalDiscoveryEnabled: boolean = false;
-  private _internalAutoConnectEnabled: boolean = false;
-  private _glueTopicAccessVerified: boolean = false;
-  
-  // Events
+  private static _instance: NetworkSettingsService | null = null;
+  private _deviceSettingsService: any = null;
+  private _connectionModelReadyLogged = false;
+
+  // Events for network state changes
   public readonly onNetworkStateChanged = new OEvent<(isConnected: boolean) => void>();
   public readonly onConnectionsChanged = new OEvent<() => void>();
-  public readonly onPairingSuccess = new OEvent<(remotePersonId: SHA256IdHash<Person>) => void>();
-  public readonly onGlueTopicAccessVerified = new OEvent<(success: boolean) => void>();
-  
-  // Singleton instance
-  private static _instance: NetworkSettingsService | null = null;
-  
+  public readonly onDeviceDiscoveryChanged = new OEvent<() => void>();
+
   /**
    * Private constructor - use getInstance() instead
    */
@@ -48,19 +32,11 @@ export class NetworkSettingsService {
       this._deviceSettingsService = appModel.services.get('deviceSettings') || null;
     }
     
-    // Create leute connect service and pairing service
-    this._leuteConnectService = getLeuteConnectService();
-    this._pairingService = getPairingService();
-    
-    // Initial state sync
-    this._syncWithDeviceSettings();
-    
-    // Set up event listeners
-    this.setupEventListeners();
+    console.log('[NetworkSettingsService] Full-featured service initialized - ConnectionsModel preloaded in phase 1');
   }
   
   /**
-   * Get the singleton instance
+   * Get singleton instance
    */
   public static getInstance(): NetworkSettingsService {
     if (!NetworkSettingsService._instance) {
@@ -68,491 +44,483 @@ export class NetworkSettingsService {
     }
     return NetworkSettingsService._instance;
   }
-  
+
   /**
-   * Set up event listeners
+   * Check if ConnectionsModel is ready for use
+   * CRITICAL: This method must not access any ConnectionsModel properties that could trigger chum-sync
    */
-  private setupEventListeners(): void {
-    // Monitor connection state changes
-    const connectionListener = this._leuteConnectService.onConnectionStateChanged.listen(
-      (isConnected: boolean) => {
-        this._internalLeuteConnected = isConnected;
-        this.onNetworkStateChanged.emit(isConnected);
-        
-        // When connection is established, verify GlueTopic access rights
-        if (isConnected) {
-          this.verifyGlueTopicAccess();
-        }
-      }
-    );
+  private isConnectionsModelReady(): boolean {
+    const appModel = ModelService.getModel();
     
-    // Monitor connections changes
-    const connectionsListener = this._leuteConnectService.onConnectionsChanged.listen(
-      () => {
-        this.onConnectionsChanged.emit();
-      }
-    );
+    // Basic existence checks
+    if (!appModel?.connections) {
+      console.log('[NetworkSettingsService] ❌ ConnectionsModel not ready: appModel.connections does not exist');
+      return false;
+    }
     
-    console.log('[NetworkSettingsService] Relying on built-in automatic contact creation via one.models');
+    // Check AppModel initialization state without triggering chum operations
+    if (!appModel.state || appModel.state.currentState !== 'Initialised') {
+      console.log(`[NetworkSettingsService] ❌ ConnectionsModel not ready: AppModel state is '${appModel.state?.currentState}', expected 'Initialised'`);
+      return false;
+    }
     
-    // Monitor connection establishment from pairing service  
-    const pairingConnectionListener = this._pairingService.onConnectionEstablished.listen(
-      async (remotePersonId: SHA256IdHash<Person>) => {
-        console.log(`[NetworkSettingsService] Connection established with person: ${remotePersonId}`);
-        console.log(`[NetworkSettingsService] Contact creation is handled automatically by one.models PairingManager during pairing`);
-        
-        // Verify GlueTopic access rights when a new connection is established
-        this.verifyGlueTopicAccess();
-      }
-    );
-  }
-  
-  /**
-   * Verify GlueTopic access rights to ensure data sharing works correctly
-   */
-  public async verifyGlueTopicAccess(): Promise<boolean> {
     try {
-      console.log('[NetworkSettingsService] Verifying GlueTopic access rights');
+      // Check for ACTUAL available methods on ConnectionsModel, not the wrong ones
+      const hasRequiredMethods = (
+        typeof appModel.connections.enableAllConnections === 'function' &&
+        typeof appModel.connections.init === 'function'
+      );
       
-      const appModel = ModelService.getModel();
-      if (!appModel) {
-        console.error('[NetworkSettingsService] Cannot verify GlueTopic access: AppModel not available');
-        this._glueTopicAccessVerified = false;
-        this.onGlueTopicAccessVerified.emit(false);
+      if (!hasRequiredMethods) {
+        console.log('[NetworkSettingsService] ❌ ConnectionsModel not ready: Required methods missing');
         return false;
       }
       
-      // Check if topicModel is available
-      if (!appModel.topicModel) {
-        console.error('[NetworkSettingsService] Cannot verify GlueTopic access: TopicModel not available');
-        this._glueTopicAccessVerified = false;
-        this.onGlueTopicAccessVerified.emit(false);
-        return false;
+      // Only log success once per session to reduce noise
+      if (!this._connectionModelReadyLogged) {
+        console.log('[NetworkSettingsService] ✅ ConnectionsModel is ready');
+        this._connectionModelReadyLogged = true;
       }
-      
-      // Initialize topics if not already initialized
-      if (!appModel.topicModel.topics) {
-        console.warn('[NetworkSettingsService] TopicModel.topics not available yet, attempting to initialize');
-        try {
-          // Check if the topicModel is initialized (in the proper state)
-          if (appModel.topicModel.state && 
-              appModel.topicModel.state.currentState === 'Uninitialised') {
-            console.log('[NetworkSettingsService] Initializing TopicModel');
-            await appModel.topicModel.init();
-            console.log('[NetworkSettingsService] TopicModel initialized successfully');
-          } else {
-            console.error('[NetworkSettingsService] TopicModel not in expected state for initialization');
-            this._glueTopicAccessVerified = false;
-            this.onGlueTopicAccessVerified.emit(false);
-            return false;
-          }
-        } catch (initError) {
-          console.error('[NetworkSettingsService] Error initializing TopicModel:', initError);
-          this._glueTopicAccessVerified = false;
-          this.onGlueTopicAccessVerified.emit(false);
-          return false;
-        }
-      }
-      
-      // Create GlueTopic if not already created
-      let glueTopic;
-      try {
-        console.log('[NetworkSettingsService] Checking for GlueTopic');
-        glueTopic = await appModel.topicModel.topics.queryById('GlueTopic');
-        
-        // If not found with GlueTopic, try with GlueOneTopic
-        if (!glueTopic) {
-          console.log('[NetworkSettingsService] GlueTopic not found, trying GlueOneTopic');
-          glueTopic = await appModel.topicModel.topics.queryById('GlueOneTopic');
-        }
-        
-        // If still not found, create it
-        if (!glueTopic) {
-          console.log('[NetworkSettingsService] GlueTopic not found, attempting to create');
-          if (appModel.createSystemTopics) {
-            await appModel.createSystemTopics();
-            
-            // Check again after creation
-            glueTopic = await appModel.topicModel.topics.queryById('GlueOneTopic');
-            if (!glueTopic) {
-              glueTopic = await appModel.topicModel.topics.queryById('GlueTopic');
-            }
-          } else {
-            // Try direct creation through topicModel
-            glueTopic = await appModel.topicModel.createGlueTopic();
-          }
-          
-          if (!glueTopic) {
-            console.error('[NetworkSettingsService] Failed to create GlueTopic');
-            this._glueTopicAccessVerified = false;
-            this.onGlueTopicAccessVerified.emit(false);
-            return false;
-          }
-        }
-      } catch (error) {
-        console.error('[NetworkSettingsService] Error checking/creating GlueTopic:', error);
-        this._glueTopicAccessVerified = false;
-        this.onGlueTopicAccessVerified.emit(false);
-        return false;
-      }
-      
-      // Verify that the "Everyone" group exists
-      try {
-        // Use the GroupModel to get the Everyone group
-        const everyoneGroup = await GroupModel.constructFromLatestProfileVersionByGroupName(
-          LeuteModel.EVERYONE_GROUP_NAME
-        );
-        
-        if (!everyoneGroup) {
-          console.error('[NetworkSettingsService] "Everyone" group not found');
-          this._glueTopicAccessVerified = false;
-          this.onGlueTopicAccessVerified.emit(false);
-          return false;
-        }
-      } catch (error) {
-        console.error('[NetworkSettingsService] Error verifying Everyone group:', error);
-        this._glueTopicAccessVerified = false;
-        this.onGlueTopicAccessVerified.emit(false);
-        return false;
-      }
-      
-      console.log('[NetworkSettingsService] GlueTopic and Everyone group verification successful');
-      this._glueTopicAccessVerified = true;
-      this.onGlueTopicAccessVerified.emit(true);
       return true;
     } catch (error) {
-      console.error('[NetworkSettingsService] Error verifying GlueTopic access:', error);
-      this._glueTopicAccessVerified = false;
-      this.onGlueTopicAccessVerified.emit(false);
+      console.error('[NetworkSettingsService] ❌ ConnectionsModel not ready: Error checking methods:', error);
       return false;
     }
   }
-  
-  /**
-   * Synchronize internal state with device settings and LeuteConnectService
-   * This helps ensure NetworkSettingsService stays in sync
-   * with direct modifications to device settings
-   */
-  private _syncWithDeviceSettings(): void {
-    try {
-      // Check device settings service first
-      const deviceSettingsAvailable = !!this._deviceSettingsService;
-      console.log(`[NetworkSettingsService] Device settings service available: ${deviceSettingsAvailable}`);
-      
-      // Get current state from multiple sources for redundancy
-      const leuteConnected = this._leuteConnectService.isConnected;
-      
-      // Get connection status directly from ConnectionsModel if possible
-      let onlineState = false;
-      const appModel = ModelService.getModel();
-      if (appModel?.connections) {
-        onlineState = !!appModel.connections.onlineState;
-      }
-      
-      // Log current state
-      console.log('[NetworkSettingsService] Current connection state:', {
-        leuteServiceConnected: leuteConnected,
-        connectionsModelOnline: onlineState
-      });
-      
-      // Force consistent state by checking both sources
-      if (leuteConnected || onlineState) {
-        // If either source indicates we're connected, consider us connected
-        console.log('[NetworkSettingsService] Detected connection, updating state to CONNECTED');
-        this._internalLeuteConnected = true;
-        this.onNetworkStateChanged.emit(true);
-        
-        // Verify GlueTopic access rights should be done manually or in explicit connection methods,
-        // not automatically when syncing settings
-        // REMOVED: this.verifyGlueTopicAccess();
-      } else {
-        this._internalLeuteConnected = false;
-      }
 
-      // Check device settings if available
-      if (deviceSettingsAvailable && this._deviceSettingsService) {
-        const settings = this._deviceSettingsService.getSettings();
-        if (settings) {
-          console.log('[NetworkSettingsService] Device settings values:', {
-            discoveryEnabled: settings.discoveryEnabled,
-            autoConnect: settings.autoConnect
-          });
-          
-          // Update internal state variables to ensure getters return correct values
-          this._internalDiscoveryEnabled = !!settings.discoveryEnabled;
-          this._internalAutoConnectEnabled = !!settings.autoConnect;
-        }
-      }
-    } catch (error) {
-      console.error('[NetworkSettingsService] Error syncing with device settings:', error);
-    }
-  }
-  
   /**
-   * Get current leute.one connection state with double-check from ConnectionsModel
+   * Get connection status from ConnectionsModel
    */
   public isLeuteConnected(): boolean {
-    // First check internal state
-    if (this._internalLeuteConnected) {
-      return true;
-    }
-    
-    // Check LeuteConnectService state
-    const leuteConnected = this._leuteConnectService.isConnected;
-    
-    // Double-check ConnectionsModel state as fallback
-    let modelConnected = false;
-    try {
-      const appModel = ModelService.getModel();
-      if (appModel?.connections) {
-        modelConnected = !!appModel.connections.onlineState;
-      }
-    } catch (error) {
-      console.error('[NetworkSettingsService] Error checking ConnectionsModel state:', error);
-    }
-    
-    // Update internal state if either source indicates connected
-    if (leuteConnected || modelConnected) {
-      this._internalLeuteConnected = true;
-    }
-    
-    // Return true if either source indicates connected
-    return leuteConnected || modelConnected;
-  }
-  
-  /**
-   * Check if GlueTopic access has been verified
-   */
-  public isGlueTopicAccessVerified(): boolean {
-    return this._glueTopicAccessVerified;
-  }
-  
-  /**
-   * Get device discovery status with double-check from settings
-   */
-  public isDeviceDiscoveryEnabled(): boolean {
-    // First check internal state
-    if (this._internalDiscoveryEnabled) {
-      return true;
-    }
-    
-    // Fallback to device settings
-    const deviceSettings = this._deviceSettingsService?.getSettings();
-    if (deviceSettings?.discoveryEnabled) {
-      this._internalDiscoveryEnabled = true;
-      return true;
-    }
-    
-    return false;
-  }
-  
-  /**
-   * Get device auto-connect status with double-check from settings
-   */
-  public isDeviceAutoConnectEnabled(): boolean {
-    // First check internal state
-    if (this._internalAutoConnectEnabled) {
-      return true;
-    }
-    
-    // Fallback to device settings
-    const deviceSettings = this._deviceSettingsService?.getSettings();
-    if (deviceSettings?.autoConnect) {
-      this._internalAutoConnectEnabled = true;
-      return true;
-    }
-    
-    return false;
-  }
-  
-  /**
-   * Enable or disable device discovery
-   */
-  public async setDeviceDiscoveryEnabled(enabled: boolean): Promise<void> {
-    this._internalDiscoveryEnabled = enabled;
-    if (this._deviceSettingsService) {
-      await this._deviceSettingsService.setDiscoveryEnabled(enabled);
-    }
-  }
-  
-  /**
-   * Enable or disable device auto-connect
-   */
-  public async setDeviceAutoConnectEnabled(enabled: boolean): Promise<void> {
-    this._internalAutoConnectEnabled = enabled;
-    if (this._deviceSettingsService) {
-      await this._deviceSettingsService.setAutoConnect(enabled);
-    }
-  }
-  
-  /**
-   * Connect to leute.one service
-   */
-  public async connectToLeute(): Promise<boolean> {
-    try {
-      console.log('[NetworkSettingsService] Connecting to leute.one service');
-      
-      // Enable connections to the leute.one server
-      this._leuteConnectService.enableConnections();
-      this._internalLeuteConnected = true;
-      
-      // Verify GlueTopic access rights after enabling connections
-      await this.verifyGlueTopicAccess();
-      
-      // Note: Connecting doesn't affect device discovery settings
-      console.log('[NetworkSettingsService] Successfully connected to leute.one service');
-      console.log('[NetworkSettingsService] Note: Connection state is independent from device discovery settings');
-      
-      return true;
-    } catch (error) {
-      console.error('[NetworkSettingsService] Error connecting to leute.one:', error);
-      return false;
-    }
-  }
-  
-  /**
-   * Disconnect from leute.one service
-   */
-  public async disconnectFromLeute(): Promise<void> {
-    await this._leuteConnectService.disconnect();
-    this._internalLeuteConnected = false;
-    this._glueTopicAccessVerified = false;
-  }
-  
-  /**
-   * Enable or disable leute.one connections
-   */
-  public setLeuteConnectionsEnabled(enabled: boolean): void {
-    if (enabled) {
-      this._leuteConnectService.enableConnections();
-    } else {
-      this._leuteConnectService.disableConnections();
-    }
-  }
-  
-  /**
-   * Create a pairing invitation
-   * @param expirationMs Optional expiration time in milliseconds
-   * @returns The created invitation
-   */
-  public async createInvitation(expirationMs?: number): Promise<Invitation> {
-    // Verify GlueTopic access rights before creating invitation
-    const accessVerified = await this.verifyGlueTopicAccess();
-    if (!accessVerified) {
-      console.warn('[NetworkSettingsService] Creating invitation with unverified GlueTopic access');
-    }
-    
-    return await this._pairingService.createInvitation(expirationMs);
-  }
-  
-  /**
-   * Accept a pairing invitation
-   * @param invitation The invitation to accept
-   * @returns Whether the invitation was accepted successfully
-   */
-  public async acceptInvitation(invitation: Invitation): Promise<boolean> {
-    // Verify GlueTopic access rights before accepting invitation
-    const accessVerified = await this.verifyGlueTopicAccess();
-    if (!accessVerified) {
-      console.warn('[NetworkSettingsService] Accepting invitation with unverified GlueTopic access');
-    }
-    
-    return await this._pairingService.acceptInvitation(invitation);
-  }
-  
-  /**
-   * Accept a pairing invitation from a URL
-   * @param url The URL containing the invitation
-   * @returns Whether the invitation was accepted successfully
-   */
-  public async acceptInvitationFromUrl(url: string): Promise<boolean> {
-    const serviceAttemptId = `service_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    console.log(`⚙️ [${serviceAttemptId}] NetworkSettingsService.acceptInvitationFromUrl CALLED with URL:`, url);
-    
-    const invitation = this._pairingService.extractInvitationFromUrl(url);
-    if (!invitation) {
-      console.error(`⚙️ [${serviceAttemptId}] Failed to extract invitation from URL`);
+    if (!this.isConnectionsModelReady()) {
+      console.log('[NetworkSettingsService] ConnectionsModel not ready, returning false for isLeuteConnected');
       return false;
     }
     
-    console.log(`⚙️ [${serviceAttemptId}] Extracted invitation, calling acceptInvitation`);
-    const result = await this.acceptInvitation(invitation);
-    console.log(`⚙️ [${serviceAttemptId}] acceptInvitation returned:`, result);
-    return result;
+    const appModel = ModelService.getModel();
+    try {
+      // Use the actual available property from ConnectionsModel
+      return appModel?.connections?.onlineState || false;
+    } catch (error) {
+      console.warn('[NetworkSettingsService] Could not check connection status:', error);
+      return false;
+    }
   }
-  
+
   /**
-   * Enable connections to a specific person
-   * @param personId The ID of the person
-   * @returns Whether the operation was successful
-   */
-  public async enableConnectionsToPerson(personId: SHA256IdHash<Person>): Promise<boolean> {
-    return await this._leuteConnectService.enableConnectionsToPerson(personId);
-  }
-  
-  /**
-   * Disable connections to a specific person
-   * @param personId The ID of the person
-   * @returns Whether the operation was successful
-   */
-  public async disableConnectionsToPerson(personId: SHA256IdHash<Person>): Promise<boolean> {
-    return await this._leuteConnectService.disableConnectionsToPerson(personId);
-  }
-  
-  /**
-   * Check if connected to a specific person
-   * @param personId The ID of the person
-   * @returns Whether connected to the person
-   */
-  public isConnectedToPerson(personId: SHA256IdHash<Person>): boolean {
-    return this._leuteConnectService.isConnectedToPerson(personId);
-  }
-  
-  /**
-   * Get all connections
-   * @returns Array of connection info objects
+   * Get current connections from ConnectionsModel - simplified to use working AppModel data
    */
   public getConnections(): any[] {
-    return this._leuteConnectService.getConnections();
-  }
-  
-  /**
-   * Run network diagnostics
-   */
-  public runNetworkDiagnostics(): {
-    leuteConnected: boolean;
-    discoveryEnabled: boolean;
-    discoveryPort: number;
-    serverUrl: string;
-    connectionCount: number;
-    connectionsEnabled: boolean;
-    glueTopicAccessVerified: boolean;
-  } {
-    // First, make sure our state is in sync with the device settings
-    this._syncWithDeviceSettings();
+    if (!this.isConnectionsModelReady()) {
+      console.log('[NetworkSettingsService] ConnectionsModel not ready, returning empty array for getConnections');
+      return [];
+    }
     
-    // Now return the diagnostics data
-    return {
-      leuteConnected: this.isLeuteConnected(),
-      discoveryEnabled: this.isDeviceDiscoveryEnabled(),
-      discoveryPort: this._deviceSettingsService?.getSettings()?.discoveryPort || 49497,
-      serverUrl: this._leuteConnectService.serverUrl,
-      connectionCount: this._leuteConnectService.getConnections().length,
-      connectionsEnabled: this._leuteConnectService.connectionsEnabled,
-      glueTopicAccessVerified: this._glueTopicAccessVerified
-    };
+    const appModel = ModelService.getModel();
+    try {
+      // The AppModel is successfully tracking connections (as seen in logs)
+      // Let's access the connection data directly from what's working
+      if (appModel && (appModel as any)._connectionStates) {
+        const connectionStates = (appModel as any)._connectionStates;
+        console.log('[NetworkSettingsService] Found AppModel._connectionStates:', Object.keys(connectionStates).length);
+        
+        // Convert connection states to connection list format
+        const connections = Object.entries(connectionStates).map(([key, state]: [string, any]) => ({
+          id: key,
+          isConnected: state?.isConnected || false,
+          remotePersonId: state?.remotePersonId,
+          ...state
+        })).filter(conn => conn.isConnected);
+        
+        console.log('[NetworkSettingsService] Returning active connections:', connections.length);
+        return connections;
+      }
+      
+      // If that doesn't work, try the original method
+      if (appModel?.connections && typeof appModel.connections.connectionsInfo === 'function') {
+        const connectionsData = appModel.connections.connectionsInfo();
+        console.log('[NetworkSettingsService] connectionsInfo() returned:', connectionsData?.length || 0);
+        return connectionsData || [];
+      }
+      
+      console.log('[NetworkSettingsService] No connection data source found');
+      return [];
+      
+    } catch (error) {
+      console.warn('[NetworkSettingsService] Could not get connections:', error instanceof Error ? error.message : String(error));
+      return [];
+    }
   }
-  
+
   /**
-   * Debug dump network connections
+   * Enable all connections (this is what "connect to leute" should do)
+   */
+  public async connectToLeute(): Promise<boolean> {
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot connect to leute');
+      return false;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      if (appModel?.connections && typeof appModel.connections.enableAllConnections === 'function') {
+        await appModel.connections.enableAllConnections();
+        this.onConnectionsChanged.emit();
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error connecting to leute:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Disconnect from leute.one
+   */
+  public async disconnectFromLeute(): Promise<void> {
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot disconnect from leute');
+      return;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      if (appModel?.connections && typeof appModel.connections.disableAllConnections === 'function') {
+        await appModel.connections.disableAllConnections();
+        this.onNetworkStateChanged.emit(false);
+      }
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error disconnecting from leute:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Check if device discovery is enabled
+   */
+  public isDeviceDiscoveryEnabled(): boolean {
+    const appModel = ModelService.getModel();
+    try {
+      return appModel?.deviceDiscoveryModel?.isDiscovering() || false;
+    } catch (error) {
+      console.warn('[NetworkSettingsService] Could not check discovery status:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Set device discovery enabled state
+   */
+  public async setDeviceDiscoveryEnabled(enabled: boolean): Promise<void> {
+    const appModel = ModelService.getModel();
+    try {
+      if (appModel?.deviceDiscoveryModel) {
+        if (enabled) {
+          await appModel.deviceDiscoveryModel.startDiscovery();
+        } else {
+          await appModel.deviceDiscoveryModel.stopDiscovery();
+        }
+        this.onDeviceDiscoveryChanged.emit();
+      }
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error setting discovery enabled:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Check if device auto-connect is enabled
+   */
+  public isDeviceAutoConnectEnabled(): boolean {
+    return false;
+  }
+
+  /**
+   * Set device auto-connect enabled state
+   */
+  public async setDeviceAutoConnectEnabled(enabled: boolean): Promise<void> {
+    console.warn('[NetworkSettingsService] Auto-connect setting not implemented in DeviceDiscoveryModel');
+  }
+
+  /**
+   * Set leute connections enabled state (placeholder - not available in actual ConnectionsModel)
+   */
+  public setLeuteConnectionsEnabled(enabled: boolean): void {
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot set leute connections enabled');
+      return;
+    }
+    
+    console.log(`[NetworkSettingsService] Setting leute connections enabled: ${enabled} (using enable/disable all connections)`);
+    
+    // Use the actual available methods
+    if (enabled) {
+      this.connectToLeute().catch(error => 
+        console.error('[NetworkSettingsService] Error enabling connections:', error)
+      );
+    } else {
+      this.disconnectFromLeute().catch(error => 
+        console.error('[NetworkSettingsService] Error disabling connections:', error)
+      );
+    }
+  }
+
+  /**
+   * Create a pairing invitation using the actual PairingManager
+   */
+  public async createInvitation(expirationMs?: number): Promise<Invitation | null> {
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot create invitation');
+      return null;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      // Use the actual pairing property and its createInvitation method
+      if (appModel?.connections?.pairing && typeof appModel.connections.pairing.createInvitation === 'function') {
+        return await appModel.connections.pairing.createInvitation(expirationMs);
+      }
+      return null;
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error creating invitation:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Accept a pairing invitation using the actual PairingManager
+   */
+  public async acceptInvitation(invitation: Invitation): Promise<boolean> {
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot accept invitation');
+      return false;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      // Use the actual pairing property and its acceptInvitation method
+      if (appModel?.connections?.pairing && typeof appModel.connections.pairing.acceptInvitation === 'function') {
+        await appModel.connections.pairing.acceptInvitation(invitation);
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error accepting invitation:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Accept a pairing invitation from URL - using connectUsingInvitation if available
+   */
+  public async acceptInvitationFromUrl(invitationUrl: string): Promise<boolean> {
+    console.log('[NetworkSettingsService] 🔍 acceptInvitationFromUrl called with URL:', invitationUrl);
+    
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ❌ ConnectionsModel not ready, cannot accept invitation from URL');
+      return false;
+    }
+    console.log('[NetworkSettingsService] ✅ ConnectionsModel is ready');
+    
+    const appModel = ModelService.getModel();
+    console.log('[NetworkSettingsService] 🔍 AppModel available:', !!appModel);
+    console.log('[NetworkSettingsService] 🔍 AppModel.connections available:', !!appModel?.connections);
+    console.log('[NetworkSettingsService] 🔍 AppModel.connections.pairing available:', !!appModel?.connections?.pairing);
+    
+    if (appModel?.connections?.pairing) {
+      console.log('[NetworkSettingsService] 🔍 Available pairing methods:', Object.getOwnPropertyNames(appModel.connections.pairing));
+      console.log('[NetworkSettingsService] 🔍 connectUsingInvitation method type:', typeof appModel.connections.pairing.connectUsingInvitation);
+    }
+    
+    try {
+      // Parse the invitation from URL and use connectUsingInvitation
+      if (appModel?.connections?.pairing && typeof appModel.connections.pairing.connectUsingInvitation === 'function') {
+        console.log('[NetworkSettingsService] ✅ connectUsingInvitation method found');
+        
+        // Extract invitation data from URL
+        console.log('[NetworkSettingsService] 🔍 Parsing URL for invitation data...');
+        const urlParts = invitationUrl.split('#');
+        console.log('[NetworkSettingsService] 🔍 URL parts count:', urlParts.length);
+        
+        if (urlParts.length > 1) {
+          console.log('[NetworkSettingsService] 🔍 Fragment part:', urlParts[1]);
+          
+          try {
+            const invitationData = JSON.parse(decodeURIComponent(urlParts[1]));
+            console.log('[NetworkSettingsService] ✅ Parsed invitation data:', invitationData);
+            console.log('[NetworkSettingsService] 🔍 Invitation data keys:', Object.keys(invitationData));
+            
+            console.log('[NetworkSettingsService] 🚀 Calling connectUsingInvitation...');
+            
+            // Get the current user's person ID (required parameter)
+            let myPersonId;
+            try {
+              if (appModel.leuteModel && typeof appModel.leuteModel.myMainIdentity === 'function') {
+                myPersonId = await appModel.leuteModel.myMainIdentity();
+                console.log('[NetworkSettingsService] 🔍 Got myPersonId:', myPersonId);
+              } else {
+                console.error('[NetworkSettingsService] ❌ Cannot get myMainIdentity from leuteModel');
+                return false;
+              }
+            } catch (personIdError) {
+              console.error('[NetworkSettingsService] ❌ Error getting myPersonId:', personIdError);
+              return false;
+            }
+            
+            const result = await appModel.connections.pairing.connectUsingInvitation(invitationData, myPersonId);
+            console.log('[NetworkSettingsService] 🔍 connectUsingInvitation result:', result);
+            console.log('[NetworkSettingsService] 🔍 Result type:', typeof result);
+            console.log('[NetworkSettingsService] 🔍 Result truthy:', !!result);
+            
+            this.onConnectionsChanged.emit();
+            const finalResult = !!result;
+            console.log('[NetworkSettingsService] 🎯 Final return value:', finalResult);
+            return finalResult;
+          } catch (parseError) {
+            console.error('[NetworkSettingsService] ❌ Error parsing invitation data:', parseError);
+            return false;
+          }
+        } else {
+          console.error('[NetworkSettingsService] ❌ URL does not contain invitation fragment');
+          return false;
+        }
+      } else {
+        console.error('[NetworkSettingsService] ❌ connectUsingInvitation method not found or not a function');
+        return false;
+      }
+    } catch (error) {
+      console.error('[NetworkSettingsService] ❌ Error accepting invitation from URL:', error);
+      console.error('[NetworkSettingsService] ❌ Error stack:', error instanceof Error ? error.stack : 'No stack trace available');
+      return false;
+    }
+  }
+
+  /**
+   * Enable connections to a person using actual ConnectionsModel method
+   */
+  public async enableConnectionsToPerson(personId: SHA256IdHash<Person>): Promise<boolean> {
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot enable connections to person');
+      return false;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      if (appModel?.connections && typeof appModel.connections.enableConnectionsToPerson === 'function') {
+        await appModel.connections.enableConnectionsToPerson(personId);
+        this.onConnectionsChanged.emit();
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error enabling connections to person:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Disable connections to a person using actual ConnectionsModel method
+   */
+  public async disableConnectionsToPerson(personId: SHA256IdHash<Person>): Promise<boolean> {
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot disable connections to person');
+      return false;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      if (appModel?.connections && typeof appModel.connections.disableConnectionsToPerson === 'function') {
+        await appModel.connections.disableConnectionsToPerson(personId);
+        this.onConnectionsChanged.emit();
+        return true;
+      }
+      return false;
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error disabling connections to person:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Check if connected to a person - use connectionsInfo to check
+   */
+  public isConnectedToPerson(personId: SHA256IdHash<Person>): boolean {
+    if (!this.isConnectionsModelReady()) {
+      console.log('[NetworkSettingsService] ConnectionsModel not ready, returning false for isConnectedToPerson');
+      return false;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      if (appModel?.connections && typeof appModel.connections.connectionsInfo === 'function') {
+        const connections = appModel.connections.connectionsInfo();
+        // Check if any connection exists for this person
+        return connections.some((conn: any) => conn.remotePersonId === personId);
+      }
+      return false;
+    } catch (error) {
+      console.warn('[NetworkSettingsService] Could not check person connection:', error);
+      return false;
+    }
+  }
+
+  /**
+   * Run network diagnostics - use connectionsInfo and debugDump
+   */
+  public runNetworkDiagnostics(): any {
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot run network diagnostics');
+      return null;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      const diagnostics = {
+        onlineState: appModel?.connections?.onlineState || false,
+        connections: [],
+        debugInfo: null as string | null
+      };
+      
+      if (appModel?.connections && typeof appModel.connections.connectionsInfo === 'function') {
+        diagnostics.connections = appModel.connections.connectionsInfo();
+      }
+      
+      if (appModel?.connections && typeof appModel.connections.debugDump === 'function') {
+        // debugDump typically logs to console, but we'll capture what we can
+        appModel.connections.debugDump('[NetworkSettingsService] Network Diagnostics');
+        diagnostics.debugInfo = 'Debug information logged to console';
+      }
+      
+      return diagnostics;
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error running network diagnostics:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Debug dump connections
    */
   public debugDumpConnections(): void {
-    this._leuteConnectService.debugDump();
+    if (!this.isConnectionsModelReady()) {
+      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot debug dump connections');
+      return;
+    }
+    
+    const appModel = ModelService.getModel();
+    try {
+      if (appModel?.connections && typeof appModel.connections.debugDump === 'function') {
+        appModel.connections.debugDump();
+      }
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error dumping connections:', error);
+    }
   }
 }
 
 /**
- * Get the network settings service instance
+ * Get the NetworkSettingsService singleton instance
  */
 export function getNetworkSettingsService(): NetworkSettingsService {
   return NetworkSettingsService.getInstance();

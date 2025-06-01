@@ -33,6 +33,8 @@ export function useTopicId(
 
     async function createTopic() {
       try {
+        console.log(`[useTopicId] Creating topic between ${myPersonId} and ${otherPersonId}`);
+        
         // Get the ChannelManager from the TopicModel
         const channelManager = (topicModel as any).channelManager;
         if (!channelManager) {
@@ -47,7 +49,43 @@ export function useTopicId(
           myPersonId as SHA256IdHash<Person>, 
           otherPersonId as SHA256IdHash<Person>
         );
+        console.log(`[useTopicId] Topic created/found: ${topic.id}`);
+        
+        // CRITICAL FIX: Ensure both participants have access to the topic and channel
+        // This should happen automatically via addTopicToRegistry -> applyAccessRightsIfOneToOneChat
+        // but let's verify and fix manually if needed
+        try {
+          console.log(`[useTopicId] Checking if access rights setup is needed for topic ${topic.id}`);
+          
+          // Check if this is a one-to-one topic pattern
+          if (topicModel.isOneToOneChat && topicModel.isOneToOneChat(topic.id)) {
+            console.log(`[useTopicId] This is a one-to-one topic, ensuring access rights are set up`);
+            
+            // Get participants (should be [myPersonId, otherPersonId])
+            const participants = topicModel.getOneToOneChatParticipants 
+              ? topicModel.getOneToOneChatParticipants(topic.id)
+              : [myPersonId, otherPersonId];
+              
+            console.log(`[useTopicId] Topic participants: ${participants.join(', ')}`);
+            
+            // Ensure access rights using the TopicModel method if available
+            if (topicModel.addPersonsToTopic) {
+              console.log(`[useTopicId] Manually ensuring access rights for participants`);
+              await topicModel.addPersonsToTopic(participants, topic);
+              console.log(`[useTopicId] Access rights setup completed`);
+            } else {
+              console.warn(`[useTopicId] addPersonsToTopic method not available on TopicModel`);
+            }
+          } else {
+            console.log(`[useTopicId] Not a one-to-one topic pattern: ${topic.id}`);
+          }
+        } catch (accessError) {
+          console.error(`[useTopicId] Error setting up access rights:`, accessError);
+          // Continue anyway - the automatic hook might have worked
+        }
+        
         setTopicId(topic.id);
+        console.log(`[useTopicId] Topic setup completed: ${topic.id}`);
       } catch (error) {
         console.error('Error creating one-to-one topic:', error);
       }

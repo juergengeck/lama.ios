@@ -1,35 +1,15 @@
 /**
- * Preload critical dependencies
+ * Phase 1 preloading to prevent circular dependency issues with chum-sync.js
  * 
- * This file ensures that critical classes like StateMachine are loaded
- * before they're used in other parts of the application.
+ * This file ensures that critical dependencies are loaded in the correct order
+ * to prevent circular dependency issues during boot.
  * 
- * IMPORTANT: Forcing the StateMachine module to load by accessing its prototype
- * methods prevents "Cannot read property 'addState' of undefined" errors
+ * UPDATE: The main circular dependency issue has been fixed directly in one.core
+ * by patching chum-sync.ts to defer the initAccessManager() call.
  */
 
-// Explicit import of StateMachine to ensure it's loaded before use
-import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
+// CRITICAL: Import ConnectionsModel in phase 1 to ensure proper module loading order
+import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 
-// Import OEvent as it's also used extensively
-import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-
-// Force accessing prototype functions to ensure they're properly initialized
-const stateMachineProto = Object.getPrototypeOf(new StateMachine());
-const hasAddState = typeof stateMachineProto.addState === 'function';
-const hasSetInitialState = typeof stateMachineProto.setInitialState === 'function';
-
-// Assign to global context as a final safety measure
-(globalThis as any).StateMachine = StateMachine;
-(globalThis as any).OEvent = OEvent;
-
-// This will ensure these classes are loaded before other imports
-console.log('[Preload] Loaded critical dependencies:', {
-  StateMachine: typeof StateMachine,
-  OEvent: typeof OEvent,
-  hasAddState,
-  hasSetInitialState
-});
-
-// Export the classes to make them available
-export { StateMachine, OEvent }; 
+console.log('[Preload] Phase 1 preloading completed - ConnectionsModel imported');
+console.log('[Preload] ✅ Circular dependency fix applied directly in one.core/src/chum-sync.ts'); 

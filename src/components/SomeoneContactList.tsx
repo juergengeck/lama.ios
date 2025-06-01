@@ -15,7 +15,7 @@ import { SomeoneManagementService } from '../services/SomeoneManagementService';
 import { SomeoneDisplayInfo, SomeoneEditingCapabilities } from '../types/someone';
 import { useAppModel } from '../hooks/useAppModel';
 
-interface SomeoneContactListProps {
+export interface SomeoneContactListProps {
   /** Optional filter to show only specific types of contacts */
   filter?: 'all' | 'connected' | 'ai' | 'people' | 'people_and_self';
   
@@ -24,19 +24,26 @@ interface SomeoneContactListProps {
   
   /** Whether to show editing capabilities */
   showEditControls?: boolean;
+  
+  /** Whether to show search functionality */
+  showSearch?: boolean;
+  
+  /** Search query for filtering */
+  searchQuery?: string;
 }
 
 export const SomeoneContactList: React.FC<SomeoneContactListProps> = ({
   filter = 'all',
   onSomeoneSelected,
-  showEditControls = false
+  showEditControls = false,
+  showSearch = false,
+  searchQuery = ''
 }) => {
   const { t } = useTranslation(Namespaces.CONTACTS);
   const theme = useTheme();
   const appModel = useAppModel();
   const [someoneList, setSomeoneList] = useState<SomeoneDisplayInfo[]>([]);
   const [filteredList, setFilteredList] = useState<SomeoneDisplayInfo[]>([]);
-  const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [someoneService, setSomeoneService] = useState<SomeoneManagementService | null>(null);
@@ -101,18 +108,18 @@ export const SomeoneContactList: React.FC<SomeoneContactListProps> = ({
     loadSomeoneList();
   }, [loadSomeoneList]);
 
-  // Handle search filtering
+  // Filter contacts based on search query
   useEffect(() => {
     if (!searchQuery.trim()) {
       setFilteredList(someoneList);
     } else {
       const filtered = someoneList.filter(someone => 
         someone.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        (someone.description && someone.description.toLowerCase().includes(searchQuery.toLowerCase()))
+        someone.personId.toLowerCase().includes(searchQuery.toLowerCase())
       );
       setFilteredList(filtered);
     }
-  }, [searchQuery, someoneList]);
+  }, [someoneList, searchQuery]);
 
   // Handle card expansion toggle
   const toggleCardExpansion = useCallback((someoneId: string) => {
@@ -318,11 +325,15 @@ export const SomeoneContactList: React.FC<SomeoneContactListProps> = ({
   // Render loading state using system template
   if (loading) {
     return (
-      <View style={[styles.container, styles.centered, { backgroundColor: theme.colors.background }]}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
-        <Text variant="bodyLarge" style={[styles.statusText, { color: theme.colors.onBackground }]}>
-          {t('list.loading')}
-        </Text>
+      <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+        <Card style={styles.emptyCard}>
+          <Card.Content style={styles.centered}>
+            <ActivityIndicator size="large" color={theme.colors.primary} />
+            <Text variant="bodyLarge" style={[styles.statusText, { color: theme.colors.onSurfaceVariant }]}>
+              {t('list.loading')}
+            </Text>
+          </Card.Content>
+        </Card>
       </View>
     );
   }
@@ -333,16 +344,21 @@ export const SomeoneContactList: React.FC<SomeoneContactListProps> = ({
       <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
         <Card style={[styles.errorCard, { backgroundColor: theme.colors.errorContainer }]}>
           <Card.Content style={styles.centered}>
-            <Text variant="headlineSmall" style={[styles.errorTitle, { color: theme.colors.onErrorContainer }]}>
-              {t('details.error')}
+            <Text variant="titleMedium" style={[styles.errorTitle, { color: theme.colors.onErrorContainer }]}>
+              {t('list.error')}
             </Text>
-            <Text variant="bodyLarge" style={[styles.errorMessage, { color: theme.colors.onErrorContainer }]}>
+            <Text variant="bodyMedium" style={[styles.errorMessage, { color: theme.colors.onErrorContainer }]}>
               {error}
+            </Text>
+            <Text variant="bodySmall" style={[styles.errorMessage, { color: theme.colors.onErrorContainer }]}>
+              Debug info: LeuteModel available: {appModel?.appModel?.leuteModel ? 'Yes' : 'No'}, 
+              Service initialized: {someoneService ? 'Yes' : 'No'}
             </Text>
             <Button 
               mode="contained" 
               onPress={loadSomeoneList}
               style={styles.actionButton}
+              icon="refresh"
             >
               {t('common:actions.retry')}
             </Button>
@@ -368,6 +384,18 @@ export const SomeoneContactList: React.FC<SomeoneContactListProps> = ({
               {filter === 'people_and_self' && t('list.no_people')}
               {filter === 'all' && t('list.empty')}
             </Text>
+            <Text variant="bodySmall" style={[styles.emptySubtext, { color: theme.colors.onSurfaceVariant, marginTop: 16 }]}>
+              Debug: Filter="{filter}", LeuteModel={appModel?.appModel?.leuteModel ? 'OK' : 'Missing'}, 
+              Service={someoneService ? 'OK' : 'Missing'}, Loading={loading ? 'Yes' : 'No'}
+            </Text>
+            <Button 
+              mode="outlined" 
+              onPress={loadSomeoneList}
+              style={styles.actionButton}
+              icon="refresh"
+            >
+              Refresh Contacts
+            </Button>
           </Card.Content>
         </Card>
       </View>
@@ -377,29 +405,81 @@ export const SomeoneContactList: React.FC<SomeoneContactListProps> = ({
   // Render Someone list with search
   return (
     <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <Searchbar
-        placeholder={t('list.search')}
-        onChangeText={setSearchQuery}
-        value={searchQuery}
-        style={[styles.searchBar, { backgroundColor: theme.colors.surfaceVariant }]}
-      />
-      
-      <FlatList
-        data={filteredList}
-        renderItem={renderSomeoneItem}
-        keyExtractor={(item) => item.someoneId}
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={styles.listContent}
-        ListEmptyComponent={
+      {/* Render loading state using system template  */}
+      {loading && (
+        <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
           <Card style={styles.emptyCard}>
             <Card.Content style={styles.centered}>
-              <Text variant="bodyLarge" style={[styles.emptySubtext, { color: theme.colors.onSurfaceVariant }]}>
-                {t('list.no_search_results')}
+              <ActivityIndicator size="large" color={theme.colors.primary} />
+              <Text variant="bodyLarge" style={[styles.statusText, { color: theme.colors.onSurfaceVariant }]}>
+                {t('list.loading')}
               </Text>
             </Card.Content>
           </Card>
-        }
-      />
+        </View>
+      )}
+
+      {/* Render error state using system template */}
+      {error && (
+        <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+          <Card style={[styles.errorCard, { backgroundColor: theme.colors.errorContainer }]}>
+            <Card.Content style={styles.centered}>
+              <Text variant="headlineSmall" style={[styles.errorTitle, { color: theme.colors.onErrorContainer }]}>
+                {t('list.error_title')}
+              </Text>
+              <Text variant="bodyLarge" style={[styles.errorMessage, { color: theme.colors.onErrorContainer }]}>
+                {error}
+              </Text>
+              <Button 
+                mode="contained"
+                onPress={loadSomeoneList}
+                style={styles.actionButton}
+                buttonColor={theme.colors.error}
+                textColor={theme.colors.onError}
+              >
+                {t('list.retry')}
+              </Button>
+            </Card.Content>
+          </Card>
+        </View>
+      )}
+
+      {/* Render main content when not loading or error */}
+      {!loading && !error && (
+        <>
+          {/* Render empty state using system template */}
+          {someoneList.length === 0 ? (
+            <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
+              <Card style={styles.emptyCard}>
+                <Card.Content style={styles.centered}>
+                  <Text variant="headlineSmall" style={[styles.emptyTitle, { color: theme.colors.onSurface }]}>
+                    {t('list.no_contacts')}
+                  </Text>
+                  <Text variant="bodyLarge" style={[styles.emptySubtext, { color: theme.colors.onSurfaceVariant }]}>
+                    {filter === 'connected' && t('list.no_connected')}
+                    {filter === 'ai' && t('list.no_ai')}
+                    {filter === 'people' && t('list.no_people')}
+                    {filter === 'people_and_self' && t('list.no_people_or_self')}
+                    {filter === 'all' && t('list.no_all')}
+                    {searchQuery && t('list.no_search_results')}
+                  </Text>
+                  <Text variant="bodySmall" style={[styles.emptySubtext, { color: theme.colors.outline, marginTop: 8 }]}>
+                    Debug: Filter={filter}, Query="{searchQuery}", Total={someoneList.length}, Filtered={filteredList.length}
+                  </Text>
+                </Card.Content>
+              </Card>
+            </View>
+          ) : (
+            <FlatList
+              data={filteredList}
+              keyExtractor={(item) => item.someoneId}
+              renderItem={renderSomeoneItem}
+              contentContainerStyle={styles.listContent}
+              showsVerticalScrollIndicator={false}
+            />
+          )}
+        </>
+      )}
     </View>
   );
 };

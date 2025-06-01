@@ -1,29 +1,30 @@
-// Enable comprehensive one.core debugging for troubleshooting
-process.env.ONE_CORE_DEBUG = 'true';
+// Enable minimal one.core debugging for essential troubleshooting only
+process.env.ONE_CORE_DEBUG = 'false';
 process.env.ONE_CORE_PROMISE_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
-process.env.ONE_MODELS_DEBUG = 'true';
+process.env.ONE_MODELS_DEBUG = 'false';
 process.env.ONE_CORE_LOCK_DEBUG = 'false';
 process.env.ONE_CORE_VERSION_DEBUG = 'false';
 process.env.ONE_CORE_STORAGE_DEBUG = 'false';
 process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
-process.env.ONE_CORE_TRANSPORT_DEBUG = 'true';
-process.env.ONE_CORE_NETWORK_DEBUG = 'true';
+process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
+process.env.ONE_CORE_NETWORK_DEBUG = 'false';
 process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
-process.env.DEBUG = 'one:*,chum:*,websocket:*,connection:*,handshake:*';
+// DISABLE most debugging to make logs readable
+process.env.DEBUG = '';
 process.env.NODE_DEBUG = '';
 process.env.DEBUG_COLORS = 'true';
-process.env.ONE_MODELS_CHANNEL_DEBUG = 'true';
-process.env.ONE_MODELS_CHANNEL_VERBOSE = 'true';
-process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';
-process.env.MESSAGE_BUS_DEBUG = 'true';
-process.env.CHANNEL_MANAGER_DEBUG = 'true';
-process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'true';
-// Enable comprehensive network debugging
-process.env.ONE_NETWORK_DEBUG = 'true';
-process.env.ONE_NETWORK_DEBUG_LEVEL = 'debug';
-process.env.ONE_CHUM_DEBUG = 'true';
+process.env.ONE_MODELS_CHANNEL_DEBUG = 'false';
+process.env.ONE_MODELS_CHANNEL_VERBOSE = 'false';
+process.env.ONE_MODELS_DEBUG_LEVEL = 'error';
+process.env.MESSAGE_BUS_DEBUG = 'false';
+process.env.CHANNEL_MANAGER_DEBUG = 'false';
+process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
+process.env.ONE_NETWORK_DEBUG = 'false';
+process.env.ONE_NETWORK_DEBUG_LEVEL = 'error';
+// DISABLE CHUM debugging to prevent early module loading
+process.env.ONE_CHUM_DEBUG = 'false';
 process.env.ONE_PROTOCOL_DEBUG = 'true';
 process.env.ONE_SYNC_DEBUG = 'true';
 process.env.ONE_HANDSHAKE_DEBUG = 'true';

@@ -202,7 +202,7 @@ export default function SettingsScreen() {
         <IconButton
           icon="home"
           size={24}
-          onPress={() => router.push('/(tabs)/')}
+          onPress={() => router.push('/(tabs)/home')}
         />
       </View>
       

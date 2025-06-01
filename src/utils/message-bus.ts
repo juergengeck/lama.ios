@@ -12,49 +12,50 @@ import { startLogger } from '@refinio/one.core/lib/logger.js';
 
 // STEP 1: Enable one.core logging system (REQUIRED)
 try {
-  setLogLevel('debug');
+  setLogLevel('error'); // Changed from 'debug' to 'error' to reduce noise
   enableLogging();
-  console.log('🚨🚨🚨 [ONE_CORE_LOGGING] Successfully enabled one.core debug logging 🚨🚨🚨');
+  console.log('🚨 [ONE_CORE_LOGGING] Enabled one.core error-level logging');
 } catch (error) {
-  console.error('🚨🚨🚨 [ONE_CORE_LOGGING] Failed to enable one.core logging:', error);
+  console.error('🚨 [ONE_CORE_LOGGING] Failed to enable one.core logging:', error);
 }
 
-// STEP 2: Start the one.core logger with comprehensive settings
+// STEP 2: Start the one.core logger with minimal settings
 try {
   startLogger({
-    includeInstanceName: true,
-    includeTimestamp: true,
-    types: ['debug', 'log', 'alert', 'error']
+    includeInstanceName: false, // Reduce noise
+    includeTimestamp: false,    // Reduce noise
+    types: ['error', 'alert']   // Only critical messages
   });
-  console.log('🚨🚨🚨 [ONE_CORE_LOGGER] Successfully started one.core logger 🚨🚨🚨');
+  console.log('🚨 [ONE_CORE_LOGGER] Started minimal one.core logger');
 } catch (error) {
-  console.error('🚨🚨🚨 [ONE_CORE_LOGGER] Failed to start one.core logger:', error);
+  console.error('🚨 [ONE_CORE_LOGGER] Failed to start one.core logger:', error);
 }
 
-// Enable one.core debugging for troubleshooting while filtering noise
-process.env.ONE_CORE_DEBUG = 'true';
+// Disable most debugging to make logs readable
+process.env.ONE_CORE_DEBUG = 'false';
 process.env.ONE_CORE_PROMISE_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
-process.env.ONE_MODELS_DEBUG = 'true';
+process.env.ONE_MODELS_DEBUG = 'false';
 process.env.ONE_CORE_LOCK_DEBUG = 'false';
 process.env.ONE_CORE_VERSION_DEBUG = 'false';
 process.env.ONE_CORE_STORAGE_DEBUG = 'false';
 process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
-process.env.ONE_CORE_TRANSPORT_DEBUG = 'true';
-process.env.ONE_CORE_NETWORK_DEBUG = 'true';
+process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
+process.env.ONE_CORE_NETWORK_DEBUG = 'false';
 process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
-process.env.DEBUG = 'one:*,chum:*,websocket:*,connection:*,handshake:*,-*serialize*,-*lock*,-*promise*,-*version*';
+// DISABLE most debugging to make logs readable  
+process.env.DEBUG = 'lama:error,lama:alert';
 process.env.NODE_DEBUG = '';
 process.env.DEBUG_COLORS = 'true';
-process.env.ONE_MODELS_CHANNEL_DEBUG = 'true';
-process.env.ONE_MODELS_CHANNEL_VERBOSE = 'true';
-process.env.ONE_MODELS_DEBUG_LEVEL = 'debug';
-process.env.MESSAGE_BUS_DEBUG = 'true';
-process.env.CHANNEL_MANAGER_DEBUG = 'true';
-process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'true';
-process.env.ONE_NETWORK_DEBUG = 'true';
-process.env.ONE_NETWORK_DEBUG_LEVEL = 'debug';
+process.env.ONE_MODELS_CHANNEL_DEBUG = 'false';
+process.env.ONE_MODELS_CHANNEL_VERBOSE = 'false';
+process.env.ONE_MODELS_DEBUG_LEVEL = 'error';
+process.env.MESSAGE_BUS_DEBUG = 'false';
+process.env.CHANNEL_MANAGER_DEBUG = 'false';
+process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
+process.env.ONE_NETWORK_DEBUG = 'false';
+process.env.ONE_NETWORK_DEBUG_LEVEL = 'error';
 
 import { createMessageBus as createOneCoreBus } from '@refinio/one.core/lib/message-bus.js';
 import Debug from 'debug';
@@ -63,283 +64,84 @@ import Debug from 'debug';
 type MessageHandlerCb = (source: string, ...messages: unknown[]) => void;
 
 // Create a SINGLE message bus instance for monitoring
-const messageBusMonitor = createOneCoreBus('lama-chum-monitor');
+const messageBusMonitor = createOneCoreBus('lama-minimal-monitor');
 
-// Enable debug logging for troubleshooting
-Debug.enable('one:*,chum:*,websocket:*,connection:*,handshake:*,-*serialize*,-*lock*,-*promise*,-*version*');
+// Enable only critical error logging
+Debug.enable('lama:error,lama:alert');
 
-// STEP 3: Set up CHUM message interception
-console.log('🚨🚨🚨 [CHUM_MONITOR] Setting up CHUM message interception 🚨🚨🚨');
+// STEP 3: Set up minimal message interception (ERRORS ONLY)
+console.log('🚨 [MESSAGE_MONITOR] Setting up minimal error-only monitoring');
 
-// Subscribe to all CHUM-related debug messages
-['debug', 'log', 'alert', 'error'].forEach(type => {
+// Subscribe to critical error messages only
+['error', 'alert'].forEach(type => {
   messageBusMonitor.on(type, ((source: string, ...messages: unknown[]) => {
-    // Filter for CHUM, WebSocket, and Connection related messages
-    if (source.includes('chum') || 
-        source.includes('websocket') || 
-        source.includes('connection') ||
-        source.includes('ConnectionSetup') ||
-        source.includes('ConnectToInstanceProtocol') ||
-        source.includes('ExchangeInstanceIds') ||
-        source.includes('CommunicationInitiationProtocolMessages')) {
-      
-      const timestamp = new Date().toISOString();
-      console.log(`🚨🚨🚨 [${timestamp}] [CHUM_${type.toUpperCase()}] [${source}] 🚨🚨🚨`, ...messages);
-      
-      // Special handling for specific CHUM message types
-      messages.forEach((message, index) => {
-        if (typeof message === 'object' && message !== null) {
-          try {
-            const messageStr = JSON.stringify(message, null, 2);
-            if (messageStr.includes('command') || 
-                messageStr.includes('instance_id_object') ||
-                messageStr.includes('person_information') ||
-                messageStr.includes('authentication_token')) {
-              console.log(`🚨🚨🚨 [CHUM_MESSAGE_CONTENT] [${source}] Message ${index + 1}:`, messageStr);
-            }
-          } catch (e) {
-            console.log(`🚨🚨🚨 [CHUM_MESSAGE_CONTENT] [${source}] Message ${index + 1}: [Non-serializable object]`);
-          }
-        }
-      });
+    // Only log truly critical errors
+    if (source.includes('error') || source.includes('CRITICAL') || source.includes('FAILED')) {
+      console.error(`🔍 [${type.toUpperCase()}] [${source}]:`, ...messages);
     }
-  }) as MessageHandlerCb);
+  }) as any);
 });
 
-// Subscribe to WebSocket-specific messages for connection tracking
-messageBusMonitor.on('debug', ((source: string, ...messages: unknown[]) => {
-  if (source.includes('websocket') || source.includes('connection')) {
-    const timestamp = new Date().toISOString();
-    console.log(`🚨🚨🚨 [${timestamp}] [WEBSOCKET_DEBUG] [${source}] 🚨🚨🚨`, ...messages);
-  }
-}) as MessageHandlerCb);
+// Disable all the detailed monitoring functions
+setupMinimalMonitoring();
 
-// Monitor connection creation specifically
-messageBusMonitor.on('log', ((source: string, ...messages: unknown[]) => {
-  if (messages.some(msg => 
-    typeof msg === 'string' && 
-    (msg.includes('createWebSocket') || 
-     msg.includes('connection') ||
-     msg.includes('connectWithEncryption') ||
-     msg.includes('connectUsingInvitation'))
-  )) {
-    const timestamp = new Date().toISOString();
-    console.log(`🚨🚨🚨 [${timestamp}] [CONNECTION_EVENT] [${source}] 🚨🚨🚨`, ...messages);
-  }
-}) as MessageHandlerCb);
-
-console.log('🚨🚨🚨 [CHUM_MONITOR] CHUM message interception setup complete 🚨🚨🚨');
-
-// Initialize monitoring with minimal logging
-setupMonitoring();
-
-// Format the message with color and structure
+// Format the message with minimal structure
 const formatMessage = (type: string, source: string, ...args: unknown[]): string[] => {
-  const timestamp = new Date().toISOString().substring(11, 23); // Just HH:MM:SS.mmm
-  
-  // Use our standard format
-  const prefix = `[${timestamp}][${type}][${source}]`;
-  
-  return [
-    prefix,
-    ...args.map(arg => {
-      if (arg === null) return 'null';
-      if (arg === undefined) return 'undefined';
-      if (typeof arg === 'object') {
-        try {
-          // Limit JSON stringification depth to reduce output size
-          return JSON.stringify(arg, null, 0);
-        } catch (e) {
-          return `[Non-serializable object]`;
-        }
-      }
-      return String(arg);
-    })
-  ];
+  const prefix = `[${type}][${source}]`;
+  return [prefix, ...args.map(arg => String(arg))];
 };
 
-// Should the message be logged based on current log level
+// Should the message be logged based on minimal criteria
 const shouldLog = (type: string, source?: string, ...args: unknown[]): boolean => {
-  // Always allow CHUM-related messages
-  if (source && (source.includes('chum') || 
-                 source.includes('websocket') || 
-                 source.includes('connection'))) {
+  // Only allow critical errors
+  if (type.toLowerCase().includes('error') || type.toLowerCase().includes('alert')) {
     return true;
   }
-  
-  // Reject channel and topic related logs
-  if (type.toLowerCase().includes('channel') || 
-      type.toLowerCase().includes('topic') ||
-      (source && (source.toLowerCase().includes('channel') || source.toLowerCase().includes('topic'))) ||
-      args.some(arg => typeof arg === 'string' && (arg.toLowerCase().includes('channel') || arg.toLowerCase().includes('topic')))) {
-    return false;
-  }
-  
-  // Convert all inputs to lowercase for consistent matching
-  const lowerType = type.toLowerCase();
-  const lowerSource = (source || '').toLowerCase();
-  const lowerArgs = args.map(arg => 
-    typeof arg === 'string' ? arg.toLowerCase() : ''
-  );
-  
-  // Early reject for Expo/Promise messages
-  if (source === 'Expo/Promise' || source?.startsWith('Expo/') || source?.includes('Promise')) {
-    return false;
-  }
-  
-  // Comprehensive list of patterns to filter
-  const filterPatterns = [
-    'serialize',
-    'lock',
-    'promise',
-    'versionmap',
-    'versionmerge',
-    'util/promise',
-    'one.core',
-    'one.models',
-    '[serialize:',
-    'expo/promise',
-    'reentrant',
-    'acquiring',
-    'released',
-    'merge_version',
-    'platform implementation',
-    'versiontree',
-    'debug',
-    'util/',
-    'using platform',
-    'firstnodehash',
-    'secondnodehash',
-    'constructversiontree',
-    'fully released',
-    'acquiring lock',
-    '[serialize:core]',
-    '[serialize:expo]',
-    'expo/promise debug',
-    'util/promise debug',
-    'using platform implementation',
-    'acquiring lock versionmap',
-    'fully released lock versionmap',
-    'acquiring lock id',
-    'fully released lock id'
-  ];
-
-  // Check type, source, and all arguments for filter patterns
-  if (filterPatterns.some(pattern => 
-      lowerType.includes(pattern) || 
-      lowerSource.includes(pattern) ||
-      lowerArgs.some(arg => arg.includes(pattern)))) {
-    return false;
-  }
-  
-  return true;
+  return false;
 };
 
 /**
- * Register handlers for all message types we want to monitor
- * Using a single monitoring instance to avoid duplication
+ * Minimal monitoring - only critical errors
  */
-function setupMonitoring() {
-  // Set up handlers for critical message types
-  ['error', 'alert', 'warning'].forEach(type => {
+function setupMinimalMonitoring() {
+  // Only critical errors
+  ['error', 'alert'].forEach(type => {
     messageBusMonitor.on(type, ((source: string, ...args: unknown[]) => {
-      if (shouldLog(type)) {
-        console.log(...formatMessage(type, source, ...args));
+      if (shouldLog(type, source, ...args)) {
+        console.error(...formatMessage(type, source, ...args));
       }
     }) as MessageHandlerCb);
   });
-
-  // Only enable critical app events
-  messageBusMonitor.on('AppModel', ((source: string, ...args: unknown[]) => {
-    if (args.some(arg => 
-      typeof arg === 'string' && 
-      ((arg as string).includes('failed') || 
-       (arg as string).includes('error') ||
-       (arg as string).includes('critical')))) {
-      console.log(...formatMessage('AppModel', source, ...args));
-    }
-  }) as MessageHandlerCb);
-  
-  // Only log topic errors by default
-  messageBusMonitor.on('topic:error', ((source: string, topicId: unknown, error: unknown) => {
-    console.error(...formatMessage('topic:error', source, 
-      `Topic creation failed for ${String(topicId)}:`, error));
-  }) as MessageHandlerCb);
 }
 
 /**
  * Helper function to inject debug messages into the message bus
- * This can be called from anywhere in the application to add debug logs
- * 
- * @param type The message type (e.g., 'TOPIC_EVENT', 'CHANNEL_EVENT', etc.)
- * @param source The source of the message (e.g., 'AppModel', 'TopicModel', etc.)
- * @param message The main message to log
- * @param args Additional arguments to include in the log
+ * Now only accepts critical errors
  */
 export function debugLog(type: string, source: string, message: string, ...args: unknown[]): void {
-  // Always allow channel-related logs to pass through
-  const isChannelRelated = 
-    type.toLowerCase().includes('channel') || 
-    source.toLowerCase().includes('channel') ||
-    message.toLowerCase().includes('channel') ||
-    args.some(arg => typeof arg === 'string' && arg.toLowerCase().includes('channel'));
-  
-  if (isChannelRelated) {
-    messageBusMonitor.send(type, source, message, ...args);
-    console.log(...formatMessage(type, source, message, ...args));
-    return;
-  }
-  
-  // For non-channel-related logs, suppress them
-  if (!shouldLog(type)) {
+  // Only process critical errors
+  if (!type.toLowerCase().includes('error') && !type.toLowerCase().includes('alert')) {
     return;
   }
   
   messageBusMonitor.send(type, source, message, ...args);
-  
-  // Also output directly to console with the right formatting to ensure visibility
-  console.log(...formatMessage(type, source, message, ...args));
+  console.error(...formatMessage(type, source, message, ...args));
 }
 
-// Create placeholder functions that are no-ops when level is 'none'
+// Disabled functions - no-ops for minimal mode
 function setLocalLogLevel(level: string) {
-  console.log(`Log level set to: ${level}`);
+  console.log(`Log level set to: ${level} (minimal mode)`);
 }
 
 function sendTestMessage() {
-  messageBusMonitor.send('test', 'Message bus monitoring test');
+  console.log('Test message disabled in minimal mode');
 }
 
-function enableDetailedChannelLogging() {
-  console.log('Detailed channel logging not implemented in minimal mode');
-}
-
-function enableDetailedTopicLogging() {
-  console.log('Detailed topic logging not implemented in minimal mode');
-}
-
-function enableModelStateLogging() {
-  console.log('Model state logging not implemented in minimal mode');
-}
-
-function monitorTopicCreation() {
-  console.log('Topic creation monitoring not implemented in minimal mode');
-}
-
-function enableChannelEventDebug() {
-  console.log('Channel event debugging not implemented in minimal mode');
-}
-
-// Export utility functions
+// Export minimal utility functions
 export default {
   debugLog,
   setLogLevel: setLocalLogLevel,
   sendTestMessage,
-  enableDetailedChannelLogging,
-  enableDetailedTopicLogging,
-  enableModelStateLogging,
-  monitorTopicCreation,
-  enableChannelEventDebug,
   
   // For advanced usage or testing
   messageBusMonitor

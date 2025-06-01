@@ -1346,6 +1346,41 @@ export default class AIAssistantModel {
       return value;
     }, 2).substring(0, 500));
     
+    // First check if this topic has any AI participants
+    // AI models are first-class citizens - we only process if an AI is a participant
+    let hasAIParticipant = false;
+    try {
+      const room = await this.topicModel.enterTopicRoom(topicId);
+      if (room && typeof (room as any).getParticipants === 'function') {
+        const participants = await (room as any).getParticipants();
+        if (participants && Array.isArray(participants)) {
+          console.log(`[AIAssistantModel] Topic ${topicId} has ${participants.length} participants`);
+          
+          // Check each participant to see if any are AI models
+          for (const participantId of participants) {
+            if (await this.isAIContactAsync(participantId)) {
+              console.log(`[AIAssistantModel] Found AI participant ${participantId} in topic ${topicId}`);
+              hasAIParticipant = true;
+              break;
+            }
+          }
+        }
+      }
+    } catch (error) {
+      console.warn(`[AIAssistantModel] Could not check participants for topic ${topicId}:`, error);
+      // Fall back to checking if this is a known AI topic
+      const modelId = this.topicModelMap.get(topicId);
+      hasAIParticipant = !!modelId;
+    }
+    
+    // Only process if there's an AI participant
+    if (!hasAIParticipant) {
+      console.log(`[AIAssistantModel] No AI participants in topic ${topicId}, skipping message processing`);
+      return;
+    }
+    
+    console.log(`[AIAssistantModel] AI participant found in topic ${topicId}, processing message`);
+    
     // Extract message text and sender info
     let messageText = '';
     let messageSender = 'unknown';
@@ -1422,6 +1457,12 @@ export default class AIAssistantModel {
     if (messageSender === 'ai' || messageSender === 'assistant' || 
         (this.personId && messageSender === this.personId.toString())) {
       console.log('[AIAssistantModel] Skipping message from AI to prevent loops');
+      return;
+    }
+    
+    // Also skip if the sender is any known AI contact
+    if (await this.isAIContactAsync(messageSender)) {
+      console.log(`[AIAssistantModel] Skipping message from AI contact ${messageSender} to prevent loops`);
       return;
     }
       

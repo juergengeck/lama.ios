@@ -1,8 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getNetworkSettingsService } from '../services/NetworkSettingsService';
+import { SomeoneManagementService } from '../services/SomeoneManagementService';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
+import type { SomeoneConnectionSummary } from '../types/someone';
+import { ModelService } from '../services/ModelService';
 
 /**
  * Hook for using network settings
@@ -16,47 +19,58 @@ export const useNetworkSettings = () => {
     networkSettingsService.isLeuteConnected()
   );
   const [discoveryEnabled, setDiscoveryEnabled] = useState<boolean>(
-    networkSettingsService.isDeviceDiscoveryEnabled()
+    false
   );
   const [autoConnectEnabled, setAutoConnectEnabled] = useState<boolean>(
-    networkSettingsService.isDeviceAutoConnectEnabled()
+    false
   );
   const [connections, setConnections] = useState<any[]>(
-    networkSettingsService.getConnections()
+    []
+  );
+  const [someoneConnections, setSomeoneConnections] = useState<SomeoneConnectionSummary[]>(
+    []
   );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   
   // Effect to listen for network state changes
   useEffect(() => {
-    // Connection state listener
-    const networkStateListener = networkSettingsService.onNetworkStateChanged.listen(
-      (isConnected) => {
-        setLeuteConnected(isConnected);
-      }
-    );
-    
-    // Connections changed listener
-    const connectionsChangedListener = networkSettingsService.onConnectionsChanged.listen(
-      () => {
-        setConnections(networkSettingsService.getConnections());
-      }
-    );
-    
-    // Get initial states
+    // Get initial states (only the ones available)
     setLeuteConnected(networkSettingsService.isLeuteConnected());
-    setDiscoveryEnabled(networkSettingsService.isDeviceDiscoveryEnabled());
-    setAutoConnectEnabled(networkSettingsService.isDeviceAutoConnectEnabled());
-    setConnections(networkSettingsService.getConnections());
+    
+    // Load initial connections using both methods for compatibility
+    const loadConnections = async () => {
+      try {
+        // Load raw connections for backwards compatibility
+        const connectionsList = await networkSettingsService.getConnections();
+        console.log('[useNetworkSettings] Loaded raw connections:', connectionsList.length);
+        setConnections(connectionsList);
+        
+        // Load Someone connection summaries (the proper way to display contacts)
+        const appModel = ModelService.getModel();
+        if (appModel?.leuteModel) {
+          const someoneService = new SomeoneManagementService(appModel.leuteModel);
+          const someoneConnectionSummaries = await someoneService.getSomeoneConnectionSummaries();
+          console.log('[useNetworkSettings] Loaded Someone connections:', someoneConnectionSummaries.length);
+          setSomeoneConnections(someoneConnectionSummaries);
+        } else {
+          console.warn('[useNetworkSettings] LeuteModel not available for Someone connections');
+        }
+      } catch (error) {
+        console.error('[useNetworkSettings] Failed to load connections:', error);
+      }
+    };
+    
+    loadConnections();
+    
+    // Set up connection change listener  
+    const unsubscribe = networkSettingsService.onConnectionsChanged.listen(() => {
+      console.log('[useNetworkSettings] onConnectionsChanged triggered, reloading connections');
+      loadConnections();
+    });
     
     return () => {
-      // Clean up listeners
-      if (typeof networkStateListener === 'function') {
-        networkStateListener();
-      }
-      if (typeof connectionsChangedListener === 'function') {
-        connectionsChangedListener();
-      }
+      unsubscribe();
     };
   }, []);
   
@@ -192,62 +206,14 @@ export const useNetworkSettings = () => {
       setIsLoading(false);
     }
   }, []);
-  
-  // Enable connections to a person
-  const enableConnectionsToPerson = useCallback(async (personId: SHA256IdHash<Person>): Promise<boolean> => {
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      const success = await networkSettingsService.enableConnectionsToPerson(personId);
-      return success;
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      setError(`Error enabling connections to person: ${errorMessage}`);
-      return false;
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-  
-  // Disable connections to a person
-  const disableConnectionsToPerson = useCallback(async (personId: SHA256IdHash<Person>): Promise<boolean> => {
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      const success = await networkSettingsService.disableConnectionsToPerson(personId);
-      return success;
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      setError(`Error disabling connections to person: ${errorMessage}`);
-      return false;
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
-  
-  // Check if connected to a person
-  const isConnectedToPerson = useCallback((personId: SHA256IdHash<Person>): boolean => {
-    return networkSettingsService.isConnectedToPerson(personId);
-  }, []);
-  
-  // Run network diagnostics
-  const runNetworkDiagnostics = useCallback(() => {
-    return networkSettingsService.runNetworkDiagnostics();
-  }, []);
-  
-  // Debug dump connections
-  const debugDumpConnections = useCallback(() => {
-    networkSettingsService.debugDumpConnections();
-  }, []);
-  
+
   return {
     // State
     leuteConnected,
     discoveryEnabled,
     autoConnectEnabled,
     connections,
+    someoneConnections,
     isLoading,
     error,
     
@@ -261,17 +227,8 @@ export const useNetworkSettings = () => {
     // Pairing actions
     createInvitation,
     acceptInvitation,
-    acceptInvitationFromUrl,
-    
-    // Person connection actions
-    enableConnectionsToPerson,
-    disableConnectionsToPerson,
-    isConnectedToPerson,
-    
-    // Diagnostics
-    runNetworkDiagnostics,
-    debugDumpConnections
+    acceptInvitationFromUrl
   };
 };
 
-export default useNetworkSettings; 
+export default useNetworkSettings;

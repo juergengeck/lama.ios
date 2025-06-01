@@ -456,16 +456,56 @@ export const Chat: React.FC<ChatProps> = ({
           setIsProcessing(false);
           
           // Set a timeout to clear the loading state if no response arrives
-          setTimeout(() => {
+          setTimeout(async () => {
             if (pendingRequestIdRef.current === requestId) {
-              console.log(`[Chat] No response detected for requestId: ${requestId} after timeout, clearing loading state`);
-              setIsProcessing(false);
-              // Don't clear isGenerating here - we now do it when the AI response is detected
-              // This keeps the indicator visible until response or timeout
-              console.log(`[Chat] Keeping isGenerating true as we're still waiting for AI response`);
-              pendingRequestIdRef.current = null;
+              console.log(`[Chat] Checking for AI participants before waiting for response (requestId: ${requestId})`);
+              
+              // Check if this topic has any AI participants
+              let hasAIParticipants = false;
+              try {
+                if (room?.topic && (room.topic as any).participants) {
+                  const participants = (room.topic as any).participants || [];
+                  console.log(`[Chat] Topic has ${participants.length} participants`);
+                  
+                  // Check if any participant is an AI contact using the model's AI assistant
+                  const modelInstance = chatModelRef.current;
+                  if (modelInstance && typeof (modelInstance as any).getAIAssistantModel === 'function') {
+                    const aiAssistant = (modelInstance as any).getAIAssistantModel();
+                    if (aiAssistant && typeof aiAssistant.isAIContact === 'function') {
+                      for (const participantId of participants) {
+                        if (aiAssistant.isAIContact(participantId)) {
+                          console.log(`[Chat] Found AI participant ${participantId}`);
+                          hasAIParticipants = true;
+                          break;
+                        }
+                      }
+                    }
+                  }
+                }
+              } catch (error) {
+                console.warn(`[Chat] Error checking AI participants:`, error);
+                // Assume no AI participants on error
+              }
+              
+              if (!hasAIParticipants) {
+                console.log(`[Chat] No AI participants found - clearing loading state immediately for human-to-human chat`);
+                setIsProcessing(false);
+                setIsGenerating(false);
+                pendingRequestIdRef.current = null;
+              } else {
+                console.log(`[Chat] AI participants found - will wait for AI response with 30s timeout`);
+                // Set a longer timeout for AI response in AI chats
+                setTimeout(() => {
+                  if (pendingRequestIdRef.current === requestId) {
+                    console.log(`[Chat] No AI response received after 30s timeout for requestId: ${requestId}, clearing loading state`);
+                    setIsProcessing(false);
+                    setIsGenerating(false);
+                    pendingRequestIdRef.current = null;
+                  }
+                }, 30000); // 30 second timeout for AI response
+              }
             }
-          }, 30000); // 30 second timeout
+          }, 1000); // Quick 1-second check for AI participants, then longer timeout if needed
         })
         .catch(error => {
           // Log the error but don't hide it

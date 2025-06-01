@@ -85,7 +85,7 @@ export function InputToolbar({
     if (!onFileChange) return;
     
     const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ['images'],
       allowsMultipleSelection: true,
     });
 
@@ -128,7 +128,7 @@ export function InputToolbar({
     }
 
     const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      mediaTypes: ImagePicker.MediaType.Images,
     });
 
     if (!result.canceled && result.assets) {

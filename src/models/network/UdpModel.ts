@@ -365,7 +365,27 @@ export class UdpModel {
     if (!DeviceEventEmitter || typeof DeviceEventEmitter.addListener !== 'function') {
       console.error('[UdpModel] ❌ DeviceEventEmitter is not available or addListener is not a function');
       console.error('[UdpModel] DeviceEventEmitter:', DeviceEventEmitter);
+      console.error('[UdpModel] DeviceEventEmitter type:', typeof DeviceEventEmitter);
+      console.error('[UdpModel] DeviceEventEmitter.addListener type:', typeof DeviceEventEmitter?.addListener);
       console.error('[UdpModel] This will prevent UDP socket events from working properly');
+      
+      // Additional debugging - check the React Native imports
+      const { NativeModules, Platform, NativeEventEmitter, TurboModuleRegistry } = require('react-native');
+      console.error('[UdpModel] React Native debugging:');
+      console.error('[UdpModel]   - Platform:', Platform?.OS);
+      console.error('[UdpModel]   - NativeModules available:', !!NativeModules);
+      console.error('[UdpModel]   - TurboModuleRegistry available:', !!TurboModuleRegistry);
+      console.error('[UdpModel]   - NativeEventEmitter available:', !!NativeEventEmitter);
+      
+      // Try to re-import DeviceEventEmitter
+      try {
+        const { DeviceEventEmitter: freshDeviceEventEmitter } = require('react-native');
+        console.error('[UdpModel] Fresh DeviceEventEmitter import:', !!freshDeviceEventEmitter);
+        console.error('[UdpModel] Fresh DeviceEventEmitter.addListener:', typeof freshDeviceEventEmitter?.addListener);
+      } catch (importError) {
+        console.error('[UdpModel] Error re-importing DeviceEventEmitter:', importError);
+      }
+      
       // Don't throw an error, just log and continue without event listeners
       // The socket will still work for basic operations
     } else {
@@ -376,10 +396,33 @@ export class UdpModel {
     let errorSubscription: any = null;
     let closeSubscription: any = null;
     
+    // Enhanced protection: Double-check DeviceEventEmitter just before using it
+    const safeAddListener = (eventName: string, callback: (data: any) => void): any => {
+      try {
+        // Runtime check for DeviceEventEmitter availability
+        if (!DeviceEventEmitter) {
+          console.error(`[UdpModel] DeviceEventEmitter became null when adding ${eventName} listener`);
+          return null;
+        }
+        
+        if (typeof DeviceEventEmitter.addListener !== 'function') {
+          console.error(`[UdpModel] DeviceEventEmitter.addListener is not a function when adding ${eventName} listener`);
+          console.error(`[UdpModel] DeviceEventEmitter.addListener type: ${typeof DeviceEventEmitter.addListener}`);
+          return null;
+        }
+        
+        console.log(`[UdpModel] Safely adding ${eventName} listener`);
+        return DeviceEventEmitter.addListener(eventName, callback);
+      } catch (error) {
+        console.error(`[UdpModel] Error in safeAddListener for ${eventName}:`, error);
+        return null;
+      }
+    };
+    
     // Only set up event listeners if DeviceEventEmitter is available
     if (DeviceEventEmitter && typeof DeviceEventEmitter.addListener === 'function') {
       // Listen for 'message' device events from the TurboModule
-      messageSubscription = DeviceEventEmitter.addListener('message', async (event: UdpMessageEvent) => {
+      messageSubscription = safeAddListener('message', async (event: UdpMessageEvent) => {
         console.log(`[UdpModel] *** MESSAGE EVENT RECEIVED for socket ${socketId} ***`, event);
         if (event && event.socketId === String(socketId) && event.data) {
           try {
@@ -477,7 +520,7 @@ export class UdpModel {
       console.log(`[UdpModel] DeviceEventEmitter message listener added for socket ${socketId}`);
       
       // Listen for 'error' device events
-      errorSubscription = DeviceEventEmitter.addListener('error', (event: UdpErrorEvent) => {
+      errorSubscription = safeAddListener('error', (event: UdpErrorEvent) => {
         console.log(`[UdpModel] Error event received for socket ${socketId}:`, event);
         if (event && event.socketId === String(socketId)) {
           socketEmitter.emit('error', new Error(event.error || 'Unknown UDP socket error'));
@@ -485,7 +528,7 @@ export class UdpModel {
       });
       
       // Listen for 'close' device events
-      closeSubscription = DeviceEventEmitter.addListener('close', (event: UdpCloseEvent) => {
+      closeSubscription = safeAddListener('close', (event: UdpCloseEvent) => {
         console.log(`[UdpModel] Close event received for socket ${socketId}:`, event);
         if (event && event.socketId === String(socketId)) {
           // Clean up event listeners
@@ -1046,4 +1089,4 @@ export class UdpModel {
 }
 
 // Export singleton instance accessor
-export default UdpModel.getInstance; 
+export default UdpModel.getInstance;

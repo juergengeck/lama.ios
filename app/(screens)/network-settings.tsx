@@ -15,8 +15,7 @@ export default function NetworkSettingsRoute() {
     <>
       <Stack.Screen
         options={{
-          title: 'Network Settings',
-          headerBackTitle: 'Back',
+          headerShown: false,
         }}
       />
       <NetworkSettingsScreen />

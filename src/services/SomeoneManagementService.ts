@@ -38,100 +38,70 @@ export class SomeoneManagementService {
    * Uses proper ONE core APIs to prevent duplicate Someone object creation
    */
   async getAllSomeoneDisplayInfo(): Promise<SomeoneDisplayInfo[]> {
-    console.log('[SomeoneService] Getting all Someone objects for display using ONE core APIs');
+    console.log('[SomeoneService] Getting Someone objects via one.core APIs');
     
+    // Get all Someone objects from LeuteModel using the correct API
+    const someoneModels = await this.leuteModel.others();
+    console.log(`[SomeoneService] Found ${someoneModels.length} Someone objects from others()`);
+    
+    // CRITICAL: Get current user's Person ID to prevent them from appearing in contacts
+    let currentUserPersonId: string | null = null;
     try {
-      // Get all Someone objects from LeuteModel using the correct API
-      const someoneModels = await this.leuteModel.others();
-      console.log(`[SomeoneService] Found ${someoneModels.length} Someone objects from others()`);
-      
-      // DEBUG: Enhanced duplicate detection using ONE core principles
-      console.log('[SomeoneService] === CONTENT-ADDRESSED INTEGRITY CHECK START ===');
-      const personIdMap = new Map<string, any[]>();
-      
-      for (let i = 0; i < someoneModels.length; i++) {
-        const someone = someoneModels[i];
-        const someoneId = (someone as any)?.idHash;
-        console.log(`[SomeoneService] Someone ${i}: ${someoneId}`);
-        
-        try {
-          if (typeof someone.mainIdentity === 'function') {
-            const personId = await someone.mainIdentity();
-            console.log(`[SomeoneService] Someone ${i} Person ID: ${personId}`);
-            
-            // Use ONE core to verify this relationship
-            const referencingSomeones = await getOnlyLatestReferencingObjsHashAndId(personId, 'Someone');
-            console.log(`[SomeoneService] ONE core reports ${referencingSomeones.length} Someone objects for Person ${personId.toString().substring(0, 16)}...`);
-            
-            const personIdStr = personId.toString();
-            if (!personIdMap.has(personIdStr)) {
-              personIdMap.set(personIdStr, []);
-            }
-            personIdMap.get(personIdStr)!.push({ 
-              someoneId, 
-              index: i, 
-              oneCoreSomeoneCount: referencingSomeones.length,
-              oneCoreReferences: referencingSomeones.map(ref => ref.idHash)
-            });
-          }
-        } catch (error) {
-          console.warn(`[SomeoneService] Failed to get Person ID for Someone ${i}:`, error);
-        }
-      }
-      
-      // Report content-addressed database violations
-      for (const [personId, someones] of personIdMap) {
-        if (someones.length > 1) {
-          console.error(`[SomeoneService] 🚨 CONTENT-ADDRESSED DATABASE VIOLATION: Person ID ${personId.substring(0, 16)}... has ${someones.length} Someone objects:`);
-          someones.forEach((s, idx) => {
-            console.error(`[SomeoneService]   - Someone ${idx + 1}: ${s.someoneId} (index ${s.index})`);
-            console.error(`[SomeoneService]     ONE core reports ${s.oneCoreSomeoneCount} Someone objects for this Person`);
-            console.error(`[SomeoneService]     ONE core references: ${s.oneCoreReferences.join(', ')}`);
-          });
-          
-          // This indicates either:
-          // 1. Someone objects were created outside of LeuteModel.addProfileFromResult()
-          // 2. The reverse map is corrupted
-          // 3. There's a bug in our object creation logic
-          console.error(`[SomeoneService] ⚠️ RECOMMENDED ACTION: Use LeuteModel.getSomeone(personId) to get the proper Someone object for Person ID ${personId.substring(0, 16)}...`);
-        }
-      }
-      console.log('[SomeoneService] === CONTENT-ADDRESSED INTEGRITY CHECK END ===');
-      
-      const someoneList: SomeoneDisplayInfo[] = [];
-      
-      // Also include the current user
-      try {
-        const currentUserSomeone = await this.leuteModel.me();
-        if (currentUserSomeone) {
-          console.log('[SomeoneService] Including current user in Someone list');
-          someoneModels.push(currentUserSomeone);
-        }
-      } catch (error) {
-        console.warn('[SomeoneService] Could not get current user Someone:', error);
-      }
-      
-      for (const someoneModel of someoneModels) {
-        try {
-          const someoneInfo = await this.buildSomeoneDisplayInfoFromModel(someoneModel);
-          if (someoneInfo) {
-            someoneList.push(someoneInfo);
-          }
-        } catch (error) {
-          console.warn(`[SomeoneService] Failed to get info for Someone ${(someoneModel as any)?.idHash}:`, error);
-        }
-      }
-      
-      // Sort by display name for consistent ordering
-      someoneList.sort((a, b) => a.displayName.localeCompare(b.displayName));
-      
-      console.log(`[SomeoneService] Returning ${someoneList.length} Someone display infos`);
-      return someoneList;
-      
+      const currentUserIdentity = await this.leuteModel.myMainIdentity();
+      currentUserPersonId = currentUserIdentity.toString();
+      console.log(`[SomeoneService] Current user Person ID: ${currentUserPersonId.slice(0, 8)}...`);
     } catch (error) {
-      console.error('[SomeoneService] Failed to get Someone display info:', error);
-      return [];
+      console.warn('[SomeoneService] Could not get current user Person ID:', error);
     }
+    
+    // DEBUG: Enhanced duplicate detection using ONE core principles
+    console.log('[SomeoneService] === CONTENT-ADDRESSED INTEGRITY CHECK ===');
+    const personIdMap = new Map<string, any[]>();
+    
+    // Group Someone objects by Person ID to detect violations
+    for (const someoneModel of someoneModels) {
+      try {
+        const personId = await someoneModel.mainIdentity();
+        const personIdStr = personId.toString();
+        
+        // CRITICAL FIX: Skip if this is the current user
+        if (currentUserPersonId !== null && personIdStr === currentUserPersonId) {
+          console.warn(`[SomeoneService] 🚨 FILTERING OUT CURRENT USER: Found Someone object for current user Person ID ${personIdStr.slice(0, 8)}... - this should not happen with leuteModel.others()`);
+          continue; // Skip processing this Someone object
+        }
+        
+        if (!personIdMap.has(personIdStr)) {
+          personIdMap.set(personIdStr, []);
+        }
+        personIdMap.get(personIdStr)!.push(someoneModel);
+      } catch (error) {
+        console.warn('[SomeoneService] Failed to get Person ID for Someone:', someoneModel.idHash, error);
+      }
+    }
+    
+    console.log(`[SomeoneService] Deduplicated: ${someoneModels.length} → ${personIdMap.size} Someone objects`);
+    
+    // Process each unique Person ID
+    const displayInfos: SomeoneDisplayInfo[] = [];
+    for (const [personId, someoneList] of personIdMap.entries()) {
+      try {
+        // Use the first Someone object for each Person ID (content-addressed integrity)
+        const someoneModel = someoneList[0];
+        
+        if (someoneList.length > 1) {
+          console.warn(`[SomeoneService] 🚨 DATABASE INTEGRITY VIOLATION: Found ${someoneList.length} Someone objects for Person ID ${personId.slice(0, 8)}...`);
+          console.warn(`[SomeoneService] Using first Someone object ${someoneModel.idHash} and ignoring duplicates`);
+        }
+        
+        const displayInfo = await this.buildSomeoneDisplayInfoFromModel(someoneModel);
+        displayInfos.push(displayInfo);
+      } catch (error) {
+        console.error(`[SomeoneService] Failed to build display info for Person ${personId.slice(0, 8)}...`, error);
+      }
+    }
+    
+    console.log(`[SomeoneService] Returning ${displayInfos.length} Someone display infos`);
+    return displayInfos;
   }
 
   /**
@@ -169,178 +139,103 @@ export class SomeoneManagementService {
 
   /**
    * Build display information from a SomeoneModel object
-   * This works with the objects returned by leuteModel.others() and leuteModel.me()
+   * Fails fast if data is invalid - no fallbacks
    */
-  async buildSomeoneDisplayInfoFromModel(someoneModel: any): Promise<SomeoneDisplayInfo | null> {
-    try {
-      console.log(`[SomeoneService] Building display info from SomeoneModel: ${(someoneModel as any)?.idHash}`);
+  async buildSomeoneDisplayInfoFromModel(someoneModel: any): Promise<SomeoneDisplayInfo> {
+    console.log(`[SomeoneService] Building display info from SomeoneModel: ${someoneModel.idHash}`);
+    
+    const someoneId = someoneModel.idHash;
+    
+    // Get main identity (Person ID) - fail fast if not available
+    const personId: SHA256IdHash<Person> = await someoneModel.mainIdentity();
+    console.log(`[SomeoneService] Someone ${someoneId} main identity Person ID: ${personId}`);
+    
+    // Get main profile - fail fast if not available
+    const mainProfile = await someoneModel.mainProfile();
+    
+    // Extract display name from profile descriptions
+    let displayName = 'Unknown Contact';
+    let description = '';
+    
+    if (mainProfile?.personDescriptions?.length > 0) {
+      // Look for PersonName description first
+      const personNameDesc = mainProfile.personDescriptions.find(
+        (desc: any) => desc.$type$ === 'PersonName' && desc.name
+      );
       
-      if (!someoneModel || !(someoneModel as any).idHash) {
-        console.warn('[SomeoneService] Invalid SomeoneModel provided');
-        return null;
-      }
-
-      const someoneId = (someoneModel as any).idHash;
-      
-      // Get main identity (Person ID)
-      let personId: SHA256IdHash<Person>;
-      try {
-        if (typeof someoneModel.mainIdentity === 'function') {
-          personId = await someoneModel.mainIdentity();
-        } else {
-          console.warn(`[SomeoneService] SomeoneModel ${someoneId} has no mainIdentity method`);
-          return null;
-        }
-      } catch (error) {
-        console.warn(`[SomeoneService] Failed to get mainIdentity for Someone ${someoneId}:`, error);
-        return null;
-      }
-
-      console.log(`[SomeoneService] Someone ${someoneId} main identity Person ID: ${personId}`);
-      
-      // Get main profile
-      let mainProfile: any;
-      try {
-        if (typeof someoneModel.mainProfile === 'function') {
-          mainProfile = await someoneModel.mainProfile();
-        } else {
-          console.warn(`[SomeoneService] SomeoneModel ${someoneId} has no mainProfile method`);
-          return null;
-        }
-      } catch (error) {
-        console.warn(`[SomeoneService] Failed to get mainProfile for Someone ${someoneId}:`, error);
-        return null;
-      }
-
-      // Extract display name from profile descriptions with improved fallback logic
-      let displayName = 'Unknown Contact';
-      let description = '';
-      
-      if (mainProfile && mainProfile.personDescriptions && mainProfile.personDescriptions.length > 0) {
-        // Look for PersonName description first
-        const personNameDesc = mainProfile.personDescriptions.find(
-          (desc: any) => desc.$type$ === 'PersonName' && desc.name
-        );
-        
-        if (personNameDesc) {
-          displayName = personNameDesc.name;
-        } else {
-          // Fallback: check first description for any name field
-          const firstDesc = mainProfile.personDescriptions[0];
-          if (firstDesc && firstDesc.name) {
-            displayName = firstDesc.name;
-          }
-        }
-        
-        // Look for description in any description object
-        const descWithText = mainProfile.personDescriptions.find(
-          (desc: any) => desc.description || desc.text
-        );
-        if (descWithText) {
-          description = descWithText.description || descWithText.text;
+      if (personNameDesc) {
+        displayName = personNameDesc.name;
+      } else {
+        // Use first description with name
+        const firstDesc = mainProfile.personDescriptions[0];
+        if (firstDesc?.name) {
+          displayName = firstDesc.name;
         }
       }
       
-      // Additional fallback for current user: try to get username from Person object or profile data
-      if (displayName === 'Unknown Contact') {
-        console.log(`[SomeoneService] No display name found in PersonDescriptions for ${someoneId}, trying additional sources`);
-        
-        // Try profile data if available
-        if (mainProfile && mainProfile.data) {
-          if (mainProfile.data.name) {
-            displayName = mainProfile.data.name;
-            console.log(`[SomeoneService] Found display name in profile data: ${displayName}`);
-          } else if (mainProfile.data.username) {
-            displayName = mainProfile.data.username;
-            console.log(`[SomeoneService] Found username in profile data: ${displayName}`);
-          }
-        }
-        
-        // If still no name and this is the current user, try to get from Person object
-        const currentUserPersonId = await this.getCurrentUserPersonId();
-        if (personId.toString() === currentUserPersonId?.toString()) {
-          try {
-            // Try to get Person object to see if it has email or other identifying info  
-            const { getObjectByIdHash } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
-            const personResult = await getObjectByIdHash(personId);
-            
-            if (personResult && personResult.obj && personResult.obj.email) {
-              // Use email prefix as display name for current user
-              const emailPrefix = personResult.obj.email.split('@')[0];
-              displayName = emailPrefix.charAt(0).toUpperCase() + emailPrefix.slice(1);
-              console.log(`[SomeoneService] Using email prefix as display name for current user: ${displayName}`);
-            }
-          } catch (error) {
-            console.warn(`[SomeoneService] Could not retrieve Person object for current user: ${error}`);
-          }
-        }
+      // Look for description
+      const descWithText = mainProfile.personDescriptions.find(
+        (desc: any) => desc.description || desc.text
+      );
+      if (descWithText) {
+        description = descWithText.description || descWithText.text;
       }
-      
-      // Get all profiles for this Someone
-      const allProfiles: any[] = [];
-      try {
-        if (typeof someoneModel.profiles === 'function') {
-          const profiles = await someoneModel.profiles();
-          if (Array.isArray(profiles)) {
-            for (const profile of profiles) {
-              allProfiles.push({
-                profileId: (profile as any)?.idHash || 'unknown',
-                personId: personId, // Use the main identity for now
-                displayName: profile?.personDescriptions?.[0]?.name,
-                description: profile?.personDescriptions?.[0]?.description
-              });
-            }
-          }
-        }
-      } catch (error) {
-        console.warn(`[SomeoneService] Failed to get profiles for Someone ${someoneId}:`, error);
-      }
-
-      // If no profiles found, use main profile
-      if (allProfiles.length === 0 && mainProfile) {
+    }
+    
+    // Get all profiles for this Someone
+    const allProfiles: any[] = [];
+    const profiles = await someoneModel.profiles();
+    if (Array.isArray(profiles)) {
+      for (const profile of profiles) {
         allProfiles.push({
-          profileId: (mainProfile as any)?.idHash || 'unknown',
+          profileId: profile.idHash,
           personId: personId,
-          displayName: displayName,
-          description: description
+          displayName: profile?.personDescriptions?.[0]?.name,
+          description: profile?.personDescriptions?.[0]?.description
         });
       }
-      
-      // Check if this is an AI assistant
-      const isAI = displayName.toLowerCase().includes('ai') || 
-                   displayName.toLowerCase().includes('assistant') ||
-                   description.toLowerCase().includes('artificial intelligence');
-      
-      // Check if this is the current user
-      const currentUserPersonId = await this.getCurrentUserPersonId();
-      const isCurrentUser = personId.toString() === currentUserPersonId?.toString();
-      
-      // Get connection information
-      const connections = await this.getConnectionsForSomeone(someoneId, personId);
-      
-      const someoneDisplayInfo: SomeoneDisplayInfo = {
-        someoneId,
-        displayName,
-        description: description || undefined,
-        personId,
-        mainProfile: {
-          profileId: (mainProfile as any)?.idHash || 'unknown',
-          personDescriptions: mainProfile?.personDescriptions || [],
-          communicationEndpoints: mainProfile?.communicationEndpoints || []
-        },
-        allProfiles,
-        connections,
-        isAI,
-        isCurrentUser
-      };
-      
-      console.log(`[SomeoneService] Built display info for ${displayName} (${personId})`);
-      return someoneDisplayInfo;
-      
-    } catch (error) {
-      console.error(`[SomeoneService] Failed to build Someone display info from model:`, error);
-      return null;
     }
+    
+    // If no profiles found, use main profile
+    if (allProfiles.length === 0) {
+      allProfiles.push({
+        profileId: mainProfile.idHash,
+        personId: personId,
+        displayName: displayName,
+        description: description
+      });
+    }
+    
+    // Check if this is an AI assistant
+    const isAI = displayName.toLowerCase().includes('ai') || 
+                 displayName.toLowerCase().includes('assistant') ||
+                 description.toLowerCase().includes('artificial intelligence');
+    
+    // Check if this is the current user
+    const currentUserPersonId = await this.getCurrentUserPersonId();
+    const isCurrentUser = personId.toString() === currentUserPersonId?.toString();
+    
+    // Get connection information
+    const connections = await this.getConnectionsForSomeone(someoneId, personId);
+    
+    const someoneDisplayInfo: SomeoneDisplayInfo = {
+      someoneId,
+      displayName,
+      description: description || undefined,
+      personId,
+      mainProfile: {
+        profileId: mainProfile.idHash,
+        personDescriptions: mainProfile.personDescriptions || [],
+        communicationEndpoints: mainProfile.communicationEndpoints || []
+      },
+      allProfiles,
+      connections,
+      isAI,
+      isCurrentUser
+    };
+    
+    console.log(`[SomeoneService] Built display info for ${displayName} (${personId})`);
+    return someoneDisplayInfo;
   }
 
   /**
@@ -772,6 +667,40 @@ This violates content-addressed database principles where each Person ID should 
         summary: `Analysis failed: ${error instanceof Error ? error.message : 'Unknown error'}`
       };
     }
+  }
+
+  /**
+   * Run comprehensive duplicate analysis and log results
+   * Useful for debugging database integrity issues
+   */
+  async runDuplicateAnalysisAndLog(): Promise<void> {
+    console.log('[SomeoneService] === RUNNING COMPREHENSIVE DUPLICATE ANALYSIS ===');
+    
+    try {
+      const analysis = await this.getComprehensiveDuplicateAnalysis();
+      
+      console.log(`[SomeoneService] Analysis Results:`);
+      console.log(`[SomeoneService] - Total Person IDs: ${analysis.totalPersonIds}`);
+      console.log(`[SomeoneService] - Person IDs with duplicates: ${analysis.duplicatePersonIds}`);
+      console.log(`[SomeoneService] - Database integrity: ${analysis.duplicatePersonIds === 0 ? '✅ GOOD' : '🚨 VIOLATIONS DETECTED'}`);
+      
+      if (analysis.violations.length > 0) {
+        console.log(`[SomeoneService] Violations Details:`);
+        analysis.violations.forEach((violation, index) => {
+          console.log(`[SomeoneService]   ${index + 1}. Person ID: ${violation.personId}`);
+          console.log(`[SomeoneService]      Duplicate Count: ${violation.duplicateCount}`);
+          console.log(`[SomeoneService]      Correct Someone ID: ${violation.correctSomeoneId || 'Unknown'}`);
+          console.log(`[SomeoneService]      Analysis: ${violation.analysis.split('\n')[0]}`); // First line only
+        });
+      }
+      
+      console.log(`[SomeoneService] Summary: ${analysis.summary}`);
+      
+    } catch (error) {
+      console.error('[SomeoneService] Failed to run duplicate analysis:', error);
+    }
+    
+    console.log('[SomeoneService] === COMPREHENSIVE DUPLICATE ANALYSIS COMPLETE ===');
   }
 
   // Private helper methods
