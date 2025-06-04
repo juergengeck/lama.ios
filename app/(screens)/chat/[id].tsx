@@ -134,6 +134,7 @@ export default function ChatRoom() {
         
         // CRITICAL: Ensure all topics have welcome messages to prevent the initialization loop
         // This must be called before creating the ChatModel
+        // Note: AIAssistantModel is only needed for chats with LLM participants
         if (aiAssistantModel) {
           try {
             console.log('[ChatRoom] Ensuring all topics have welcome messages...');
@@ -144,18 +145,17 @@ export default function ChatRoom() {
             // Continue anyway - better to attempt chat creation than fail
           }
         } else {
-          console.warn('[ChatRoom] AIAssistantModel not available for welcome message verification');
+          console.debug('[ChatRoom] AIAssistantModel not available (normal for regular person-to-person chats)');
         }
         
-        // Create ChatModel with required dependencies
-        console.log('[ChatRoom] Creating ChatModel with dependencies...');
+        // Create the ChatModel instance
+        // Note: AI services connect externally as endpoints, like chums
         const model = new ChatModel(
           topicModel,
           channelManager,
           leuteModel,
           {
             llmManager: llmManager,
-            aiAssistantModel: aiAssistantModel
           }
         );
         

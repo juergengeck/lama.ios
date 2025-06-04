@@ -1,5 +1,5 @@
 import React, { useState, useRef, useCallback, useEffect } from 'react';
-import { View, TextInput, StyleSheet, Keyboard, Platform } from 'react-native';
+import { View, TextInput, StyleSheet, Keyboard, Platform, Animated, ScrollView, Text, TouchableOpacity } from 'react-native';
 import { IconButton, useTheme, Menu } from 'react-native-paper';
 import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -28,13 +28,19 @@ export interface InputToolbarProps {
    * Called when files are selected
    */
   onFileChange?: (files: { uri: string, type: string, name: string }[]) => Promise<void>;
+
+  /**
+   * Called when emoji picker is toggled
+   */
+  onEmojiPickerToggle?: (isVisible: boolean) => void;
 }
 
 export function InputToolbar({ 
   onSend, 
   isProcessing = false,
   placeholder,
-  onFileChange
+  onFileChange,
+  onEmojiPickerToggle
 }: InputToolbarProps) {
   // Component instance ID for tracking (stable across renders)
   const instanceId = React.useRef(`input-${Math.random().toString(36).substring(2, 10)}`);
@@ -58,6 +64,8 @@ export function InputToolbar({
   const [permission, requestPermission] = ImagePicker.useCameraPermissions();
   const [keyboardVisible, setKeyboardVisible] = useState(false);
   const [isFocused, setIsFocused] = useState(false);
+  const [emojiPickerVisible, setEmojiPickerVisible] = useState(false);
+  const emojiPickerHeight = useRef(new Animated.Value(0)).current;
   
   // Listen to keyboard events
   useEffect(() => {
@@ -79,6 +87,31 @@ export function InputToolbar({
   
   const openMenu = () => setMenuVisible(true);
   const closeMenu = () => setMenuVisible(false);
+
+  const toggleEmojiPicker = () => {
+    const isOpening = !emojiPickerVisible;
+    setEmojiPickerVisible(isOpening);
+    
+    Animated.timing(emojiPickerHeight, {
+      toValue: isOpening ? 280 : 0, // Increased height for better emoji visibility
+      duration: 300,
+      useNativeDriver: false, // We need to animate height, which requires layout
+    }).start();
+    
+    if (!isOpening) {
+      // Focus back on input when closing emoji picker
+      inputRef.current?.focus();
+    }
+
+    if (onEmojiPickerToggle) {
+      onEmojiPickerToggle(isOpening);
+    }
+  };
+
+  const handleEmojiSelect = (emoji: string) => {
+    setMessage(prevMessage => prevMessage + emoji);
+    // Keep emoji picker open for multiple selections
+  };
 
   const handleImagePick = async () => {
     closeMenu();
@@ -127,9 +160,9 @@ export function InputToolbar({
       if (!status.granted) return;
     }
 
-    const result = await ImagePicker.launchCameraAsync({
-      mediaTypes: ImagePicker.MediaType.Images,
-    });
+const result = await ImagePicker.launchCameraAsync({
+  mediaTypes: ['images'],
+ });
 
     if (!result.canceled && result.assets) {
       const files = result.assets.map(asset => ({
@@ -165,7 +198,7 @@ export function InputToolbar({
       flexDirection: 'row',
       alignItems: 'center',
       paddingHorizontal: 8,
-      paddingVertical: 4,
+      paddingVertical: 1,
       backgroundColor: 'transparent',
       paddingBottom: Platform.OS === 'ios' ? Math.max(insets.bottom, 4) : 4,
     },
@@ -194,12 +227,17 @@ export function InputToolbar({
     },
     sendButton: {
       margin: 0,
-      backgroundColor: isProcessing ? theme.colors.surfaceVariant : theme.colors.primary,
+      backgroundColor: isProcessing ? theme.colors.surfaceVariant : (theme.dark ? theme.colors.primary : 'white'),
       width: 36,
       height: Platform.OS === 'ios' ? 36 : 40,
       borderRadius: 18,
       justifyContent: 'center',
       alignItems: 'center',
+      elevation: isProcessing ? 0 : 2,
+      shadowColor: theme.dark ? 'transparent' : '#000',
+      shadowOffset: { width: 0, height: 1 },
+      shadowOpacity: theme.dark ? 0 : 0.2,
+      shadowRadius: 2,
     },
     plusButton: {
       backgroundColor: 'transparent',
@@ -209,6 +247,7 @@ export function InputToolbar({
   });
 
   return (
+    <View>
     <View style={styles.container}>
       {onFileChange && (
         <IconButton
@@ -252,9 +291,11 @@ export function InputToolbar({
       <View style={styles.inputContainer}>
         <TextInput
           ref={inputRef}
-          style={styles.input}
-          placeholder={placeholder || t('input.placeholder')}
-          placeholderTextColor={theme.colors.onSurfaceVariant}
+            style={[styles.input, { 
+              color: theme.colors.onSurface 
+            }]}
+            placeholder="Sag was ..."
+            placeholderTextColor={`${theme.colors.onSurface}40`}
           value={message}
           onChangeText={setMessage}
           multiline={false}
@@ -269,6 +310,15 @@ export function InputToolbar({
           onBlur={handleBlur}
           underlineColorAndroid="transparent"
         />
+          
+          {/* Emoji picker button */}
+          <TouchableOpacity
+            onPress={toggleEmojiPicker}
+            disabled={isProcessing}
+            style={{ margin: 0 }}
+          >
+            <Text style={{ fontSize: 24 }}>🦙</Text>
+          </TouchableOpacity>
       </View>
       
       {/* Send button positioned outside the input container */}
@@ -279,7 +329,162 @@ export function InputToolbar({
         onPress={handleSend}
         disabled={!message.trim() || isProcessing}
         style={styles.sendButton}
-      />
+          iconColor={isProcessing ? theme.colors.onSurfaceVariant : (theme.dark ? 'white' : theme.colors.primary)}
+        />
+      </View>
+      
+      {/* Emoji Picker - slides up below input */}
+      <Animated.View style={{
+        height: emojiPickerHeight,
+        backgroundColor: theme.colors.surface,
+        overflow: 'hidden',
+      }}>
+        {emojiPickerVisible && (
+          <ScrollView 
+            style={{ padding: 6, paddingTop: 1 }} // Minimal padding throughout
+            showsVerticalScrollIndicator={false}
+          >
+            {/* Popular emojis - push down in section */}
+            <View style={{ marginBottom: 8, marginTop: 12 }}>
+              <View style={{ 
+                flexDirection: 'row', 
+                flexWrap: 'wrap', 
+                justifyContent: 'space-between' 
+              }}>
+                {['😀', '😂', '🥰', '😍', '🤔', '👍', '❤️', '🔥'].map((emoji, index) => (
+                  <TouchableOpacity
+                    key={index}
+                    onPress={() => handleEmojiSelect(emoji)}
+                    style={{
+                      width: '12%',
+                      aspectRatio: 1,
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      marginBottom: 6,
+                    }}
+                  >
+                    <Text style={{ fontSize: 24 }}>{emoji}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Line separator - first third of screen */}
+            <View style={{ 
+              alignItems: 'center', 
+              marginVertical: 8 
+            }}>
+              <View style={{
+                width: '25%',
+                height: StyleSheet.hairlineWidth,
+                backgroundColor: theme.colors.outline,
+                opacity: 0.6
+              }} />
+            </View>
+
+            {/* Smileys & People */}
+            <View style={{ marginBottom: 8 }}>
+              <View style={{ 
+                flexDirection: 'row', 
+                flexWrap: 'wrap', 
+                justifyContent: 'space-between' 
+              }}>
+                {['😀', '😃', '😄', '😁', '😆', '😅', '😂', '🤣', '😊', '😇', '🙂', '🙃', '😉', '😌', '😍', '🥰', '😘', '😗', '😙', '😚', '😋', '😛', '😝', '😜', '🤪', '🤨', '🧐', '🤓', '😎', '🤩', '🥳', '😏'].map((emoji, index) => (
+                  <TouchableOpacity
+                    key={index}
+                    onPress={() => handleEmojiSelect(emoji)}
+                    style={{
+                      width: '12%',
+                      aspectRatio: 1,
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      marginBottom: 6,
+                    }}
+                  >
+                    <Text style={{ fontSize: 24 }}>{emoji}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Line separator */}
+            <View style={{ 
+              alignItems: 'center', 
+              marginVertical: 8 
+            }}>
+              <View style={{
+                width: '25%',
+                height: StyleSheet.hairlineWidth,
+                backgroundColor: theme.colors.outline,
+                opacity: 0.6
+              }} />
+            </View>
+
+            {/* Nature */}
+            <View style={{ marginBottom: 8 }}>
+              <View style={{ 
+                flexDirection: 'row', 
+                flexWrap: 'wrap', 
+                justifyContent: 'space-between' 
+              }}>
+                {['🐶', '🐱', '🐭', '🐹', '🐰', '🦊', '🐻', '🐼', '🐨', '🐯', '🦁', '🐮', '🐷', '🐸', '🐵', '🙈', '🙉', '🙊', '🐒', '🐔', '🐧', '🐦', '🐤', '🐣', '🐥', '🦆', '🦅', '🦉', '🦇', '🐺', '🐗', '🐴'].map((emoji, index) => (
+                  <TouchableOpacity
+                    key={index}
+                    onPress={() => handleEmojiSelect(emoji)}
+                    style={{
+                      width: '12%',
+                      aspectRatio: 1,
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      marginBottom: 6,
+                    }}
+                  >
+                    <Text style={{ fontSize: 24 }}>{emoji}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+
+            {/* Line separator */}
+            <View style={{ 
+              alignItems: 'center', 
+              marginVertical: 8 
+            }}>
+              <View style={{
+                width: '25%',
+                height: StyleSheet.hairlineWidth,
+                backgroundColor: theme.colors.outline,
+                opacity: 0.6
+              }} />
+            </View>
+
+            {/* Objects & Symbols */}
+            <View style={{ marginBottom: 8 }}>
+              <View style={{ 
+                flexDirection: 'row', 
+                flexWrap: 'wrap', 
+                justifyContent: 'space-between' 
+              }}>
+                {['❤️', '🧡', '💛', '💚', '💙', '💜', '🖤', '🤍', '🤎', '💔', '❣️', '💕', '💞', '💓', '💗', '💖', '💘', '💝', '💟', '☮️', '✝️', '☪️', '🕉️', '☸️', '✡️', '🔯', '🕎', '☯️', '☦️', '🛐', '⛎', '♈'].map((emoji, index) => (
+                  <TouchableOpacity
+                    key={index}
+                    onPress={() => handleEmojiSelect(emoji)}
+                    style={{
+                      width: '12%',
+                      aspectRatio: 1,
+                      justifyContent: 'center',
+                      alignItems: 'center',
+                      marginBottom: 6,
+                    }}
+                  >
+                    <Text style={{ fontSize: 24 }}>{emoji}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+            </View>
+          </ScrollView>
+        )}
+      </Animated.View>
     </View>
   );
 } 

@@ -241,9 +241,18 @@ export class AppModel implements Model {
         this.state.addTransition('shutdown', 'Initialised', 'Uninitialised');
         
         // Add state change listener
-        this.state.onStateChange.listen((newState: string, oldState: string) => {
-            console.log(`[AppModel] State changed from ${oldState} to ${newState}`);
-        });
+ const disconnectStateListener = this.state.onStateChange.listen(
+   (newState: string, oldState: string) => {
+      console.log(`[AppModel] State changed from ${oldState} to ${newState}`);
+   }
+ );
+ this.disconnectFunctions.push(disconnectStateListener);
+   }
+ );
+ this.disconnectFunctions.push(disconnectStateListener);
+   }
+ );
+ this.disconnectFunctions.push(disconnectStateListener);
         
         // Initialize auth state machine - but don't set transitions here
         // They will be set properly in setAuth when we get the actual auth instance
@@ -696,7 +705,9 @@ export class AppModel implements Model {
             });
             
             // Replace global WebSocket with our wrapper
-            globalThis.WebSocket = WebSocketWrapper as any;
+            this._originalWebSocket ??= globalThis.WebSocket;
+ this._originalWebSocket ??= globalThis.WebSocket;
+ globalThis.WebSocket = WebSocketWrapper as any;
             
             console.log('[AppModel] ✅ WebSocket wrapper installed to prevent watchdog termination');
         } else {
@@ -1487,7 +1498,7 @@ export class AppModel implements Model {
                     this.onUpdated.emit();
                 });
                 // Store disconnect function
-                this.disconnectFunctions.push(() => disconnectChannelUpdated);
+ this.disconnectFunctions.push(disconnectChannelUpdated);
                 
                 // Mark as registered
                 this._eventHandlersRegistered = true;

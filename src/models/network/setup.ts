@@ -1,122 +1,178 @@
 /**
- * Network transport initialization
- *
- * This module handles the initialization of the network transport systems
- * including QUIC and UDP for post-login communication.
+ * Network Setup - Handles initialization and configuration of networking components
+ * 
+ * This module provides utilities for setting up and configuring the networking layer
+ * including UDP sockets, QUIC transport, and device discovery.
  */
 
-import { setPlatformForQt, getQuicTransport, isQuicTransportInitialized } from '@refinio/one.core/lib/system/quic-transport.js';
-import type { QuicTransport, QuicConfig, QuicConnection, QuicStream } from '@refinio/one.core/lib/system/quic-transport.js';
-import { implementation as quicTransportImplementation } from '@refinio/one.core/lib/system/expo/quic-transport.js';
-import Debug from 'debug';
-import { Platform, NativeModules } from 'react-native';
-import { EventEmitter } from 'events';
 import { UdpModel } from './UdpModel';
+import { QuicModel } from './QuicModel';
+import { DeviceDiscoveryModel } from './DeviceDiscoveryModel';
 
-// Initialize debug but don't enable it - controlled by message bus
-const debug = Debug('one:network:setup');
-
-// Discovery service type
-export const DISCOVERY_SERVICE_TYPE = 1;
-
-// Track initialization state
-let networkInitialized = false;
-let initializationPromise: Promise<boolean> | null = null;
-
-/**
- * Initialize network transports
- * This should be called in the post-login flow
- */
-export async function initializeQuicTransport(): Promise<boolean> {
-  // Prevent multiple simultaneous initialization attempts
-  if (initializationPromise) {
-    console.log('[Network Setup] Initialization already in progress, returning existing promise');
-    return initializationPromise;
-  }
+// Use React Native's EventEmitter instead of Node.js events
+class EventEmitter {
+  private listeners: Map<string, Function[]> = new Map();
   
-  // If already initialized, return immediately
-  if (networkInitialized) {
-    console.log('[Network Setup] Network already initialized, skipping');
-    return true;
-  }
-  
-  initializationPromise = (async () => {
-    console.log('[Network Setup] Initializing network components on platform:', Platform.OS);
-    
-    try {
-      // 1. Initialize UDP model first
-      console.log('[Network Setup] Initializing UdpModel...');
-      const udpModel = UdpModel.getInstance();
-      const udpResult = await udpModel.init();
-      if (!udpResult) {
-        console.warn('[Network Setup] UdpModel initialization failed, continuing with QUIC setup');
-      } else {
-        console.log('[Network Setup] UdpModel initialized successfully');
-      }
-      
-      // 2. Initialize QUIC transport
-      console.log('[Network Setup] Setting Expo QUIC transport implementation');
-      
-      // Always set the Expo implementation
-      setPlatformForQt(quicTransportImplementation);
-      
-      // Verify the transport is available
-      const transport = getQuicTransport();
-      if (!transport) {
-        console.error('[Network Setup] Failed to get QUIC transport after initialization');
-        return false;
-      }
-      
-      // Verify the transport has the expected methods
-      if (typeof (transport as any).start === 'function') {
-        console.log('[Network Setup] QUIC transport has start() method');
-      } else {
-        console.warn('[Network Setup] QUIC transport does not have start() method');
-      }
-      
-      console.log('[Network Setup] Network initialization completed successfully');
-      networkInitialized = true;
+  emit(event: string, ...args: any[]): boolean {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      eventListeners.forEach(listener => listener(...args));
       return true;
-    } catch (error) {
-      console.error('[Network Setup] Critical error during network initialization:', error);
-      return false;
     }
-  })();
-  
-  try {
-    const result = await initializationPromise;
-    initializationPromise = null;
-    return result;
-  } catch (error) {
-    console.error('[Network Setup] Error during initialization promise handling:', error);
-    initializationPromise = null;
     return false;
   }
-}
-
-/**
- * Check if network is initialized
- */
-export function isNetworkInitialized(): boolean {
-  return networkInitialized;
-}
-
-/**
- * Force re-initialization of network components
- * Useful for recovery after network changes or errors
- */
-export async function reinitializeNetwork(): Promise<boolean> {
-  // Reset initialization state
-  networkInitialized = false;
-  initializationPromise = null;
   
-  // Reinitialize
-  return initializeQuicTransport();
+  on(event: string, listener: Function): this {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, []);
+    }
+    this.listeners.get(event)!.push(listener);
+    return this;
+  }
+  
+  addListener = this.on;
+  
+  once(event: string, listener: Function): this {
+    const onceWrapper = (...args: any[]) => {
+      this.removeListener(event, onceWrapper);
+      listener(...args);
+    };
+    return this.on(event, onceWrapper);
+  }
+  
+  removeListener(event: string, listener: Function): this {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      const index = eventListeners.indexOf(listener);
+      if (index !== -1) {
+        eventListeners.splice(index, 1);
+        if (eventListeners.length === 0) {
+          this.listeners.delete(event);
+        }
+      }
+    }
+    return this;
+  }
+  
+  removeAllListeners(event?: string): this {
+    if (event) {
+      this.listeners.delete(event);
+    } else {
+      this.listeners.clear();
+    }
+    return this;
+  }
 }
 
-export default { 
-  initializeQuicTransport, 
-  isNetworkInitialized,
-  reinitializeNetwork,
-  DISCOVERY_SERVICE_TYPE
-}; 
+/**
+ * Network configuration interface
+ */
+export interface NetworkConfig {
+  udp?: {
+    port?: number;
+    host?: string;
+    broadcast?: boolean;
+  };
+  discovery?: {
+    enabled?: boolean;
+    interval?: number;
+    timeout?: number;
+  };
+  debug?: boolean;
+}
+
+/**
+ * Initialize the network subsystem with optional configuration
+ */
+export async function initializeNetwork(config?: NetworkConfig): Promise<{
+  udp: UdpModel;
+  quic: QuicModel;
+  discovery: DeviceDiscoveryModel;
+}> {
+  // Get model instances
+  const udp = UdpModel.getInstance();
+  const quic = QuicModel.getInstance();
+  const discovery = DeviceDiscoveryModel.getInstance();
+  
+  // Initialize UDP model first
+  if (!udp.isInitialized()) {
+    await udp.init();
+  }
+  
+  // Initialize QUIC with UDP configuration
+  if (!quic.isInitialized()) {
+    await quic.init({
+      port: config?.udp?.port || 49497,
+      host: config?.udp?.host || '0.0.0.0'
+    });
+  }
+  
+  // Initialize discovery if enabled
+  if (config?.discovery?.enabled !== false) {
+    await discovery.init();
+  }
+  
+  return { udp, quic, discovery };
+}
+
+/**
+ * Shutdown the network subsystem
+ */
+export async function shutdownNetwork(): Promise<void> {
+  const discovery = DeviceDiscoveryModel.getInstance();
+  const quic = QuicModel.getInstance();
+  const udp = UdpModel.getInstance();
+  
+  // Shutdown in reverse order
+  await discovery.shutdown();
+  await quic.shutdown();
+  await udp.shutdown();
+}
+
+/**
+ * Network health check
+ */
+export async function checkNetworkHealth(): Promise<{
+  udp: boolean;
+  quic: boolean;
+  discovery: boolean;
+}> {
+  const udp = UdpModel.getInstance();
+  const quic = QuicModel.getInstance();
+  const discovery = DeviceDiscoveryModel.getInstance();
+  
+  // Try to check if discovery is working by calling getDevices()
+  let discoveryWorking = false;
+  try {
+    discovery.getDevices(); // This will work if initialized
+    discoveryWorking = true;
+  } catch {
+    discoveryWorking = false;
+  }
+  
+  return {
+    udp: udp.isInitialized(),
+    quic: quic.isInitialized(),
+    discovery: discoveryWorking
+  };
+}
+
+/**
+ * Initialize QUIC transport specifically
+ * This function is called during platform initialization
+ */
+export async function initializeQuicTransport(options?: {
+  port?: number;
+  host?: string;
+}): Promise<QuicModel> {
+  const quic = QuicModel.getInstance();
+  
+  if (!quic.isInitialized()) {
+    await quic.init({
+      port: options?.port || 49497,
+      host: options?.host || '0.0.0.0'
+    });
+  }
+  
+  return quic;
+} 

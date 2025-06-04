@@ -1,11 +1,10 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, TouchableOpacity } from 'react-native';
-import { List, Text, IconButton, useTheme } from 'react-native-paper';
+import { Text, IconButton, useTheme } from 'react-native-paper';
 import { router } from 'expo-router';
-import { useModel } from '@/hooks/model';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
-import type { JournalEntry } from '@/recipes/JournalRecipes';
-import type { Model } from '@src/models/Model';
+import type { JournalEntry } from '@src/recipes/JournalRecipes';
+import { ActionButton } from '@src/components/common/ActionButton';
 
 /**
  * Component for displaying recent journal entries in a collapsible card on the home screen
@@ -15,62 +14,15 @@ export function JournalCard() {
   const theme = useTheme();
   const { styles: themedStyles } = useAppTheme();
   
-  // Safely access the model with error handling
-  let model: Model | undefined;
-  try {
-    const oneContext = useModel();
-    model = oneContext.model;
-  } catch (error) {
-    console.log('Model not yet initialized:', error);
-    model = undefined;
-  }
-  
   const [entries, setEntries] = useState<JournalEntry[]>([]);
 
-  // Load journal entries when model changes
-  React.useEffect(() => {
-    async function loadEntries() {
-      if (!model?.journalModel) return;
-      
-      const loadedEntries: JournalEntry[] = [];
-      const iterator = model.journalModel.entriesIterator();
-      
-      try {
-        for await (const entry of iterator) {
-          loadedEntries.push(entry);
-        }
-        // Sort by timestamp descending (newest first)
-        loadedEntries.sort((a, b) => b.timestamp - a.timestamp);
-        setEntries(loadedEntries);
-      } catch (error) {
-        console.error('[JournalCard] Failed to load entries:', error);
-      }
-    }
-
-    loadEntries();
-  }, [model?.journalModel]);
-
   const handleEntryPress = (entryId: string) => {
-    router.push(`/journal/${entryId}`);
+    router.push(`/(screens)/journal`);
   };
 
   const handleAddEntry = () => {
-    router.push('/journal/new');
+    router.push(`/(tabs)/journal`);
   };
-
-  // If model is not initialized, show a loading state
-  if (!model) {
-    return (
-      <View style={themedStyles.collapsibleSection}>
-        <View style={themedStyles.collapsibleHeader}>
-          <Text style={themedStyles.collapsibleHeaderText}>Recent Journal Entries</Text>
-        </View>
-        <View style={themedStyles.collapsibleContent}>
-          <Text>Loading journal entries...</Text>
-        </View>
-      </View>
-    );
-  }
 
   return (
     <View style={themedStyles.collapsibleSection}>
@@ -86,12 +38,10 @@ export function JournalCard() {
       {expanded && (
         <View style={themedStyles.collapsibleContent}>
           {entries.length === 0 ? (
-            <TouchableOpacity
+            <ActionButton
+              title="Add Entry"
               onPress={handleAddEntry}
-              style={themedStyles.actionButton}
-            >
-              <Text style={themedStyles.actionButtonText}>Add Entry</Text>
-            </TouchableOpacity>
+            />
           ) : (
             <View>
               {entries.slice(0, 5).map((entry: JournalEntry) => (
@@ -116,12 +66,10 @@ export function JournalCard() {
                   </View>
                 </TouchableOpacity>
               ))}
-              <TouchableOpacity
+              <ActionButton
+                title="Add Entry"
                 onPress={handleAddEntry}
-                style={themedStyles.actionButton}
-              >
-                <Text style={themedStyles.actionButtonText}>Add Entry</Text>
-              </TouchableOpacity>
+              />
             </View>
           )}
         </View>

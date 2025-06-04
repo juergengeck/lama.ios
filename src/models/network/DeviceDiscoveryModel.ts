@@ -5,6 +5,7 @@
 import { Model } from '@refinio/one.models/lib/models/Model.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import Debug from 'debug';
+import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 
 // Import new DiscoveryProtocol and related interfaces
 import { DiscoveryProtocol } from './discovery/DiscoveryProtocol';
@@ -42,6 +43,58 @@ export interface DeviceDiscoveryModelConfig extends Partial<DiscoveryConfig> {
   // Fields for CredentialVerifier timeouts, can be passed through config
   challengeTimeout?: number;
   credentialTtl?: number;
+}
+
+// Use React Native's EventEmitter instead of Node.js events
+class EventEmitter {
+  private listeners: Map<string, Function[]> = new Map();
+  
+  emit(event: string, ...args: any[]): boolean {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      eventListeners.forEach(listener => listener(...args));
+      return true;
+    }
+    return false;
+  }
+  
+  on(event: string, listener: Function): this {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, []);
+    }
+    this.listeners.get(event)!.push(listener);
+    return this;
+  }
+  
+  addListener = this.on;
+  
+  once(event: string, listener: Function): this {
+    const onceWrapper = (...args: any[]) => {
+      this.removeListener(event, onceWrapper);
+      listener(...args);
+    };
+    return this.on(event, onceWrapper);
+  }
+  
+  removeListener(event: string, listener: Function): this {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      const index = eventListeners.indexOf(listener);
+      if (index > -1) {
+        eventListeners.splice(index, 1);
+      }
+    }
+    return this;
+  }
+  
+  removeAllListeners(event?: string): this {
+    if (event) {
+      this.listeners.delete(event);
+    } else {
+      this.listeners.clear();
+    }
+    return this;
+  }
 }
 
 /**
@@ -90,10 +143,10 @@ export class DeviceDiscoveryModel extends Model {
     };
     this._config = { ...defaultConfig, ...config } as DeviceDiscoveryModelConfig;
     
-    this._appOwnDeviceId = this._config.ownDeviceId!;
-    // WARNING: Placeholders - replace with secure key loading
-    this._appOwnHexSecretKey = 'placeholder-app-secret-key-must-be-64bytes-hex-for-tweetnacl'; 
-    this._appOwnHexPublicKey = 'placeholder-app-public-key-must-be-32bytes-hex-for-tweetnacl'; 
+    // Initialize device identity and credentials - real keys come from TrustModel via setOwnIdentity()
+    this._appOwnDeviceId = 'lama-device-' + Math.random().toString(36).substr(2, 10);
+    this._appOwnHexSecretKey = ''; // Will be set by TrustModel via setOwnIdentity()
+    this._appOwnHexPublicKey = '';  // Will be set by TrustModel via setOwnIdentity()
 
     debug('Created DeviceDiscoveryModel with config %o', this._config);
   }
@@ -113,6 +166,32 @@ export class DeviceDiscoveryModel extends Model {
     // Update the specific config field that DiscoveryProtocol uses for its own deviceId
     if (this._config) { // Ensure _config is initialized
         this._config.deviceId = deviceId; 
+    }
+    
+    // Now create CredentialVerifier with real keys
+    if (this._transport && !this._credentialVerifier) {
+      const credentialVerifierConfig: CredentialVerifierConfig = {
+        deviceId: this._appOwnDeviceId, 
+        secretKey: this._appOwnHexSecretKey, 
+        publicKey: this._appOwnHexPublicKey, 
+        challengeTimeout: this._config.challengeTimeout!, 
+        credentialTtl: this._config.credentialTtl!, 
+      };
+      console.log('[DeviceDiscoveryModel] Creating CredentialVerifier with real keys from TrustModel');
+      this._credentialVerifier = new CredentialVerifier(credentialVerifierConfig, this._transport);
+      
+      // Initialize CredentialVerifier and set up event listeners
+      this._credentialVerifier.init().then(() => {
+        console.log('[DeviceDiscoveryModel] CredentialVerifier initialized successfully with real keys');
+        
+        // Set up event listeners
+        this._credentialVerifier!.onCredentialVerified.listen(this.handleCredentialVerified.bind(this));
+        this._credentialVerifier!.onCredentialRejected.listen(this.handleCredentialRejected.bind(this));
+        this._credentialVerifier!.onError.listen((err) => this.onError.emit(err));
+      }).catch(credentialError => {
+        console.error('[DeviceDiscoveryModel] Failed to initialize CredentialVerifier with real keys:', credentialError);
+        this.onError.emit(credentialError);
+      });
     }
   }
 
@@ -222,18 +301,9 @@ export class DeviceDiscoveryModel extends Model {
       console.log('[DeviceDiscoveryModel] Creating DiscoveryProtocol with config:', JSON.stringify(discoveryProtocolConfig));
       this._discoveryProtocol = new DiscoveryProtocol(discoveryProtocolConfig, this._transport);
     
-      // Create credential verifier with validated transport
-      const credentialVerifierConfig: CredentialVerifierConfig = {
-        deviceId: this._appOwnDeviceId, 
-        secretKey: this._appOwnHexSecretKey, 
-        publicKey: this._appOwnHexPublicKey, 
-        challengeTimeout: this._config.challengeTimeout!, 
-        credentialTtl: this._config.credentialTtl!, 
-      };
-      console.log('[DeviceDiscoveryModel] Creating CredentialVerifier');
-      this._credentialVerifier = new CredentialVerifier(credentialVerifierConfig, this._transport);
+      // CredentialVerifier will be created in setOwnIdentity() when real keys are provided
 
-      // Initialize components with proper error handling
+      // Initialize DiscoveryProtocol with proper error handling
       console.log('[DeviceDiscoveryModel] Initializing DiscoveryProtocol');
       let discoveryProtocolInitialized = false;
       try {
@@ -273,24 +343,13 @@ export class DeviceDiscoveryModel extends Model {
         throw discoveryError;
       }
 
-      console.log('[DeviceDiscoveryModel] Initializing CredentialVerifier');
-      try {
-        await this._credentialVerifier.init();
-        console.log('[DeviceDiscoveryModel] CredentialVerifier initialized successfully');
-      } catch (credentialError) {
-        console.error('[DeviceDiscoveryModel] Failed to initialize CredentialVerifier:', credentialError);
-        throw credentialError;
-      }
-
-      // Set up event listeners
+      // Set up event listeners for DiscoveryProtocol
       this._discoveryProtocol.onDeviceDiscovered.listen(this.handleDeviceDiscovered.bind(this));
       this._discoveryProtocol.onDeviceUpdated.listen(this.handleDeviceUpdated.bind(this));
       this._discoveryProtocol.onDeviceLost.listen(this.handleDeviceLost.bind(this));
       this._discoveryProtocol.onError.listen((err) => this.onError.emit(err));
       
-      this._credentialVerifier.onCredentialVerified.listen(this.handleCredentialVerified.bind(this));
-      this._credentialVerifier.onCredentialRejected.listen(this.handleCredentialRejected.bind(this));
-      this._credentialVerifier.onError.listen((err) => this.onError.emit(err));
+      // CredentialVerifier event listeners will be set up in setOwnIdentity() when it's created
 
       this._initialized = true;
       this._initializing = false;

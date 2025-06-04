@@ -18,8 +18,8 @@ import { DeviceDiscoveryModel } from '../network/DeviceDiscoveryModel';
 import { QuicModel } from '../network/QuicModel';
 import { UdpModel, type UdpSocket, type UdpRemoteInfo } from '../network/UdpModel';
 import Debug from 'debug';
-import { Buffer } from 'buffer';
 import { createCryptoHash } from '@refinio/one.core/lib/system/crypto-helpers.js';
+import * as tweetnacl from 'tweetnacl';
 
 // Initialize debug logger
 const debugLogger = Debug('one:vc:model');

@@ -70,7 +70,12 @@ export const SomeoneContactList: React.FC<SomeoneContactListProps> = ({
       setError(null);
       
       console.log('[SomeoneContactList] Loading Someone list with filter:', filter);
-      const allSomeone = await someoneService.getAllSomeoneDisplayInfo();
+      
+      // Determine if we need to include the current user based on filter
+      const includeCurrentUser = filter === 'people_and_self';
+      console.log('[SomeoneContactList] Including current user:', includeCurrentUser);
+      
+      const allSomeone = await someoneService.getAllSomeoneDisplayInfo(includeCurrentUser);
       
       // Apply filter
       let filteredSomeone = allSomeone;
@@ -104,9 +109,35 @@ export const SomeoneContactList: React.FC<SomeoneContactListProps> = ({
     }
   }, [someoneService, filter]);
 
+  // Initial load of contacts when service becomes available
   useEffect(() => {
-    loadSomeoneList();
-  }, [loadSomeoneList]);
+    if (someoneService) {
+      console.log('[SomeoneContactList] Someone service available, loading initial contacts');
+      loadSomeoneList();
+    }
+  }, [someoneService, loadSomeoneList]);
+
+  // Set up listener for SomeoneService data changes instead of direct LeuteModel.onUpdated
+  useEffect(() => {
+    console.log('[SomeoneContactList] Setting up centralized SomeoneService listener');
+    
+    if (!someoneService?.onSomeoneDataChanged) {
+      console.log('[SomeoneContactList] SomeoneService centralized event not available');
+      return;
+    }
+
+    console.log('[SomeoneContactList] SomeoneService centralized event available, setting up listener');
+    const unsubscribe = someoneService.onSomeoneDataChanged.listen(() => {
+      console.log('[SomeoneContactList] 🔔 SomeoneService data changed - refreshing Someone list');
+      loadSomeoneList();
+    });
+
+    console.log('[SomeoneContactList] Centralized SomeoneService listener registered successfully');
+    return () => {
+      console.log('[SomeoneContactList] Cleaning up centralized SomeoneService listener');
+      unsubscribe();
+    };
+  }, [someoneService, loadSomeoneList]);
 
   // Filter contacts based on search query
   useEffect(() => {

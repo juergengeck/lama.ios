@@ -6,7 +6,7 @@
  */
 
 import { createSocket } from '../platform/udp';
-import { Buffer } from 'buffer';
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 
 /**
  * Options for the UDP receiver

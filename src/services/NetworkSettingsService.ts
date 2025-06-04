@@ -163,14 +163,19 @@ export class NetworkSettingsService {
     
     const appModel = ModelService.getModel();
     try {
-      if (appModel?.connections && typeof appModel.connections.enableAllConnections === 'function') {
-        await appModel.connections.enableAllConnections();
+      // Note: Following one.leute pattern - no manual enableAllConnections() needed
+      // ConnectionsModel should auto-manage connections after init()
+      console.log('[NetworkSettingsService] ConnectionsModel managed automatically (following one.leute pattern)');
+      
+      if (appModel?.connections) {
+        console.log('[NetworkSettingsService] ConnectionsModel onlineState:', appModel.connections.onlineState);
+        console.log('[NetworkSettingsService] ConnectionsModel connections count:', appModel.connections.connectionsInfo()?.length || 0);
         this.onConnectionsChanged.emit();
         return true;
       }
       return false;
     } catch (error) {
-      console.error('[NetworkSettingsService] Error connecting to leute:', error);
+      console.error('[NetworkSettingsService] Error checking leute connection state:', error);
       return false;
     }
   }
@@ -515,6 +520,27 @@ export class NetworkSettingsService {
       }
     } catch (error) {
       console.error('[NetworkSettingsService] Error dumping connections:', error);
+    }
+  }
+
+  /**
+   * Debug ConnectionsModel and CommServer registration status
+   * This can be called from UI to diagnose connection issues
+   */
+  public async debugCommServerStatus(): Promise<void> {
+    console.log('[NetworkSettingsService] 🔍 Debugging CommServer registration status...');
+    
+    const appModel = ModelService.getModel();
+    if (!appModel) {
+      console.log('[NetworkSettingsService] ❌ No AppModel available');
+      return;
+    }
+    
+    // Call the AppModel's debug method if available
+    if (typeof (appModel as any).debugCommServerRegistration === 'function') {
+      await (appModel as any).debugCommServerRegistration();
+    } else {
+      console.log('[NetworkSettingsService] ❌ AppModel.debugCommServerRegistration method not available');
     }
   }
 }

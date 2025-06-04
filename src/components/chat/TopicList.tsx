@@ -3,11 +3,12 @@
  * 
  * Displays a searchable and sortable list of chat topics.
  * Supports LRU (Least Recently Used) ordering and filtering.
+ * Shows participant names and avatars for one-to-one chats.
  */
 
-import React, { useEffect, useState } from 'react';
-import { View, StyleSheet, FlatList } from 'react-native';
-import { Searchbar, List, Text, useTheme, ActivityIndicator } from 'react-native-paper';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { View, StyleSheet, FlatList, ScrollView } from 'react-native';
+import { Searchbar, List, Text, useTheme, ActivityIndicator, Avatar } from 'react-native-paper';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
@@ -15,6 +16,9 @@ import { Order } from '@refinio/one.models/lib/models/ChannelManager.js';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { Topic } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
 import type { ObjectData } from '@refinio/one.models/lib/models/ChannelManager.js';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import { useModel } from '@/hooks/model';
 
 interface TopicListProps {
@@ -26,11 +30,32 @@ interface TopicListProps {
 interface TopicListItem {
   id: string;
   name: string;
+  displayName: string; // Resolved name for display
   lastMessage?: string;
   lastMessageTimestamp?: number;
   participantCount: number;
   isAITopic?: boolean;
+  otherParticipantId?: SHA256IdHash<Person>; // For one-to-one chats
+  hasUnreadMessages?: boolean; // For notification badges
 }
+
+/**
+ * Get initials from a name for avatar display
+ */
+const getInitials = (name: string): string => {
+  if (!name || name.trim() === '') return '?';
+  
+  const words = name.trim().split(/\s+/);
+  if (words.length === 1) {
+    return words[0].substring(0, 2).toUpperCase();
+  }
+  
+  return words
+    .slice(0, 2)
+    .map(word => word.charAt(0))
+    .join('')
+    .toUpperCase();
+};
 
 export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicListProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -40,6 +65,108 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
   const theme = useTheme();
   const oneContext = useModel();
   const appModel = oneContext?.model;
+  
+  // Cache for resolved names to avoid repeated lookups
+  const nameCache = useRef<Map<string, string>>(new Map());
+
+  // Get LeuteModel directly from appModel - no state, no fallbacks, no staleness
+  const getLeuteModel = useCallback((): LeuteModel | undefined => {
+    return appModel?.leuteModel;
+  }, [appModel]);
+
+  /**
+   * Resolve the other participant's name for one-to-one chats
+   */
+  const resolveOtherParticipantName = useCallback(async (topicId: string): Promise<{displayName: string, otherParticipantId?: SHA256IdHash<Person>}> => {
+    try {
+      // Check cache first
+      const cachedName = nameCache.current.get(topicId);
+      if (cachedName) {
+        return { displayName: cachedName };
+      }
+
+      // Get LeuteModel directly - no stale state
+      const leuteModel = getLeuteModel();
+      if (!leuteModel) {
+        console.warn('[TopicList] LeuteModel not available for name resolution');
+        return { displayName: topicId };
+      }
+
+      // Check if this is a one-to-one chat
+      if (!topicModel.isOneToOneChat || !topicModel.isOneToOneChat(topicId)) {
+        console.log(`[TopicList] Not a one-to-one chat: ${topicId}, using topic ID as title`);
+        return { displayName: topicId };
+      }
+
+      // Get participants from the topic ID  
+      if (!topicModel.getOneToOneChatParticipants) {
+        console.warn('[TopicList] getOneToOneChatParticipants method not available');
+        return { displayName: topicId };
+      }
+
+      const participants = topicModel.getOneToOneChatParticipants(topicId);
+      if (!participants || participants.length !== 2) {
+        console.warn(`[TopicList] Invalid participants for one-to-one chat: ${participants?.length || 0}`);
+        return { displayName: topicId };
+      }
+
+      // Get current user ID
+      const myPersonId = await leuteModel.myMainIdentity();
+      if (!myPersonId) {
+        console.warn('[TopicList] Could not get current user ID');
+        return { displayName: topicId };
+      }
+
+      // Find the other participant (not me)
+      const otherParticipant = participants.find(p => p.toString() !== myPersonId.toString());
+      if (!otherParticipant) {
+        console.warn('[TopicList] Could not find other participant');
+        return { displayName: topicId };
+      }
+
+      // Try to get the other participant's name
+      try {
+        const someone = await leuteModel.getSomeone(otherParticipant);
+        if (someone) {
+          const profile = await someone.mainProfile();
+          if (profile?.personDescriptions?.length > 0) {
+            // Look for a PersonName description
+            const nameDesc = profile.personDescriptions.find(
+              (desc: any) => desc.$type$ === 'PersonName' && desc.name
+            );
+            if (nameDesc) {
+              console.log(`[TopicList] Resolved other participant name: ${nameDesc.name}`);
+              const displayName = nameDesc.name;
+              nameCache.current.set(topicId, displayName);
+              return { displayName, otherParticipantId: otherParticipant };
+            }
+            
+            // Fall back to first description with a name
+            const firstWithName = profile.personDescriptions.find((desc: any) => desc.name);
+            if (firstWithName) {
+              console.log(`[TopicList] Using first description name: ${firstWithName.name}`);
+              const displayName = firstWithName.name;
+              nameCache.current.set(topicId, displayName);
+              return { displayName, otherParticipantId: otherParticipant };
+            }
+          }
+        }
+      } catch (nameError) {
+        console.warn('[TopicList] Error getting participant name:', nameError);
+      }
+
+      // Fallback: show a truncated Person ID
+      const truncatedId = otherParticipant.toString().substring(0, 8);
+      const displayName = `Contact ${truncatedId}`;
+      console.log(`[TopicList] Using truncated ID as fallback: ${displayName}`);
+      nameCache.current.set(topicId, displayName);
+      return { displayName, otherParticipantId: otherParticipant };
+
+    } catch (error) {
+      console.error('[TopicList] Error resolving participant name:', error);
+      return { displayName: topicId }; // Final fallback
+    }
+  }, [getLeuteModel, topicModel]);
 
   // Set up listeners for topic loading states
   useEffect(() => {
@@ -47,11 +174,9 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
     
     const aiModel = appModel.aiAssistantModel;
     
-    // Initial loading states
-    const newLoadingTopics = new Set<string>();
-    
-    // Listen for loading state changes
-    const unsubscribe = aiModel.onTopicLoadingStateChanged.listen((topicId: string, isLoading: boolean) => {
+    // Listen for loading state changes - check if the method exists first
+    if (typeof (aiModel as any).onTopicLoadingStateChanged?.listen === 'function') {
+      const unsubscribe = (aiModel as any).onTopicLoadingStateChanged.listen((topicId: string, isLoading: boolean) => {
       if (isLoading) {
         setLoadingTopics(prev => {
           const newSet = new Set(prev);
@@ -72,6 +197,7 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
         unsubscribe.remove();
       }
     };
+    }
   }, [appModel]);
 
   useEffect(() => {
@@ -159,16 +285,28 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
                 participantCount = (channelInfo?.sharedWith?.length || 0) + 1;
               }
 
+              // Resolve display name for one-to-one chats
+              const { displayName, otherParticipantId } = await resolveOtherParticipantName(topic.id);
+
+              // Simple heuristic for unread messages: 
+              // Consider messages from the last 24 hours as potentially unread
+              // This is a placeholder - in a real app you'd track actual read timestamps
+              const dayAgo = Date.now() - (24 * 60 * 60 * 1000);
+              const hasUnreadMessages = (messages[0]?.creationTime?.getTime() || 0) > dayAgo && messages.length > 0;
+
               const item: TopicListItem = {
                 id: topic.id,
                 name: topic.name || 'Untitled Topic',
+                displayName,
                 lastMessage: messages[0]?.data?.text || '',
                 lastMessageTimestamp: messages[0]?.creationTime?.getTime() || 0,
                 participantCount,
-                isAITopic: topic.id.startsWith('chat-with-')
+                isAITopic: topic.id.startsWith('chat-with-'),
+                otherParticipantId,
+                hasUnreadMessages
               };
               
-              console.log(`[TopicList] Processed topic: ${item.name} (${item.id})`);
+              console.log(`[TopicList] Processed topic: ${item.displayName} (${item.id})`);
               return item;
             } catch (error) {
               console.error(`[TopicList] Error processing topic ${topic.id}:`, error);
@@ -186,7 +324,7 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
         
         // Log topic details for debugging
         validTopics.forEach(topic => {
-          console.log(`[TopicList] Topic: ${topic.name} (${topic.id}), Participants: ${topic.participantCount}`);
+          console.log(`[TopicList] Topic: ${topic.displayName} (${topic.id}), Participants: ${topic.participantCount}`);
         });
         
         setTopics(validTopics);
@@ -198,11 +336,13 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
     loadTopics();
     
     // Subscribe to multiple sources of updates
-    const unsubscribers = [];
+    const unsubscribers: Array<(() => void) | { remove: () => void }> = [];
     
     // 1. Subscribe to topic updates from the TopicModel
     const topicUpdateUnsubscriber = topicModel.onUpdated(() => {
       console.log('[TopicList] Topic model updated, refreshing topics');
+      // Clear cache when topics are updated
+      nameCache.current.clear();
       loadTopics();
     });
     unsubscribers.push(topicUpdateUnsubscriber);
@@ -211,6 +351,8 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
     if (channelManager && channelManager.onUpdated) {
       const channelUpdateUnsubscriber = channelManager.onUpdated.listen((channelInfoIdHash, channelId, channelOwner, timeOfEarliestChange) => {
         console.log(`[TopicList] Channel updated: ${channelId}, refreshing topics`);
+        // Clear cache when channels are updated
+        nameCache.current.clear();
         loadTopics();
       });
       unsubscribers.push(channelUpdateUnsubscriber);
@@ -226,8 +368,8 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
     }
 
     // 4. If available, subscribe to AI Assistant model topic changes
-    if (appModel?.aiAssistantModel?.onAITopicsChanged) {
-      const aiTopicsUnsubscriber = appModel.aiAssistantModel.onAITopicsChanged.listen(() => {
+    if (appModel?.aiAssistantModel && (appModel.aiAssistantModel as any).onAITopicsChanged) {
+      const aiTopicsUnsubscriber = (appModel.aiAssistantModel as any).onAITopicsChanged.listen(() => {
         console.log('[TopicList] AI topics changed, refreshing topics');
         loadTopics();
       });
@@ -244,11 +386,11 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
         }
       });
     };
-  }, [topicModel, channelManager, appModel]);
+  }, [topicModel, channelManager, appModel, resolveOtherParticipantName]);
 
   // Filter topics based on search query
   const filteredTopics = topics.filter(topic => 
-    topic.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    topic.displayName.toLowerCase().includes(searchQuery.toLowerCase()) ||
     topic.lastMessage?.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
@@ -274,10 +416,10 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
       }
       
       // Try to ensure the topic exists (will create it if needed)
-      if (topic && appModel.aiAssistantModel.ensureTopicExists) {
-        const modelName = topic.name.replace('Chat with ', '');
+      if (topic && (appModel.aiAssistantModel as any).ensureTopicExists) {
+        const modelName = topic.displayName.replace('Chat with ', '');
         try {
-          await appModel.aiAssistantModel.ensureTopicExists(modelName);
+          await (appModel.aiAssistantModel as any).ensureTopicExists(modelName);
         } catch (error) {
           console.error(`[TopicList] Error creating topic for model ${modelName}:`, error);
           // Continue with selection even if creation failed - the parent will handle errors
@@ -289,15 +431,83 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
     onTopicSelect(topicId);
   };
 
-  const renderItem = ({ item }: { item: TopicListItem }) => (
+  /**
+   * Render avatar for a topic with optional notification badge
+   */
+  const renderAvatar = (topic: TopicListItem) => {
+    let avatarComponent;
+    
+    if (topic.isAITopic) {
+      // AI topics get a robot icon
+      avatarComponent = (
+        <Avatar.Icon 
+          size={48} 
+          icon="robot" 
+          style={[styles.avatar, { backgroundColor: theme.colors.primary }]}
+        />
+      );
+    } else if (topic.id === 'EveryoneTopic') {
+      // Everyone topic gets a group icon
+      avatarComponent = (
+        <Avatar.Icon 
+          size={48} 
+          icon="account-group" 
+          style={[styles.avatar, { backgroundColor: theme.colors.secondary }]}
+        />
+      );
+    } else if (topic.id === 'GlueOneTopic' || topic.id === 'GlueTopic') {
+      // Glue topic gets a link icon
+      avatarComponent = (
+        <Avatar.Icon 
+          size={48} 
+          icon="link" 
+          style={[styles.avatar, { backgroundColor: theme.colors.tertiary }]}
+        />
+      );
+    } else {
+      // One-to-one chats get initials
+      const initials = getInitials(topic.displayName);
+      avatarComponent = (
+        <Avatar.Text 
+          size={48} 
+          label={initials}
+          style={[styles.avatar, { backgroundColor: theme.colors.primaryContainer }]}
+          labelStyle={{ color: theme.colors.onPrimaryContainer }}
+        />
+      );
+    }
+
+    // Wrap avatar with notification badge if there are unread messages
+    return (
+      <View style={styles.avatarContainer}>
+        {avatarComponent}
+        {topic.hasUnreadMessages && (
+          <View style={[styles.notificationBadge, { backgroundColor: theme.colors.error }]} />
+        )}
+      </View>
+    );
+  };
+
+  return (
+    <View style={styles.container}>
+      <Searchbar
+        placeholder="Search conversations"
+        onChangeText={setSearchQuery}
+        value={searchQuery}
+        style={styles.searchBar}
+      />
+      <ScrollView style={styles.scrollContainer}>
+        {sortedTopics.map((item) => (
     <List.Item
-      title={item.name}
+            key={item.id}
+            title={item.displayName}
       description={
         item.isAITopic && isTopicLoading(item.id)
           ? "Preparing model..."
           : item.lastMessage || "No messages yet"
       }
       onPress={() => handleTopicSelect(item.id)}
+            left={() => renderAvatar(item)}
       right={props => (
         <View style={styles.rightContent}>
           {item.isAITopic && isTopicLoading(item.id) && (
@@ -314,21 +524,8 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
         </View>
       )}
     />
-  );
-
-  return (
-    <View style={styles.container}>
-      <Searchbar
-        placeholder="Search topics"
-        onChangeText={setSearchQuery}
-        value={searchQuery}
-        style={styles.searchBar}
-      />
-      <FlatList
-        data={sortedTopics}
-        keyExtractor={item => item.id}
-        renderItem={renderItem}
-      />
+        ))}
+      </ScrollView>
     </View>
   );
 }
@@ -353,5 +550,25 @@ const styles = StyleSheet.create({
   },
   loadingIndicator: {
     marginLeft: 4
-  }
+  },
+  avatar: {
+    marginLeft: 16,
+  },
+  scrollContainer: {
+    flex: 1,
+    paddingHorizontal: 8,
+  },
+  avatarContainer: {
+    position: 'relative',
+  },
+  notificationBadge: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    width: 12,
+    height: 12,
+    borderRadius: 6,
+    borderWidth: 2,
+    borderColor: 'white',
+  },
 }); 

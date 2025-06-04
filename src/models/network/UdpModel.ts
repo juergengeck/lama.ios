@@ -6,15 +6,14 @@
  */
 
 import { NativeModules, Platform, NativeEventEmitter, TurboModuleRegistry, DeviceEventEmitter } from 'react-native';
-import { EventEmitter } from 'events';
 import Debug from 'debug';
+import { createError } from '@refinio/one.core/lib/errors.js';
 
 // Import the generated TurboModule spec
 import NativeUDPDirectModule from '../../../specs/NativeUDPDirectModule';
 
 // Import proper Buffer implementation from one.core for React Native
-import { fromBase64, toBinaryBuffer, toBase64 } from '../../../node_modules/@refinio/one.core/lib/system/expo/buffer-adapter.js';
-import { fromText } from '../../../node_modules/@refinio/one.core/lib/system/expo/buffer.js';
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 
 // Event types for the new RCTEventEmitter architecture
 export type UdpMessageEvent = {
@@ -86,6 +85,58 @@ export interface UdpSocket extends EventEmitter {
   
   // Socket information
   address(): { address: string; port: number; family: string } | null;
+}
+
+// Use React Native's EventEmitter instead of Node.js events
+class EventEmitter {
+  private listeners: Map<string, Function[]> = new Map();
+  
+  emit(event: string, ...args: any[]): boolean {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      eventListeners.forEach(listener => listener(...args));
+      return true;
+    }
+    return false;
+  }
+  
+  on(event: string, listener: Function): this {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, []);
+    }
+    this.listeners.get(event)!.push(listener);
+    return this;
+  }
+  
+  addListener = this.on;
+  
+  once(event: string, listener: Function): this {
+    const onceWrapper = (...args: any[]) => {
+      this.removeListener(event, onceWrapper);
+      listener(...args);
+    };
+    return this.on(event, onceWrapper);
+  }
+  
+  removeListener(event: string, listener: Function): this {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      const index = eventListeners.indexOf(listener);
+      if (index > -1) {
+        eventListeners.splice(index, 1);
+      }
+    }
+    return this;
+  }
+  
+  removeAllListeners(event?: string): this {
+    if (event) {
+      this.listeners.delete(event);
+    } else {
+      this.listeners.clear();
+    }
+    return this;
+  }
 }
 
 /**
@@ -369,21 +420,19 @@ export class UdpModel {
       console.error('[UdpModel] DeviceEventEmitter.addListener type:', typeof DeviceEventEmitter?.addListener);
       console.error('[UdpModel] This will prevent UDP socket events from working properly');
       
-      // Additional debugging - check the React Native imports
-      const { NativeModules, Platform, NativeEventEmitter, TurboModuleRegistry } = require('react-native');
+      // Additional debugging - check the React Native imports (already imported at top)
       console.error('[UdpModel] React Native debugging:');
       console.error('[UdpModel]   - Platform:', Platform?.OS);
       console.error('[UdpModel]   - NativeModules available:', !!NativeModules);
       console.error('[UdpModel]   - TurboModuleRegistry available:', !!TurboModuleRegistry);
       console.error('[UdpModel]   - NativeEventEmitter available:', !!NativeEventEmitter);
       
-      // Try to re-import DeviceEventEmitter
+      // Check DeviceEventEmitter availability (already imported at top)
       try {
-        const { DeviceEventEmitter: freshDeviceEventEmitter } = require('react-native');
-        console.error('[UdpModel] Fresh DeviceEventEmitter import:', !!freshDeviceEventEmitter);
-        console.error('[UdpModel] Fresh DeviceEventEmitter.addListener:', typeof freshDeviceEventEmitter?.addListener);
+        console.error('[UdpModel] DeviceEventEmitter import check:', !!DeviceEventEmitter);
+        console.error('[UdpModel] DeviceEventEmitter.addListener:', typeof DeviceEventEmitter?.addListener);
       } catch (importError) {
-        console.error('[UdpModel] Error re-importing DeviceEventEmitter:', importError);
+        console.error('[UdpModel] Error checking DeviceEventEmitter:', importError);
       }
       
       // Don't throw an error, just log and continue without event listeners
@@ -709,8 +758,8 @@ export class UdpModel {
 
             let dataBytes: Uint8Array;
             if (typeof data === 'string') {
-              const textBuffer = fromText(data, 'utf8');
-              dataBytes = new Uint8Array(textBuffer);
+              // Use TextEncoder instead of fromText
+              dataBytes = new TextEncoder().encode(data);
             } else {
               dataBytes = data; // Assumed to be Uint8Array
             }

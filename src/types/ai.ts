@@ -166,6 +166,20 @@ export interface LocalAISettings {
 }
 
 /**
+ * Result from AI operations (generation, analysis, etc.)
+ */
+export interface AiResult {
+    text: string;
+    type: 'text' | 'image-analysis' | 'chat';
+    metadata?: {
+        model?: string;
+        tokens?: number;
+        timeToGenerate?: number;
+        confidence?: number;
+    };
+}
+
+/**
  * Settings for cloud-based AI models
  */
 export interface CloudAISettings {

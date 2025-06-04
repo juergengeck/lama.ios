@@ -545,16 +545,13 @@ export class LLMManager {
 
   /**
    * Ensure the LLM channel exists in the channel manager
-   * Following proper channel creation pattern from documentation
+   * Simple, direct approach - create the channel and fail fast if it doesn't work
    */
   private async ensureLLMChannelExists(): Promise<SHA256IdHash<ChannelInfo>> {
     try {
-      // Check if we already have a channel info hash
-      if (this._cachedChannelInfoHash) {
-        return this._cachedChannelInfoHash;
-      }
+      console.log('[LLMManager] Ensuring LLM channel exists');
       
-      // First set channel ID
+      // Set channel ID
       const channelId = 'llm';
       this._llmChannelId = channelId;
       
@@ -569,61 +566,33 @@ export class LLMManager {
         }
       }
       
-      // Try to check if channel exists by querying it
-      let channelExists = false;
-      try {
-        // Use getObjects to check if channel exists
-        const objects = await this.channelManager.getObjects({
-          channelId
-        });
-        // If we got here, channel exists
-        channelExists = true;
-        console.log(`[LLMManager] Channel ${channelId} exists`);
-      } catch (error) {
-        // Channel doesn't exist if getObjects throws
-        console.log(`[LLMManager] Channel ${channelId} doesn't exist, will create it`);
-        channelExists = false;
-      }
-      
-      // If channel already exists, we need a different approach to get the info hash
-      if (channelExists) {
-        console.log('[LLMManager] Using createChannel with existing channel name to get infoIdHash');
-        try {
-          // createChannel with an existing channel ID returns the infoIdHash
-          const infoIdHash = await this.channelManager.createChannel(channelId, owner);
-          if (infoIdHash) {
-            console.log(`[LLMManager] Retrieved channel info ID hash: ${infoIdHash}`);
-            this._cachedChannelInfoHash = infoIdHash;
-            return infoIdHash;
-          }
-        } catch (e) {
-          console.warn('[LLMManager] Error in channel info retrieval:', e);
-        }
-      }
-      
-      // Create the channel
-      console.log('[LLMManager] Creating LLM channel');
+      // Simply create the channel - channelManager handles existence checks internally
+      console.log(`[LLMManager] Creating/ensuring channel: ${channelId}`);
       const infoIdHash = await this.channelManager.createChannel(channelId, owner);
       
       if (!infoIdHash) {
-        throw new Error('Failed to create LLM channel');
+        throw new Error('Channel creation returned null - this indicates a fundamental issue with the ChannelManager');
       }
       
-      console.log(`[LLMManager] LLM channel created with ID hash: ${infoIdHash}`);
-      this._cachedChannelInfoHash = infoIdHash;
+      console.log(`[LLMManager] Channel ensured with info hash: ${infoIdHash}`);
       
-      // Configure channel properties if needed
+      // Verify the channel works immediately - fail fast if it doesn't
       try {
-        this.channelManager.setChannelSettingsMaxSize(infoIdHash, 10 * 1024 * 1024); // 10MB limit
-        this.channelManager.setChannelSettingsAppendSenderProfile(infoIdHash, false);
-        this.channelManager.setChannelSettingsRegisterSenderProfileAtLeute(infoIdHash, false);
-      } catch (error) {
-        console.warn('[LLMManager] Error configuring channel settings:', error);
+        const objects = await this.channelManager.getObjects({ channelId });
+        console.log(`[LLMManager] Channel verification successful - ${objects.length} objects accessible`);
+      } catch (verifyError) {
+        console.error('[LLMManager] Channel verification failed immediately after creation:', verifyError);
+        throw new Error(`Channel verification failed: ${verifyError}. This indicates the ChannelManager.createChannel method is not working correctly.`);
       }
+      
+      // Cache the channel info hash only after successful verification
+      this._cachedChannelInfoHash = infoIdHash;
       
       return infoIdHash;
     } catch (error) {
-      console.error('[LLMManager] Error ensuring LLM channel exists:', error);
+      console.error('[LLMManager] Failed to ensure LLM channel exists:', error);
+      // Clear any cached values on failure
+      this._cachedChannelInfoHash = null;
       throw error;
     }
   }

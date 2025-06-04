@@ -31,11 +31,12 @@ process.env.NODE_DEBUG = ''; // Disable Node.js internal debug
  *    - Provides efficient memory management for UDP communication
  */
 
-import { NativeModules, TurboModuleRegistry } from 'react-native';
+import { NativeModules, TurboModuleRegistry, AppState } from 'react-native';
 import { 
   initializeUdpDirectInternals, 
   getDirectBufferManager,
-  isDirectBufferSupported
+  isDirectBufferSupported,
+  resetDirectBufferManager
 } from './udp-direct';
 import Debug from 'debug';
 
@@ -122,51 +123,23 @@ export function getRawUdpModule(): any {
   return resolveNativeUdpModule();
 }
 
-// Re-export key UDP functionalities for convenience.
+// Re-export key UDP functionalities for convenience using proper ESM syntax
 // Consumers should ensure initializePlatformServices() is called before using these.
 export * from './udp-direct';
 
-// For example, if you had a Bluetooth module:
-// export { initializeBluetoothServices, getBluetoothManager } from './bluetooth';
-
 // Register app lifecycle event handlers for cleanup
-import { AppState } from 'react-native';
-
 // Handle app state changes for proper resource cleanup
 AppState.addEventListener('change', async (nextAppState) => {
   if (nextAppState === 'background' || nextAppState === 'inactive') {
     console.log('[Platform] App going to background, cleaning up resources');
     
-    // Clean up DirectBuffer resources
+    // Clean up DirectBuffer resources using the already imported function
     try {
-      const directBufferModule = require('./udp-direct');
-      if (directBufferModule.resetDirectBufferManager) {
-        await directBufferModule.resetDirectBufferManager();
-        console.log('[Platform] DirectBuffer resources cleaned up successfully');
-      }
+      await resetDirectBufferManager();
+      console.log('[Platform] DirectBuffer resources cleaned up successfully');
     } catch (error) {
       console.error('[Platform] Error cleaning up DirectBuffer resources:', error);
       // Don't rethrow because we're in a background callback
     }
   }
-});
-
-// Export UDP direct buffer implementation
-try {
-  // Import once and export all
-  const directBufferModule = require('./udp-direct');
-  
-  // Export all the exports from udp-direct
-  Object.keys(directBufferModule).forEach((key) => {
-    if (key !== 'default') {
-      exports[key] = directBufferModule[key];
-    }
-  });
-  
-  // Export default as UDPDirectModule
-  exports.UDPDirectModule = directBufferModule.default;
-} catch (error) {
-  console.error('[Platform] Error exporting UDP Direct Buffer Module:', error);
-  // This is a critical error since we've already validated module presence
-  throw error;
-} 
+}); 

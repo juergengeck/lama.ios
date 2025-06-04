@@ -1,27 +1,23 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
-import { View, StyleSheet, TouchableOpacity, ActivityIndicator } from 'react-native';
-import { List, Text, IconButton, useTheme } from 'react-native-paper';
+import React, { useState } from 'react';
+import { View, StyleSheet, TouchableOpacity } from 'react-native';
+import { Text, IconButton, useTheme } from 'react-native-paper';
 import { router } from 'expo-router';
-import { useTopics } from '../../hooks/chat/topicHooks';
-import { useModel } from '../../hooks/model';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { useTranslation } from 'react-i18next';
+import { useModel } from '../../hooks/model';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
-import { useAITopics } from '../../hooks/chat/useAITopics';
-import { format } from 'date-fns';
-import type { TopicListItem } from '@/types/chat';
-import { Alert } from 'react-native';
+import { TopicList } from '@src/components/chat/TopicList';
+import { ActionButton } from '@src/components/common/ActionButton';
 
 /**
  * Component for displaying recent topics in a collapsible card on the home screen
- * Using the same display style as the Messages screen
+ * Uses the enhanced TopicList component with name resolution and avatars
  */
 export function TopicsCard() {
-  const [expanded, setExpanded] = useState(true);
-  const [loadingTopics, setLoadingTopics] = useState<Set<string>>(new Set());
+  const { t } = useTranslation();
+  const [isExpanded, setIsExpanded] = useState(true);
   const theme = useTheme();
   const { styles: themedStyles } = useAppTheme();
-  const { t } = useTranslation();
   
   // Safely access the model with error handling
   let model: any;
@@ -38,58 +34,18 @@ export function TopicsCard() {
   const topicModel = isModelInitialized ? model?.topicModel : undefined;
   const channelManager = isModelInitialized ? model?._channelManager : undefined;
 
-  // Get topics with last messages and participant counts using properly typed models
-  const topics = useTopics(
-    topicModel, 
-    channelManager, 
-    10, // Limit to 10 topics
-    true // Include system topics
-  );
-  
-  // Create the isTopicLoading function using a safe approach
-  const checkAITopicLoading = useCallback((topicId: string): boolean => {
-    try {
-      if (model?.aiAssistantModel?.isTopicLoading && typeof model.aiAssistantModel.isTopicLoading === 'function') {
-        return model.aiAssistantModel.isTopicLoading(topicId);
-      }
-      return false;
-    } catch (error) {
-      return false;
-    }
-  }, [model]);
-  
-  // Sort topics by type and timestamp (same as MessagesScreen)
-  const sortedTopics = useMemo(() => {
-    return [...topics].sort((a, b) => {
-      // System topics always on top
-      if (a.isSystemTopic && !b.isSystemTopic) return -1;
-      if (!a.isSystemTopic && b.isSystemTopic) return 1;
-      
-      // Then sort by timestamp
-      if (!a.lastMessageTimestamp) return 1;
-      if (!b.lastMessageTimestamp) return -1;
-      return b.lastMessageTimestamp - a.lastMessageTimestamp;
-    });
-  }, [topics]);
-
   const handleTopicPress = async (topicId: string) => {
-    // Check if this is a loading LLM topic
-    if (checkAITopicLoading(topicId)) {
-      console.log(`[TopicsCard] Topic ${topicId} is loading, showing alert`);
-      Alert.alert(
-        "Model Loading",
-        "This AI model is still preparing. Please wait a moment.",
-        [{ text: "OK" }]
-      );
-      return;
-    }
-    
-    // Regular navigation for existing topics
-    router.push(`/(screens)/chat/${topicId}`);
+    // Navigate to topic screen (using the same route as Messages screen)
+    router.push(`/(screens)/topics/${topicId}`);
   };
 
   const handleAddTopic = () => {
-    router.push('/(screens)/chat/new');
+    router.push('/(screens)/contacts/invite');
+  };
+
+  // Toggle function for showing/hiding topics
+  const toggleExpanded = () => {
+    setIsExpanded(!isExpanded);
   };
 
   // If model is not initialized, show a loading state
@@ -111,74 +67,40 @@ export function TopicsCard() {
 
   return (
     <View style={themedStyles.collapsibleSection}>
-      <TouchableOpacity onPress={() => setExpanded(!expanded)} style={themedStyles.collapsibleHeader}>
+      <TouchableOpacity onPress={toggleExpanded} style={themedStyles.collapsibleHeader}>
         <Text style={themedStyles.collapsibleHeaderText}>
           {t('topics.title', { defaultValue: 'Topics' })}
         </Text>
         <IconButton
-          icon={expanded ? 'chevron-up' : 'chevron-down'}
-          onPress={() => setExpanded(!expanded)}
+          icon={isExpanded ? 'chevron-up' : 'chevron-down'}
+          onPress={toggleExpanded}
           size={20}
         />
       </TouchableOpacity>
 
-      {expanded && (
+      {isExpanded && (
         <View style={themedStyles.collapsibleContent}>
-          {sortedTopics.length === 0 ? (
-            <TouchableOpacity
-              onPress={handleAddTopic}
-              style={themedStyles.actionButton}
-            >
-              <Text style={themedStyles.actionButtonText}>
-                {t('topics.add', { defaultValue: 'Add Topic' })}
-              </Text>
-            </TouchableOpacity>
-          ) : (
-            <View>
-              {sortedTopics.map((topic: TopicListItem, index: number) => (
-                <TouchableOpacity
-                  key={topic.id}
-                  onPress={() => handleTopicPress(topic.id)}
-                  style={styles.topicItem}
-                  disabled={checkAITopicLoading(topic.id)}
-                >
-                  <View style={styles.topicContent}>
-                    <View style={styles.topicMainContent}>
-                      <Text style={styles.topicTitle} numberOfLines={1} ellipsizeMode="tail">
-                        {topic.name}
-                        {topic.isSystemTopic && <Text style={styles.systemBadge}> (System)</Text>}
-                      </Text>
-                      {topic.lastMessage && (
-                        <Text style={styles.topicDescription} numberOfLines={2} ellipsizeMode="tail">
-                          {checkAITopicLoading(topic.id) ? 'Preparing model...' : topic.lastMessage}
-                        </Text>
-                      )}
-                    </View>
-                  </View>
-                  <View style={styles.rightContent}>
-                    <Text style={styles.participantCount}>
-                      {topic.participantCount === 1 
-                        ? t('topics.participantCount_one', { count: 1, defaultValue: '1 participant' }) 
-                        : t('topics.participantCount_other', { count: topic.participantCount, defaultValue: `${topic.participantCount} participants` })}
-                    </Text>
-                    {checkAITopicLoading(topic.id) && (
-                      <ActivityIndicator size="small" style={styles.loadingIndicator} />
-                    )}
-                    <IconButton icon="chevron-right" size={20} />
-                  </View>
-                </TouchableOpacity>
-              ))}
-              
-              {/* Add Topic button after the list */}
-              <TouchableOpacity
-                onPress={handleAddTopic}
-                style={themedStyles.actionButton}
-              >
-                <Text style={themedStyles.actionButtonText}>
-                  {t('topics.add', { defaultValue: 'Add Topic' })}
-                </Text>
-              </TouchableOpacity>
+          {/* Enhanced topic list with name resolution and avatars */}
+          {topicModel && channelManager ? (
+            <View style={styles.topicListContainer}>
+              <TopicList
+                topicModel={topicModel}
+                channelManager={channelManager}
+                onTopicSelect={handleTopicPress}
+              />
+              {/* Invite Contact button after the list */}
+              <ActionButton
+                title={t('home:invite_contact', { defaultValue: 'Invite Contact' })}
+                onPress={() => router.push('/(screens)/contacts/invite')}
+                style={styles.addButton}
+              />
             </View>
+          ) : (
+            <ActionButton
+              title={t('home:invite_contact', { defaultValue: 'Invite Contact' })}
+              onPress={() => router.push('/(screens)/contacts/invite')}
+              style={styles.addButton}
+            />
           )}
         </View>
       )}
@@ -187,53 +109,15 @@ export function TopicsCard() {
 }
 
 const styles = StyleSheet.create({
-  topicItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 8,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: 'rgba(60, 60, 67, 0.29)',
-  },
-  topicContent: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  topicMainContent: {
-    flex: 1,
-    paddingRight: 8,
-  },
-  topicTitle: {
-    fontSize: 16,
-    fontWeight: '500',
-    marginBottom: 4,
-  },
-  topicDescription: {
-    fontSize: 14,
-    opacity: 0.6,
-  },
-  rightContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  participantCount: {
-    fontSize: 12,
-    opacity: 0.6,
-    marginRight: 8,
-  },
-  loadingIndicator: {
-    marginRight: 8,
-  },
-  systemBadge: {
-    fontSize: 12,
-    opacity: 0.7,
-    fontWeight: 'normal',
-  },
   loadingContainer: {
     padding: 16,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  topicListContainer: {
+    flex: 1,
+  },
+  addButton: {
+    marginTop: 16,
   }
 }); 

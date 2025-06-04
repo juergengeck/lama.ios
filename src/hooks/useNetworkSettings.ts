@@ -64,13 +64,17 @@ export const useNetworkSettings = () => {
     loadConnections();
     
     // Set up connection change listener  
-    const unsubscribe = networkSettingsService.onConnectionsChanged.listen(() => {
+    const unsubscribe1 = networkSettingsService.onConnectionsChanged.listen(() => {
       console.log('[useNetworkSettings] onConnectionsChanged triggered, reloading connections');
       loadConnections();
     });
+
+    // NOTE: Removed direct LeuteModel.onUpdated listener to eliminate redundant SomeoneService calls
+    // Components that need Someone data should use SomeoneContactList or similar dedicated components
+    // NetworkSettings should focus on network state, not Someone contact management
     
     return () => {
-      unsubscribe();
+      unsubscribe1();
     };
   }, []);
   

@@ -7,12 +7,12 @@
 
 import { IQuicTransport, NetworkServiceType } from '../interfaces';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import { Buffer } from 'buffer'; // Buffer can be used for convenience with hex strings
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 import Debug from 'debug';
 
 // Expo and TweetNaCl for crypto operations
 import * as expoCrypto from 'expo-crypto';
-import tweetnacl from 'tweetnacl';
+import * as tweetnacl from 'tweetnacl';
 
 // Import buffer conversion utilities from one.core
 // Adjust the path if the primary export is different, e.g., directly from '@refinio/one.core/lib/system/buffer'
@@ -134,12 +134,23 @@ export class CredentialVerifier {
     
     this.transport = transport;
     
-    // Validate key lengths (assuming hex strings)
-    if (Buffer.from(this.config.secretKey, 'hex').length !== tweetnacl.sign.secretKeyLength) {
-        throw new Error(`Invalid secretKey hex length. Expected ${tweetnacl.sign.secretKeyLength * 2} hex chars, got ${this.config.secretKey.length}`);
-    }
-    if (Buffer.from(this.config.publicKey, 'hex').length !== tweetnacl.sign.publicKeyLength) {
-        throw new Error(`Invalid publicKey hex length. Expected ${tweetnacl.sign.publicKeyLength * 2} hex chars, got ${this.config.publicKey.length}`);
+    // Validate key lengths using enhanced Buffer (now properly TypedArray compatible)
+    try {
+      const secretKeyBytes = Buffer.from(this.config.secretKey, 'hex');
+      const publicKeyBytes = Buffer.from(this.config.publicKey, 'hex');
+      
+      if (secretKeyBytes.length !== tweetnacl.sign.secretKeyLength) {
+        throw new Error(`Secret key must be ${tweetnacl.sign.secretKeyLength} bytes`);
+      }
+      
+      if (publicKeyBytes.length !== tweetnacl.sign.publicKeyLength) {
+        throw new Error(`Public key must be ${tweetnacl.sign.publicKeyLength} bytes`);
+      }
+      
+      console.log('[CredentialVerifier] Key validation successful');
+    } catch (error) {
+      console.error('[CredentialVerifier] Key validation failed:', error);
+      throw error;
     }
 
     debug('Created CredentialVerifier');
@@ -447,6 +458,7 @@ export class CredentialVerifier {
    */
   private signChallenge(challengeHex: string): string {
     try {
+      // Use enhanced Buffer.from() which should now be TypedArray compatible
       const messageBytes = Buffer.from(challengeHex, 'hex');
       const secretKeyBytes = Buffer.from(this.config.secretKey, 'hex');
       
@@ -456,7 +468,8 @@ export class CredentialVerifier {
           throw new Error(errorMsg);
       }
 
-      const signatureBytes = tweetnacl.sign.detached(messageBytes, secretKeyBytes);
+      const signatureBytes = tweetnacl.sign(messageBytes, secretKeyBytes);
+      // Use Buffer.toString('hex') since it should now work properly
       const signatureHex = Buffer.from(signatureBytes).toString('hex');
       console.log(`[CredentialVerifier] Generated signature: ${signatureHex.substring(0, 16)}... (length: ${signatureHex.length})`);
       return signatureHex;
@@ -472,6 +485,7 @@ export class CredentialVerifier {
    */
   private verifySignature(deviceId: string, challengeHex: string, signatureHex: string, publicKeyHex: string): boolean {
     try {
+      // Use enhanced Buffer.from() which should now be TypedArray compatible
       const messageBytes = Buffer.from(challengeHex, 'hex');
       const signatureBytes = Buffer.from(signatureHex, 'hex');
       const publicKeyBytes = Buffer.from(publicKeyHex, 'hex');

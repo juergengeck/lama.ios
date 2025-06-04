@@ -5,15 +5,14 @@
  * from anywhere in the app.
  */
 
-import { useRouter } from 'expo-router';
+import { useRouter, router } from 'expo-router';
 
 /**
  * Navigate to the UDP diagnostic screen
  */
 export function navigateToUDPDiagnostic() {
   try {
-    // Use the router from expo-router if available
-    const { router } = require('expo-router');
+    // Use the router from expo-router (already imported at top)
     if (router) {
       router.push('/(screens)/udp-diagnostic');
     } else {
@@ -28,11 +27,11 @@ export function navigateToUDPDiagnostic() {
  * Hook to get a function that navigates to the UDP diagnostic screen
  */
 export function useUDPDiagnosticNavigation() {
-  const router = useRouter();
+  const routerHook = useRouter();
   
   return () => {
     try {
-      router.push('/(screens)/udp-diagnostic');
+      routerHook.push('/(screens)/udp-diagnostic');
     } catch (error) {
       console.error('[Navigation] Failed to navigate to UDP diagnostic:', error);
     }

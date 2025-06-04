@@ -6,7 +6,8 @@
  */
 
 import { createSocket } from '../platform/udp';
-import { Buffer } from 'buffer';
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
+import Debug from 'debug';
 
 export interface UDPDiagnosticOptions {
   port?: number;

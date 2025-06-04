@@ -33,7 +33,6 @@ export interface ChatModelEvents {
  */
 export interface ChatModelOptions {
   llmManager: LLMManager;
-  aiAssistantModel?: any;
   appModel?: AppModel;
 }
 
@@ -53,8 +52,9 @@ interface ProcessedMessage {
  * ChatModel manages the chat UI state and interactions with the leute.one backend
  */
 export class ChatModel {
-  private currentTopicRoom: TopicRoom | null = null;
   private currentTopicId: string | null = null;
+  private currentTopicRoom: TopicRoom | null = null;
+  private currentChannelOwner: SHA256IdHash<Person> | null = null;
   
   // Messages and message loading state
   private _messages: ChatMessageCard[] = [];
@@ -71,7 +71,7 @@ export class ChatModel {
   private leuteModel: LeuteModel;
   public onMessagesUpdate = new OEvent<() => void>();
   
-  // Callback for AI message handling
+  // Callback for AI message handling - external AI services can register
   private onAIMessage?: (topicId: string, message: string) => void;
   
   // Track processed message hashes to prevent duplicate handling
@@ -92,8 +92,6 @@ export class ChatModel {
   // Logging control to prevent excessive logs for the same sender check
   private loggedSenders = new Set<string>();
 
-  private aiAssistantModel: any;
-
   constructor(topicModel: TopicModel, channelManager: ChannelManager, leuteModel: LeuteModel, options: ChatModelOptions) {
     this.topicModel = topicModel;
     this.channelManager = channelManager;
@@ -105,34 +103,6 @@ export class ChatModel {
       throw new Error('[ChatModel] LLMManager is required');
     }
     this.llmManager = options.llmManager;
-    
-    // AIAssistantModel is required for proper LLM message identification
-    if (options.aiAssistantModel) {
-      this.aiAssistantModel = options.aiAssistantModel;
-      console.log('[ChatModel] AIAssistantModel set from constructor options');
-    } else {
-      // Try to get it from the global app instance (if available)
-      try {
-        if (typeof (window as any).getAppModelInstance === 'function') {
-          const appModel = (window as any).getAppModelInstance();
-          if (appModel && appModel.getAIAssistantModel) {
-            this.aiAssistantModel = appModel.getAIAssistantModel();
-            console.log('[ChatModel] AIAssistantModel set from global app instance');
-          }
-        }
-      } catch (e) {
-        console.error('[ChatModel] Error getting AIAssistantModel from global app instance:', e);
-      }
-    }
-    
-    // Verify AIAssistantModel is properly set and has the isAIContact method
-    if (!this.aiAssistantModel) {
-      console.error('[ChatModel] WARNING: AIAssistantModel not available - AI message identification will fail');
-    } else if (typeof this.aiAssistantModel.isAIContact !== 'function') {
-      console.error('[ChatModel] WARNING: AIAssistantModel does not have isAIContact method - AI message identification will fail');
-    } else {
-      console.log('[ChatModel] AIAssistantModel successfully connected with isAIContact method');
-    }
 
     // Subscribe to channel updates
     this.channelManager.onUpdated.listen((channelId, channelIdHash, channelOwner, timeOfEarliestChange) => {
@@ -189,6 +159,13 @@ export class ChatModel {
   }
 
   /**
+   * Public getter for TopicModel
+   */
+  public getTopicModel(): TopicModel {
+    return this.topicModel;
+  }
+
+  /**
    * Set the function to call when a new user message is detected
    * This will be called with the topic ID and the message text
    * 
@@ -222,6 +199,46 @@ export class ChatModel {
   }
 
   /**
+   * Determine the appropriate channel owner for a topic based on existing channels.
+   * Uses the same priority logic as one.leute:
+   * 1. myPersonId (if I own a channel)
+   * 2. any not undefined owner
+   * 3. undefined/null (meaning no owner)
+   */
+  private async determineChannelOwner(topicId: string): Promise<SHA256IdHash<Person> | null> {
+    try {
+      // Get all existing channel infos for this topic
+      const channelInfos = await this.channelManager.getMatchingChannelInfos({channelId: topicId});
+      const myPersonId = await this.leuteModel.myMainIdentity();
+
+      console.log(`[ChatModel] Found ${channelInfos.length} existing channels for topic ${topicId}`);
+      
+      // determine owner priority (same as one.leute)
+      // 1. myPersonId
+      // 2. any not undefined
+      // 3. undefined, meaning that there is no owner
+      let owner: SHA256IdHash<Person> | undefined = undefined;
+      for (const channelInfo of channelInfos) {
+        console.log(`[ChatModel] Checking channel with owner: ${channelInfo.owner}`);
+        if (channelInfo.owner === myPersonId) {
+          owner = myPersonId;
+          console.log(`[ChatModel] ✅ Using my own channel as owner`);
+          break;
+        } else if (owner === undefined) {
+          owner = channelInfo.owner;
+          console.log(`[ChatModel] 📝 Setting owner to: ${owner || 'null'}`);
+        }
+      }
+
+      console.log(`[ChatModel] Final determined channel owner: ${owner || 'null'}`);
+      return owner || null; // Convert undefined to null for consistency with one.leute
+    } catch (error) {
+      console.error('[ChatModel] Error determining channel owner:', error);
+      return null; // Default to unowned channel
+    }
+  }
+
+  /**
    * Enter a topic room using content-addressed storage pattern
    */
   async enterTopicRoom(topicId: string): Promise<TopicRoom> {
@@ -238,40 +255,41 @@ export class ChatModel {
     console.log(`[ChatModel] Entering topic room for ID: ${topicId}`);
     
     try {
-      // First get the topic hash using the ID
-      console.log(`[ChatModel] Getting topic hash for ID: ${topicId}`);
-      const topicHash = await this.topicModel.topics.queryHashById(topicId);
-      console.log(`[ChatModel] Topic hash result: ${topicHash ? 'Found' : 'Not found'}`);
+      // First determine the appropriate channel owner for this topic
+      const channelOwner = await this.determineChannelOwner(topicId);
       
-      if (!topicHash) {
-        throw new Error(`Topic ${topicId} not found`);
-      }
-
-      // Get the topic object using the hash
-      console.log(`[ChatModel] Getting topic object for ID: ${topicId}`);
+      // Use the topic registry to check if the topic exists
       const topic = await this.topicModel.topics.queryById(topicId);
-      console.log(`[ChatModel] Topic object result: ${topic ? 'Found' : 'Not found'}`);
       
       if (!topic) {
-        throw new Error(`Topic ${topicId} data not found`);
+        console.error(`[ChatModel] Topic with ID ${topicId} does not exist`);
+        throw new Error(`Topic does not exist: ${topicId}`);
       }
 
-      // Enter the room using the verified topic
-      console.log(`[ChatModel] Calling topicModel.enterTopicRoom for: ${topicId}`);
-      const room = await this.topicModel.enterTopicRoom(topicId);
-      console.log(`[ChatModel] Successfully entered room for topic: ${topicId}`);
-      
-      // Store the current topic room and ID
-      this.currentTopicRoom = room;
+      // Enter the topic room using the topic ID (not the hash)
+      console.log(`[ChatModel] Entering topic room with owner: ${channelOwner}`);
+      const topicRoom = await this.topicModel.enterTopicRoom(topicId, channelOwner);
+      console.log(`[ChatModel] ✅ Successfully entered topic room for ${topicId}`);
+
+      // Store current state
       this.currentTopicId = topicId;
-      
-      // Load messages
-      await this.refreshMessages();
-      
-      return room;
+      this.currentTopicRoom = topicRoom;
+      this.currentChannelOwner = channelOwner;
+
+      // CRITICAL: Apply access rights to ensure federated communication
+      // This gives remote participants access to read from this channel
+      if (this.appModel?.applyChatChannelAccessRights) {
+        try {
+          await this.appModel.applyChatChannelAccessRights([topicId]);
+        } catch (error) {
+          console.error('[ChatModel] Failed to apply access rights, but continuing:', error);
+        }
+      }
+
+      return topicRoom;
     } catch (error) {
-      console.error(`[ChatModel] Error entering topic room ${topicId}:`, error);
-      throw error;
+      console.error(`[ChatModel] ❌ Failed to enter topic room for ${topicId}:`, error);
+      throw new Error(`Failed to enter topic room: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -466,81 +484,39 @@ export class ChatModel {
   }
 
   /**
-   * Send a text message to the current topic room
+   * Send a message to the current topic room
    */
-  async sendMessage(text: string) {
+  async sendMessage(message: string): Promise<void> {
     if (!this.currentTopicRoom) {
-      throw new Error('No active topic room');
+      throw new Error('No topic room entered. Call enterTopicRoom first.');
     }
 
-    if (!text) {
-      throw new Error('Message text is required');
+    if (!message || message.trim() === '') {
+      console.warn('[ChatModel] Attempted to send empty message');
+      return;
     }
 
     try {
-      const topicId = this.currentTopicRoom.topic.id;
-      console.log(`[ChatModel.sendMessage] Sending message to topic ${topicId}`);
-
-      // Determine the proper channel owner like one.leute does
-      let channelOwner: SHA256IdHash<Person> | undefined = undefined;
+      // Use the stored channel owner that was determined when entering the topic room
+      // This matches one.leute's approach: channelOwner ?? null
+      const channelOwner = this.currentChannelOwner;
       
-      try {
-        // Get matching channel infos to determine the proper owner
-        const channelInfos = await this.channelManager.getMatchingChannelInfos({channelId: topicId});
-        const myPersonId = await this.leuteModel.myMainIdentity();
-        
-        // Use one.leute's owner priority logic:
-        // 1. myPersonId (if any channel is owned by me)
-        // 2. any existing owner (if not undefined) 
-        // 3. undefined (meaning no owner)
-        for (const channelInfo of channelInfos) {
-          if (channelInfo.owner === myPersonId) {
-            channelOwner = myPersonId;
-            console.log(`[ChatModel.sendMessage] Using my identity as channel owner: ${myPersonId?.toString().substring(0, 8)}`);
-            break;
-          } else if (channelOwner === undefined) {
-            channelOwner = channelInfo.owner;
-            console.log(`[ChatModel.sendMessage] Using existing channel owner: ${channelInfo.owner?.toString().substring(0, 8) || 'undefined'}`);
-          }
-        }
-        
-        console.log(`[ChatModel.sendMessage] Final channel owner determined: ${channelOwner?.toString().substring(0, 8) || 'undefined'}`);
-      } catch (ownerError) {
-        console.warn(`[ChatModel.sendMessage] Error determining channel owner, will use undefined:`, ownerError);
-        channelOwner = undefined;
-      }
+      console.log(`[ChatModel] Sending message to topic ${this.currentTopicId} with owner: ${channelOwner || 'null'}`);
+      
+      // Send the message using TopicRoom (same as one.leute)
+      await this.currentTopicRoom.sendMessage(
+        message.trim(),
+        undefined, // attachments
+        channelOwner // Use the determined channel owner, could be null for unowned channels
+      );
 
-      // Use TopicRoom.sendMessage with the correct parameter order
-      // TopicRoom.sendMessage(message, author, channelOwner)
-      // - message: the text to send
-      // - author: the sender (should be my main identity, not undefined)
-      // - channelOwner: the channel owner (properly determined above)
-      const myPersonId = await this.leuteModel.myMainIdentity();
-      await this.currentTopicRoom.sendMessage(text, myPersonId, channelOwner);
+      console.log(`[ChatModel] ✅ Message sent successfully to ${this.currentTopicId}`);
 
-      console.log(`[ChatModel.sendMessage] Message sent successfully to topic ${topicId}`);
-
-      // Refresh messages to include the new one
+      // Refresh messages to show the new message
       await this.refreshMessages();
-      
-      // Important: Directly notify the AI handler about the new message
-      // This ensures the AI can respond even if channel update events don't trigger
-      if (this.onAIMessage) {
-        console.log(`[ChatModel.sendMessage] Directly notifying AI handler about new message`);
-        try {
-          // Pass both the topic ID and the message text
-          await this.onAIMessage(topicId, text);
-        } catch (aiError) {
-          console.error(`[ChatModel.sendMessage] Error notifying AI handler:`, aiError);
-          // Don't propagate this error to the UI since the message was already sent
-        }
-      } else {
-        console.warn(`[ChatModel.sendMessage] No AI message handler registered - AI responses won't be generated`);
-      }
-
     } catch (error) {
-      console.error('[ChatModel.sendMessage] Error sending message:', error);
-      throw error;
+      console.error('[ChatModel] ❌ Failed to send message:', error);
+      throw new Error(`Failed to send message: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -632,57 +608,25 @@ export class ChatModel {
       this._isLoading = true;
       this.onLoadingStateChanged.emit(true);
       
-      // Check if we have the aiAssistantModel reference
-      if (!this.aiAssistantModel) {
-        console.warn('[ChatModel] AIAssistantModel not available, falling back to regular channelManager query');
-        
-        // Use channelManager directly as fallback
-        const messageObjects = await this.channelManager.getObjectsWithType('ChatMessage' as any, {
-          channelId: this.currentTopicId,
-          orderBy: Order.Descending,
-          limit: limit,
-          before: beforeTimestamp ? new Date(beforeTimestamp) : undefined
-        } as any);
-        
-        console.log(`[ChatModel] Loaded ${messageObjects.length} additional messages directly from channelManager`);
-        
-        // Process and add these messages
-        if (messageObjects.length > 0) {
-          await this.refreshMessages(); // Use existing refresh logic
-          return true;
-        }
-        
-        return false;
-      }
+      // Use channelManager directly for all chats - treat LLMs as regular Persons
+      const messageObjects = await this.channelManager.getObjectsWithType('ChatMessage' as any, {
+        channelId: this.currentTopicId,
+        orderBy: Order.Descending,
+        limit: limit,
+        before: beforeTimestamp ? new Date(beforeTimestamp) : undefined
+      } as any);
       
-      // Use AIAssistantModel's loadMoreMessages method if available
-      if (typeof this.aiAssistantModel.loadMoreMessages === 'function') {
-        console.log(`[ChatModel] Using AIAssistantModel.loadMoreMessages for pagination`);
-        
-        const additionalMessages = await this.aiAssistantModel.loadMoreMessages(
-          this.currentTopicId,
-          beforeTimestamp,
-          limit
-        );
-        
-        console.log(`[ChatModel] Loaded ${additionalMessages.length} additional messages from AIAssistantModel`);
-        
-        if (additionalMessages.length > 0) {
-          // Refresh messages to incorporate the new ones
-          await this.refreshMessages();
-          return true;
-        }
-        
-        // No more messages
-        this._hasMoreMessages = false;
-        return false;
-      } else {
-        console.warn('[ChatModel] AIAssistantModel does not have loadMoreMessages method');
-        
-        // Fallback to refreshMessages
-        await this.refreshMessages();
+      console.log(`[ChatModel] Loaded ${messageObjects.length} additional messages from channelManager`);
+      
+      // Process and add these messages
+      if (messageObjects.length > 0) {
+        await this.refreshMessages(); // Use existing refresh logic
         return true;
       }
+      
+      // No more messages
+      this._hasMoreMessages = false;
+      return false;
     } catch (error) {
       console.error('[ChatModel] Error loading next batch of messages:', error);
       return false;
@@ -693,9 +637,9 @@ export class ChatModel {
   }
 
   /**
-   * Check if a sender is an AI model by using AIAssistantModel
+   * Check if a sender is an AI model - for external services to use
    * @param senderId - The ID of the sender to check
-   * @returns true if the sender is an AI model (LLM)
+   * @returns true if the sender is an AI model (based on message certificates)
    */
   public isAISender(senderId: SHA256IdHash<Person>): boolean {
     if (!senderId) {
@@ -709,35 +653,14 @@ export class ChatModel {
       return this.aiSenderCache.get(senderIdStr)!;
     }
     
-    let isAI = false;
-
-    try {
-      // The only definitive source of truth is AIAssistantModel.isAIContact
-      if (this.aiAssistantModel && typeof this.aiAssistantModel.isAIContact === 'function') {
-        try {
-          console.log(`[ChatModel.isAISender] Checking sender ${senderIdStr.substring(0,10)}... via AIAssistantModel`);
-          isAI = this.aiAssistantModel.isAIContact(senderId);
-          if (isAI) {
-            console.log(`[ChatModel.isAISender] AIAssistantModel identified sender ${senderIdStr.substring(0,10)}... as AI`);
-          } else {
-            console.log(`[ChatModel.isAISender] AIAssistantModel did NOT identify sender ${senderIdStr.substring(0,10)}... as AI`);
-          }
-        } catch (e) {
-          console.error(`[ChatModel.isAISender] Error checking with AIAssistantModel for sender ${senderIdStr}:`, e);
-        }
-      } else {
-        console.warn(`[ChatModel.isAISender] AIAssistantModel not available or isAIContact is not a function. Cannot determine if sender ${senderIdStr.substring(0,10)}... is AI.`);
-      }
-      
-      // Cache the result before returning
-      this.aiSenderCache.set(senderIdStr, isAI);
-      return isAI;
-    } catch (e) {
-      console.error(`[ChatModel.isAISender] Uncaught error checking AI status for sender ${senderIdStr}:`, e);
-      // Cache false on unexpected errors to prevent repeated failures
-      this.aiSenderCache.set(senderIdStr, false);
-      return false;
-    }
+    // For now, we can't determine AI status from sender ID alone
+    // External AI services should mark their messages with AI certificates
+    // The detection happens at the message level, not sender level
+    const isAI = false;
+    
+    // Cache the result before returning
+    this.aiSenderCache.set(senderIdStr, isAI);
+    return isAI;
   }
 
   /**
@@ -770,22 +693,8 @@ export class ChatModel {
       return true;
     }
 
-    // Check sender through AIAssistantModel if available
-    try {
-      // First get the AIAssistantModel from appModel
-      if (this.appModel?.aiAssistantModel) {
-        return this.appModel.aiAssistantModel.isAIContact(senderId);
-      }
-      
-      // Try getting it from the instance provided directly
-      if (this.aiAssistantModel) {
-        return this.aiAssistantModel.isAIContact(senderId);
-      }
-    } catch (error) {
-      console.error(`[ChatModel] Error checking if sender ${senderId} is AI:`, error);
-    }
-
-    // All validations failed
+    // External AI services should mark their messages with certificates
+    // Chat system doesn't try to detect AI participants
     return false;
   }
 

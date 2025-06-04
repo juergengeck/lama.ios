@@ -57,8 +57,9 @@ export default function TopicScreen() {
     return translated && translated !== key ? translated : t('topics.loading');
   });
   const [isAITopicLoading, setIsAITopicLoading] = React.useState(false);
-  // Track if we've already attempted to load this topic to prevent duplicates
   const [topicLoadAttempted, setTopicLoadAttempted] = React.useState(false);
+  const [chatTitle, setChatTitle] = React.useState<string>('');
+  const [room, setRoom] = React.useState<any>(null);
 
   // Check if this is an AI chat topic
   const isAITopic = id && typeof id === 'string' && id.startsWith('chat-with-');
@@ -175,128 +176,55 @@ export default function TopicScreen() {
     return newChatModel;
   });
 
-  // Effect to load topic - run ONCE only when first mounting, then only if id changes
+  // Load the topic when component mounts or ID changes
   React.useEffect(() => {
-    // Skip if we've already attempted to load this topic
-    if (topicLoadAttempted && id) {
-      console.log(`[TopicScreen] Already attempted to load topic ${id}, skipping duplicate load`);
-      return;
-    }
-
     const loadTopic = async () => {
-      if (!chatModel || !id || typeof id !== 'string') {
-        setError(t('errors.invalidTopic'));
-        setIsLoading(false);
-        return;
+      const topicId = Array.isArray(id) ? id[0] : id;
+      
+      if (!topicId || topicLoadAttempted) {
+        return; // Prevent duplicate loads
       }
 
-      // If we're already in this topic, don't reload
-      if (chatModel.getCurrentTopicRoom() === id) {
-        console.log(`[TopicScreen] Already in topic room ${id}, skipping duplicate loading`);
-        setIsLoading(false);
-        return;
-      }
+      setTopicLoadAttempted(true);
+      console.log('[TopicScreen] Starting to load topic:', topicId);
+      setIsLoading(true);
+      setError(null);
 
       try {
-        // Mark that we've attempted to load this topic
-        setTopicLoadAttempted(true);
-        
-        updateLoadingPhase('entering');
-        console.log(`[TopicScreen] Starting to load topic: ${id}`);
-        
-        // Enter the topic room
-        console.log(`[TopicScreen] Entering topic room: ${id}`);
-        const room = await chatModel.enterTopicRoom(id);
-        
-        // Topic room is entered, we can show the UI even if AI is still initializing
-        setIsLoading(false);
-        
-        updateLoadingPhase('loadingInfo');
-        // Load the topic name if available
-        // We get topic info from the room instead of looking up separately
-        const topicName = room?.topic?.name || id;
-        
-        // Check if this is an AI chat by checking if the topic ID follows AI chat naming pattern
-        const isAIChat = id.startsWith('chat-with-') || topicName.includes('Chat with ');
-        console.log(`[TopicScreen] Is this an AI chat? ${isAIChat}`);
-        
-        if (isAIChat) {
-          updateLoadingPhase('initializingAI');
-          console.log(`[TopicScreen] This appears to be an AI chat, ensuring AI model is initialized`);
-          const appModelInstance = getAppModelInstance ? getAppModelInstance() : null;
-          
-          if (appModelInstance && appModelInstance.aiAssistantModel) {
-            console.log(`[TopicScreen] Getting AI assistant model`);
-            const aiAssistant = appModelInstance.getAIAssistantModel();
-            
-            if (aiAssistant) {
-              console.log(`[TopicScreen] AIAssistantModel available, checking if it's initialized`);
-              
-              // Parse model name from topic ID or name
-              let modelName = '';
-              if (id.startsWith('chat-with-')) {
-                modelName = id.replace('chat-with-', '').split('-').join(' ');
-              } else if (topicName.includes('Chat with ')) {
-                modelName = topicName.replace('Chat with ', '');
-              }
-              
-              console.log(`[TopicScreen] Extracted model name: "${modelName}"`);
-              
-              // Get LLM manager to ensure model is loaded
-              const llmManager = appModelInstance.getModelManager?.();
-              
-              if (llmManager) {
-                updateLoadingPhase('loadingModel');
-                console.log(`[TopicScreen] LLMManager available, looking for model: ${modelName}`);
-                
-                try {
-                  // Find model by name or get first available model
-                  const models = await llmManager.listModels();
-                  console.log(`[TopicScreen] Found ${models.length} LLM models`);
-                  
-                  let activeModel = models.find(m => m.name === modelName) as LLM | undefined;
-                  if (!activeModel && models.length > 0) {
-                    activeModel = models[0] as LLM;
-                  }
-                  
-                  if (activeModel) {
-                    console.log(`[TopicScreen] Found matching model: ${activeModel.name}`);
-                    // Ensure model is loaded - this is critical for the AI chat to work
-                    console.log(`[TopicScreen] Ensuring model is loaded`);
-                    
-                    // This will be handled by the AIAssistantModel and isAITopicLoading
-                    // We shouldn't block the UI on this
-                  }
-                } catch (modelsError) {
-                  console.error(`[TopicScreen] Error getting models:`, modelsError);
-                }
-              }
-            }
-          }
+        if (!chatModel) {
+          console.error('[TopicScreen] ChatModel not available');
+          setError('Chat system not available');
+          return;
         }
         
-        updateLoadingPhase('finalizing');
-        console.log(`[TopicScreen] Successfully loaded topic: ${topicName}`);
-      } catch (err) {
-        console.error(`[TopicScreen] Error loading topic:`, err);
-        setError(
-          err instanceof Error
-            ? err.message
-            : t('errors.failedToLoadTopic')
-        );
+        // Enter the topic room
+        console.log('[TopicScreen] Entering topic room...');
+        const room = await chatModel.enterTopicRoom(topicId);
+        setRoom(room);
+        console.log('[TopicScreen] ✅ Successfully entered topic room');
+        
+        // Resolve the chat title (other participant's name for one-to-one chats)
+        const resolvedTitle = await resolveOtherParticipantName(topicId);
+        setChatTitle(resolvedTitle);
+        console.log(`[TopicScreen] ✅ Chat title resolved: ${resolvedTitle}`);
+
+      } catch (error) {
+        console.error('[TopicScreen] Failed to load topic:', error);
+        setError(`Failed to load chat: ${error}`);
+        // Reset the attempt flag so user can retry
+        setTopicLoadAttempted(false);
+      } finally {
         setIsLoading(false);
       }
     };
 
     loadTopic();
-  }, [chatModel, id, t]);
+  }, [id, chatModel, topicLoadAttempted]);
   
-  // Reset the load attempt flag when id changes
+  // Reset load attempt when ID changes
   React.useEffect(() => {
-    if (id) {
-      console.log(`[TopicScreen] Topic ID changed to ${id}, resetting load attempt flag`);
       setTopicLoadAttempted(false);
-    }
+    setChatTitle(''); // Reset title
   }, [id]);
 
   // Handle message sending
@@ -361,6 +289,94 @@ export default function TopicScreen() {
     };
   }, [id, isAITopic, getAppModelInstance]);
 
+  /**
+   * Resolve the other participant's name for one-to-one chats
+   */
+  const resolveOtherParticipantName = async (topicId: string): Promise<string> => {
+    try {
+      if (!chatModel) {
+        console.warn('[TopicScreen] ChatModel not available for name resolution');
+        return topicId; // Fallback to topic ID
+      }
+
+      const topicModel = chatModel.getTopicModel();
+      const leuteModel = chatModel.getLeuteModel();
+
+      // Check if this is a one-to-one chat
+      if (!topicModel.isOneToOneChat || !topicModel.isOneToOneChat(topicId)) {
+        console.log('[TopicScreen] Not a one-to-one chat, using topic ID as title');
+        return topicId;
+      }
+
+      // Get participants from the topic ID  
+      if (!topicModel.getOneToOneChatParticipants) {
+        console.warn('[TopicScreen] getOneToOneChatParticipants method not available');
+        return topicId;
+      }
+
+      const participants = topicModel.getOneToOneChatParticipants(topicId);
+      if (!participants || participants.length !== 2) {
+        console.warn('[TopicScreen] Invalid participants for one-to-one chat');
+        return topicId;
+      }
+
+      // Get current user ID
+      const myPersonId = await leuteModel.myMainIdentity();
+      if (!myPersonId) {
+        console.warn('[TopicScreen] Could not get current user ID');
+        return topicId;
+      }
+
+      // Find the other participant (not me)
+      const otherParticipant = participants.find(p => p.toString() !== myPersonId.toString());
+      if (!otherParticipant) {
+        console.warn('[TopicScreen] Could not find other participant');
+        return topicId;
+      }
+
+      // Try to get the other participant's name
+      try {
+        const someone = await leuteModel.getSomeone(otherParticipant);
+        if (someone) {
+          const profile = await someone.mainProfile();
+          if (profile?.personDescriptions?.length > 0) {
+            // Look for a PersonName description
+            const nameDesc = profile.personDescriptions.find(
+              (desc: any) => desc.$type$ === 'PersonName' && desc.name
+            );
+            if (nameDesc) {
+              console.log(`[TopicScreen] Resolved other participant name: ${nameDesc.name}`);
+              return nameDesc.name;
+            }
+            
+            // Fall back to first description with a name
+            const firstWithName = profile.personDescriptions.find((desc: any) => desc.name);
+            if (firstWithName) {
+              console.log(`[TopicScreen] Using first description name: ${firstWithName.name}`);
+              return firstWithName.name;
+            }
+          }
+        }
+      } catch (nameError) {
+        console.warn('[TopicScreen] Error getting participant name:', nameError);
+      }
+
+      // Fallback: show a truncated Person ID
+      const truncatedId = otherParticipant.toString().substring(0, 8);
+      console.log(`[TopicScreen] Using truncated ID as fallback: ${truncatedId}`);
+      return `Contact ${truncatedId}`;
+
+    } catch (error) {
+      console.error('[TopicScreen] Error resolving participant name:', error);
+      return topicId; // Final fallback
+    }
+  };
+
+  // Handle back button press
+  const handleBackPress = () => {
+    router.back();
+  };
+
   // Show loading state
   if (isLoading) {
     return (
@@ -415,6 +431,8 @@ export default function TopicScreen() {
         chatModel={chatModel}
         loading={isAITopicLoading}
         onSendMessage={handleSendMessage}
+        onBackPress={handleBackPress}
+        topicTitle={chatTitle}
       />
     </View>
   );

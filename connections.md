@@ -6,6 +6,161 @@ This document explains how one.leute manages connections between devices and peo
 
 one.leute uses a sophisticated connection management system built on top of `@refinio/one.models` and `@refinio/one.core` infrastructure. The system supports secure, invitation-based pairing for both device-to-device and person-to-person connections.
 
+## Critical Connection Issues and Fixes
+
+### Issue: CryptoApi toString() Method Missing (CommServer Protocol Error)
+
+**Problem Discovered**: Mobile apps experienced CommServer protocol errors with invalid map name format `undefined.Object.Keys`, traced to the `CryptoApi` object's `toString()` method returning `undefined`.
+
+**Root Cause**: The `CryptoApi` class in `@refinio/one.core` lacked a proper `toString()` method. When the CommServer protocol used `CryptoApi` instances in string interpolation contexts (like `${cryptoApi}.Object.Keys`), JavaScript fell back to default object-to-string conversion, which returned `undefined` in the Expo environment instead of the expected `[object Object]`.
+
+**Technical Analysis**:
+- Error pattern: `Invalid map name: undefined.Object.Keys`
+- Source: CommServer protocol using CryptoApi objects as map keys
+- Environment: Expo-specific issue (production one.core works fine)
+- Impact: Prevented proper connection establishment in mobile apps
+
+**Solution Implemented**:
+Added a robust `toString()` method to the `CryptoApi` class that:
+
+```typescript
+toString(): string {
+    try {
+        // Use the public encryption key as a unique identifier
+        if (this.encryptionKeyPair?.publicKey) {
+            const publicKey = this.encryptionKeyPair.publicKey;
+            
+            // Handle both Uint8Array and Array-like objects (for Expo compatibility)
+            if (publicKey && typeof publicKey === 'object' && 'length' in publicKey && publicKey.length > 0) {
+                try {
+                    // Convert to hex string as unique identifier
+                    return Array.from(publicKey as ArrayLike<number>)
+                        .map(b => b.toString(16).padStart(2, '0'))
+                        .join('');
+                } catch {
+                    // Fallback if array conversion fails
+                    return 'crypto-api-invalid-key-format';
+                }
+            }
+        }
+        
+        // Graceful fallback if no encryption key is available
+        return 'crypto-api-no-encryption-key';
+    } catch {
+        // Ultimate fallback for any unexpected errors
+        return 'crypto-api-error';
+    }
+}
+```
+
+**Key Implementation Details**:
+1. **Safe Edge Case Handling**: Validates encryption key pairs exist and are properly formatted
+2. **Expo Compatibility**: Handles both Uint8Array and Array-like objects 
+3. **Graceful Fallbacks**: Provides meaningful identifiers instead of `undefined`
+4. **Multi-layer Error Handling**: Try-catch blocks at multiple levels
+5. **Unique Identifiers**: Uses hex-encoded public key as unique string representation
+
+**Why This Occurs in Expo**:
+- Expo environment has different JavaScript engine behavior for object-to-string conversion
+- Core one.core library works in production but fails in Expo-specific contexts
+- Platform-specific adaptations in `one.core/src/system/expo/` didn't cover this edge case
+
+**Prevention**:
+- All custom classes used in string interpolation contexts should have explicit `toString()` methods
+- Avoid relying on default JavaScript object-to-string conversion behavior
+- Test string conversion in platform-specific environments like Expo
+
+## Critical Connection Event Handlers
+
+### Issue: Missing Connection Event Handlers in Mobile Apps
+
+**Problem Discovered**: Mobile apps could accept invitations from edda.one but failed to handle self-created invitations in symmetric setups where both mobile apps and browser apps need to communicate bidirectionally.
+
+**Root Cause**: Mobile apps were missing critical `onUnknownConnection` and `onKnownConnection` event handlers that route incoming pairing connections from the commserver to the PairingManager.
+
+**Technical Flow Analysis**:
+1. ✅ **Edda.one invitations worked**: web app initiated connections to mobile
+2. ❌ **Self-created invitations failed**: mobile needed to receive incoming connections
+
+**Why This Happens**:
+```typescript
+// When browser processes invitation hash
+PairingManager.connectUsingInvitation() // Browser → Mobile (works)
+
+// When mobile creates invitation, browser needs to connect back
+// MISSING: Mobile receives incoming connection → should route to PairingManager.acceptInvitation()
+```
+
+### Solution: Connection Event Handler Implementation
+
+The fix requires adding proper connection event handlers in AppModel initialization:
+
+```typescript
+// In AppModel.ts after enableAllConnections()
+// Listen for incoming unknown connections (for pairing)
+leuteConnectionsModule.onUnknownConnection.listen(async (conn) => {
+    if (this.connections.pairing && conn.remoteId) {
+        const localPersonId = await this.leuteModel.myMainIdentity();
+        const localInstanceId = await import('@refinio/one.core/lib/instance.js').then(m => m.getInstanceIdHash());
+        
+        if (!localInstanceId) {
+            throw new Error('Cannot get local instance ID');
+        }
+        
+        console.log('[AppModel] 🤝 Routing unknown connection to PairingManager.acceptInvitation...');
+        
+        await this.connections.pairing.acceptInvitation(
+            conn, localPersonId, localInstanceId, conn.remoteId, conn.remoteInstanceId
+        );
+    } else {
+        conn.close('Pairing not available or no remote ID');
+    }
+});
+
+// Listen for incoming known connections (for established contacts)
+leuteConnectionsModule.onKnownConnection.listen(async (conn) => {
+    if (conn.remoteId) {
+        console.log('[AppModel] 🔗 Known connection established:', {
+            remoteId: conn.remoteId.toString().slice(0, 16) + '...',
+            remoteInstanceId: conn.remoteInstanceId?.toString().slice(0, 16) + '...'
+        });
+    }
+});
+```
+
+### Key Implementation Details
+
+1. **Event Handler Timing**: Must be set up immediately after `enableAllConnections()` call
+2. **Parameter Validation**: Always check for `conn.remoteId` before proceeding
+3. **Error Handling**: Close connections gracefully when pairing isn't available
+4. **Instance ID Handling**: Properly handle cases where `getInstanceIdHash()` might return undefined
+
+### Connection Creation vs Connection Establishment
+
+**Important Distinction**:
+- `PairingManager.createInvitation()` **does NOT** establish connections to commserver
+- It only creates invitation data structure (token, publicKey, url)
+- Actual connections to commserver are established by `enableAllConnections()` during app initialization
+- After creating an invitation, connections should already exist from initialization
+
+**Expected Behavior**:
+```typescript
+// After app initialization
+const connections = appModel.connections.connectionsInfo(undefined);
+console.log('Active connections:', connections.length); // Should be > 0
+
+// After creating invitation
+const invitation = await appModel.connections.pairing.createInvitation();
+// Connection count should remain the same - no new connections created
+```
+
+### Debugging Connection Issues
+
+1. **Check Initial Connections**: After `enableAllConnections()`, verify connections exist
+2. **Monitor Event Handlers**: Ensure `onUnknownConnection` and `onKnownConnection` are called
+3. **Verify CommServer Config**: Ensure `commServerUrl` is correctly configured
+4. **Test Bidirectional Flow**: Test both directions of invitation creation/acceptance
+
 ## Core Architecture
 
 ### ConnectionsModel Configuration
@@ -908,7 +1063,7 @@ The exact changes needed in `src/models/AppModel.ts`:
 4. **Move ConnectionsModel.init() BEFORE TopicModel.init()**
 5. **Ensure GlueTopic profile registration** is enabled immediately
 
-These fixes will ensure the automatic contact creation in `one.models` works exactly like one.leute.
+These fixes will ensure the automatic contact creation mechanism works exactly like one.leute.
 
 ### **Diagnostic Commands**
 
@@ -1184,12 +1339,6 @@ The enhancements have minimal performance impact:
 2. **Reconnection logic**: Add automatic reconnection for dropped connections
 3. **Connection pooling**: Investigate connection reuse for multiple pairing attempts
 4. **Metrics collection**: Add connection health monitoring and statistics
-console.log('Main identity:', myMainId);
-
-// 4. Check contacts after pairing
-const contacts = await leuteModel.others();
-console.log('Contacts count:', contacts.length);
-```
 
 ### **Complete Fix Sequence**
 
@@ -1271,3 +1420,307 @@ Thread 4 Crashed:: com.facebook.react.runtime.JavaScript
 ```
 
 The comprehensive stability fixes ensure the app can handle connection failures, network issues, and model lifecycle events without crashing, providing a robust foundation for ONE.core applications in React Native environments. 
+
+### Critical Discovery: ConnectionsModel Automatic Connection Handling
+
+**MAJOR BREAKTHROUGH**: The issue was **NOT missing connection event handlers** - it was **duplicate/interfering handlers**!
+
+**Root Cause Identified**: 
+- `ConnectionsModel` **automatically** sets up `onUnknownConnection` and `onKnownConnection` handlers in its constructor
+- These built-in handlers properly route pairing connections to `PairingManager.acceptInvitation()`
+- **Adding manual handlers on top of these interferes with the automatic system**
+
+**The Real Problem**: Mobile apps were adding duplicate event handlers that **conflicted** with the built-in ConnectionsModel handlers:
+
+```javascript
+// ❌ WRONG: This interferes with ConnectionsModel's built-in handlers  
+leuteConnectionsModule.onUnknownConnection.listen(async (conn) => {
+    // Manual routing to PairingManager.acceptInvitation()
+    // This conflicts with ConnectionsModel's automatic routing!
+});
+
+// ✅ CORRECT: Let ConnectionsModel handle connections automatically
+// ConnectionsModel constructor already does:
+this.leuteConnectionsModule.onUnknownConnection((conn, ...args) => {
+    return this.onUnknownConnection(conn, ...args); // Routes to PairingManager.acceptInvitation()
+});
+```
+
+**What ConnectionsModel Does Automatically**:
+1. **Constructor sets up handlers**: `onUnknownConnection` and `onKnownConnection` are registered automatically
+2. **onUnknownConnection**: Routes pairing invitations to `PairingManager.acceptInvitation()` with proper parameters
+3. **onKnownConnection**: Handles established connections via chum protocol
+4. **Built-in error handling**: Proper connection closing and error management
+5. **Parameter validation**: Ensures all required IDs are present before routing
+
+**The Fix**: 
+- **Remove all manual connection event handlers**
+- **Let ConnectionsModel's built-in handlers work**
+- **Verify proper ConnectionsModel configuration and initialization**
+
+### Issue: Missing Connection Event Handlers in Mobile Apps (RESOLVED) 
+
+### ✅ **SUCCESS: Issue Resolved - Mobile App Can Generate Invitations**
+
+**BREAKTHROUGH UPDATE**: The critical fix has been successfully implemented!
+
+**What Was Fixed:**
+- **Removed duplicate connection event handlers** that were interfering with ConnectionsModel's built-in system
+- **ConnectionsModel already handles everything automatically** - we were adding conflicting handlers on top
+- Mobile app now successfully generates invitations with proper token, publicKey, and commserver URL
+
+**Evidence of Success:**
+```
+LOG  [InviteManager] Generated invitation URL: https://edda.one/invites/invitePartner/?invited=true#%7B%22token%22%3A%22kTCXqo4Ip3LE7LE_vO7bCVtIiazCE6AsgOfs4bxJQX9qiv7gEmhUqy_VecShKVeN%22%2C%22publicKey%22%3A%222c58f60babf628a58fb757914396f5f5f58879218eab9ac8338b24a58aec6e36%22%2C%22url%22%3A%22wss%3A%2F%2Fcomm10.dev.refinio.one%22%7D
+LOG  [InviteScreen] Generated invitation URL successfully
+```
+
+**Key Learning:** 
+- ❌ **Wrong Approach**: Adding manual `onUnknownConnection`/`onKnownConnection` handlers
+- ✅ **Correct Approach**: Let ConnectionsModel handle everything automatically via its constructor
+
+---
+
+### 🧪 **Next Phase: Testing Incoming Connection Handling**
+
+**Current Status:**
+- ✅ Mobile app can generate invitations 
+- ✅ No more initialization crashes
+- ✅ ConnectionsModel's built-in handlers are active
+- ❓ **Need to test**: Can mobile app receive incoming connections from browser?
+
+**Test Procedure:**
+1. Generate invitation on mobile app (✅ **working**)
+2. Use invitation URL in browser (one.leute) to connect to mobile app
+3. Verify that ConnectionsModel's built-in `onUnknownConnection` handler automatically routes the connection to `PairingManager.acceptInvitation()`
+4. Confirm successful pairing and contact creation
+
+**Expected Flow:**
+1. Browser processes invitation → calls `PairingManager.connectUsingInvitation()`
+2. Browser establishes connection to commserver using token/publicKey  
+3. **ConnectionsModel automatically receives incoming connection**
+4. **Built-in `onUnknownConnection` handler routes to `PairingManager.acceptInvitation()`**
+5. Pairing completes → contact created automatically
+
+---
+
+### 🚨 **CRITICAL BUG DISCOVERED: Missing 'pairing' in incomingRoutesGroupIds**\n\n**ROOT CAUSE IDENTIFIED**: The issue is a **bug in @refinio/one.models ConnectionsModel**!\n\n**The Problem**:\nIn `node_modules/@refinio/one.models/src/models/ConnectionsModel.ts` (line 201):\n\n```typescript\nincomingRoutesGroupIds: this.config.allowDebugRequests ? ['chum', 'debug'] : ['chum'],\n```\n\n**This is WRONG!** It should be:\n```typescript\nincomingRoutesGroupIds: this.config.allowDebugRequests ? ['chum', 'pairing', 'debug'] : ['chum', 'pairing'],\n```\n\n**Why This Breaks Pairing**:\n1. `incomingRoutesGroupIds` determines what values `connectionRoutesGroupName` can have\n2. `onUnknownConnection()` only routes to `PairingManager.acceptInvitation()` when `connectionRoutesGroupName === 'pairing'`\n3. Since `'pairing'` is **not in the allowed list**, incoming pairing connections get `connectionRoutesGroupName === 'chum'`\n4. These connections are routed to **chum protocol instead of pairing**, causing silent failures\n\n**Evidence**:\n- ✅ Mobile app can create invitations (uses `PairingManager.createInvitation()`)\n- ❌ Mobile app cannot accept incoming pairing connections (routing bug)\n- ✅ edda.one → mobile works (edda.one probably initiates connections differently)\n- ❌ mobile → browser fails (browser tries to use pairing protocol)\n\n**Impact**:\n- **All self-created pairing invitations fail**\n- **Only externally-initiated pairing works**\n- **The bug affects the entire one.models ecosystem**\n\n**Workaround Needed**:\nSince we cannot modify node_modules, we need to find an alternative approach:\n1. Override the LeuteConnectionsModule configuration somehow\n2. Use a different pairing approach\n3. Monkey-patch the ConnectionsModel\n4. Report this as a bug to the one.models team\n\n### **Update: How edda.one Works Despite This Bug**\n\nThe reason edda.one pairing works is likely that:\n1. edda.one **initiates the connection** to the mobile app\n2. The connection gets established with a different routing mechanism\n3. The pairing handshake happens through a different code path\n\nBut when the **mobile app creates an invitation** and the **browser tries to connect**:\n1. Browser connects to commserver using the invitation token\n2. commserver routes the connection to mobile app\n3. Mobile app receives connection but with wrong `connectionRoutesGroupName`\n4. Connection gets routed to chum protocol instead of pairing\n5. Pairing fails silently\n\n**This explains the asymmetric behavior perfectly!**
+
+# Connection Establishment Flow in one.leute
+
+This document traces the complete invitation and pairing flow in one.leute from URL to successful connection.
+
+## 1. URL Generation and Structure
+
+**Mobile app generates invitation URLs like:**
+```
+https://edda.one/invitePartner/#%7B%22token%22%3A%22...%22%2C%22publicKey%22%3A%22...%22%2C%22url%22%3A%22wss%3A%2F%2Fcomm10.dev.refinio.one%22%7D
+```
+
+The URL structure:
+- Base: `https://edda.one/invitePartner/`
+- Fragment: JSON-encoded invitation object with `token`, `publicKey`, `url`
+
+## 2. URL Processing on edda.one
+
+### Route Handling (AppRouter.tsx)
+```typescript
+<Route
+    path="invitePartner"
+    element={
+        <>
+            <AppBarSettings
+                mode={APP_BAR_MODE.CHEVRON}
+                title={i18n.t('invitations.person')}
+                navigateBackOnClose={'/connections'}
+            />
+            <CreateInvitation
+                connectionsModel={connections}
+                iomRequestManager={iom.requestManager}
+                inviteAcceptedRoute="/connections"
+                mode="iop"
+            />
+        </>
+    }
+/>
+
+<Route
+    path="invites/*"
+    element={
+        <>
+            <AppBarSettings
+                mode={APP_BAR_MODE.BROWSE}
+                title={i18n.t('menu.connections')}
+            />
+            <ConnectionsView
+                connectionsModel={connections}
+                leuteModel={leuteModel}
+                iomManager={iom}
+            />
+        </>
+    }
+/>
+```
+
+**Key insight:** `/invitePartner` shows invitation creation interface, `/invites/*` shows connection processing
+
+## 3. Invitation Processing (ConnectionsView.tsx)
+
+The ConnectionsView component contains:
+
+```typescript
+<InvitationInput connectWithInvitationLink={tryPairing} checkCurrentURL={true}>
+```
+
+With `checkCurrentURL={true}`, the InvitationInput component automatically:
+1. Checks the browser's current URL for invitation data
+2. Extracts invitation JSON from URL fragment
+3. Calls `tryPairing` function with the invitation data
+
+## 4. Pairing Function (pairing.ts)
+
+The `useParing` hook returns `tryPairing` function:
+
+```typescript
+async function tryPairing(invitationLink: string, maxTries: number = 4): Promise<boolean> {
+    let error: Error | undefined = undefined;
+    const invitation = getPairingInformation(invitationLink);
+    setCurrentInvitation(invitation);
+    if (!invitation) {
+        return false;
+    }
+
+    for (let i = 0; i <= maxTries && error === undefined; ++i) {
+        try {
+            await connectionsModel.pairing.connectUsingInvitation(invitation);
+            return true;
+        } catch (e) {
+            console.error(`Pairing ${i}`, e);
+            if (i === maxTries) {
+                error = e as Error;
+            }
+            await wait(2000);
+        }
+    }
+    // ... error handling
+}
+```
+
+### URL Parsing
+```typescript
+function getPairingInformation(invitationLink: string): Invitation | undefined {
+    if (invitationLink.includes('invites/inviteDevice/?invited=true')) {
+        setMode('IoM');
+    } else if (invitationLink.includes('invites/invitePartner/?invited=true')) {
+        setMode('IoP');
+    } else {
+        return undefined;
+    }
+
+    try {
+        const invitation = JSON.parse(
+            decodeURIComponent(invitationLink.split('#')[1])
+        ) as Invitation;
+
+        if (isInvitation(invitation)) {
+            return invitation;
+        } else {
+            return undefined;
+        }
+    } catch (_e) {
+        return undefined;
+    }
+}
+```
+
+## 5. ConnectionsModel Initialization (Model.ts)
+
+ConnectionsModel is initialized in one.leute as:
+
+```typescript
+await this.connections.init(this.blacklistModel.blacklistGroupModel);
+```
+
+**Critical:** No `enableAllConnections()` call - ConnectionsModel goes online automatically after `init()`
+
+## 6. Pairing Process
+
+1. **Invitation Processing**: InvitationInput extracts invitation from URL
+2. **Connection Attempt**: `connectionsModel.pairing.connectUsingInvitation(invitation)` is called
+3. **Retry Logic**: Up to 4 attempts with 2-second delays between retries
+4. **Connection Establishment**: PairingManager handles the WebSocket connection to CommServer
+
+## 7. Pairing Success Handler
+
+```typescript
+connectionsModel.pairing.onPairingSuccess(
+    (
+        _initiatedLocally: boolean,
+        localPersonId: SHA256IdHash<Person>,
+        _localInstanceId: SHA256IdHash<Instance>,
+        remotePersonId: SHA256IdHash<Person>,
+        _remoteInstanceId: SHA256IdHash<Instance>,
+        token: string
+    ) => {
+        if (mode !== 'IoM' || !currentInvitation) {
+            return;
+        }
+
+        if (token === currentInvitation.token) {
+            ioMRequestManager
+                .createIoMRequest(localPersonId, remotePersonId, localPersonId, 'light')
+                .catch(console.error);
+        }
+    }
+);
+```
+
+**Note:** This handler is only for IoM (device) mode. For IoP (person) mode, the PairingManager handles contact creation automatically.
+
+## 8. Automatic Connection Management
+
+Key differences from our mobile app:
+1. **No manual `enableAllConnections()` calls**
+2. **ConnectionsModel goes online automatically after `init()`**
+3. **Automatic retry logic with proper error handling**
+4. **URL processing is handled by one.ui components, not custom code**
+
+## 9. Critical Issues in Mobile App
+
+Based on one.leute analysis, our mobile app issues:
+
+1. **Incorrect URL format**: Should be `/invites/invitePartner/?invited=true` not `/invitePartner/`
+2. **Manual connection enabling**: one.leute never calls `enableAllConnections()`
+3. **Missing automatic URL processing**: We need to implement the equivalent of InvitationInput's `checkCurrentURL`
+4. **ConnectionsModel not going online**: Likely due to incorrect initialization or interference from manual calls
+
+## 10. Required Mobile App Fixes
+
+1. **Fix URL generation** to match one.leute format
+2. **Remove all `enableAllConnections()` calls**
+3. **Ensure ConnectionsModel goes online automatically after `init()`**
+4. **Implement proper invitation URL processing on the receiving side**
+5. **Add retry logic for pairing attempts**
+
+## 11. Connection Flow Summary
+
+```
+Mobile App → Generate URL → edda.one/invitePartner
+                                    ↓
+                             Show invitation interface
+                                    ↓
+User accepts → URL becomes edda.one/invites/invitePartner/?invited=true#...
+                                    ↓
+InvitationInput (checkCurrentURL=true) → Extract invitation from URL
+                                    ↓
+tryPairing → connectionsModel.pairing.connectUsingInvitation
+                                    ↓
+PairingManager → WebSocket to CommServer → Pairing success
+                                    ↓
+onPairingSuccess → Automatic contact creation (IoP mode)
+```
+
+This flow shows that the issue is not in the pairing logic itself, but in:
+1. URL format mismatch
+2. ConnectionsModel not being online to receive connections
+3. Missing proper URL processing in our mobile app

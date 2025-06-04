@@ -31,8 +31,21 @@ export async function ensureContactsForModels(
 ): Promise<number> {
   console.log(`[ensureContactsForModels] Creating/verifying contacts for ${models.length} models`);
   
-  if (!models?.length || !leuteModel) {
-    console.warn(`[ensureContactsForModels] Missing models array or leuteModel, aborting`);
+  // Check for missing dependencies (warning-worthy)
+  if (!leuteModel) {
+    console.warn(`[ensureContactsForModels] Missing leuteModel, aborting`);
+    return 0;
+  }
+  
+  // Check if models array is undefined/null (warning-worthy)
+  if (!models) {
+    console.warn(`[ensureContactsForModels] Missing models array, aborting`);
+    return 0;
+  }
+  
+  // Having 0 models is normal for fresh instances - no warning needed
+  if (models.length === 0) {
+    console.log(`[ensureContactsForModels] No models to process - this is normal for fresh instances`);
     return 0;
   }
   

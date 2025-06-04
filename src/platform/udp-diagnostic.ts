@@ -1,16 +1,17 @@
 /**
- * UDP Discovery Diagnostic Tool
- * 
- * This script helps diagnose issues with UDP discovery in the app.
- * It tests each component of the discovery pipeline to identify where the issue might be.
+ * Comprehensive UDP diagnostic tool for debugging network issues
+ * Provides detailed analysis of UDP send/receive operations
  */
 
+import { UdpModel } from '../models/network/UdpModel';
+import { NetworkServiceType } from '../models/network/interfaces';
+import { checkDirectBufferSupport } from '../models/network/DirectBuffer';
+import Debug from 'debug';
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 import { QuicModel } from '../models/network/QuicModel';
 import { DeviceDiscoveryModel } from '../models/network/DeviceDiscoveryModel';
-import { UdpModel, UdpRemoteInfo } from '../models/network';
+import { UdpRemoteInfo } from '../models/network';
 import { ESP32DiscoveryListener } from './discovery';
-import { Buffer } from 'buffer';
-import type { QuicTransportOptions } from '../models/network/QuicModel';
 import { createSocket } from '@refinio/one.core/lib/system/UDPModule';
 import { UDPSocket } from '@refinio/one.core/lib/system/UDPModule';
 

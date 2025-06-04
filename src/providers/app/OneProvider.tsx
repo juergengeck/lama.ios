@@ -38,13 +38,14 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
   // Initialize model state to undefined
   const [model, setModel] = useState<Model | undefined>(undefined);
   
-  // Log authentication state for debugging
+  // Log authentication state for debugging - only changes, not every check
   useEffect(() => {
     if (!authenticator || !authenticator.authState) return;
     
-    console.log(`[OneProvider] Auth state: ${authenticator.authState.currentState}`);
+    // Only log the initial state, not on every render
+    console.log(`[OneProvider] Initial auth state: ${authenticator.authState.currentState}`);
     
-    // Listen for auth state changes
+    // Listen for auth state changes - this will only log actual changes
     const unsubscribe = authenticator.authState.onStateChange.listen((_, newState) => {
       console.log(`[OneProvider] Auth state changed to: ${newState}`);
     });
@@ -52,7 +53,7 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
     return () => {
       unsubscribe();
     };
-  }, [authenticator]);
+  }, [authenticator]); // Remove authState.currentState dependency to avoid excessive logging
   
   // Try to get the model only when we're logged in
   useEffect(() => {
@@ -61,7 +62,10 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
     
     // Skip if auth state is not ready or not logged in
     if (!authenticator || !authenticator.authState || authenticator.authState.currentState !== 'logged_in') {
-      console.log('[OneProvider] Not logged in or no auth state, cannot access model');
+      // Only log this once, not on every render
+      if (!model) {
+        console.log('[OneProvider] Not logged in or no auth state, cannot access model');
+      }
       return;
     }
     
@@ -81,13 +85,13 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
   
   // If not logged in, render children without context to allow login flow
   if (authenticator.authState?.currentState !== 'logged_in') {
-    console.log('[OneProvider] Not logged in, rendering children without model context');
+    // Reduce logging noise - only log when state changes, not on every render
     return <>{children}</>;
   }
   
   // If logged in but no model, show loading (should be brief or non-existent)
   if (!model) {
-    console.log('[OneProvider] Logged in but model not yet available, showing loading state');
+    // Reduce logging noise
     return (
       <View style={styles.container}>
         <ActivityIndicator size="large" />
@@ -97,7 +101,7 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
   }
   
   // Render children with model context when everything is ready
-  console.log('[OneProvider] Fully logged in with model, rendering with context');
+  // Reduce logging noise - only log meaningful state changes
   return (
     <OneContext.Provider value={{ model }}>
       {children}

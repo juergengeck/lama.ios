@@ -434,13 +434,15 @@ async function createProfileAndSomeoneForPerson(
     }
     
     // 4. Create Someone object using SomeoneModel.constructWithNewSomeone
-    // Since Someone objects are versioned with someoneId as the ID field, we need to provide
-    // a deterministic someoneId based on the Person to ensure content addressing works correctly.
-    // Using the Person ID ensures that multiple Someone objects for the same Person will have the same ID hash.
-    console.log(`[createProfileAndSomeoneForPerson] Creating Someone for Person ${personId} using SomeoneModel.constructWithNewSomeone`);
+    // CRITICAL FIX: Use a deterministic someoneId based on the Person ID
+    // Using the Person ID directly as someoneId causes duplicate objects because
+    // Someone is a versioned object type and needs its own unique ID field.
+    // We create a deterministic someoneId that ensures content addressing works correctly.
+    const deterministicSomeoneId = `someone-${personId}`;
+    console.log(`[createProfileAndSomeoneForPerson] Creating Someone with deterministic ID "${deterministicSomeoneId}" for Person ${personId} using SomeoneModel.constructWithNewSomeone`);
     const someone = await SomeoneModel.constructWithNewSomeone(
-      personId,     // Use Person ID as someoneId for content addressing - keep as SHA256IdHash
-      profileIdHash // mainProfile - use the profile we just created
+      deterministicSomeoneId, // Use deterministic someoneId for content addressing
+      profileIdHash           // mainProfile - use the profile we just created
     );
     
     if (!someone || !someone.idHash) {
@@ -549,7 +551,11 @@ export async function ensureContactExists(
     try {
       const someoneIdHash = ensureIdHash<Someone>(someone.idHash);
       const others = await leuteModel.others();
-      const alreadyInContacts = others.some((contact: any) => contact?.idHash?.toString() === someoneIdHash.toString());
+      const alreadyInContacts = others.some(contact => {
+        if (!contact || !('idHash' in contact)) return false;
+        const contactIdHash = contact.idHash as SHA256IdHash;
+        return contactIdHash.toString() === someoneIdHash.toString();
+      });
       if (!alreadyInContacts) {
         console.log(`[ensureContactExists] Existing Someone ${someoneIdHash} not in contacts, adding...`);
         await leuteModel.addSomeoneElse(someoneIdHash);

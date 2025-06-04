@@ -1,70 +1,52 @@
 import React from 'react';
-import { View, StyleSheet, ScrollView } from 'react-native';
-import { useTheme, Text, List, FAB, TouchableRipple, Menu, Button, Divider, Card, IconButton } from 'react-native-paper';
+import { View, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
+import { useTheme, Text, List, TouchableRipple, Menu, Button, Divider, Card, IconButton } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
+import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { Namespaces } from '@src/i18n/namespaces';
 import { useTopics } from '@src/hooks/chat/topicHooks';
+import { TopicList } from '@src/components/chat/TopicList';
 import QRCode from 'react-native-qrcode-svg';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
+import { ActionButton } from '@src/components/common/ActionButton';
 
 export default function MessagesScreen() {
   const theme = useTheme();
+  const { styles: themedStyles } = useAppTheme();
   const router = useRouter();
   const { instance, isAuthenticated, authState, models } = useInstance();
   const { t: tMessages } = useTranslation(Namespaces.MESSAGES);
   const { t: tNav } = useTranslation(Namespaces.NAVIGATION);
   const [isLoading, setIsLoading] = React.useState(true);
-  const [menuVisible, setMenuVisible] = React.useState<string | null>(null);
-  const [menuPosition, setMenuPosition] = React.useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [showDebug, setShowDebug] = React.useState(false);
 
-  // Get topics with last messages and participant counts using properly typed models
-  const topics = useTopics(
-    models?.topicModel, 
-    models?.channelManager, 
-    10, // Limit to 10 topics
-    true // Include system topics
-  );
-
-  // Add debugging for topics
+  // Add debugging for models
   React.useEffect(() => {
-    console.log('[MessagesScreen] Topics updated:', {
-      count: topics.length,
-      topicIds: topics.map(t => t.id),
+    console.log('[MessagesScreen] Models updated:', {
       hasInstance: !!instance,
       hasModels: !!models,
       hasTopicModel: !!models?.topicModel,
       hasChannelManager: !!models?.channelManager,
+      hasLeuteModel: !!models?.leuteModel,
       isAuthenticated,
       authState
     });
-  }, [topics, instance, models, isAuthenticated, authState]);
+  }, [instance, models, isAuthenticated, authState]);
 
   React.useEffect(() => {
-    if (isAuthenticated && models?.topicModel) {
+    if (isAuthenticated && models?.topicModel && models?.channelManager) {
       setIsLoading(false);
     }
-  }, [models?.topicModel, isAuthenticated]);
+  }, [models?.topicModel, models?.channelManager, isAuthenticated]);
 
   const handleAddTopic = () => {
-    router.push('/(screens)/chat/new');
+    router.push('/(screens)/contacts/invite');
   };
 
   const handleTopicPress = (topicId: string) => {
-    router.push(`/(screens)/chat/${topicId}`);
-  };
-
-  const handleShowSignatures = (messageHash: string) => {
-    setMenuVisible(null);
-    router.push(`/(screens)/messages/signatures/${messageHash}`);
-  };
-
-  const handleLongPress = (topicId: string, event: any) => {
-    const { pageX, pageY } = event.nativeEvent;
-    setMenuPosition({ x: pageX, y: pageY });
-    setMenuVisible(topicId);
+    router.push(`/(screens)/topics/${topicId}`);
   };
 
   const handleSettingsPress = () => {
@@ -79,15 +61,6 @@ export default function MessagesScreen() {
   // Render the model status debug info
   const renderModelDebugStatus = () => {
     if (!instance) return null;
-    
-    const modelNames = [
-      'leuteModel', 
-      'topicModel', 
-      'channelManager', 
-      'llmManager',
-      'aiAssistantModel',
-      'journalModel'
-    ];
     
     return (
       <Card style={styles.debugCard}>
@@ -153,11 +126,9 @@ export default function MessagesScreen() {
                 />
               </>
             ) : (
-              modelNames.map((name) => (
                 <List.Item
-                  key={name}
-                  title={name}
-                  description="Unknown"
+                title="No Models"
+                description="Models not available"
                   left={(props) => (
                     <List.Icon
                       {...props}
@@ -166,7 +137,6 @@ export default function MessagesScreen() {
                     />
                   )}
                 />
-              ))
             )}
           </List.Section>
           <Divider style={{ marginVertical: 8 }} />
@@ -202,8 +172,7 @@ export default function MessagesScreen() {
   }
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: theme.colors.background }]}>
-      <View style={styles.content}>
+    <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
         {/* Debug button */}
         <TouchableRipple onPress={toggleDebug} style={styles.debugButton}>
           <Text variant="labelSmall" style={{ color: theme.colors.primary }}>
@@ -214,6 +183,7 @@ export default function MessagesScreen() {
         {/* Debug section */}
         {showDebug && renderModelDebugStatus()}
         
+      {showDebug && (
         <View style={styles.qrContainer}>
           <QRCode
             value="/(tabs)/messages"
@@ -225,108 +195,57 @@ export default function MessagesScreen() {
             /(tabs)/messages
           </Text>
         </View>
+      )}
 
-        <List.Section>
-          <List.Subheader>{tMessages('topics.title', { defaultValue: 'Topics' })}</List.Subheader>
-          {topics.length > 0 ? (
-            <>
-              {topics.map((topic) => (
-                <React.Fragment key={topic.id}>
-                  <TouchableRipple
-                    onPress={() => handleTopicPress(topic.id)}
-                    onLongPress={(e) => handleLongPress(topic.id, e)}
-                    style={styles.topicItem}
-                  >
-                    <View style={styles.topicContent}>
-                      <View style={styles.topicMainContent}>
-                        <Text style={styles.topicTitle} numberOfLines={1} ellipsizeMode="tail">
-                          {topic.name}
-                        </Text>
-                        {topic.lastMessage && (
-                          <Text style={styles.topicDescription} numberOfLines={2} ellipsizeMode="tail">
-                            {topic.lastMessage}
-                          </Text>
-                        )}
-                      </View>
-                      <View style={styles.rightContent}>
-                        <Text style={styles.participantCount}>
-                          {topic.participantCount === 1 
-                            ? tMessages('topics.participantCount_one', { count: 1, defaultValue: '1 participant' }) 
-                            : tMessages('topics.participantCount_other', { count: topic.participantCount, defaultValue: `${topic.participantCount} participants` })}
-                        </Text>
-                      </View>
+      {/* Enhanced topic list with name resolution and avatars */}
+      {models?.topicModel && models?.channelManager ? (
+        <View style={styles.contentContainer}>
+          <TopicList
+            topicModel={models.topicModel}
+            channelManager={models.channelManager}
+            onTopicSelect={handleTopicPress}
+          />
+          {/* Invite Contact button after the list */}
+          <ActionButton
+            title={tMessages('messages:invite_contact', { defaultValue: 'Invite Contact' })}
+            onPress={() => router.push('/(screens)/contacts/invite')}
+            style={styles.actionButton}
+          />
                     </View>
-                  </TouchableRipple>
-                  <Menu
-                    visible={menuVisible === topic.id}
-                    onDismiss={() => setMenuVisible(null)}
-                    anchor={menuPosition}
-                  >
-                    <Menu.Item
-                      onPress={() => handleShowSignatures(topic.id)}
-                      title={tMessages('topics.menu.signatures')}
-                      leadingIcon="certificate"
-                    />
-                  </Menu>
-                </React.Fragment>
-              ))}
-            </>
           ) : (
             <View style={styles.emptyContainer}>
               <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                {tMessages('topics.empty')}
+            {tMessages('topics.loading')}
               </Text>
+          <ActionButton
+            title={tMessages('messages:invite_contact', { defaultValue: 'Invite Contact' })}
+            onPress={() => router.push('/(screens)/contacts/invite')}
+            style={styles.actionButton}
+          />
             </View>
           )}
-        </List.Section>
       </View>
-    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    paddingTop: 16,
   },
-  content: {
+  contentContainer: {
     flex: 1,
   },
   emptyContainer: {
     padding: 16,
     alignItems: 'center',
-  },
-  fab: {
-    position: 'absolute',
-    right: 16,
-    bottom: 16,
-    elevation: 4,
-  },
-  topicItem: {
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-  },
-  topicContent: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  topicMainContent: {
+    justifyContent: 'center',
     flex: 1,
   },
-  topicTitle: {
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  topicDescription: {
-    fontSize: 14,
-    opacity: 0.7,
-    marginTop: 4,
-  },
-  rightContent: {
-    marginLeft: 8,
-  },
-  participantCount: {
-    fontSize: 12,
-    opacity: 0.6,
+  actionButton: {
+    marginHorizontal: 16,
+    marginTop: 16,
+    marginBottom: 16,
   },
   qrContainer: {
     alignItems: 'center',

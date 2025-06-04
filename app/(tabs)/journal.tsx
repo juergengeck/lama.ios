@@ -4,18 +4,21 @@ import { Text, useTheme, IconButton, Button, Card } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
 import { useRouter, Stack } from 'expo-router';
+import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import type { JournalEntry } from '@src/recipes/JournalRecipes';
 import ErrorView from '@src/components/ErrorView';
 import CalendarScreen from '../(screens)/calendar';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
 import { Namespaces } from '@src/i18n/namespaces';
 import { routes } from '@src/config/routes';
+import { ActionButton } from '@src/components/common/ActionButton';
 
 export default function JournalScreen() {
     const { instance, isAuthenticated } = useInstance();
     const { t: tJournal } = useTranslation(Namespaces.JOURNAL);
     const { t: tNav } = useTranslation(Namespaces.NAVIGATION);
     const theme = useTheme();
+    const { styles: themedStyles } = useAppTheme();
     const router = useRouter();
 
     const [entries, setEntries] = useState<JournalEntry[]>([]);
@@ -283,16 +286,6 @@ export default function JournalScreen() {
             <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
                 <Stack.Screen options={{ 
                     title: tNav('tabs.journal', { defaultValue: 'Journal' }),
-                    headerLeft: () => (
-                        <Button 
-                            icon="arrow-left" 
-                            onPress={() => router.push('/(tabs)')} 
-                            mode="text" 
-                            compact
-                        >
-                            Back
-                        </Button>
-                    ),
                 }} />
                 <View style={styles.centerContent}>
                     <LoadingSpinner
@@ -315,13 +308,11 @@ export default function JournalScreen() {
             
             {viewMode === 'list' ? (
                 <>
-                    <Button 
-                        mode="contained" 
+                    <ActionButton
+                        title={tJournal('addEntry', { defaultValue: 'Add Entry' })}
                         onPress={handleAddEntry}
                         style={styles.addButton}
-                    >
-                        {tJournal('addEntry', { defaultValue: 'Add Entry' })}
-                    </Button>
+                    />
                     {entries.length === 0 ? (
                         <View style={styles.emptyState}>
                             <Text>{tJournal('no_entries')}</Text>
@@ -345,6 +336,7 @@ export default function JournalScreen() {
 const styles = StyleSheet.create({
     container: {
         flex: 1,
+        paddingTop: 16,
     },
     list: {
         padding: 16,
@@ -358,7 +350,8 @@ const styles = StyleSheet.create({
         alignItems: 'center',
     },
     addButton: {
-        margin: 16,
+        marginHorizontal: 16,
+        marginTop: 16,
     },
     centerContent: {
         flex: 1,

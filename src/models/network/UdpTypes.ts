@@ -2,7 +2,7 @@
  * UDP type definitions for the UdpModel
  */
 
-import { Buffer } from 'buffer';
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 import { DirectBuffer } from './DirectBuffer';
 
 /**

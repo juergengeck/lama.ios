@@ -26,19 +26,102 @@ import {
   PrivacyContext
 } from '../types/someone.js';
 
+/**
+ * Simple event emitter for Someone data changes
+ * Eliminates redundant LeuteModel.onUpdated listeners in components
+ */
+class SomeoneDataEventEmitter {
+  private listeners: Array<() => void> = [];
+  
+  listen(callback: () => void): () => void {
+    this.listeners.push(callback);
+    return () => {
+      const index = this.listeners.indexOf(callback);
+      if (index > -1) {
+        this.listeners.splice(index, 1);
+      }
+    };
+  }
+  
+  emit(): void {
+    this.listeners.forEach(callback => {
+      try {
+        callback();
+      } catch (error) {
+        console.error('[SomeoneDataEventEmitter] Error in listener:', error);
+      }
+    });
+  }
+}
+
 export class SomeoneManagementService {
   private leuteModel: any; // LeuteModel type issues, using any for now
+  private leuteModelListener?: () => void;
+  private dataChangeEmitter = new SomeoneDataEventEmitter();
+  private cachedSomeoneDisplayInfos: SomeoneDisplayInfo[] | null = null;
+  private lastUpdateTime = 0;
+  
+  // Track processed contacts to avoid re-scanning all contacts
+  private processedContactIds = new Set<string>();
+  
+  // Event for components to subscribe to instead of LeuteModel.onUpdated directly
+  public readonly onSomeoneDataChanged = {
+    listen: (callback: () => void) => this.dataChangeEmitter.listen(callback)
+  };
 
   constructor(leuteModel: any) {
     this.leuteModel = leuteModel;
+    this.setupLeuteModelListener();
+  }
+  
+  /**
+   * Set up a single LeuteModel.onUpdated listener for the entire service
+   * Components should use onSomeoneDataChanged instead of setting up their own listeners
+   */
+  private setupLeuteModelListener(): void {
+    try {
+      if (this.leuteModel?.onUpdated) {
+        console.log('[SomeoneService] 🔧 Setting up centralized LeuteModel.onUpdated listener');
+        this.leuteModelListener = this.leuteModel.onUpdated.listen(() => {
+          console.log('[SomeoneService] 🔔 LeuteModel.onUpdated fired - clearing cache and notifying components');
+          this.cachedSomeoneDisplayInfos = null; // Clear cache
+          this.lastUpdateTime = Date.now();
+          
+          // Automatically create topics for new contacts
+          this.ensureTopicsForNewContacts().catch(error => {
+            console.warn('[SomeoneService] Failed to ensure topics for contacts:', error);
+          });
+          
+          this.dataChangeEmitter.emit(); // Notify all subscribers
+        });
+        console.log('[SomeoneService] ✅ Centralized LeuteModel.onUpdated listener registered');
+      } else {
+        console.warn('[SomeoneService] LeuteModel.onUpdated not available for centralized listener');
+      }
+    } catch (error) {
+      console.error('[SomeoneService] Error setting up LeuteModel listener:', error);
+    }
+  }
+  
+  /**
+   * Clean up the centralized listener (called on service destruction)
+   */
+  public destroy(): void {
+    if (this.leuteModelListener) {
+      console.log('[SomeoneService] 🧹 Cleaning up centralized LeuteModel.onUpdated listener');
+      this.leuteModelListener();
+      this.leuteModelListener = undefined;
+    }
   }
 
   /**
    * Get all Someone objects for display in contacts/connections views
    * Uses proper ONE core APIs to prevent duplicate Someone object creation
+   * 
+   * @param includeCurrentUser Whether to include the current user in the results (default: false)
    */
-  async getAllSomeoneDisplayInfo(): Promise<SomeoneDisplayInfo[]> {
-    console.log('[SomeoneService] Getting Someone objects via one.core APIs');
+  async getAllSomeoneDisplayInfo(includeCurrentUser: boolean = false): Promise<SomeoneDisplayInfo[]> {
+    console.log('[SomeoneService] Getting Someone objects via one.core APIs, includeCurrentUser:', includeCurrentUser);
     
     // Get all Someone objects from LeuteModel using the correct API
     const someoneModels = await this.leuteModel.others();
@@ -49,7 +132,7 @@ export class SomeoneManagementService {
     try {
       const currentUserIdentity = await this.leuteModel.myMainIdentity();
       currentUserPersonId = currentUserIdentity.toString();
-      console.log(`[SomeoneService] Current user Person ID: ${currentUserPersonId.slice(0, 8)}...`);
+      console.log(`[SomeoneService] Current user Person ID: ${currentUserPersonId?.slice(0, 8)}...`);
     } catch (error) {
       console.warn('[SomeoneService] Could not get current user Person ID:', error);
     }
@@ -64,10 +147,14 @@ export class SomeoneManagementService {
         const personId = await someoneModel.mainIdentity();
         const personIdStr = personId.toString();
         
-        // CRITICAL FIX: Skip if this is the current user
-        if (currentUserPersonId !== null && personIdStr === currentUserPersonId) {
-          console.warn(`[SomeoneService] 🚨 FILTERING OUT CURRENT USER: Found Someone object for current user Person ID ${personIdStr.slice(0, 8)}... - this should not happen with leuteModel.others()`);
-          continue; // Skip processing this Someone object
+        // CRITICAL FIX: Skip if this is the current user (unless specifically requested)
+        if (currentUserPersonId && personIdStr === currentUserPersonId) {
+          if (!includeCurrentUser) {
+            console.warn(`[SomeoneService] 🚨 FILTERING OUT CURRENT USER: Found Someone object for current user Person ID ${personIdStr.slice(0, 8)}... - this should not happen with leuteModel.others()`);
+            continue; // Skip processing this Someone object
+          } else {
+            console.log(`[SomeoneService] ✅ INCLUDING CURRENT USER: Found Someone object for current user Person ID ${personIdStr.slice(0, 8)}...`);
+          }
         }
         
         if (!personIdMap.has(personIdStr)) {
@@ -76,6 +163,47 @@ export class SomeoneManagementService {
         personIdMap.get(personIdStr)!.push(someoneModel);
       } catch (error) {
         console.warn('[SomeoneService] Failed to get Person ID for Someone:', someoneModel.idHash, error);
+      }
+    }
+    
+    // If we want to include the current user but didn't find them in others(), create their SomeoneDisplayInfo
+    if (includeCurrentUser && currentUserPersonId) {
+      const foundCurrentUser = Array.from(personIdMap.keys()).some(pid => pid === currentUserPersonId);
+      if (!foundCurrentUser) {
+        console.log('[SomeoneService] Current user not found in others(), creating SomeoneDisplayInfo for current user');
+        try {
+          const currentUserDisplayInfo = await this.getCurrentUserDisplayInfo();
+          if (currentUserDisplayInfo) {
+            console.log('[SomeoneService] ✅ Created current user display info:', currentUserDisplayInfo.displayName);
+            const displayInfos: SomeoneDisplayInfo[] = [];
+            
+            // Process all other contacts first
+            for (const [personId, someoneList] of personIdMap.entries()) {
+              try {
+                // Use the first Someone object for each Person ID (content-addressed integrity)
+                const someoneModel = someoneList[0];
+                
+                if (someoneList.length > 1) {
+                  console.warn(`[SomeoneService] 🚨 DATABASE INTEGRITY VIOLATION: Found ${someoneList.length} Someone objects for Person ID ${personId.slice(0, 8)}...`);
+                  console.warn(`[SomeoneService] Using first Someone object ${someoneModel.idHash} and ignoring duplicates`);
+                }
+                
+                const displayInfo = await this.buildSomeoneDisplayInfoFromModel(someoneModel);
+                displayInfos.push(displayInfo);
+              } catch (error) {
+                console.error(`[SomeoneService] Failed to build display info for Person ${personId.slice(0, 8)}...`, error);
+              }
+            }
+            
+            // Add current user at the beginning
+            displayInfos.unshift(currentUserDisplayInfo);
+            
+            console.log(`[SomeoneService] Returning ${displayInfos.length} Someone display infos (including current user)`);
+            return displayInfos;
+          }
+        } catch (error) {
+          console.error('[SomeoneService] Failed to create current user display info:', error);
+        }
       }
     }
     
@@ -213,7 +341,7 @@ export class SomeoneManagementService {
     
     // Check if this is the current user
     const currentUserPersonId = await this.getCurrentUserPersonId();
-    const isCurrentUser = personId.toString() === currentUserPersonId?.toString();
+    const isCurrentUser = currentUserPersonId ? personId === currentUserPersonId : false;
     
     // Get connection information
     const connections = await this.getConnectionsForSomeone(someoneId, personId);
@@ -245,7 +373,24 @@ export class SomeoneManagementService {
     try {
       console.log(`[SomeoneService] Getting display info for Someone: ${someoneId}`);
       
-      // Get Someone object
+      // Check if someoneElse property is available
+      if (!this.leuteModel.someoneElse || typeof this.leuteModel.someoneElse.getSomeone !== 'function') {
+        console.warn(`[SomeoneService] someoneElse.getSomeone not available, trying alternative approach`);
+        
+        // Alternative: Try to find the Someone object in the others() list
+        const allSomeoneModels = await this.leuteModel.others();
+        const someoneModel = allSomeoneModels.find((model: any) => model.idHash === someoneId);
+        
+        if (!someoneModel) {
+          console.log(`[SomeoneService] Someone not found in others() list: ${someoneId}`);
+          return null;
+        }
+        
+        // Build display info from the found model
+        return await this.buildSomeoneDisplayInfoFromModel(someoneModel);
+      }
+      
+      // Get Someone object using the proper API
       const someone = await this.leuteModel.someoneElse.getSomeone(someoneId);
       if (!someone) {
         console.log(`[SomeoneService] Someone not found: ${someoneId}`);
@@ -291,7 +436,7 @@ export class SomeoneManagementService {
       
       // Check if this is the current user
       const currentUserPersonId = await this.getCurrentUserPersonId();
-      const isCurrentUser = personId === currentUserPersonId;
+      const isCurrentUser = currentUserPersonId ? personId === currentUserPersonId : false;
       
       // Get connection information
       const connections = await this.getConnectionsForSomeone(someoneId, personId);
@@ -324,12 +469,14 @@ export class SomeoneManagementService {
   /**
    * Get connection summaries grouped by Someone
    * This is what should be displayed in connection views instead of raw Person IDs
+   * 
+   * @param includeCurrentUser Whether to include the current user (default: true for network management)
    */
-  async getSomeoneConnectionSummaries(): Promise<SomeoneConnectionSummary[]> {
-    console.log('[SomeoneService] Getting Someone connection summaries');
+  async getSomeoneConnectionSummaries(includeCurrentUser: boolean = true): Promise<SomeoneConnectionSummary[]> {
+    console.log('[SomeoneService] Getting Someone connection summaries, includeCurrentUser:', includeCurrentUser);
     
     try {
-      const someoneDisplayInfos = await this.getAllSomeoneDisplayInfo();
+      const someoneDisplayInfos = await this.getAllSomeoneDisplayInfo(includeCurrentUser);
       const summaries: SomeoneConnectionSummary[] = [];
       
       for (const someone of someoneDisplayInfos) {
@@ -705,18 +852,14 @@ This violates content-addressed database principles where each Person ID should 
 
   // Private helper methods
 
-  private async getCurrentUserPersonId(): Promise<SHA256IdHash<Person> | null> {
-    try {
-      const identity = await this.leuteModel.myMainIdentity();
-      return identity?.objectId || null;
-    } catch (error) {
-      console.warn('[SomeoneService] Failed to get current user Person ID:', error);
-      return null;
-    }
-  }
-
   private async getConnectionsForSomeone(someoneId: SHA256IdHash<any>, personId: SHA256IdHash<Person>) {
     try {
+      // Check if connections API is available
+      if (!this.leuteModel.connections || typeof this.leuteModel.connections.getConnectionMap !== 'function') {
+        console.warn(`[SomeoneService] connections.getConnectionMap not available for Someone ${someoneId}`);
+        return undefined;
+      }
+      
       // Get connections for this Person ID
       const connectionMap = await this.leuteModel.connections.getConnectionMap();
       const personConnections = connectionMap.get(personId) || [];
@@ -749,6 +892,233 @@ This violates content-addressed database principles where each Person ID should 
     } catch (error) {
       console.warn(`[SomeoneService] Failed to get connections for Someone ${someoneId}:`, error);
       return undefined;
+    }
+  }
+
+  private async getCurrentUserPersonId(): Promise<SHA256IdHash<Person> | null> {
+    try {
+      const currentUserIdentity = await this.leuteModel.myMainIdentity();
+      return currentUserIdentity || null;
+    } catch (error) {
+      console.warn('[SomeoneService] Could not get current user Person ID:', error);
+      return null;
+    }
+  }
+
+  /**
+   * Get current user as a SomeoneDisplayInfo object
+   * This creates a virtual SomeoneDisplayInfo for the current user since they don't appear in others()
+   */
+  async getCurrentUserDisplayInfo(): Promise<SomeoneDisplayInfo | null> {
+    try {
+      console.log('[SomeoneService] Creating display info for current user');
+      
+      // Get current user information
+      const me = await this.leuteModel.me();
+      if (!me) {
+        console.warn('[SomeoneService] Could not get current user from leuteModel.me()');
+        return null;
+      }
+      
+      const mainProfile = await me.mainProfile();
+      if (!mainProfile) {
+        console.warn('[SomeoneService] Current user has no main profile');
+        return null;
+      }
+      
+      const personId = await this.leuteModel.myMainIdentity();
+      if (!personId) {
+        console.warn('[SomeoneService] Could not get current user Person ID');
+        return null;
+      }
+      
+      // Extract display name from profile descriptions
+      let displayName = 'You';
+      let description = '';
+      
+      if (mainProfile?.personDescriptions?.length > 0) {
+        // Look for PersonName description first
+        const personNameDesc = mainProfile.personDescriptions.find(
+          (desc: any) => desc.$type$ === 'PersonName' && desc.name
+        );
+        
+        if (personNameDesc) {
+          displayName = `${personNameDesc.name} (You)`;
+        } else {
+          // Use first description with name
+          const firstDesc = mainProfile.personDescriptions[0];
+          if (firstDesc?.name) {
+            displayName = `${firstDesc.name} (You)`;
+          }
+        }
+        
+        // Look for description
+        const descWithText = mainProfile.personDescriptions.find(
+          (desc: any) => desc.description || desc.text
+        );
+        if (descWithText) {
+          description = descWithText.description || descWithText.text;
+        }
+      }
+      
+      // Create a virtual Someone ID for the current user (they don't actually have a Someone object)
+      const virtualSomeoneId = `current-user-${personId}` as SHA256IdHash<any>;
+      
+      const currentUserDisplayInfo: SomeoneDisplayInfo = {
+        someoneId: virtualSomeoneId,
+        displayName,
+        description: description || undefined,
+        personId,
+        mainProfile: {
+          profileId: mainProfile.idHash,
+          personDescriptions: mainProfile.personDescriptions || [],
+          communicationEndpoints: mainProfile.communicationEndpoints || []
+        },
+        allProfiles: [{
+          profileId: mainProfile.idHash,
+          personId: personId,
+          displayName: displayName,
+          description: description
+        }],
+        connections: {
+          active: 0,
+          total: 0,
+          connectionDetails: []
+        },
+        isAI: false,
+        isCurrentUser: true // Mark this as the current user
+      };
+      
+      console.log('[SomeoneService] ✅ Created current user display info:', displayName);
+      return currentUserDisplayInfo;
+      
+    } catch (error) {
+      console.error('[SomeoneService] Failed to create current user display info:', error);
+      return null;
+    }
+  }
+
+  private async getSomeoneConnectionStatus(someoneId: string): Promise<boolean> {
+    try {
+      // Check if LeuteModel and connections are available
+      if (!this.leuteModel?.connections || typeof this.leuteModel.connections.connectionsInfo !== 'function') {
+        console.warn(`[SomeoneService] connections.connectionsInfo not available for Someone ${someoneId}`);
+        return false;
+      }
+
+      // Get connection information using the correct method
+      console.log(`[SomeoneService] Getting connection status for Someone ${someoneId}`);
+      const connections = this.leuteModel.connections.connectionsInfo();
+      
+      if (!connections || !Array.isArray(connections)) {
+        console.log(`[SomeoneService] No connections found for Someone ${someoneId}`);
+        return false;
+      }
+
+      // Find the Someone's main identity Person ID to match against connections
+      const someone = await this.getSomeoneForPersonId(someoneId as SHA256IdHash<Person>);
+      if (!someone?.mainIdentity?.personId) {
+        console.warn(`[SomeoneService] No main identity found for Someone ${someoneId}`);
+        return false;
+      }
+
+      const personId = someone.mainIdentity.personId;
+      console.log(`[SomeoneService] Looking for connections to Person ${personId}`);
+
+      // Check if any connection matches this person
+      const isConnected = connections.some(conn => {
+        const connectedPersonId = conn.person?.id || conn.personId;
+        const matches = connectedPersonId === personId;
+        if (matches) {
+          console.log(`[SomeoneService] ✅ Found connection for Person ${personId}: ${conn.isConnected ? 'active' : 'inactive'}`);
+        }
+        return matches && conn.isConnected;
+      });
+
+      console.log(`[SomeoneService] Connection status for Someone ${someoneId}: ${isConnected}`);
+      return isConnected;
+
+    } catch (error) {
+      console.error(`[SomeoneService] Error getting connection status for Someone ${someoneId}:`, error);
+      return false;
+    }
+  }
+
+  /**
+   * Efficiently ensure topics exist for NEW contacts only
+   * This is called when LeuteModel is updated to create topics for newly established contacts
+   * Only processes contacts we haven't seen before to avoid wasteful re-scanning
+   */
+  private async ensureTopicsForNewContacts(): Promise<void> {
+    try {
+      console.log('[SomeoneService] 🎯 Checking for new contacts to create topics...');
+      
+      // Get the app model to access TopicModel
+      const { ModelService } = await import('./ModelService');
+      const appModel = ModelService.getModel();
+      
+      if (!appModel?.topicModel) {
+        console.warn('[SomeoneService] TopicModel not available, skipping topic creation');
+        return;
+      }
+      
+      // Get my Person ID
+      const myPersonId = await this.leuteModel.myMainIdentity();
+      if (!myPersonId) {
+        console.error('[SomeoneService] Cannot get my Person ID for topic creation');
+        return;
+      }
+      
+      // Get current contacts
+      const contacts = await this.leuteModel.others();
+      console.log(`[SomeoneService] Found ${contacts.length} total contacts`);
+      
+      // Find NEW contacts (ones we haven't processed before)
+      const newContacts: Array<{ contact: any; contactPersonId: any; contactIdStr: string }> = [];
+      for (const contact of contacts) {
+        try {
+          const contactPersonId = await contact.mainIdentity();
+          const contactIdStr = contactPersonId.toString();
+          
+          if (!this.processedContactIds.has(contactIdStr)) {
+            console.log(`[SomeoneService] 🆕 Detected new contact: ${contactIdStr.slice(0, 16)}...`);
+            newContacts.push({ contact, contactPersonId, contactIdStr });
+          }
+        } catch (error) {
+          console.warn('[SomeoneService] Failed to get Person ID for contact:', error);
+        }
+      }
+      
+      if (newContacts.length === 0) {
+        console.log('[SomeoneService] No new contacts detected, no topics to create');
+        return;
+      }
+      
+      console.log(`[SomeoneService] Creating topics for ${newContacts.length} new contacts...`);
+      
+      // Create topics for new contacts only
+      let topicsCreated = 0;
+      for (const { contact, contactPersonId, contactIdStr } of newContacts) {
+        try {
+          // Create/ensure topic exists (idempotent operation)
+          console.log(`[SomeoneService] Creating topic for new contact: ${contactIdStr.slice(0, 16)}...`);
+          const topic = await appModel.topicModel.createOneToOneTopic(myPersonId, contactPersonId);
+          
+          console.log(`[SomeoneService] ✅ Topic created for new contact: ${topic.id}`);
+          
+          // Mark this contact as processed
+          this.processedContactIds.add(contactIdStr);
+          topicsCreated++;
+          
+        } catch (contactError) {
+          console.warn(`[SomeoneService] Failed to create topic for new contact ${contactIdStr.slice(0, 16)}...:`, contactError);
+        }
+      }
+      
+      console.log(`[SomeoneService] 🎉 Incremental topic creation complete: ${topicsCreated} topics created for ${newContacts.length} new contacts`);
+      
+    } catch (error) {
+      console.error('[SomeoneService] Error ensuring topics for new contacts:', error);
     }
   }
 } 

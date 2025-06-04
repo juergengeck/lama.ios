@@ -42,6 +42,7 @@ export interface MessageListProps {
   onShowSignatures?: (messageHash: string) => void;
   onScrollPositionChange?: (isAtBottom: boolean) => void;
   getSenderName?: (personId: SHA256IdHash<Person>) => string;
+  isGroupChat?: boolean;
 }
 
 export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({ 
@@ -56,7 +57,8 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
   onScrollPositionChange,
   autoScrollToBottom = false,
   inputHeight = 60,
-  getSenderName = (personId) => `User ${personId.toString().substring(0, 8)}`
+  getSenderName = (personId) => `User ${personId.toString().substring(0, 8)}`,
+  isGroupChat
 }, ref) => {
   const theme = useTheme();
   const [isRefreshing, setIsRefreshing] = React.useState(false);
@@ -210,21 +212,33 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     }
   }, [isGenerating, dot1Opacity, dot1Scale, dot2Opacity, dot2Scale, dot3Opacity, dot3Scale]);
 
-  // Log message count without deduplication
+  // Log message count for debugging
   React.useEffect(() => {
-    console.log(`[MessageList] Rendering ${messages?.length || 0} messages directly (no deduplication)`);
+    const messageCount = messages?.length || 0;
+    console.log(`[MessageList] Rendering ${messageCount} messages`);
     
     // Debug message types
     if (messages && messages.length > 0) {
       const aiCount = messages.filter(m => m.isAI).length;
       const userCount = messages.filter(m => m.isUser).length;
       const systemCount = messages.filter(m => m.isSystem).length;
-      console.log(`[MessageList] Message types - AI: ${aiCount}, User: ${userCount}, System: ${systemCount}, Total: ${messages.length}`);
+      console.log(`[MessageList] Message types - AI: ${aiCount}, User: ${userCount}, System: ${systemCount}, Total: ${messageCount}`);
       
-      // Log a few messages for debugging
+      // Log recent messages for debugging with hash info
       messages.slice(-3).forEach((msg, idx) => {
         const idx2 = messages.length - 3 + idx;
         console.log(`[MessageList] Recent message #${idx2}: hash=${msg.hash.toString().substring(0, 8)}, isAI=${!!msg.isAI}, isUser=${!!msg.isUser}, text="${msg.messageRef?.text?.substring(0, 20) || ''}..."`);
+      });
+      
+      // Check for duplicates and LOG them as ERRORS since they shouldn't exist
+      const hashCounts = new Map<string, number>();
+      messages.forEach((msg, idx) => {
+        const hashString = msg.hash.toString();
+        const count = hashCounts.get(hashString) || 0;
+        hashCounts.set(hashString, count + 1);
+        if (count > 0) {
+          console.error(`[MessageList] 🚨 DUPLICATE MESSAGE DETECTED: hash=${hashString.substring(0, 8)} at index ${idx} (previously seen)`);
+        }
       });
     }
   }, [messages]);
@@ -331,7 +345,7 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     },
   }), [theme.colors]);
 
-  // Strictly enforce message uniqueness through reliable key extraction
+  // Use message hash as the key - duplicates will cause React warnings which helps us debug
   const keyExtractor = React.useCallback((item: ChatMessageCard) => {
     return `message-${item.hash.toString()}`;
   }, []);
@@ -375,6 +389,7 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
         menuPosition={menuPosition}
         previousMessage={previousMessage}
         getSenderName={getSenderName}
+        isGroupChat={isGroupChat}
       />
     );
   }, [
@@ -389,7 +404,8 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     myPersonId,
     theme.colors,
     messages,
-    getSenderName
+    getSenderName,
+    isGroupChat
   ]);
 
   // Improved handleScroll that detects user scrolling and tracks position
@@ -432,13 +448,6 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
 
   return (
     <View style={styles.container}>
-      {messages.length === 0 && !isGenerating ? (
-        <View style={styles.emptyContainer}>
-          <PaperText style={[styles.emptyText, { color: theme.colors.onSurfaceVariant }]}>
-            {emptyMessage || "No messages yet"}
-          </PaperText>
-        </View>
-      ) : (
         <FlatList
           ref={flatListRef}
           data={messages}
@@ -478,7 +487,6 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
           }
           inverted={false}
         />
-      )}
     </View>
   );
 });

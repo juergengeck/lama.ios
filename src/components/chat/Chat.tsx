@@ -14,7 +14,7 @@ import { useTheme, Surface } from 'react-native-paper';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
-import type Profile from '@refinio/one.models/lib/recipes/Leute/Profile.js';
+import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile';
 import { storeArrayBufferAsBlob } from '@refinio/one.core/lib/storage-blob.js';
 import { useTranslation } from 'react-i18next';
 import { MessageList, MessageListMethods } from './MessageList';
@@ -23,12 +23,13 @@ import { ChatHeader } from './ChatHeader';
 import ChatFileSelector from './ChatFileSelector';
 import { Ionicons } from '@expo/vector-icons';
 import type { ChatModel } from '@src/models/chat/ChatModel';
-import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
+import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom';
 import type { LLM } from '@src/types/llm';
 import { Namespaces } from '@src/i18n/namespaces';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
-import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
+import { getAppModelInstance } from '@src/models/AppModel';
 
 // Import the background image
 const darkBackgroundImage = require('@src/assets/images/new_organic_pattern_dark.png');
@@ -171,6 +172,7 @@ export const Chat: React.FC<ChatProps> = ({
   const [shouldAutoScroll, setShouldAutoScroll] = useState(false);
   const inputContainerRef = useRef(null);
   const inputMeasurements = useRef({ y: 0, height: 0 });
+  const [emojiPickerVisible, setEmojiPickerVisible] = useState(false);
   
   // Define animation values for loading indicators
   const loadingOpacity = useRef(new Animated.Value(0)).current;
@@ -184,6 +186,7 @@ export const Chat: React.FC<ChatProps> = ({
   const [myPersonId, setMyPersonId] = useState<SHA256IdHash<Person> | undefined>();
   const [leuteModel, setLeuteModel] = useState<LeuteModel | undefined>();
   const nameCache = useRef<Map<string, string>>(new Map());
+  const [nameCacheVersion, setNameCacheVersion] = useState(0); // Force re-renders when names are resolved
   
   // Memoize the ChatModel reference to prevent unnecessary re-renders
   const chatModelRef = useRef(chatModel);
@@ -301,6 +304,23 @@ export const Chat: React.FC<ChatProps> = ({
     setIsInitialLoadComplete(true);
     setInitialLoadAttempted(true);
     
+    // Mark messages as read when entering the chat
+    const topicId = chatModelRef.current?.currentTopic;
+    if (topicId) {
+      console.log(`[Chat] Marking messages as read for topic: ${topicId}`);
+      try {
+        const appModel = getAppModelInstance();
+        if (appModel?.notifications) {
+          appModel.notifications.resetNotificatioinCountForTopic(topicId);
+          console.log(`[Chat] ✅ Reset notification count for topic: ${topicId}`);
+        } else {
+          console.warn('[Chat] AppModel or notifications not available - cannot mark messages as read');
+        }
+      } catch (error) {
+        console.error('[Chat] Error marking messages as read:', error);
+      }
+    }
+    
     // Signal to scroll to bottom on initial load if we have messages
     if (initialMessages.length > 0) {
       console.log(`[Chat] Setting shouldAutoScroll=true for initial ${initialMessages.length} messages`);
@@ -322,6 +342,21 @@ export const Chat: React.FC<ChatProps> = ({
         newMessages.forEach((msg, idx) => {
           console.log(`[Chat] New message #${idx}: hash=${msg.hash.toString().substring(0, 8)}, isAI=${!!msg.isAI}, isUser=${!!msg.isUser}, text="${msg.messageRef?.text?.substring(0, 20) || ''}..."`);
         });
+        
+        // Mark messages as read when new messages arrive (user is actively viewing)
+        const currentTopicId = chatModelRef.current?.currentTopic;
+        if (currentTopicId) {
+          console.log(`[Chat] Marking new messages as read for topic: ${currentTopicId}`);
+          try {
+            const appModel = getAppModelInstance();
+            if (appModel?.notifications) {
+              appModel.notifications.resetNotificatioinCountForTopic(currentTopicId);
+              console.log(`[Chat] ✅ Reset notification count for new messages in topic: ${currentTopicId}`);
+            }
+          } catch (error) {
+            console.error('[Chat] Error marking new messages as read:', error);
+          }
+        }
       } else if (updatedMessages.length < messagesRef.current.length) {
         console.log(`[Chat] Message count decreased from ${messagesRef.current.length} to ${updatedMessages.length}!`);
       }
@@ -384,6 +419,11 @@ export const Chat: React.FC<ChatProps> = ({
       setIsAtBottom(atBottom);
     }
   }, [isAtBottom, messages.length]);
+
+  // Handle emoji picker toggle
+  const handleEmojiPickerToggle = useCallback((isVisible: boolean) => {
+    setEmojiPickerVisible(isVisible);
+  }, []);
 
   // Reset auto-scroll flag after a short delay to prevent continuous scrolling
   useEffect(() => {
@@ -451,61 +491,13 @@ export const Chat: React.FC<ChatProps> = ({
         .then(() => {
           console.log(`[Chat] onSendMessage handler completed successfully for requestId: ${requestId}`);
           
-          // Don't clear isGenerating yet - we'll clear it when we detect the AI response
-          // Only clear isProcessing to indicate the send was successful
+          // Clear both states immediately for successful message send
+          // The complex AI participant detection was causing issues
           setIsProcessing(false);
+          setIsGenerating(false);
+          pendingRequestIdRef.current = null;
           
-          // Set a timeout to clear the loading state if no response arrives
-          setTimeout(async () => {
-            if (pendingRequestIdRef.current === requestId) {
-              console.log(`[Chat] Checking for AI participants before waiting for response (requestId: ${requestId})`);
-              
-              // Check if this topic has any AI participants
-              let hasAIParticipants = false;
-              try {
-                if (room?.topic && (room.topic as any).participants) {
-                  const participants = (room.topic as any).participants || [];
-                  console.log(`[Chat] Topic has ${participants.length} participants`);
-                  
-                  // Check if any participant is an AI contact using the model's AI assistant
-                  const modelInstance = chatModelRef.current;
-                  if (modelInstance && typeof (modelInstance as any).getAIAssistantModel === 'function') {
-                    const aiAssistant = (modelInstance as any).getAIAssistantModel();
-                    if (aiAssistant && typeof aiAssistant.isAIContact === 'function') {
-                      for (const participantId of participants) {
-                        if (aiAssistant.isAIContact(participantId)) {
-                          console.log(`[Chat] Found AI participant ${participantId}`);
-                          hasAIParticipants = true;
-                          break;
-                        }
-                      }
-                    }
-                  }
-                }
-              } catch (error) {
-                console.warn(`[Chat] Error checking AI participants:`, error);
-                // Assume no AI participants on error
-              }
-              
-              if (!hasAIParticipants) {
-                console.log(`[Chat] No AI participants found - clearing loading state immediately for human-to-human chat`);
-                setIsProcessing(false);
-                setIsGenerating(false);
-                pendingRequestIdRef.current = null;
-              } else {
-                console.log(`[Chat] AI participants found - will wait for AI response with 30s timeout`);
-                // Set a longer timeout for AI response in AI chats
-                setTimeout(() => {
-                  if (pendingRequestIdRef.current === requestId) {
-                    console.log(`[Chat] No AI response received after 30s timeout for requestId: ${requestId}, clearing loading state`);
-                    setIsProcessing(false);
-                    setIsGenerating(false);
-                    pendingRequestIdRef.current = null;
-                  }
-                }, 30000); // 30 second timeout for AI response
-              }
-            }
-          }, 1000); // Quick 1-second check for AI participants, then longer timeout if needed
+          console.log(`[Chat] ✅ Message send completed, input re-enabled for requestId: ${requestId}`);
         })
         .catch(error => {
           // Log the error but don't hide it
@@ -878,53 +870,50 @@ export const Chat: React.FC<ChatProps> = ({
         // Await the promise to get the SomeoneModel
         const someone = await leuteModel.getSomeone(personId);
         
-        let resolvedName = `Unknown (${personId.toString().substring(0, 8)})`; // Default fallback
+        let resolvedName = `Contact ${personId.toString().substring(0, 8)}`; // Consistent fallback length
         
         if (someone) {
-          // Get the main profile ID hash (or maybe the object directly?)
+          // Get the main profile
           const profile = await someone.mainProfile();
-          if (profile) {
-            try {
-              // Check if profile is valid and attempt to access name via type assertion
-              const profileAny = profile as any;
-              if (profileAny && typeof profileAny.name === 'string') { 
-                // Get name from profile.name, provide fallback
-                resolvedName = profileAny.name || `Profile ${profile.idHash?.toString().substring(0, 8) || 'unknown'}`;
-              } else {
-                console.warn(`[Chat] Profile object found, but no name property or it's not a string (accessed via 'as any').`);
-                const profileIdStr = profile.idHash?.toString().substring(0, 8) || 'unknown'; 
-                resolvedName = `Profile ${profileIdStr}`;
+          if (profile?.personDescriptions?.length > 0) {
+            // Look for a PersonName description (same logic as TopicScreen)
+            const nameDesc = profile.personDescriptions.find(
+              (desc: any) => desc.$type$ === 'PersonName' && (desc as any).name
+            );
+            if (nameDesc) {
+              resolvedName = (nameDesc as any).name;
+              console.log(`[Chat] Resolved sender name from PersonName: ${resolvedName}`);
+            } else {
+              // Fall back to first description with a name
+              const firstWithName = profile.personDescriptions.find((desc: any) => (desc as any).name);
+              if (firstWithName) {
+                resolvedName = (firstWithName as any).name;
+                console.log(`[Chat] Resolved sender name from first description: ${resolvedName}`);
               }
-            } catch (profileError) {
-              console.error(`[Chat] Error accessing Profile object:`, profileError);
-              resolvedName = `Error (Profile)`;
             }
           } else {
-            console.warn(`[Chat] Someone ${personId.toString()} found, but no mainProfile could be retrieved.`);
-            resolvedName = `No Profile (${personId.toString().substring(0, 8)})`;
+            console.warn(`[Chat] Someone ${personId.toString().substring(0, 8)} found, but no person descriptions available.`);
           }
         } else {
-          console.warn(`[Chat] Could not find Someone with ID: ${personId.toString()} during async fetch.`);
+          console.warn(`[Chat] Could not find Someone with ID: ${personId.toString().substring(0, 8)} during async fetch.`);
         }
         
         // Update cache and trigger potential re-render if name changed
         if (nameCache.current.get(personId.toString()) !== resolvedName) {
           nameCache.current.set(personId.toString(), resolvedName);
-          // Force a re-render if necessary (could use a state update)
-          // For simplicity, relying on other state changes for now.
-          // A more robust solution might involve updating a state map.
-          console.log(`[Chat] Cached name for ${personId.toString().substring(0,8)}: ${resolvedName}`);
+          console.log(`[Chat] Cached sender name for ${personId.toString().substring(0,8)}: ${resolvedName}`);
+          setNameCacheVersion(prevVersion => prevVersion + 1);
         }
       } catch (error) {
-        console.error(`[Chat] Error fetching name async for ID ${personId.toString()}:`, error);
-        // Cache an error state?
-        nameCache.current.set(personId.toString(), `Error (${personId.toString().substring(0, 8)})`);
+        console.error(`[Chat] Error fetching name async for ID ${personId.toString().substring(0,8)}:`, error);
+        // Cache an error state with consistent length
+        nameCache.current.set(personId.toString(), `Contact ${personId.toString().substring(0, 8)}`);
       }
     })();
     
-    // Return placeholder or short hash immediately while fetching
-    return `Loading... (${personId.toString().substring(0, 8)})`;
-  }, [leuteModel]); // Dependency on leuteModel state
+    // Return consistent length placeholder while fetching - no more "Loading..."
+    return `Contact ${personId.toString().substring(0, 8)}`;
+  }, [leuteModel, nameCacheVersion]); // Dependency on leuteModel state and cache version
 
   // Improved loading indicator component
   const renderLoadingIndicator = () => {
@@ -1055,7 +1044,6 @@ export const Chat: React.FC<ChatProps> = ({
     scrollButton: {
       position: 'absolute',
       right: 16,
-      bottom: 80,
       zIndex: 100,
       width: 40,
       height: 40,
@@ -1081,13 +1069,37 @@ export const Chat: React.FC<ChatProps> = ({
     },
   });
 
+  // Determine if this is a group chat based on participant count
+  const isGroupChat = useMemo(() => {
+    const count = room?.topic ? Math.max((room.topic as any).participants?.length || 0, 2) : 2;
+    return count >= 3;
+  }, [room?.topic]);
+
+  // Get contact name for avatar (use topicTitle if available, otherwise try to extract from topic name)
+  const contactName = useMemo(() => {
+    return topicTitle || formatTopicName(room?.topic?.name, id ? String(id) : undefined);
+  }, [topicTitle, room?.topic?.name, id]);
+
+  // TODO: Implement proper unread count - for now return 0
+  // This would need to access all other topics and count unread messages
+  const unreadCount = useMemo(() => {
+    // Placeholder for unread count implementation
+    // This would typically query the ChatModel or TopicModel for other topics
+    // and count messages that haven't been read
+    return 0;
+  }, []);
+
   return (
     <View style={styles.container}>
       <ChatHeader
-        topicName={formatTopicName(room?.topic?.name, id ? String(id) : undefined)}
+        topicName={topicTitle || formatTopicName(room?.topic?.name, id ? String(id) : undefined)}
         participantCount={room?.topic ? Math.max((room.topic as any).participants?.length || 0, 2) : 2}
         status={loading || isGenerating ? 'connecting' : 'connected'}
         onBack={onBackPress}
+        contactName={contactName}
+        isGroupChat={isGroupChat}
+        unreadCount={unreadCount}
+        // avatarSource={undefined} // TODO: Implement avatar source from contact profile
       />
       
       <KeyboardAvoidingView
@@ -1101,38 +1113,42 @@ export const Chat: React.FC<ChatProps> = ({
           style={styles.fullFlex}
         >
           {/* Main message area */}
-          <View style={styles.fullFlex}>
-            <MessageList
-              ref={messageListRef}
-              messages={messages.map(msg => ({
-                ...msg,
-                messageRef: msg.messageRef ? {
-                  ...msg.messageRef,
-                  // Clean AI message text
-                  text: processMessageText(msg)
-                } : msg.messageRef
-              }))}
-              myPersonId={myPersonId}
-              onLoadMore={loadNextBatch}
-              isGenerating={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
-              emptyMessage={error || tMessages('empty')}
-              loadingMessage={isGenerating ? tMessages('generating') : tMessages('loading')}
-              contentContainerStyle={{ 
-                paddingTop: showTopicName ? 10 : 5,
-                paddingBottom: insets.bottom + 80,
-              }}
-              onShowSignatures={handleShowSignatures}
-              onScrollPositionChange={handleScrollPositionChange}
-              autoScrollToBottom={shouldAutoScroll}
-              inputHeight={inputMeasurements.current.height || 60}
-              getSenderName={getSenderName}
-            />
-          </View>
+          <MessageList
+            ref={messageListRef}
+            messages={messages.map(msg => ({
+              ...msg,
+              messageRef: msg.messageRef ? {
+                ...msg.messageRef,
+                // Clean AI message text
+                text: processMessageText(msg)
+              } : msg.messageRef
+            }))}
+            myPersonId={myPersonId}
+            onLoadMore={loadNextBatch}
+            isGenerating={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
+            emptyMessage={error || tMessages('empty')}
+            loadingMessage={isGenerating ? tMessages('generating') : tMessages('loading')}
+            contentContainerStyle={{ 
+              paddingTop: showTopicName ? 10 : 5,
+              paddingBottom: insets.bottom + 80,
+            }}
+            onShowSignatures={handleShowSignatures}
+            onScrollPositionChange={handleScrollPositionChange}
+            autoScrollToBottom={shouldAutoScroll}
+            inputHeight={inputMeasurements.current.height || 60}
+            getSenderName={getSenderName}
+            isGroupChat={isGroupChat}
+          />
           
           {/* Scroll to bottom button - only shows when not at bottom */}
           {!isAtBottom && (
             <TouchableOpacity 
-              style={styles.scrollButton} 
+              style={[
+                styles.scrollButton,
+                {
+                  bottom: emojiPickerVisible ? 400 : 80, // Much higher to be well above emoji picker
+                }
+              ]}
               onPress={scrollToBottom}
               activeOpacity={0.7}
             >
@@ -1169,6 +1185,7 @@ export const Chat: React.FC<ChatProps> = ({
               isProcessing={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
               onSend={handleSendMessage}
               onFileChange={handleFileSelected}
+              onEmojiPickerToggle={handleEmojiPickerToggle}
             />
           </View>
         </ImageBackground>

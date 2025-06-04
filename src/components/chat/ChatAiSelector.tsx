@@ -46,16 +46,13 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
   useEffect(() => {
     async function checkModels() {
       try {
-        if (!model) {
-          console.warn('No app model available');
+        if (!model?.channelManager) {
+          console.warn('No app model or channel manager available');
           return;
         }
 
-        const modelManager = await LLMManager.getInstance(
-          aiModel.ownerPersonId,
-          aiModel.ownerSomeoneId,
-          model.channelManager
-        );
+        // Get LLMManager via aiModel since that's the proper way
+        const modelManager = aiModel.getLLMManager();
         const models = await modelManager.listModels();
         setHasModels(models.length > 0);
       } catch (error) {
@@ -119,7 +116,7 @@ export default function ChatAiSelector({ loading, aiModel, onImageSelected, onAi
   const handleProviderToggle = async (providerId: string) => {
     closeMenu();
     try {
-      await aiModel.setProviderEnabled(providerId, true);
+      await aiModel.setProviderEnabled(providerId as 'local' | 'cloud', true);
       setEnabledProvider(providerId);
     } catch (error) {
       console.error('Error toggling AI provider:', error);

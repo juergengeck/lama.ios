@@ -8,21 +8,19 @@
  * two ONE instances to establish direct peer-to-peer connections.
  */
 
-import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person, Instance } from '@refinio/one.core/lib/recipes.js';
-import { Buffer } from 'buffer';
-import { getInstanceIdHash } from '@refinio/one.core/lib/instance.js';
+import { getInstanceIdHash, getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
 import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
-
-// Add type-only imports for ProfileModel and SomeoneModel
-import type ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
+import { ensureIdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import { serializeWithType } from '@refinio/one.core/lib/util/promise.js';
 import { AppModel } from '@src/models/AppModel';
 import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import { storeBase64StringAsBlob } from '@refinio/one.core/lib/storage-blob.js';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
-import type { LeuteModel } from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 // Use dynamic imports to avoid TypeScript module resolution issues
 // import PairingManager from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 // import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
@@ -51,7 +49,7 @@ const defaultAvatarBase64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAA
 
 /**
  * Configuration for web invitation URLs
- * Uses edda.one as the default domain for invitation links
+ * Uses edda.one with the correct one.leute format: /invites/invitePartner/?invited=true
  */
 const INVITE_CONFIG = {
   BASE_URL: 'https://edda.one',
@@ -101,199 +99,15 @@ export class InviteManager {
 
   /**
    * Creates an invitation URL that can be shared via QR code or text
+   * This now delegates to generateInvitationUrl which uses the correct edda.one format
    */
   async createInvitationUrl(): Promise<string> {
-    try {
-      const me = await this.leuteModel.me();
-      if (!me) {
-        throw new Error('User not initialized');
-      }
-
-      const myPersonId = await me.mainIdentity();
-      if (!myPersonId) {
-        throw new Error('Unable to get user identity');
-      }
-
-      const myInstanceId = getInstanceIdHash();
-      if (!myInstanceId) {
-        throw new Error('Instance not initialized');
-      }
-
-      // Generate a token for this invitation
-      const token = this.generateInvitationToken();
-
-      // Create invitation URL
-      const inviteUrl = `one://invite?person=${myPersonId}&instance=${myInstanceId}&token=${token}`;
-      
-      console.log('Created invitation URL:', inviteUrl);
-      return inviteUrl;
-
-    } catch (error) {
-      console.error('Failed to create invitation URL:', error);
-      throw error;
-    }
-  }
-
-  /**
-   * Creates a contact from a successful pairing connection
-   * Uses proper one.core singleton access and object creation patterns
-   * 
-   * @param initiatedLocally Whether this pairing was initiated locally
-   * @param localPersonId Our Person ID
-   * @param localInstanceId Our Instance ID  
-   * @param remotePersonId Remote Person ID
-   * @param remoteInstanceId Remote Instance ID
-   * @param token Authentication token used for pairing
-   */
-  private async createContactFromPairing(
-    initiatedLocally: boolean,
-    localPersonId: SHA256IdHash<Person>,
-    localInstanceId: SHA256IdHash<Instance>,
-    remotePersonId: SHA256IdHash<Person>,
-    remoteInstanceId: SHA256IdHash<Instance>,
-    token: string
-  ): Promise<void> {
-    try {
-      console.log('Creating contact from successful pairing...');
-      
-      // First check if Person exists using one.core storage APIs
-      console.log('Checking if Person exists in storage...');
-      let personResult;
-      try {
-        personResult = await getObjectByIdHash(remotePersonId, 'Person');
-        console.log('✅ Person found in storage:', personResult?.obj);
-      } catch (error) {
-        console.log('Person not found in storage, will be created by PairingManager');
-        personResult = null;
-      }
-
-      // Import SomeoneModel and ProfileModel dynamically to avoid TypeScript resolution issues
-      const { default: SomeoneModel } = await import('@refinio/one.models/lib/models/Leute/SomeoneModel.js');
-      const { default: ProfileModel } = await import('@refinio/one.models/lib/models/Leute/ProfileModel.js');
-
-      // Check if Someone already exists to avoid duplicates
-      let someone = await this.leuteModel.getSomeone(remotePersonId);
-      
-      if (someone) {
-        console.log('✅ Someone already exists, skipping creation');
-      } else {
-        console.log('Creating new Profile and Someone...');
-        
-        // Create Profile first, then Someone - following ONE object relationship pattern
-        const profileModel = await ProfileModel.constructWithNewProfile(remotePersonId);
-        console.log('✅ Profile created:', profileModel.idHash);
-        
-        // Create Someone using the correct parameters: (personId, profileIdHash)
-        someone = await SomeoneModel.constructWithNewSomeone(
-          remotePersonId,
-          profileModel.idHash
-        );
-        console.log('✅ Someone created:', someone.idHash);
-      }
-
-      // Add Someone to contacts if not already added
-      const contactsList = await this.leuteModel.contacts();
-      const isAlreadyContact = contactsList.some(contact => contact.person === remotePersonId);
-      
-      if (!isAlreadyContact) {
-        await this.leuteModel.addSomeoneElse(someone.idHash);
-        console.log('✅ Someone added to contacts');
-      } else {
-        console.log('✅ Someone already in contacts');
-      }
-
-      // Create one-to-one topic for messaging  
-      try {
-        console.log('Creating one-to-one topic for messaging...');
-        
-        // Get the app model to access TopicModel
-        const { ModelService } = await import('../../services/ModelService');
-        const appModel = ModelService.getModel();
-        
-        if (appModel?.topicModel) {
-          // Get my Person ID
-          const myPersonId = await this.leuteModel.me().then(me => me?.mainIdentity());
-          
-          if (myPersonId) {
-            // Create one-to-one topic between me and the new contact
-            const topic = await appModel.topicModel.createOneToOneTopic(myPersonId, remotePersonId);
-            console.log('✅ One-to-one topic created:', topic.id);
-            
-            // Send welcome message to verify channel persistence and readiness
-            try {
-              await appModel.topicModel.postToChannel(topic.id, {
-                author: myPersonId,
-                message: 'Welcome! Connection established successfully. 🎉',
-                timestamp: Date.now()
-              });
-              console.log('✅ Welcome message sent to topic');
-            } catch (welcomeError) {
-              console.warn('⚠️ Welcome message failed (non-critical):', welcomeError);
-              // Non-critical error - topic creation succeeded, message can be sent later
-            }
-          }
-        }
-      } catch (topicError) {
-        console.warn('⚠️ Topic creation failed (non-critical):', topicError);
-        // Non-critical error - contact was created successfully, topic can be created later
-      }
-      
-      console.log('✅ Contact creation completed successfully');
-
-    } catch (error) {
-      console.error('❌ Contact creation failed:', error);
-      throw error;
-    }
-  }
-
-  /**
-   * Parses an invitation URL into its components
-   */
-  private parseInvitationUrl(url: string): {
-    personId: SHA256IdHash<Person>;
-    instanceId: SHA256IdHash<Instance>;
-    token: string;
-  } | null {
-    try {
-      const parsedUrl = new URL(url);
-      
-      if (parsedUrl.protocol !== 'one:' || parsedUrl.pathname !== '//invite') {
-        return null;
-      }
-
-      const personId = parsedUrl.searchParams.get('person');
-      const instanceId = parsedUrl.searchParams.get('instance'); 
-      const token = parsedUrl.searchParams.get('token');
-
-      if (!personId || !instanceId || !token) {
-        return null;
-      }
-
-      return {
-        personId: personId as SHA256IdHash<Person>,
-        instanceId: instanceId as SHA256IdHash<Instance>,
-        token
-      };
-    } catch {
-      return null;
-    }
-  }
-
-  /**
-   * Generates a random token for invitations
-   */
-  private generateInvitationToken(): string {
-    const array = new Uint8Array(32);
-    crypto.getRandomValues(array);
-    return Buffer.from(array).toString('hex');
+    console.log('[InviteManager] createInvitationUrl() - delegating to generateInvitationUrl()');
+    return this.generateInvitationUrl();
   }
 
   /**
    * Extract invitation data from URL hash fragment
-   * Works with both direct hash access and URL string parsing
-   * 
-   * @param url Optional URL string to parse. If not provided, uses React Native Linking to get current URL
-   * @returns Parsed invitation object or null
    */
   static extractInvitationFromHash(url?: string): any | null {
     try {
@@ -376,48 +190,21 @@ export class InviteManager {
       
       console.log('[InviteManager] Using PairingManager.connectUsingInvitation...');
       
-      // Set up success detection before starting the connection
-      let pairingSucceeded = false;
-      let pairingError: Error | null = null;
-      
-      // Listen for pairing success
-      const pairingSuccessListener = appModel.connections.pairing.onPairingSuccess.listen(() => {
-        console.log('[InviteManager] ✅ Pairing success detected via event');
-        pairingSucceeded = true;
-      });
-      
       try {
-        // Attempt the connection
+        // Attempt the connection - AppModel already handles pairing success events
+        console.log('[InviteManager] Starting connection attempt...');
         const result = await appModel.connections.pairing.connectUsingInvitation(invitation);
         console.log('[InviteManager] PairingManager connection result:', result);
         
-        // Wait a short time to allow pairing success event to fire
-        await new Promise(resolve => setTimeout(resolve, 1000));
-        
-        // Clean up listener
-        pairingSuccessListener();
-        
-        // Check if pairing actually succeeded via event
-        if (pairingSucceeded) {
-          console.log('[InviteManager] ✅ Connection established successfully (detected via pairing success event)');
-          return true;
-        }
-        
-        // If we get here, pairing didn't succeed
-        throw new Error('PairingManager failed to establish connection');
+        // If no error was thrown, the pairing succeeded regardless of return value
+        // AppModel handles the pairing success event and contact creation
+        console.log('[InviteManager] ✅ Connection completed without errors - pairing succeeded');
+        return true;
         
       } catch (connectionError) {
-        // Clean up listener
-        pairingSuccessListener();
-        
-        // Check if pairing succeeded despite the error
-        if (pairingSucceeded) {
-          console.log('[InviteManager] ✅ Connection succeeded despite error (pairing success event fired)');
-          return true;
-        }
-        
-        pairingError = connectionError instanceof Error ? connectionError : new Error(String(connectionError));
-        throw pairingError;
+        // Only treat actual errors as failures
+        console.error('[InviteManager] Connection attempt failed:', connectionError);
+        throw connectionError;
       }
       
     } catch (error) {
@@ -451,6 +238,51 @@ export class InviteManager {
   }
   
   /**
+   * Wait for ConnectionsModel to be ready with catch-all connections
+   * This ensures invitations can be generated with proper CommServer registration
+   */
+  private async waitForConnectionsReady(timeoutMs: number = 10000): Promise<boolean> {
+    console.log('[InviteManager] 🕐 Checking if ConnectionsModel is ready for invitation generation...');
+    
+    const { ModelService } = await import('../../services/ModelService');
+    const appModel = ModelService.getModel();
+    
+    if (!appModel?.connections) {
+      console.log('[InviteManager] ❌ ConnectionsModel not available');
+      return false;
+    }
+    
+    // If AppModel has a waitForConnectionsModelReady method, use it
+    if (typeof (appModel as any).waitForConnectionsModelReady === 'function') {
+      console.log('[InviteManager] 🚀 Using AppModel.waitForConnectionsModelReady()...');
+      return await (appModel as any).waitForConnectionsModelReady(timeoutMs);
+    }
+    
+    // Fallback: Simple check if already ready
+    try {
+      if (!appModel.connections.onlineState) {
+        console.log('[InviteManager] ❌ ConnectionsModel not online');
+        return false;
+      }
+      
+      const connectionsInfo = appModel.connections.connectionsInfo(undefined);
+      const catchAllConnections = connectionsInfo.filter((info: any) => info.isCatchAll);
+      
+      if (catchAllConnections.length === 0) {
+        console.log('[InviteManager] ❌ No catch-all connections available');
+        return false;
+      }
+      
+      console.log('[InviteManager] ✅ ConnectionsModel appears ready');
+      return true;
+      
+    } catch (error) {
+      console.log('[InviteManager] ❌ Error checking ConnectionsModel state:', error);
+      return false;
+    }
+  }
+
+  /**
    * Generate an invitation URL for this user that others can use to connect
    * This creates a pairing invitation through the PairingManager
    * 
@@ -473,6 +305,7 @@ export class InviteManager {
       }
       
       // Create an invitation using the PairingManager
+      console.log('[InviteManager] 🎯 Calling PairingManager.createInvitation()...');
       const invitation = await appModel.connections.pairing.createInvitation();
       
       if (!invitation) {
@@ -482,7 +315,8 @@ export class InviteManager {
       console.log('[InviteManager] Generated invitation object:', {
         hasToken: !!invitation.token,
         hasPublicKey: !!invitation.publicKey,
-        hasUrl: !!invitation.url
+        hasUrl: !!invitation.url,
+        publicKey: invitation.publicKey
       });
       
       // Encode as JSON and then URL encode for the hash fragment
@@ -492,12 +326,14 @@ export class InviteManager {
       // Create the URL using the configured base URL (edda.one)
       const inviteUrl = `${INVITE_CONFIG.BASE_URL}${INVITE_CONFIG.INVITE_PATH}${INVITE_CONFIG.INVITE_PARAMS}#${encodedData}`;
       
+      console.log('[InviteManager] 🎉 Invitation creation completed successfully!');
       console.log('[InviteManager] Generated invitation URL:', inviteUrl);
+      
       return inviteUrl;
       
     } catch (error) {
       console.error('[InviteManager] Failed to generate invitation URL:', error);
-      throw new Error(`Failed to generate invitation: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(`Failed to create invitation: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
 
@@ -511,25 +347,121 @@ export class InviteManager {
     try {
       console.log('[InviteManager] Generating QR code data...');
       
-      // Get our identity
-      const myIdentity = await this.leuteModel.myMainIdentity();
-      const myProfile = await this.leuteModel.getMyProfile();
+      if (!this.leuteModel) {
+        throw new Error('LeuteModel not available');
+      }
+      
+      console.log('[InviteManager] LeuteModel available, checking identity...');
+      
+      // Get our identity with proper validation and debugging
+      let myIdentity;
+      try {
+        myIdentity = await this.leuteModel.myMainIdentity();
+        console.log('[InviteManager] myMainIdentity() result:', myIdentity ? 'found' : 'null/undefined');
+      } catch (identityError) {
+        console.error('[InviteManager] Error calling myMainIdentity():', identityError);
+        throw new Error(`Failed to get user identity: ${identityError instanceof Error ? identityError.message : 'Unknown error'}`);
+      }
+      
+      if (!myIdentity) {
+        // Try alternative method to get identity
+        console.log('[InviteManager] myMainIdentity() returned null, trying me()...');
+        try {
+          const me = await this.leuteModel.me();
+          console.log('[InviteManager] me() result:', me ? 'found' : 'null/undefined');
+          if (me) {
+            myIdentity = await me.mainIdentity();
+            console.log('[InviteManager] me.mainIdentity() result:', myIdentity ? 'found' : 'null/undefined');
+          }
+        } catch (meError) {
+          console.error('[InviteManager] Error with me() method:', meError);
+        }
+      }
+      
+      if (!myIdentity) {
+        throw new Error('User identity not available - LeuteModel may not be fully initialized. Please ensure you are logged in and the app is fully loaded.');
+      }
+      
+      console.log('[InviteManager] Identity confirmed, getting profile...');
+      const myProfile = await this.leuteModel.getMainProfile();
       
       // Create the QR code invitation data
       const qrData: ContactInviteData = {
         $type$: 'ContactInvite',
         identity: myIdentity,
-        displayName: myProfile?.name || 'Unknown User',
+        displayName: (() => {
+          try {
+            // Runtime-safe access to profile properties
+            if (myProfile && typeof (myProfile as any).descriptionsOfType === 'function') {
+              const names = (myProfile as any).descriptionsOfType('PersonName');
+              if (names && Array.isArray(names) && names.length > 0 && names[0] && names[0].name) {
+                return names[0].name;
+              }
+            }
+            // Fallback to description property if available
+            if (myProfile && (myProfile as any).description) {
+              return (myProfile as any).description;
+            }
+          } catch (error) {
+            console.warn('[InviteManager] Error accessing profile name:', error);
+          }
+          return 'Unknown User';
+        })(),
         appId: 'lama.one'
       };
       
       const jsonData = JSON.stringify(qrData);
-      console.log('[InviteManager] Generated QR code data');
+      console.log('[InviteManager] Generated QR code data successfully');
       return jsonData;
       
     } catch (error) {
       console.error('[InviteManager] Failed to generate QR code data:', error);
       throw new Error(`Failed to generate QR code: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  /**
+   * Alias for generateQrCodeData to match component expectations
+   */
+  async generateInviteData(): Promise<string> {
+    return this.generateQrCodeData();
+  }
+
+  /**
+   * Generate a deep link for sharing invitations
+   * This uses the invitation URL format
+   */
+  async generateDeepLink(): Promise<string> {
+    return this.generateInvitationUrl();
+  }
+
+  /**
+   * Generate a text message for sharing invitations
+   */
+  async generateTextInvite(): Promise<string> {
+    try {
+      const inviteUrl = await this.generateInvitationUrl();
+      const myProfile = await this.leuteModel.getMainProfile();
+      
+      let displayName = 'Unknown User';
+      try {
+        // Runtime-safe access to profile properties
+        if (myProfile && typeof (myProfile as any).descriptionsOfType === 'function') {
+          const names = (myProfile as any).descriptionsOfType('PersonName');
+          if (names && Array.isArray(names) && names.length > 0 && names[0] && names[0].name) {
+            displayName = names[0].name;
+          }
+        } else if (myProfile && (myProfile as any).description) {
+          displayName = (myProfile as any).description;
+        }
+      } catch (error) {
+        console.warn('[InviteManager] Error accessing profile name in text invite:', error);
+      }
+      
+      return `Hi! ${displayName} would like to connect with you on lama.one. Click this link to add them as a contact: ${inviteUrl}`;
+    } catch (error) {
+      console.error('[InviteManager] Failed to generate text invite:', error);
+      throw new Error(`Failed to generate text invite: ${error instanceof Error ? error.message : 'Unknown error'}`);
     }
   }
   
@@ -541,8 +473,21 @@ export class InviteManager {
    */
   async generatePersonObject(): Promise<Person> {
     try {
-      const myProfile = await this.leuteModel.getMyProfile();
-      const email = myProfile?.email || `user_${Date.now()}@lama.one`;
+      const myProfile = await this.leuteModel.getMainProfile();
+      
+      let email = `user_${Date.now()}@lama.one`;
+      try {
+        // Runtime-safe access to profile properties
+        if (myProfile && typeof (myProfile as any).descriptionsOfType === 'function') {
+          const names = (myProfile as any).descriptionsOfType('PersonName');
+          if (names && Array.isArray(names) && names.length > 0 && names[0] && names[0].name) {
+            // Use the name as part of the email
+            email = `${names[0].name.toLowerCase().replace(/\s+/g, '.')}@lama.one`;
+          }
+        }
+      } catch (error) {
+        console.warn('[InviteManager] Error accessing profile name for person object:', error);
+      }
       
       const person: Person = {
         $type$: 'Person',
@@ -550,7 +495,7 @@ export class InviteManager {
       };
       
       // Store the person object
-      await storeUnversionedObject(person);
+      await storeVersionedObject(person);
       
       return person;
       

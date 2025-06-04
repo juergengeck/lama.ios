@@ -6,8 +6,11 @@
  * It can also send test messages to verify bidirectional communication.
  */
 
-import { QuicModel } from '../models/network/QuicModel';
-import { Buffer } from 'buffer';
+import { UdpModel } from '../models/network/UdpModel';
+import { NetworkServiceType } from '../models/network/interfaces';
+import { checkDirectBufferSupport } from '../models/network/DirectBuffer';
+import Debug from 'debug';
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 
 // Configuration
 const TEST_PORT = 49497;

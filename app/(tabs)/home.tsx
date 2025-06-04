@@ -4,7 +4,6 @@ import { TopicsCard } from '@src/components/home/TopicsCard';
 import { JournalCard } from '@src/components/home/JournalCard';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { useTranslation } from 'react-i18next';
-import { Stack } from 'expo-router';
 import { Namespaces } from '@src/i18n/namespaces';
 import { getModel } from '@src/initialization';
 
@@ -33,11 +32,6 @@ export default function TabsHome() {
   // All requirements met, render the full page
   return (
     <ScrollView style={themedStyles.screenContainer}>
-      <Stack.Screen 
-        options={{ 
-          title: t('tabs.home', { defaultValue: 'Home' })
-        }} 
-      />
       <TopicsCard />
       <JournalCard />
     </ScrollView>

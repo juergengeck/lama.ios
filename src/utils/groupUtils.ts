@@ -180,6 +180,19 @@ export async function getGroupIdByName(groupName: string): Promise<SHA256IdHash<
     return calculateIdHashOfObj<Group>({$type$: 'Group', name: groupName, person: []});
 }
 
+/**
+ * Get the hash of a group by name, if it exists.
+ *
+ * @param groupName - The name of the group
+ * @returns The group hash if it exists, undefined otherwise
+ */
+export async function getGroupHash(groupName: string): Promise<SHA256IdHash<Group> | undefined> {
+    const groupHash = await calculateIdHashOfObj<Group>({$type$: 'Group', name: groupName, person: []});
+    if (await exists(groupHash)) {
+        return groupHash;
+    }
+}
+
 export default {
     onGroupChange,
     onGroupChangeByName,

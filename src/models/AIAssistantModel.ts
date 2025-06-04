@@ -213,6 +213,19 @@ export default class AIAssistantModel {
   private topicModelMap = new Map<string, string>(); // Keep for now, used in multiple methods
   private onAITopicsChanged?: SimpleOEvent<() => void>; // Keep for now, used in updateAvailableLLMModels & refreshModels
   
+  // AI Provider settings for compatibility with ChatAiSelector
+  private enabledProvider: 'local' | 'cloud' = 'cloud';
+  
+  // Getter properties for compatibility with ChatAiSelector
+  public get ownerPersonId(): SHA256IdHash<Person> {
+    return this.personId;
+  }
+  
+  public get ownerSomeoneId(): string {
+    // For now, return the personId as string - could be enhanced to return actual Someone ID
+    return this.personId;
+  }
+  
   /**
    * Constructor for AIAssistantModel
    */
@@ -499,17 +512,21 @@ export default class AIAssistantModel {
 
           // Ensure Someone is in contacts list
           try {
-          const others = await this.leuteModel.others();
-            // Convert to string and use more robust comparison
-            const someoneIdHash = (someone as any).idHash?.toString();
+            const others = await this.leuteModel.others();
+            let someoneIdHash: SHA256IdHash | undefined;
+            if (someone && 'idHash' in someone) {
+              someoneIdHash = someone.idHash as SHA256IdHash;
+            }
+            
             const isInContacts = others.some(contact => {
-              const contactIdHash = (contact as any).idHash?.toString();
-              return contactIdHash === someoneIdHash;
+              if (!contact || !('idHash' in contact) || !someoneIdHash) return false;
+              const contactIdHash = contact.idHash as SHA256IdHash;
+              return contactIdHash.toString() === someoneIdHash.toString();
             });
             
-          if (!isInContacts) {
+            if (!isInContacts && someoneIdHash) {
               console.log(`[AIAssistantModel] Adding Someone for model ${model.name} to contacts`);
-              await this.leuteModel.addSomeoneElse((someone as any).idHash);
+              await this.leuteModel.addSomeoneElse(someoneIdHash);
             } else {
               console.log(`[AIAssistantModel] Someone for model ${model.name} already in contacts`);
             }
@@ -551,13 +568,18 @@ export default class AIAssistantModel {
             };
               
             // Call createTopic with the correct someoneIdHash obtained earlier
-            await createTopic(
-              llmObject,
-              modelId,
-              modelContainer as any,
-              this.llmManager,
-              (someone as any).idHash
-            );
+            if (someoneIdHash) {
+              await createTopic(
+                llmObject,
+                modelId,
+                modelContainer as any,
+                this.llmManager,
+                someoneIdHash
+              );
+            } else {
+              console.error(`[AIAssistantModel] Cannot create topic - someoneIdHash is undefined for model ${model.name}`);
+              continue;
+            }
             
               console.log(`[AIAssistantModel] Successfully created topic ${topicId} for model ${model.name}`);
               
@@ -1658,22 +1680,27 @@ export default class AIAssistantModel {
         
         console.log(`[AIAssistantModel] Successfully created/found Someone for ${model.name}: ${someone.idHash}`);
         
-        // Verify the Someone is in contacts
-        const someoneIdStr = (someone as any).idHash?.toString();
+        // Verify the Someone is in contacts with proper typing
+        let someoneIdHash: SHA256IdHash | undefined;
+        if (someone && 'idHash' in someone) {
+          someoneIdHash = someone.idHash as SHA256IdHash;
+        }
+        
         const others = await this.leuteModel.others();
         console.log(`[AIAssistantModel] Found ${others.length} contacts in total`);
         
-        const alreadyInContacts = others.some((contact: any) => {
-          const contactIdStr = contact.idHash?.toString();
-          return contactIdStr === someoneIdStr;
+        const alreadyInContacts = others.some(contact => {
+          if (!contact || !('idHash' in contact) || !someoneIdHash) return false;
+          const contactIdHash = contact.idHash as SHA256IdHash;
+          return contactIdHash.toString() === someoneIdHash.toString();
         });
         
         if (!alreadyInContacts) {
-          console.log(`[AIAssistantModel] Adding Someone ${someoneIdStr} to contacts`);
+          console.log(`[AIAssistantModel] Adding Someone ${someoneIdHash} to contacts`);
           await this.leuteModel.addSomeoneElse(someone.idHash);
-          console.log(`[AIAssistantModel] Successfully added Someone ${someoneIdStr} to contacts`);
+          console.log(`[AIAssistantModel] Successfully added Someone ${someoneIdHash} to contacts`);
         } else {
-          console.log(`[AIAssistantModel] Someone ${someoneIdStr} for model ${model.name} already in contacts`);
+          console.log(`[AIAssistantModel] Someone ${someoneIdHash} for model ${model.name} already in contacts`);
         }
         
         // Use the existing topic creation method
@@ -2743,42 +2770,56 @@ export default class AIAssistantModel {
   }
 
   /**
-   * Load more messages for a topic with pagination support
-   * This method loads messages before a specific timestamp to support "load more" functionality
-   * 
-   * @param topicId The ID of the topic to load messages for
-   * @param beforeTimestamp Optional timestamp to load messages before (for pagination)
-   * @param limit Maximum number of messages to load (default: 20)
-   * @returns Promise resolving to an array of messages
+   * Load more messages for a topic with pagination
+   * @param topicId The topic ID to load messages for
+   * @param beforeTimestamp Optional timestamp to load messages before
+   * @param limit Number of messages to load (default: 20)
+   * @returns Array of messages
    */
   public async loadMoreMessages(topicId: string, beforeTimestamp?: number, limit: number = 20): Promise<any[]> {
     try {
-      console.log(`[AIAssistantModel] Loading more messages for topic ${topicId}, before=${beforeTimestamp}, limit=${limit}`);
+      debug.info('Loading more messages for topic', { topicId, beforeTimestamp, limit });
       
       if (!this.channelManager) {
-        console.error('[AIAssistantModel] ChannelManager not available for loading messages');
-        throw new Error('ChannelManager not available');
+        console.warn('[AIAssistantModel] ChannelManager not available for loadMoreMessages');
+        return [];
       }
-      
-      // Set up query options with pagination
-      const queryOptions: any = { 
+
+      // Query messages directly from the channelManager using getObjectsWithType
+      // This is the same approach used in ChatModel.refreshMessages()
+      const messageObjects = await this.channelManager.getObjectsWithType('ChatMessage' as any, {
         channelId: topicId,
-        limit: limit
-      };
+        orderBy: 'Descending' as any,
+        limit: limit,
+        before: beforeTimestamp ? new Date(beforeTimestamp) : undefined
+      } as any);
       
-      // Add timestamp filter if provided to get messages before this point
-      if (beforeTimestamp) {
-        queryOptions.before = new Date(beforeTimestamp);
-      }
+      console.log(`[AIAssistantModel] Retrieved ${messageObjects.length} message objects for pagination`);
+      return messageObjects || [];
       
-      // Get messages from channel
-      const messages = await this.channelManager.getObjects(queryOptions);
-      console.log(`[AIAssistantModel] Loaded ${messages.length} more messages for topic ${topicId}`);
-      
-      return messages;
     } catch (error) {
-      console.error(`[AIAssistantModel] Error loading more messages: ${error}`);
+      console.error('[AIAssistantModel] Error loading more messages:', error);
       return [];
+    }
+  }
+  
+  /**
+   * Get the currently enabled AI provider
+   * @returns The currently enabled provider ('local' or 'cloud')
+   */
+  public getEnabledAIProvider(): 'local' | 'cloud' {
+    return this.enabledProvider;
+  }
+  
+  /**
+   * Set the enabled AI provider
+   * @param providerId The provider to enable ('local' or 'cloud')
+   * @param enabled Whether to enable the provider
+   */
+  public async setProviderEnabled(providerId: 'local' | 'cloud', enabled: boolean): Promise<void> {
+    if (enabled) {
+      this.enabledProvider = providerId;
+      debug.info('AI provider changed to:', providerId);
     }
   }
 }

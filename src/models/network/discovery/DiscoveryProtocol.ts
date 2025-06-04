@@ -9,9 +9,7 @@ import { IQuicTransport, QuicTransportOptions, Device, DiscoveryMessage, Network
 import { QuicTransport } from '../transport/QuicTransport';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { UdpRemoteInfo } from '../UdpModel';
-import { Buffer } from 'buffer';
-// @ts-ignore
-global.Buffer = global.Buffer || Buffer; // Ensure Buffer is globally available
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 import Debug from 'debug';
 
 // Initialize debug but don't enable it - controlled by message bus
@@ -353,7 +351,7 @@ export class DiscoveryProtocol {
         Buffer.from(JSON.stringify(message))                // JSON payload
       ]);
       
-      // Convert Buffer to Uint8Array before sending
+      // Convert to Uint8Array for transport
       const packetUint8Array = new Uint8Array(packetBuffer);
 
       // Send to broadcast address
@@ -370,37 +368,28 @@ export class DiscoveryProtocol {
   /**
    * Handle incoming discovery messages
    */
-  private handleDiscoveryMessage(data: Buffer | Uint8Array, rinfo: UdpRemoteInfo): void {
+  private handleDiscoveryMessage(data: Uint8Array, rinfo: UdpRemoteInfo): void {
     debug(`Received discovery message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
     console.log(`[DiscoveryProtocol] Processing message from ${rinfo.address}:${rinfo.port} (${data.length} bytes)`);
     
     try {
-      // Convert to Buffer if it's a Uint8Array
-      let buffer: Buffer;
-      if (data instanceof Uint8Array && !(data instanceof Buffer)) {
-        buffer = Buffer.from(data);
-        console.log(`[DiscoveryProtocol] Converted Uint8Array to Buffer (${buffer.length} bytes)`);
-      } else {
-        buffer = data as Buffer;
-      }
-      
-      let jsonData: Buffer;
+      let jsonData: Uint8Array;
       
       // Check if the message starts with a service type byte
-      if (buffer.length > 1 && buffer[0] === NetworkServiceType.DISCOVERY_SERVICE) {
+      if (data.length > 1 && data[0] === NetworkServiceType.DISCOVERY_SERVICE) {
         // Skip the service type byte and parse the JSON payload
-        jsonData = buffer.slice(1);
+        jsonData = data.slice(1);
         console.log(`[DiscoveryProtocol] Message has service type byte, parsing JSON payload (${jsonData.length} bytes)`);
       } else {
         // Try parsing the entire buffer as JSON (fallback for direct JSON)
-        jsonData = buffer;
+        jsonData = data;
         console.log(`[DiscoveryProtocol] No service type byte, parsing entire buffer as JSON`);
       }
       
       // Parse message
       let message: DiscoveryMessage;
       try {
-        const jsonString = jsonData.toString('utf8');
+        const jsonString = new TextDecoder().decode(jsonData);
         console.log(`[DiscoveryProtocol] JSON string to parse: ${jsonString.substring(0, 100)}${jsonString.length > 100 ? '...' : ''}`);
         message = JSON.parse(jsonString);
         console.log(`[DiscoveryProtocol] Successfully parsed message:`, message);
@@ -467,7 +456,7 @@ export class DiscoveryProtocol {
         Buffer.from(JSON.stringify(response))               // JSON payload
       ]);
       
-      // Convert Buffer to Uint8Array before sending
+      // Convert to Uint8Array for transport
       const packetUint8Array = new Uint8Array(packetBuffer);
 
       // Send response directly to requester
@@ -536,8 +525,8 @@ export class DiscoveryProtocol {
     const now = Date.now();
     const lostDevices: string[] = [];
     
-    // Check each device
-    for (const [deviceId, device] of this.devices.entries()) {
+    // Check each device - use Array.from to avoid iterator issues
+    for (const [deviceId, device] of Array.from(this.devices.entries())) {
       if (now - device.lastSeen > this.config.maxAge) {
         debug(`Pruning device ${deviceId} (${device.name})`);
         this.devices.delete(deviceId);

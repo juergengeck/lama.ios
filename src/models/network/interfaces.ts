@@ -5,15 +5,15 @@
  * with proper separation of concerns.
  */
 
-import type { UdpRemoteInfo } from './UdpModel';
-import { EventEmitter } from 'events';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+import { UdpRemoteInfo } from './UdpModel';
 
 /**
  * QUIC Transport Interface
  * 
  * Core transport layer interface with no discovery functionality
  */
-export interface IQuicTransport extends EventEmitter {
+export interface IQuicTransport {
   // Core functionality
   init(options?: QuicTransportOptions): Promise<void>;
   send(data: Buffer | Uint8Array | string, address: string, port: number): Promise<void>;
@@ -30,6 +30,10 @@ export interface IQuicTransport extends EventEmitter {
   addService(serviceType: number, handler: (data: any, rinfo: UdpRemoteInfo) => void): void;
   removeService(serviceType: number): void;
   clearServices(): void;
+  
+  // Event handling using OEvent pattern
+  on(event: string, listener: Function): void;
+  emit(event: string, ...args: any[]): void;
   
   // Optional properties (implementation specific)
   readonly socketId?: string | number;
@@ -72,9 +76,9 @@ export interface IDiscoveryProtocol {
   getDevice(deviceId: string): Device | undefined;
   
   // Events
-  readonly onDeviceDiscovered: EventEmitter;
-  readonly onDeviceUpdated: EventEmitter;
-  readonly onDeviceLost: EventEmitter;
+  readonly onDeviceDiscovered: EventEmitterLike;
+  readonly onDeviceUpdated: EventEmitterLike;
+  readonly onDeviceLost: EventEmitterLike;
 }
 
 /**
@@ -180,4 +184,16 @@ export interface VCPresentationMessage {
   type: 'present_vc';
   vc: DeviceIdentityCredential; // The VC object itself
   // Alternatively, vc could be a JSON string: vcJson: string;
+}
+
+/**
+ * EventEmitter interface for type compatibility
+ */
+export interface EventEmitterLike {
+  emit(event: string, ...args: any[]): boolean;
+  on(event: string, listener: Function): this;
+  addListener(event: string, listener: Function): this;
+  once(event: string, listener: Function): this;
+  removeListener(event: string, listener: Function): this;
+  removeAllListeners(event?: string): this;
 } 

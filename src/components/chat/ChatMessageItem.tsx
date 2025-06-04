@@ -24,6 +24,7 @@ interface MessageItemProps {
   menuPosition: { x: number; y: number };
   previousMessage?: ChatMessageCard;
   getSenderName: (personId: SHA256IdHash<Person>) => string;
+  isGroupChat?: boolean;
 }
 
 /**
@@ -43,7 +44,8 @@ export const ChatMessageItem = memo(({
   setMenuVisible,
   menuPosition,
   previousMessage,
-  getSenderName
+  getSenderName,
+  isGroupChat
 }: MessageItemProps) => {
   const [showThinking, setShowThinking] = useState(false);
   const [isExpanded, setIsExpanded] = useState(false);
@@ -55,36 +57,35 @@ export const ChatMessageItem = memo(({
   // Define styles inside the component to access theme
   const styles = StyleSheet.create({
     messageContainer: {
-      marginVertical: 3, 
+      marginVertical: 1,
       flexDirection: 'row',
       width: '100%', 
       paddingHorizontal: 8, 
     },
     userMessage: {
-      justifyContent: 'flex-end',
+      alignItems: 'flex-end',
     },
     aiMessage: {
-      justifyContent: 'flex-start',
+      alignItems: 'flex-start',
     },
     systemMessage: {
-      justifyContent: 'center',
       alignItems: 'center', 
       width: '100%',
       alignSelf: 'center',
-      paddingVertical: 8,
+      paddingVertical: 4,
     },
     messageBubble: {
       borderRadius: 12,
       overflow: 'hidden',
       flexDirection: 'column',
-      paddingVertical: 4,
+      paddingVertical: 0,
       paddingHorizontal: 0,
-      marginVertical: 2,
+      marginVertical: 1,
     },
     messageContentContainer: {
-      paddingHorizontal: 6,
-      paddingBottom: 3,
-      paddingTop: 3,
+      paddingHorizontal: 8,
+      paddingBottom: 2,
+      paddingTop: 4,
     },
     systemMessageContent: { 
       alignItems: 'center', 
@@ -97,8 +98,8 @@ export const ChatMessageItem = memo(({
       fontStyle: 'italic',
       textAlign: 'center',
       color: theme.colors.onSurfaceVariant,
-      fontSize: 13,
-      lineHeight: 18,
+      fontSize: 14,
+      lineHeight: 20,
     },
     headerRow: {
       flexDirection: 'row',
@@ -127,13 +128,13 @@ export const ChatMessageItem = memo(({
     timestamp: {
       textAlign: 'right',
       marginTop: 1,
-      fontSize: 11,
+      fontSize: 12,
     },
     actionButtons: {
       flexDirection: 'row',
       justifyContent: 'flex-end',
       alignItems: 'center',
-      marginTop: 2, 
+      marginTop: 0,
     },
     messageFooter: {
       flexDirection: 'row',
@@ -165,9 +166,9 @@ export const ChatMessageItem = memo(({
       fontSize: 14,
     },
     thinkingContainer: {
-      marginTop: 2,
-      padding: 8,
-      paddingTop: 4,
+      marginTop: 1,
+      padding: 6,
+      paddingTop: 3,
       borderRadius: 8,
       backgroundColor: theme.colors.tertiaryContainer,
       borderLeftWidth: 2,
@@ -181,13 +182,28 @@ export const ChatMessageItem = memo(({
     thinkingTitle: {
       fontWeight: 'bold',
       color: theme.colors.onTertiaryContainer,
-      fontSize: 12,
+      fontSize: 13,
       marginLeft: 4,
     },
     thinkingContent: {
       color: theme.colors.onTertiaryContainer,
-      fontSize: 13,
-      lineHeight: 18,
+      fontSize: 14,
+      lineHeight: 20,
+    },
+    timestampContainer: {
+      marginTop: 2,
+      paddingHorizontal: 8,
+      width: '100%', // Span full width of the message container
+      flexDirection: 'row', // Allow alignment of timestamp text
+    },
+    timestampBelow: {
+      fontSize: 12,
+    },
+    fullMessageContainer: {
+      marginVertical: 1,
+      flexDirection: 'column',
+      width: '100%',
+      paddingHorizontal: 8,
     },
   });
   
@@ -371,12 +387,12 @@ export const ChatMessageItem = memo(({
 
   return (
     <React.Fragment>
-      {/* Outer container controls alignment based on message type */}
+      {/* Full message container - includes bubble AND timestamp in a column */}
       <View style={[
-        styles.messageContainer, 
+        styles.fullMessageContainer,
         alignmentStyle // Apply calculated alignment (left/right/center)
       ]}>
-        {/* Message bubble contains the content */}
+        {/* Message bubble */}
         <View style={[
           styles.messageBubble, 
           bubbleStyle, // Apply calculated bubble style
@@ -385,69 +401,46 @@ export const ChatMessageItem = memo(({
             maxWidth: messageWidth,
           }
         ]}>
-          {/* Conditional Header Row - Show for non-system messages or if hash info is expanded */}
-          {(!isSystem || showHashInfo) && (
-            <View style={styles.headerRow}>
-              {/* Show Type Chip/Name - Hide for user, show clickable name for others */}
-              {!isUser && !isSystem && (
+          {/* Message content */}
+          <TouchableRipple onLongPress={handleMessageLongPress}>
+            <View 
+              style={[
+                isSystem ? styles.systemMessageContent : styles.messageContentContainer
+              ]}
+              ref={messageRef}
+            >
+              {/* Sender name for group chats */}
+              {!isUser && !isSystem && isGroupChat && (
                 <TouchableOpacity 
                   onPress={isOtherParticipant ? handleSenderPress : undefined} 
-                  disabled={!isOtherParticipant} // Only enable touch for other participants
+                  disabled={!isOtherParticipant}
+                  style={{ marginBottom: 2 }}
                 >
                   <Text 
                     style={{ 
                       fontWeight: 'bold', 
                       fontSize: 12, 
                       color: isAI ? theme.colors.secondary : theme.colors.tertiary,
-                      marginRight: 8
+                      opacity: 0.8
                     }}
+                    allowFontScaling={true}
                   >
                     {senderName}
                   </Text>
                 </TouchableOpacity>
               )}
               
-              {/* Hash badge - Show for non-system messages */}
-              {!isSystem && (
-                <TouchableOpacity onPress={() => setShowHashInfo(!showHashInfo)} style={styles.hashBadge}>
-                  <Badge size={16}>
-                    #
-                  </Badge>
-                </TouchableOpacity>
-              )}
-            </View>
-          )}
-          
-          {/* Hash info panel (conditionally shown) */}
-          {showHashInfo && (
-            <View style={styles.hashInfoContainer}>
-              <Text style={[styles.hashInfoText, { color: theme.colors.onSurface }]}>
-                Hash: {shortHash}...
-              </Text>
-              <TouchableOpacity onPress={() => handleShowSignatures(item.hash)}>
-                <MaterialCommunityIcons 
-                  name="certificate" 
-                  size={14} 
-                  color={theme.colors.primary} 
-                  style={{ marginLeft: 4 }}
-                />
-              </TouchableOpacity>
-            </View>
-          )}
-          
-          {/* Message content */}
-          <TouchableRipple onLongPress={handleMessageLongPress}>
-            <View 
-              style={[
-                isSystem ? styles.systemMessageContent : styles.messageContentContainer,
-                // Adjust top padding based on whether header is potentially shown
-                !isSystem && { paddingTop: (!isSystem || showHashInfo) ? 2 : 6 }
-              ]}
-              ref={messageRef}
-            >
               {item.messageRef?.text && (
                 <Markdown
-                  style={isSystem ? { ...markdownStyles, body: styles.systemMessageText } : markdownStyles}
+                  style={{
+                    ...markdownStyles,
+                    ...(isSystem ? { body: styles.systemMessageText } : {}),
+                    body: {
+                      ...markdownStyles.body,
+                      marginBottom: 0, // Remove default Markdown bottom margin
+                      ...(isSystem ? styles.systemMessageText : {})
+                    }
+                  }}
                   onLinkPress={onLinkPress}
                 >
                   {shouldTruncate ? getDisplayText() : cleanMessageText(item.messageRef?.text || '', item.isAI)}
@@ -459,78 +452,55 @@ export const ChatMessageItem = memo(({
                 <View style={styles.thinkingContainer}>
                   <View style={styles.thinkingHeader}>
                     <MaterialCommunityIcons name="thought-bubble" size={14} color={theme.colors.onTertiaryContainer} />
-                    <Text style={styles.thinkingTitle}>Thinking Process</Text>
+                    <Text style={styles.thinkingTitle} allowFontScaling={true}>Thinking Process</Text>
                   </View>
-                  <Text style={styles.thinkingContent}>{thinkingContent}</Text>
+                  <Text style={styles.thinkingContent} allowFontScaling={true}>{thinkingContent}</Text>
                 </View>
               )}
               
-              {/* Message footer - Hide for system messages */}              
+              {/* Action buttons row - temporarily removed to test padding */}
+
+              {/* Chevron menu positioned absolutely to avoid layout impact */}
               {!isSystem && (
-                <View style={styles.messageFooter}>
-                  {/* Action buttons */}
-                  <View style={styles.actionButtons}>
-                    {/* Expand/collapse button */}
-                    {item.isAI && item.messageRef?.text && item.messageRef.text.length > 150 && (
+                <View style={{ position: 'absolute', top: 2, right: 2 }}>
+                  <Menu
+                    visible={menuVisible === item.hash}
+                    onDismiss={() => setMenuVisible(null)}
+                    anchor={
                       <IconButton
-                        icon={isExpanded ? "chevron-up" : "chevron-down"}
+                        icon="chevron-down"
                         size={16}
-                        onPress={() => setIsExpanded(!isExpanded)}
-                        iconColor={item.isAI ? theme.colors.onSecondaryContainer : theme.colors.onSurfaceVariant}
+                        onPress={() => setMenuVisible(menuVisible === item.hash ? null : item.hash)}
+                        iconColor={isUser ? theme.colors.onPrimaryContainer : isAI ? theme.colors.onSecondaryContainer : theme.colors.onSurfaceVariant}
+                        style={{ margin: 0 }}
                       />
-                    )}
-                    
-                    {/* Thinking button */}
-                    {item.isAI && item.messageRef?.text && extractThinkingContent(item.messageRef.text) && (
-                      <IconButton
-                        icon="thought-bubble"
-                        size={16}
-                        onPress={() => setShowThinking(!showThinking)}
-                        iconColor={showThinking ? theme.colors.tertiary : item.isAI ? theme.colors.onSecondaryContainer : theme.colors.onSurfaceVariant}
-                      />
-                    )}
-                  </View>
-                  
-                  {/* Timestamp */}
-                  <Text 
-                    variant="labelSmall" 
-                    style={[
-                      styles.timestamp,
-                      { 
-                        color: isUser 
-                          ? theme.colors.onPrimaryContainer 
-                          : isAI
-                            ? theme.colors.onSecondaryContainer
-                            : theme.colors.onSurfaceVariant // Color for OTHER
-                      }
-                    ]}
-                  >
-                    {new Date(item.creationTime?.getTime() || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  </Text>
-                </View>
-              )}
-            </View>
-          </TouchableRipple>
-        </View>
-      </View>
-      
-      {/* Context menu */}
-      <Menu
-        visible={menuVisible === item.hash}
-        onDismiss={() => setMenuVisible(null)}
-        anchor={menuPosition}
-        contentStyle={styles.menuContent}
+                    }
+                    contentStyle={styles.menuContent}
       >
         <Menu.Item
-          onPress={() => handleCopyText(item.messageRef?.text || '')}
-          title="Copy"
-          leadingIcon="content-copy"
+                      onPress={() => {
+                        setShowHashInfo(!showHashInfo);
+                        setMenuVisible(null);
+                      }}
+                      title={`Hash: ${shortHash}...`}
+                      leadingIcon="pound"
         />
         <Menu.Item
-          onPress={() => handleShowSignatures(item.hash)}
+                      onPress={() => {
+                        handleShowSignatures(item.hash);
+                        setMenuVisible(null);
+                      }}
           title="View Signatures"
           leadingIcon="certificate"
         />
+                    <Menu.Item
+                      onPress={() => {
+                        handleCopyText(item.messageRef?.text || '');
+                        setMenuVisible(null);
+                      }}
+                      title="Copy Message"
+                      leadingIcon="content-copy"
+                    />
         {item.isAI && item.messageRef?.text && extractThinkingContent(item.messageRef.text) && (
           <Menu.Item
             onPress={() => {
@@ -552,6 +522,53 @@ export const ChatMessageItem = memo(({
           />
         )}
       </Menu>
+                </View>
+              )}
+
+              {/* Hash info panel */}
+              {showHashInfo && (
+                <View style={[styles.hashInfoContainer, { backgroundColor: theme.colors.surfaceVariant }]}>
+                  <Text style={[styles.hashInfoText, { color: theme.colors.onSurface }]} allowFontScaling={true}>
+                    Hash: {shortHash}...
+                  </Text>
+                  <TouchableOpacity onPress={() => handleShowSignatures(item.hash)}>
+                    <MaterialCommunityIcons 
+                      name="certificate" 
+                      size={14} 
+                      color={theme.colors.primary} 
+                      style={{ marginLeft: 4 }}
+                    />
+                  </TouchableOpacity>
+                </View>
+              )}
+            </View>
+          </TouchableRipple>
+        </View>
+        
+        {/* Timestamp directly below the bubble */}
+        {!isSystem && (
+          <Text 
+            variant="labelSmall" 
+            style={[
+              styles.timestampBelow,
+              { 
+                color: theme.colors.onSurfaceVariant,
+                textAlign: isUser ? 'right' : 'left',
+                marginTop: 4,
+                paddingHorizontal: 8
+              }
+            ]}
+            allowFontScaling={true}
+          >
+            {new Date(item.creationTime?.getTime() || Date.now()).toLocaleString([], { 
+              month: 'short', 
+              day: 'numeric', 
+              hour: '2-digit', 
+              minute: '2-digit' 
+            })}
+          </Text>
+        )}
+      </View>
     </React.Fragment>
   );
 }, (prevProps, nextProps) => {

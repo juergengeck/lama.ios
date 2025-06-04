@@ -5,24 +5,71 @@
  * Proper separation of concerns with no discovery functionality.
  */
 
-import { IQuicTransport, QuicTransportOptions, TransportStats } from '../interfaces';
-import { UdpModel, type UdpSocket, type UdpRemoteInfo } from '../UdpModel';
-import { EventEmitter } from 'events';
-import { Buffer } from 'buffer';
+import { IQuicTransport, QuicTransportOptions, TransportStats, Device } from '../interfaces';
+import { UdpModel, UdpSocket, UdpRemoteInfo } from '../UdpModel';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import Debug from 'debug';
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 
 // Initialize debug but don't enable it - controlled by message bus
 const debug = Debug('one:quic:transport');
+
+/**
+ * Utility function to convert buffer-like objects to hex string
+ * Works with one.core Buffer types and standard Uint8Array
+ */
+function bufferToHex(buffer: Buffer | Uint8Array): string {
+  // Convert to standard Uint8Array if needed
+  const uint8Array = buffer instanceof Uint8Array ? buffer : new Uint8Array(buffer);
+  return Array.from(uint8Array)
+    .map(b => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/**
+ * Simple EventEmitter replacement for React Native
+ * Minimal implementation to avoid Node.js events dependency
+ */
+class SimpleEventEmitter {
+  private listeners = new Map<string, Function[]>();
+  
+  on(event: string, listener: Function): this {
+    if (!this.listeners.has(event)) {
+      this.listeners.set(event, []);
+    }
+    this.listeners.get(event)!.push(listener);
+    return this;
+  }
+  
+  emit(event: string, ...args: any[]): boolean {
+    const eventListeners = this.listeners.get(event);
+    if (eventListeners) {
+      eventListeners.forEach(listener => listener(...args));
+      return true;
+    }
+    return false;
+  }
+  
+  removeAllListeners(event?: string): this {
+    if (event) {
+      this.listeners.delete(event);
+    } else {
+      this.listeners.clear();
+    }
+    return this;
+  }
+}
 
 /**
  * QUIC Transport implementation
  * 
  * Pure transport layer with no discovery functionality
  */
-export class QuicTransport extends EventEmitter implements IQuicTransport {
+export class QuicTransport extends SimpleEventEmitter implements IQuicTransport {
   private socket: UdpSocket | null = null;
   private initialized: boolean = false;
   private serviceHandlers: Map<number, (data: any, rinfo: UdpRemoteInfo) => void> = new Map();
+  
   private _stats: TransportStats = {
     packetsReceived: 0,
     packetsSent: 0,
@@ -106,7 +153,7 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
               message: socketError.message,
               name: socketError.name,
               stack: socketError.stack,
-              cause: socketError.cause
+              cause: (socketError as any).cause // Use type assertion for Error.cause
             } : socketError);
           throw socketError;
         }
@@ -127,7 +174,7 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
             message: socketError.message,
             name: socketError.name,
             stack: socketError.stack,
-            cause: socketError.cause
+            cause: (socketError as any).cause // Use type assertion for Error.cause
           } : socketError);
         throw new Error(`Failed to create UDP socket: ${socketError?.message || String(socketError)}`);
       }
@@ -250,21 +297,21 @@ export class QuicTransport extends EventEmitter implements IQuicTransport {
     debug(`Sending data to ${address}:${port}`);
     
     try {
-      // Convert data to Buffer if needed
-      const buffer = typeof data === 'string' 
-        ? Buffer.from(data) 
-        : (data instanceof Uint8Array && !(data instanceof Buffer))
-          ? Buffer.from(data)
-          : data as Buffer;
+      // Convert string to Uint8Array if needed
+      const dataUint8Array = typeof data === 'string' 
+          ? new TextEncoder().encode(data)
+          : (data instanceof Uint8Array && !Buffer.isBuffer?.(data))
+            ? data
+            : new Uint8Array(data as ArrayBuffer);
       
       // Send data
-      await this.socket.send(buffer, port, address);
+      await this.socket.send(dataUint8Array, port, address);
       
       // Update stats
       this._stats.packetsSent++;
-      this._stats.bytesSent += buffer.length;
+      this._stats.bytesSent += dataUint8Array.length;
       
-      debug(`Sent ${buffer.length} bytes to ${address}:${port}`);
+      debug(`Sent ${dataUint8Array.length} bytes to ${address}:${port}`);
     } catch (error) {
       debug(`Error sending data to ${address}:${port}:`, error);
       this._stats.errors++;

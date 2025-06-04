@@ -138,6 +138,9 @@ export const NetworkSettingsScreen: React.FC = () => {
   // Device discovery state - moved to top level to fix hooks violation
   const [discoveredDevices, setDiscoveredDevices] = useState<any[]>([]);
   
+  // Current user Person ID state for IoM filtering - MOVED FROM renderConnectionTab to fix hooks violation
+  const [myPersonId, setMyPersonId] = useState<string | null>(null);
+  
   // Check and request permissions are implemented elsewhere in the app
   // This is a simplified implementation for the demo
   
@@ -164,6 +167,24 @@ export const NetworkSettingsScreen: React.FC = () => {
     setDiscoveryPort,
     toggleAddOnlyConnectedDevices
   } = useDeviceSettings();
+  
+  // Get current user's Person ID for proper IoM filtering - MOVED FROM renderConnectionTab to fix hooks violation
+  useEffect(() => {
+    const getCurrentUserPersonId = async () => {
+      try {
+        const { ModelService } = await import('../services/ModelService');
+        const appModel = ModelService.getModel();
+        if (appModel?.leuteModel && typeof appModel.leuteModel.myMainIdentity === 'function') {
+          const personId = await appModel.leuteModel.myMainIdentity();
+          setMyPersonId(personId);
+        }
+      } catch (error) {
+        console.warn('[NetworkSettings] Could not get current user Person ID:', error);
+      }
+    };
+    
+    getCurrentUserPersonId();
+  }, []);
   
   // Local network diagnostics function  
   const runNetworkDiagnostics = () => {
@@ -281,7 +302,7 @@ export const NetworkSettingsScreen: React.FC = () => {
     if (inviteQRData) {
       try {
         await Clipboard.setStringAsync(inviteQRData);
-        Alert.alert('Copied!', 'Invitation link copied to clipboard. You can now share it via message or email.');
+        // Silently copied - no popup alert
       } catch (error) {
         console.error('Failed to copy to clipboard:', error);
         Alert.alert('Error', 'Failed to copy invitation data.');
@@ -380,21 +401,21 @@ export const NetworkSettingsScreen: React.FC = () => {
     setupDeviceListener();
   }, []);
 
-  // Memoize deduplicated Someone connections to avoid performance warnings
-  const deduplicatedSomeoneConnections = useMemo(() => {
-    const deduplicatedSomeoneMap = new Map<string, SomeoneConnectionSummary>();
-    someoneConnections.forEach((someone, index) => {
-      const personId = someone.someone.personId;
-      if (!deduplicatedSomeoneMap.has(personId)) {
-        // Use the first Someone object for each unique Person ID
-        deduplicatedSomeoneMap.set(personId, someone);
-      } else {
-        console.warn(`[NetworkSettings] Skipping duplicate Someone for Person ID: ${personId.slice(0, 8)}...`);
-      }
-    });
-    
-    return Array.from(deduplicatedSomeoneMap.values());
-  }, [someoneConnections]);
+  // Prepare discovered device data for rendering  
+  const deviceConnections = useMemo(() => {
+    return discoveredDevices.map((device: any) => ({
+      id: device.id || Math.random().toString(),
+      name: device.name || 'Unknown Device',
+      type: device.type || 'Unknown Type',
+      address: device.address || 'Unknown',
+      port: device.port || '0',
+      isConnected: false,
+      connectionType: 'device'
+    }));
+  }, [discoveredDevices]);
+
+  // Use raw someoneConnections without deduplication - if there are duplicates, we have a bug to fix
+  const connections = someoneConnections;
   
   // Connect to invitation link action
   const handleConnectPress = () => {
@@ -575,136 +596,246 @@ export const NetworkSettingsScreen: React.FC = () => {
   
   // Render connection settings tab
   const renderConnectionTab = () => {
-    // Define type for live connection data item (should match ConnectionInfo)
-    // Use 'any' for now if exact type is complex or unknown
     type LiveConnection = any;
     
-    // Separate connections by type for proper display
-    const deviceConnections = liveConnections.filter((conn: LiveConnection) => {
-      // Internet of Me: Direct QUIC/UDP connections (devices)
-      // These typically have local IP addresses or are marked as device connections
-      const serverUrl = conn.serverUrl || conn.url || '';
-      const isWebSocketRelay = serverUrl.includes('wss://') || serverUrl.includes('ws://');
-      const isDeviceConnection = !isWebSocketRelay;
-      return isDeviceConnection;
+    // Separate connections by Person ID ownership, not transport type
+    const iomConnections = liveConnections.filter((conn: LiveConnection) => {
+      // IoM: My own devices/instances (same Person ID as me)
+      return myPersonId && conn.remotePersonId === myPersonId;
     });
 
-    const relayConnections = liveConnections.filter((conn: LiveConnection) => {
-      // Leute connections: WebSocket relay connections (like edda.one)
-      const serverUrl = conn.serverUrl || conn.url || '';
-      const isWebSocketRelay = serverUrl.includes('wss://') || serverUrl.includes('ws://');
-      return isWebSocketRelay;
+    const otherPeopleConnections = liveConnections.filter((conn: LiveConnection) => {
+      // Other People: Different Person ID from mine
+      return myPersonId && conn.remotePersonId && conn.remotePersonId !== myPersonId;
     });
 
-    // Combine device connections from ConnectionsModel and DeviceDiscoveryModel
-    const allDeviceConnections = [
-      ...deviceConnections,
-      ...discoveredDevices.map(device => ({
-        id: device.id,
-        deviceName: device.name || device.id,
-        deviceType: device.type || 'Device',
-        isConnected: device.hasValidCredential || false,
-        address: device.address,
-        port: device.port,
-        lastSeen: device.lastSeen,
-        connectionType: 'device'
+    // Debug: Log connection details to understand the data structure
+    console.log(`[NetworkSettings] Live connections breakdown:`, {
+      total: liveConnections.length,
+      myPersonId: myPersonId?.slice(0, 8) + '...',
+      iomConnections: iomConnections.length,
+      otherPeopleConnections: otherPeopleConnections.length
+    });
+    
+    if (iomConnections.length > 0) {
+      console.log(`[NetworkSettings] Sample IoM connection:`, iomConnections[0]);
+      console.log(`[NetworkSettings] IoM connection properties:`, Object.keys(iomConnections[0]));
+    }
+    
+    if (otherPeopleConnections.length > 0) {
+      console.log(`[NetworkSettings] Sample other people connection:`, otherPeopleConnections[0]);
+    }
+    
+    if (discoveredDevices.length > 0) {
+      console.log(`[NetworkSettings] Sample discovered device:`, discoveredDevices[0]);
+      console.log(`[NetworkSettings] Discovered device properties:`, Object.keys(discoveredDevices[0]));
+    }
+
+    // Prepare all IoM device connections for display (user's own devices)
+    const allIoMConnections = [
+      ...iomConnections.map((conn: any) => ({
+        id: conn.id || Math.random().toString(),
+        deviceName: (() => {
+          // For IoM devices, show instance information to identify which of my devices this is
+          if (conn.remoteInstanceId) {
+            // If we have instance name, use it
+            if (conn.instanceName) {
+              return conn.instanceName;
+            }
+            // Otherwise show the instance ID
+            return `Instance ${conn.remoteInstanceId.slice(0, 8)}...${conn.remoteInstanceId.slice(-8)}`;
+          }
+          // Fallback to any available identifier
+          return conn.deviceName || conn.name || 'My Device';
+        })(),
+        deviceType: 'IoM Device',
+        address: (() => {
+          // Try to extract address from serverUrl if available
+          if (conn.serverUrl || conn.url) {
+            try {
+              const url = new URL(conn.serverUrl || conn.url);
+              return url.hostname;
+            } catch {
+              return conn.serverUrl || conn.url || 'Unknown';
+            }
+          }
+          return conn.address || 'Unknown';
+        })(),
+        port: (() => {
+          // Try to extract port from serverUrl if available
+          if (conn.serverUrl || conn.url) {
+            try {
+              const url = new URL(conn.serverUrl || conn.url);
+              return url.port || (url.protocol === 'wss:' ? '443' : '80');
+            } catch {
+              return '0';
+            }
+          }
+          return conn.port?.toString() || '0';
+        })(),
+        isConnected: conn.isConnected || false,
+        connectionType: 'iom',
+        remoteInstanceId: conn.remoteInstanceId,
+        transport: conn.serverUrl?.includes('wss://') ? 'relay' : 'direct'
+      })),
+      ...discoveredDevices.map((device: any) => ({
+        id: device.id || Math.random().toString(),
+        deviceName: device.name || 'Discovered Device',
+        deviceType: device.type || 'Unknown Type',
+        address: device.address || 'Unknown',
+        port: device.port || '0',
+        isConnected: false,
+        connectionType: 'device',
+        transport: 'discovery'
       }))
     ];
 
-    return (
-      <ScrollView style={styles.tabContent}>
-        {/* Invitations Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionHeaderText}>INVITATIONS</Text>
-          <TouchableOpacity onPress={() => setInvitationsExpanded(!invitationsExpanded)}>
-            <Ionicons 
-              name={invitationsExpanded ? "chevron-up" : "chevron-down"} 
-              size={24} 
-              color="#007aff" 
-            />
-          </TouchableOpacity>
-        </View>
-        
-        {invitationsExpanded && (
-          <View style={styles.sectionCard}>
-            <View style={styles.invitationContainer}>
-              <TextInput
-                style={styles.invitationInput}
-                placeholder="Invitation link"
-                value={invitationLink}
-                onChangeText={setInvitationLink}
-                editable={!isProcessingInvitation}
-              />
-              <TouchableOpacity 
-                style={[styles.connectButton, isProcessingInvitation && styles.connectingButton]}
-                disabled={!invitationLink || isProcessingInvitation || isLoading}
-                onPress={handleConnectPress}
-              >
-                {isProcessingInvitation ? (
-                  <ActivityIndicator size="small" color="#007aff" />
-                ) : (
-                <Text style={styles.connectButtonText}>CONNECT</Text>
-                )}
+    // Create flat data structure for the single FlatList
+    const flatListData = [
+      // Invitations header
+      { type: 'invitationHeader' },
+      ...(invitationsExpanded ? [{ type: 'invitationForm' }] : []),
+      
+      // Internet of Me header
+      { type: 'internetOfMeHeader' },
+      ...(internetOfMeExpanded ? [
+        { type: 'deviceTableHeader' },
+        ...allIoMConnections.map(device => ({ type: 'deviceRow', data: device })),
+        { type: 'devicePagination' },
+        { type: 'deviceActions' }
+      ] : []),
+      
+      // Other People header  
+      { type: 'otherPeopleHeader' },
+      ...(internetOfPeopleExpanded ? [
+        { type: 'peopleTableHeader' },
+        ...connections.map(connection => ({ type: 'personRow', data: connection })),
+        { type: 'peoplePagination' },
+        { type: 'peopleActions' }
+      ] : []),
+    ];
+
+    const renderFlatListItem = ({ item }: { item: any }) => {
+      switch (item.type) {
+        case 'invitationHeader':
+          return (
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionHeaderText}>INVITATIONS</Text>
+              <TouchableOpacity onPress={() => setInvitationsExpanded(!invitationsExpanded)}>
+                <Ionicons 
+                  name={invitationsExpanded ? "chevron-up" : "chevron-down"} 
+                  size={24} 
+                  color="#007aff" 
+                />
               </TouchableOpacity>
             </View>
-            
-            {isProcessingInvitation && (
-              <Text style={styles.statusText}>Processing invitation, please wait...</Text>
-            )}
-            
-            <TouchableOpacity 
-              style={styles.qrButton}
-              onPress={() => setIsQRScannerVisible(true)}
-              disabled={isProcessingInvitation}
-            >
-              <Text style={[styles.qrButtonText, isProcessingInvitation && styles.disabledText]}>QR-SCANNER</Text>
-            </TouchableOpacity>
-          </View>
-        )}
-        
-        {/* Internet of Me Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionHeaderText}>INTERNET OF ME</Text>
-          <TouchableOpacity onPress={() => setInternetOfMeExpanded(!internetOfMeExpanded)}>
-            <Ionicons 
-              name={internetOfMeExpanded ? "chevron-up" : "chevron-down"} 
-              size={24} 
-              color="#007aff" 
-            />
-          </TouchableOpacity>
-        </View>
-        
-        {internetOfMeExpanded && (
-          <>
+          );
+          
+        case 'invitationForm':
+          return (
+            <View style={styles.sectionCard}>
+              <View style={styles.invitationContainer}>
+                <TextInput
+                  style={styles.invitationInput}
+                  placeholder="Invitation link"
+                  value={invitationLink}
+                  onChangeText={setInvitationLink}
+                  editable={!isProcessingInvitation}
+                />
+                <TouchableOpacity 
+                  style={[styles.connectButton, isProcessingInvitation && styles.connectingButton]}
+                  disabled={!invitationLink || isProcessingInvitation || isLoading}
+                  onPress={handleConnectPress}
+                >
+                  {isProcessingInvitation ? (
+                    <ActivityIndicator size="small" color="#007aff" />
+                  ) : (
+                  <Text style={styles.connectButtonText}>CONNECT</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+              
+              {isProcessingInvitation && (
+                <Text style={styles.statusText}>Processing invitation, please wait...</Text>
+              )}
+              
+              <TouchableOpacity 
+                style={styles.qrButton}
+                onPress={() => setIsQRScannerVisible(true)}
+                disabled={isProcessingInvitation}
+              >
+                <Text style={[styles.qrButtonText, isProcessingInvitation && styles.disabledText]}>QR-SCANNER</Text>
+              </TouchableOpacity>
+            </View>
+          );
+          
+        case 'internetOfMeHeader':
+          return (
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionHeaderText}>INTERNET OF ME</Text>
+              <TouchableOpacity onPress={() => setInternetOfMeExpanded(!internetOfMeExpanded)}>
+                <Ionicons 
+                  name={internetOfMeExpanded ? "chevron-up" : "chevron-down"} 
+                  size={24} 
+                  color="#007aff" 
+                />
+              </TouchableOpacity>
+            </View>
+          );
+          
+        case 'deviceTableHeader':
+          return (
             <View style={styles.tableHeader}>
               <Text style={styles.tableHeaderText}>Devices</Text>
               <Text style={styles.tableHeaderText}>Status</Text>
             </View>
-            
-            {allDeviceConnections.length === 0 ? (
+          );
+          
+        case 'deviceRow':
+          const device = item.data;
+          return (
+            <TouchableOpacity 
+              style={styles.tableRow}
+              onPress={() => {
+                console.log(`[NetworkSettings] Navigating to device detail: ${device.id} (${device.deviceName})`);
+                router.push(`/(screens)/device-detail/${device.id}`);
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.deviceName}>
+                  {device.deviceName || device.name || 'Unknown Device'}
+                </Text>
+                <Text style={styles.deviceDetails}>
+                  {device.deviceType || device.type || 'Device'} • {device.address}:{device.port}
+                </Text>
+                <Text style={styles.personIdDetails}>
+                  Device ID: {device.id.slice(0, 16)}...{device.id.slice(-16)} • Type: {device.connectionType}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'center' }}>
+                <View style={[
+                  styles.statusIndicator, 
+                  { backgroundColor: device.isConnected ? '#4CAF50' : '#F44336' }
+                ]} />
+                <Ionicons 
+                  name="chevron-forward" 
+                  size={16} 
+                  color="#757575" 
+                  style={{ marginTop: 4 }}
+                />
+            </View>
+            </TouchableOpacity>
+          );
+          
+        case 'devicePagination':
+          if (allIoMConnections.length === 0) {
+            return (
               <View style={styles.emptyState}>
                 <Text style={styles.emptyStateText}>0–0 of 0</Text>
               </View>
-            ) : (
-              <FlatList
-                data={allDeviceConnections}
-                keyExtractor={(item) => item.id || item.url || Math.random().toString()}
-                                  renderItem={({ item }) => (
-                    <View style={styles.tableRow}>
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.deviceName}>
-                          {item.deviceName || item.name || 'Unknown Device'}
-                        </Text>
-                        <Text style={styles.deviceDetails}>
-                          {item.deviceType || item.type || 'Device'} • {item.address}:{item.port}
-                        </Text>
-                      </View>
-                      <View style={[styles.statusIndicator, { backgroundColor: item.isConnected ? '#4CAF50' : '#F44336' }]} />
-                    </View>
-                  )}
-              />
-            )}
-            
+            );
+          }
+          return (
             <View style={styles.paginationRow}>
               <View style={styles.rowsPerPage}>
                 <Text style={styles.paginationText}>Rows per page:</Text>
@@ -715,7 +846,7 @@ export const NetworkSettingsScreen: React.FC = () => {
               </View>
               
               <Text style={styles.paginationText}>
-                {allDeviceConnections ? `${allDeviceConnections.length} connection(s)` : 'Loading...'}
+                {allIoMConnections ? `${allIoMConnections.length} connection(s)` : 'Loading...'}
               </Text>
               
               <View style={styles.paginationControls}>
@@ -727,7 +858,10 @@ export const NetworkSettingsScreen: React.FC = () => {
                 </TouchableOpacity>
               </View>
             </View>
-            
+          );
+          
+        case 'deviceActions':
+          return (
             <View style={styles.buttonContainer}>
               <TouchableOpacity 
                 style={styles.addButton}
@@ -736,52 +870,79 @@ export const NetworkSettingsScreen: React.FC = () => {
                 <Text style={styles.addButtonText}>MANAGE DEVICES</Text>
               </TouchableOpacity>
             </View>
-          </>
-        )}
-        
-        {/* Other People Section */}
-        <View style={styles.sectionHeader}>
-          <Text style={styles.sectionHeaderText}>OTHER PEOPLE</Text>
-          <TouchableOpacity onPress={() => setInternetOfPeopleExpanded(!internetOfPeopleExpanded)}>
-            <Ionicons 
-              name={internetOfPeopleExpanded ? "chevron-up" : "chevron-down"} 
-              size={24} 
-              color="#007aff" 
-            />
-          </TouchableOpacity>
-        </View>
-        
-        {internetOfPeopleExpanded && (
-          <>
+          );
+          
+        case 'otherPeopleHeader':
+          return (
+            <View style={styles.sectionHeader}>
+              <Text style={styles.sectionHeaderText}>OTHER PEOPLE</Text>
+              <TouchableOpacity onPress={() => setInternetOfPeopleExpanded(!internetOfPeopleExpanded)}>
+                <Ionicons 
+                  name={internetOfPeopleExpanded ? "chevron-up" : "chevron-down"} 
+                  size={24} 
+                  color="#007aff" 
+                />
+              </TouchableOpacity>
+            </View>
+          );
+          
+        case 'peopleTableHeader':
+          return (
             <View style={styles.tableHeader}>
               <Text style={styles.tableHeaderText}>Person / Endpoint</Text>
               <Text style={styles.tableHeaderText}>Status</Text>
             </View>
-            
-            {(deduplicatedSomeoneConnections && deduplicatedSomeoneConnections.length > 0) ? (
-              deduplicatedSomeoneConnections.map((connection: SomeoneConnectionSummary) => (
-                <View key={connection.someone.personId || connection.someone.someoneId || Math.random()} style={styles.tableRow}>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.personName}>
-                      {connection.someone.displayName || 'Unknown Contact'}
-                    </Text>
-                    <Text style={styles.personDetails}>
-                      {connection.summary.activeConnections > 0 
-                        ? `${connection.summary.activeConnections} connected, ${connection.summary.totalConnections - connection.summary.activeConnections} disconnected`
-                        : 'Disconnected'} • {connection.connections[0]?.isInternetOfMe ? 'Direct Connection' : 'Communication Server'}
-                    </Text>
-                  </View>
-                  <View style={[
-                    styles.statusIndicator, 
-                    { 
-                      backgroundColor: connection.summary.activeConnections > 0 ? '#4CAF50' : '#F44336',
-                      borderWidth: connection.summary.activeConnections > 0 && connection.summary.activeConnections < connection.summary.totalConnections ? 2 : 0,
-                      borderColor: '#FF9800'
-                    }
-                  ]} />
-                </View>
-              ))
-            ) : (
+          );
+          
+        case 'personRow':
+          const connection = item.data;
+          const personId = connection.someone.personId;
+          const someoneId = connection.someone.someoneId;
+          const displayName = connection.someone.displayName || 'Unknown Contact';
+          
+          return (
+            <TouchableOpacity 
+              style={styles.tableRow}
+              onPress={() => {
+                console.log(`[NetworkSettings] Navigating to Someone contact: ${someoneId} (Person: ${personId.slice(0, 8)}...)`);
+                router.push(`/(screens)/contacts/someone/${someoneId}`);
+              }}
+            >
+              <View style={{ flex: 1 }}>
+                <Text style={styles.personName}>
+                  {displayName}
+                </Text>
+                <Text style={styles.personDetails}>
+                  {connection.summary.activeConnections > 0 
+                    ? `${connection.summary.activeConnections} connected, ${connection.summary.totalConnections - connection.summary.activeConnections} disconnected`
+                    : 'Disconnected'} • {connection.connections[0]?.isInternetOfMe ? 'Direct Connection' : 'Communication Server'}
+                </Text>
+                <Text style={styles.personIdDetails}>
+                  Person: {personId.slice(0, 8)}...{personId.slice(-8)} • Someone: {someoneId.slice(0, 8)}...{someoneId.slice(-8)}
+                </Text>
+              </View>
+              <View style={{ alignItems: 'center' }}>
+              <View style={[
+                styles.statusIndicator, 
+                { 
+                  backgroundColor: connection.summary.activeConnections > 0 ? '#4CAF50' : '#F44336',
+                  borderWidth: connection.summary.activeConnections > 0 && connection.summary.activeConnections < connection.summary.totalConnections ? 2 : 0,
+                  borderColor: '#FF9800'
+                }
+              ]} />
+                <Ionicons 
+                  name="chevron-forward" 
+                  size={16} 
+                  color="#757575" 
+                  style={{ marginTop: 4 }}
+                />
+            </View>
+            </TouchableOpacity>
+          );
+          
+        case 'peoplePagination':
+          if (!connections || connections.length === 0) {
+            return (
               <View style={styles.emptyState}>
                 {isLoading ? (
                   <ActivityIndicator />
@@ -789,8 +950,9 @@ export const NetworkSettingsScreen: React.FC = () => {
                   <Text style={styles.emptyStateText}>No connections established.</Text>
                 )}
               </View>
-            )}
-            
+            );
+          }
+          return (
             <View style={styles.paginationRow}>
               <View style={styles.rowsPerPage}>
                 <Text style={styles.paginationText}>Rows per page:</Text>
@@ -801,7 +963,7 @@ export const NetworkSettingsScreen: React.FC = () => {
               </View>
               
               <Text style={styles.paginationText}>
-                {deduplicatedSomeoneConnections ? `${deduplicatedSomeoneConnections.length} connection(s)` : 'Loading...'}
+                {connections ? `${connections.length} connection(s)` : 'Loading...'}
               </Text>
               
               <View style={styles.paginationControls}>
@@ -813,18 +975,34 @@ export const NetworkSettingsScreen: React.FC = () => {
                 </TouchableOpacity>
               </View>
             </View>
-            
+          );
+          
+        case 'peopleActions':
+          return (
             <View style={styles.buttonContainer}>
               <TouchableOpacity 
                 style={styles.addButton}
                 onPress={handleAddPersonPress}
               >
-                <Text style={styles.addButtonText}>ADD PERSON</Text>
+                <Text style={styles.addButtonText}>INVITE PERSON</Text>
               </TouchableOpacity>
             </View>
-          </>
-        )}
-      </ScrollView>
+          );
+          
+        default:
+          return null;
+      }
+    };
+
+    return (
+      <FlatList
+        style={styles.tabContent}
+        data={flatListData}
+        keyExtractor={(item, index) => `${item.type}-${index}`}
+        renderItem={renderFlatListItem}
+        showsVerticalScrollIndicator={true}
+        contentContainerStyle={{ paddingBottom: 20 }}
+      />
     );
   };
   
@@ -1118,7 +1296,13 @@ const connectionStyles = StyleSheet.create({
   personDetails: {
     fontSize: 14,
     color: '#757575',
+    fontWeight: '500',
+  },
+  personIdDetails: {
+    fontSize: 12,
+    color: '#999999',
     marginTop: 2,
+    fontFamily: 'monospace',
   },
   addToIoMButton: {
     width: 40,

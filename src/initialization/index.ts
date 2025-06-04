@@ -40,13 +40,7 @@ process.env.ONE_NETWORK_DEBUG_LEVEL = 'error';
  * fully understand the dependencies between components.
  */
 
-// Import debug configuration first
-import { configureDebugEnvironment } from '../config/debug';
-
-// Configure debug environment before any other imports
-configureDebugEnvironment();
-
-// Import global references second
+// Import global references first
 import '../global/references';
 
 // Import preload third to ensure StateMachine and OEvent are loaded
@@ -105,13 +99,9 @@ let authInstance: MultiUser | undefined = undefined;
 
 // Track if we're logged in
 let isLoggedIn = false;
-let isModelInitializing = false;
 
 // Add protection against multiple auth handler attachment
 let handlersAttached = false;
-
-// Add protection against multiple login attempts
-let loginInProgress = false;
 
 // Declare variables for object events and platform initialization status
 let objectEventsInitialized = false;
@@ -137,10 +127,11 @@ import type { InitStorageOptions } from '@refinio/one.core/lib/storage-base-comm
 // Note: Using one.core functions for key generation to ensure consistency with LLMManager
 
 import * as SecureStore from 'expo-secure-store';
+import { fromByteArray } from 'base64-js';
 
 /**
- * Enhanced loginOrRegister that provides explicit keys during registration
- * This fixes the React Native key generation issue by ensuring proper keys are provided
+ * Enhanced loginOrRegister that uses the basic MultiUser method
+ * The MultiUser register method has a bug with encryption key handling, so we'll use basic loginOrRegister
  */
 export async function loginOrRegisterWithKeys(
   auth: MultiUser, 
@@ -148,45 +139,12 @@ export async function loginOrRegisterWithKeys(
   secret: string, 
   instanceName: string
 ): Promise<void> {
-  const { instanceExists } = await import('@refinio/one.core/lib/instance.js');
+  console.log('[Initialization] Using basic loginOrRegister without explicit keys');
   
-  if (await instanceExists(instanceName, email)) {
-    console.log('[Initialization] Instance exists, logging in...');
-    await auth.login(email, secret, instanceName);
-  } else {
-    console.log('[Initialization] Instance does not exist, registering with explicit keys...');
-    
-    // Generate explicit keys using one.core functions (same as LLMManager)
-    const { createKeyPair } = await import('@refinio/one.core/lib/crypto/encryption.js');
-    const { createSignKeyPair } = await import('@refinio/one.core/lib/crypto/sign.js');
-    
-    console.log('[Initialization] Creating explicit key pairs for registration');
-    const encryptionKeyPair = createKeyPair();
-    const signKeyPair = createSignKeyPair();
-    
-    // Validate that keys were created properly
-    if (!encryptionKeyPair.secretKey || !encryptionKeyPair.publicKey) {
-      throw new Error('Failed to create encryption key pair');
-    }
-    if (!signKeyPair.secretKey || !signKeyPair.publicKey) {
-      throw new Error('Failed to create signing key pair');
-    }
-    
-    console.log('[Initialization] Key pairs validated, calling register with explicit keys');
-    console.log(`[Initialization] Encryption key length: ${encryptionKeyPair.secretKey.length}`);
-    console.log(`[Initialization] Signing key length: ${signKeyPair.secretKey.length}`);
-    
-    await auth.register(
-      email, 
-      secret, 
-      instanceName, 
-      encryptionKeyPair.secretKey, 
-      signKeyPair.secretKey
-    );
-    
-    console.log('[Initialization] Registration completed successfully with explicit keys');
-    console.log('[Initialization] Note: Secret key verification will happen after login when storage is available');
-  }
+  // Use the basic loginOrRegister method which handles key generation internally
+  await auth.loginOrRegister(email, secret, instanceName);
+  
+  console.log('[Initialization] Login/Register completed successfully');
   
   // CRITICAL FIX: Unlock the keychain immediately after authentication
   console.log('[Initialization] 🔓 Unlocking keychain with user secret...');
@@ -317,63 +275,73 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
     auth.onLogin(async (instanceName, _secret) => {
       console.log(`[Initialization] Login handler triggered for instance: ${instanceName}`);
       
-      // Prevent multiple concurrent login attempts
-      if (loginInProgress) {
-        console.warn('[Initialization] Login already in progress, ignoring duplicate login handler call');
+      // Only proceed if no model exists yet
+      if (ModelService.getModel()) {
+        console.log('[Initialization] Model already exists, ignoring duplicate login');
         return;
       }
-      
-      if (isLoggedIn) {
-        console.warn('[Initialization] Already logged in, ignoring duplicate login handler call');
-        return;
-      }
-      
-      loginInProgress = true;
       
       try {
         isLoggedIn = true;
         
-        // A. Initialize storage *after* login, *before* model initialization
-        try {
-          const instanceId = getInstanceIdHash(); // Get the instance ID hash after login
-          if (!instanceId) {
-            throw new Error('Instance ID hash not available after login');
+        // Initialize storage
+        const instanceId = getInstanceIdHash();
+        if (!instanceId) {
+          throw new Error('Instance ID hash not available after login');
+        }
+        console.log(`[Initialization] Initializing storage for instance: ${instanceId}`);
+        const storageOptions: InitStorageOptions = {
+           instanceIdHash: instanceId,
+           name: APP_CONFIG.name,
+           encryptStorage: false,
+           secretForStorageKey: _secret
+        };
+        await initStorage(storageOptions);
+        console.log('[Initialization] Storage system initialized');
+        
+        // Initialize model (only called once now)
+        console.log('[Initialization] Initializing model...');
+        await initModel(auth);
+        console.log('[Initialization] Model initialized successfully');
+        
+        // Initialize LeuteAccessRightsManager AFTER login completion (like one.leute)
+        console.log('[Initialization] Creating LeuteAccessRightsManager after login completion...');
+        const model = ModelService.getModel();
+        if (model && !model.leuteAccessRightsManager) {
+          const LeuteAccessRightsManager = (await import('../models/LeuteAccessRightsManager')).default;
+          
+          // Create the LeuteAccessRightsManager instance
+          model.leuteAccessRightsManager = new LeuteAccessRightsManager(
+            model.channelManager,
+            model.connections,
+            model.leuteModel
+          );
+          console.log('[Initialization] LeuteAccessRightsManager created successfully after login');
+          
+          // Initialize with groups (like the original AppModel implementation)
+          console.log('[Initialization] Initializing LeuteAccessRightsManager with groups...');
+          try {
+            // Get the required groups using AppModel's getGroupHash method
+            const groups = {
+              leuteReplicant: await (model as any).getGroupHash('leuteReplicant'),
+              glueReplicant: await (model as any).getGroupHash('glueReplicant'),
+              everyone: model.everyoneGroup.groupIdHash
+            };
+            
+            await model.leuteAccessRightsManager.init(groups);
+            console.log('[Initialization] LeuteAccessRightsManager initialized with groups successfully');
+          } catch (error) {
+            console.error('[Initialization] Error initializing LeuteAccessRightsManager with groups:', error);
+            // Continue despite this error - the basic pairing should still work
           }
-          console.log(`[Initialization] Initializing storage for instance: ${instanceId}`);
-          // Ensure all required options are provided, especially instanceIdHash
-          const storageOptions: InitStorageOptions = {
-             instanceIdHash: instanceId,
-             name: APP_CONFIG.name, // Use app name for directory
-             encryptStorage: false, // Example: disable encryption
-             secretForStorageKey: _secret // Pass the login secret
-             // Add other options like wipeStorage if needed, e.g., wipeStorage: false
-          };
-          await initStorage(storageOptions); // Pass the options object
-          console.log('[Initialization] Storage system initialized');
-        } catch (error) {
-          console.error('[Initialization] Failed to initialize storage:', error);
-          isLoggedIn = false; // Prevent further initialization if storage fails
-          loginInProgress = false;
-          return; // Stop execution here
         }
         
-        // B. Initialize model after storage is ready
-        try {
-          console.log('[Initialization] Initializing model after successful login and storage setup');
-          await initModel(auth);
-          console.log('[Initialization] Model initialized successfully after login');
-          
-          // D. Verify secret keys after model initialization
-          console.log('[Initialization] Performing post-login secret key verification...');
-          await verifySecretKeysAfterLogin();
-        } catch (error: any) { // Use any or unknown
-          console.error('[Initialization] Failed to initialize model after login:', error);
-          isLoggedIn = false;
-          // Consider closing storage if model init fails?
-          // await closeStorage(); 
-        }
-      } finally {
-        loginInProgress = false;
+        // Verify secret keys
+        console.log('[Initialization] Verifying secret keys...');
+        await verifySecretKeysAfterLogin();
+      } catch (error: any) {
+        console.error('[Initialization] Login failed:', error);
+        isLoggedIn = false;
       }
     });
     
@@ -444,12 +412,12 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
  */
 const initializeMessageBus = async () => {
   try {
+    console.log('[Initialization] Initializing MessageBus for one.models debug...');
+    
     // Import our streamlined message bus utility
     const messageBusUtils = await import('../utils/message-bus').then(m => m.default);
     
-    // Set log level to 'none' to disable all output including channel-related logs
-    messageBusUtils.setLogLevel('none');
-    console.log('[Initialization] MessageBus output disabled to reduce log noise');
+    console.log('[Initialization] MessageBus utilities imported successfully');
     
     return true;
   } catch (error) {
@@ -460,115 +428,41 @@ const initializeMessageBus = async () => {
 
 /**
  * Main model initialization after successful login
+ * Should only be called ONCE per login
  */
 export async function initModel(auth?: MultiUser): Promise<AppModel> {
-  // Prevent multiple simultaneous model initializations
-  if (isModelInitializing) {
-    console.log('[initModel] Model initialization already in progress, waiting...');
-    while (isModelInitializing && !ModelService.getModel()) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
-    const existingModel = ModelService.getModel();
-    if (existingModel) {
-      console.log('[initModel] Found existing model from concurrent initialization');
-      return existingModel;
-    }
+  if (!auth) {
+    throw new Error('Authenticator instance is required');
   }
   
-  // Check if model already exists and is initialized
-  const existingModel = ModelService.getModel();
-  if (existingModel && existingModel.state?.currentState === 'Initialised') {
-    console.log('[initModel] Model already exists and is initialized, returning existing model');
-    return existingModel;
-  }
+  console.log('[initModel] Creating LeuteModel...');
+  const leuteModel = new LeuteModel(COMMSERVER_URL, true);
   
-  // Mark as initializing
-  isModelInitializing = true;
-  
-  try {
-    console.log('[initModel] Starting model initialization...');
-    if (!auth) {
-      throw new Error('[initModel] Authenticator instance is required');
-    }
-    
-    console.log('[initModel] Ensuring platform is loaded...');
-    await ensurePlatformLoaded(); 
-    console.log('[initModel] Platform loaded.');
-    
-    // Note: Removed explicit one.core initialization 
-    // one.core embraces circular dependencies with ambient datatypes
-    // and handles its own initialization order naturally
-    
-    // Initialize network components before any models that might use them
-    console.log('[initModel] Initializing network components...');
-    try {
-      // Import dynamically to avoid circular dependencies
-      const { initializeQuicTransport } = await import('@src/models/network/setup');
-      await initializeQuicTransport();
-      console.log('[initModel] Network components initialized successfully');
-    } catch (error) {
-      console.error('[initModel] Error initializing network components:', error);
-      // Continue with initialization - network is non-critical for basic functionality
-    }
-    
-    // --- Restore Original Logic Flow --- 
-    // 1. Create and init temporary LeuteModel for ChannelManager
-    console.log('[initModel] Creating temporary LeuteModel...');
-    const tempLeuteModel = new LeuteModel(COMMSERVER_URL);
-    console.log('[initModel] Initializing temporary LeuteModel...');
-    await tempLeuteModel.init();
-    console.log('[initModel] Temporary LeuteModel initialized.');
+  console.log('[initModel] Initializing LeuteModel...');
+  await leuteModel.init();
 
-    // 2. Create ChannelManager singleton using the initialized LeuteModel
-    console.log('[initModel] Creating ChannelManager singleton...');
-    const channelManager = createChannelManager(tempLeuteModel); // Pass LeuteModel
-    if (!channelManager) { // Add check
-        throw new Error('[initModel] Failed to create ChannelManager singleton');
-    }
-    console.log('[initModel] ChannelManager singleton created successfully.');
-    // --- End Restore --- 
+  console.log('[initModel] Creating ChannelManager...');
+  const channelManager = createChannelManager(leuteModel);
 
-    // Create the AppModel instance 
-    console.log('[initModel] Creating new AppModel instance...');
-    const model = new AppModel(COMMSERVER_URL); 
-    console.log('[initModel] AppModel instance created.');
+  console.log('[initModel] Creating AppModel...');
+  const model = new AppModel(COMMSERVER_URL, leuteModel, channelManager); 
+  model.setAuth(auth);
 
-    // Set the authenticator instance on the model
-    console.log('[initModel] Setting authenticator on AppModel...');
-    model.setAuth(auth);
-    console.log('[initModel] Authenticator set on AppModel.');
+  console.log('[initModel] Registering model...');
+  ModelService.setModel(model);
 
-    // Register model with the service *before* init to prevent race conditions
-    // where other code might try to get the model during initialization
-    console.log('[initModel] Registering model with ModelService (before init)');
-    ModelService.setModel(model);
+  console.log('[initModel] Initializing AppModel...');
+  await model.init();
 
-    // Perform asynchronous initialization within AppModel (this likely uses ChannelManager)
-    console.log('[initModel] Calling model.init()...');
-    try {
-      await model.init();
-      console.log('[initModel] model.init() completed.');
-    } catch (error) {
-      // If init fails, remove from ModelService to allow retry
-      console.error('[initModel] model.init() failed, clearing from ModelService:', error);
-      ModelService.clearModel(); 
-      throw error;
-    }
-    
-    // Additional setup like service registration
-    console.log('[initModel] Registering services...');
-    registerServices(model);
-    console.log('[initModel] Services registered.');
+  console.log('[initModel] Registering services...');
+  registerServices(model);
 
-    console.log('[initModel] FULL Initialization complete. Returning model.');
-    return model;
-  } catch (error) {
-    console.error('[initModel] CRITICAL ERROR during model initialization:', error);
-    ModelService.clearModel(); 
-    throw error; 
-  } finally {
-    isModelInitializing = false;
-  }
+  // Set up network state synchronization
+  console.log('[initModel] Setting up network state synchronization...');
+  model.setupNetworkStateSynchronization();
+
+  console.log('[initModel] Complete.');
+  return model;
 }
 
 /**

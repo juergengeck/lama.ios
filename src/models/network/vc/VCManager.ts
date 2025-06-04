@@ -6,11 +6,17 @@
 
 import { IQuicTransport, DeviceIdentityCredential, VCRequestMessage, VCPresentationMessage, NetworkServiceType } from '../interfaces';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import { Buffer } from 'buffer';
+import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 import Debug from 'debug';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'; 
 import type { Person } from '@refinio/one.core/lib/recipes.js';
-import tweetnacl from 'tweetnacl';
+import * as tweetnacl from 'tweetnacl';
+import { QuicTransport } from '../transport/QuicTransport';
+import { UdpRemoteInfo } from '../UdpModel';
+import { CredentialVerifier } from '../credentials/CredentialVerifier';
+
+// Use one.core crypto helpers instead of direct imports
+import { createCryptoHash } from '@refinio/one.core/lib/system/crypto-helpers.js';
 
 const debug = Debug('one:vc:manager');
 

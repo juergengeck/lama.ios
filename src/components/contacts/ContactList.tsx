@@ -96,6 +96,7 @@ interface SomeonePreview {
  */
 interface ExtendedSomeonePreview extends SomeonePreview {
   isAI: boolean;
+  displayName?: string;
 }
 
 /**
@@ -227,31 +228,37 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
   const [menuVisible, setMenuVisible] = useState<string | null>(null);
   const [selectedContactForCredentials, setSelectedContactForCredentials] = useState<ExtendedSomeonePreview | null>(null);
 
-  // Register for updates from LeuteModel
+  // Set up listener for LeuteModel updates with comprehensive logging
   useEffect(() => {
-    // Listen for updates from the LeuteModel
-    const unsubscribe = (leuteModel as any).onUpdated.listen(() => {
-      console.log('[ContactList] LeuteModel updated, refreshing contacts');
-      setRefreshKey(prev => prev + 1);
-    });
-    
-    // If we have a channelManager, also listen for its updates
-    let channelUnsubscribe: (() => void) | undefined;
-    if (channelManager && (channelManager as any).onUpdated?.listen) {
-      channelUnsubscribe = (channelManager as any).onUpdated.listen(() => {
-        console.log('[ContactList] ChannelManager updated, refreshing contacts');
-        setRefreshKey(prev => prev + 1);
-      });
+    console.log('[ContactList] Setting up LeuteModel.onUpdated listener');
+    if (!leuteModel || !leuteModel.onUpdated) {
+      console.log('[ContactList] No LeuteModel or onUpdated available for listener');
+      return;
     }
-    
+
+    console.log('[ContactList] LeuteModel.onUpdated available, setting up listener');
+    const listener = leuteModel.onUpdated.listen((timeOfEarliestChange: Date) => {
+      console.log('[ContactList] 🔔 LeuteModel.onUpdated fired!', timeOfEarliestChange);
+      console.log('[ContactList] Current refreshKey before increment:', refreshKey);
+      setRefreshKey(prev => {
+        const newKey = prev + 1;
+        console.log('[ContactList] 📱 Incrementing refreshKey:', prev, '->', newKey);
+        return newKey;
+      });
+    });
+
+    console.log('[ContactList] LeuteModel.onUpdated listener registered successfully');
     return () => {
-      unsubscribe();
-      if (channelUnsubscribe) channelUnsubscribe();
+      console.log('[ContactList] Cleaning up LeuteModel.onUpdated listener');
+      if (listener) {
+        listener();
+      }
     };
-  }, [leuteModel, channelManager]);
+  }, [leuteModel, refreshKey]); // Include refreshKey to see if it causes re-registration
 
   // Load contacts directly from the LeuteModel using ONE methods
   const loadContacts = useCallback(async () => {
+    console.log('[ContactList] 🔄 loadContacts called with refreshKey:', refreshKey);
     try {
       console.log('[ContactList] Loading contacts...');
       setError(null);
@@ -265,224 +272,81 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       
       // Get current user first
       console.log('[ContactList] Getting current user...');
-      const meModel = await leuteModel.me() as unknown as SomeoneModelWithMethods;
-      if (meModel) {
-        // Create a profile preview for the current user
-        try {
-          const meProfile = await meModel.mainProfile();
-          console.log(`[ContactList] Got profile with ID: ${meProfile.idHash}`);
-          
-          // Check if aiModel is ready before using it
-          let isAI = false;
-          try {
-            if (aiModel && aiModel.isReady && typeof aiModel.isReady === 'function' && aiModel.isReady()) {
-              isAI = await isAIProfileAsync(meProfile, aiModel);
-              console.log(`[ContactList:isAIProfileAsync] Profile ${meProfile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
-            } else {
-              console.log('[ContactList] AIAssistantModel not ready, skipping AI check');
-            }
-          } catch (aiError) {
-            console.warn('[ContactList] Error checking AI status, continuing without AI detection:', aiError);
-          }
-          
-          // Use proper personId
-          const myPersonId = meModel.personId || (meModel.mainIdentity && typeof meModel.mainIdentity === 'function' ? await meModel.mainIdentity() : undefined);
-          
-          // Get display name
-          let name;
-          if (myPersonId) {
-            name = await getDisplayName(meModel, leuteModel);
-          } else {
-            name = 'Me';
-          }
-          
-          // Set the current user's details
-          setMe({
-            name,
-            mainProfile: meProfile,
-            model: meModel,
-            isAI,
-          });
-        } catch (error) {
-          console.error('[ContactList] Error getting current user profile:', error);
-        }
+      const currentUser = await leuteModel.me();
+      if (!currentUser) {
+        console.error('[ContactList] Unable to get current user');
+        setError('Unable to determine current user');
+        return;
       }
       
-      // Now load all contacts
-      console.log('[ContactList] Loading contacts...');
-      let contacts = await leuteModel.others();
-      console.log(`[ContactList] Found ${contacts.length} contacts`);
+      const currentUserId = await currentUser.mainIdentity();
+      console.log('[ContactList] Current user ID:', currentUserId?.toString().slice(0, 16) + '...');
       
-      // Process each contact to create a preview
-      const contactPreviews: ExtendedSomeonePreview[] = [];
-      for (const contact of contacts) {
+      // Get contacts from LeuteModel - these are SomeoneModel objects
+      console.log('[ContactList] Getting contacts via leuteModel.others()...');
+      const someoneModels = await leuteModel.others();
+      console.log('[ContactList] 📊 Raw SomeoneModel contacts from leuteModel.others():', someoneModels.length);
+      
+      // Process each SomeoneModel into display format
+      const processedContacts: ExtendedSomeonePreview[] = [];
+      
+      for (let i = 0; i < someoneModels.length; i++) {
+        const someoneModel = someoneModels[i];
+        console.log(`[ContactList] Processing SomeoneModel ${i + 1}/${someoneModels.length}`);
+        
         try {
-          // Get the personId using mainIdentity() method instead of property access
-          const typedContact = contact as unknown as SomeoneModelWithMethods;
-          let personId: SHA256IdHash<Person> | undefined;
-
-          // First try to get personId using mainIdentity() method
-          try {
-            if (typedContact.mainIdentity && typeof typedContact.mainIdentity === 'function') {
-              personId = await typedContact.mainIdentity();
-              console.log(`[ContactList] Retrieved personId ${personId} using mainIdentity() for contact ${contact.idHash}`);
-            } else {
-              // Fall back to personId property if available
-              personId = typedContact.personId;
-              console.log(`[ContactList] Using personId property for contact ${contact.idHash}: ${personId}`);
-            }
-          } catch (e) {
-            console.error(`[ContactList] Error getting personId for contact ${contact.idHash}:`, e);
-          }
+          // Get the person ID for this contact
+          const personId = await someoneModel.mainIdentity();
+          console.log(`[ContactList] Contact ${i + 1} person ID:`, personId?.toString().slice(0, 16) + '...');
           
-          console.log(`[ContactList] Processing contact with ID: ${contact.idHash}, personId: ${personId}`);
+          // Get the main profile for display information
+          const profile = await someoneModel.mainProfile();
+          console.log(`[ContactList] Contact ${i + 1} has profile:`, !!profile);
           
-          // Skip contacts without a personId - but log it
-          if (!personId) {
-            console.log(`[ContactList] Skipping contact ${contact.idHash} without personId`);
-            continue;
-          }
+          // Get display name using the proper utility function
+          const displayName = await getDisplayName(someoneModel, leuteModel);
+          console.log(`[ContactList] Contact ${i + 1} display name:`, displayName);
           
-          // Get the main profile for this contact
-          let profile;
-          try {
-            profile = await typedContact.mainProfile();
-          } catch (e) {
-            console.error(`[ContactList] Error getting profile for contact ${contact.idHash}:`, e);
-            continue;
-          }
+          // Check if this is an AI contact
+          const isAI = profile ? await isAIProfileAsync(profile, aiModel) : false;
+          console.log(`[ContactList] Contact ${i + 1} is AI:`, isAI);
           
-          if (!profile) {
-            console.warn(`[ContactList] No profile found for contact ${contact.idHash}`);
-            continue;
-          }
-          
-          console.log(`[ContactList] Loaded profile for contact ${contact.idHash}: ${profile.idHash}`);
-          
-          // Use the aiAssistant from instance for AI checks
-          let isAI = false;
-          try {
-            // Check if aiModel is ready before using it
-            if (aiModel && aiModel.isReady && typeof aiModel.isReady === 'function' && aiModel.isReady()) {
-              isAI = await isAIProfileAsync(profile, aiModel);
-              console.log(`[ContactList:isAIProfileAsync] Profile ${profile.idHash} is ${isAI ? '' : 'NOT '}an AI model`);
-            } else {
-              console.log(`[ContactList] AIAssistantModel not ready for contact ${contact.idHash}, skipping AI check`);
-            }
-          } catch (aiError) {
-            console.warn(`[ContactList] Error checking AI status for ${contact.idHash}, continuing without AI detection:`, aiError);
-          }
-          
-          // Get the display name for this contact using aiAssistant directly
-          let name;
-          try {
-            name = await getDisplayName(typedContact, leuteModel);
-          } catch (e: unknown) {
-            console.error(`[ContactList] Error getting display name for ${contact.idHash}:`, e);
-            // Propagate the error instead of falling back to a hash
-            const errorMessage = e instanceof Error ? e.message : String(e);
-            throw new Error(`Failed to get display name for contact ${contact.idHash}: ${errorMessage}`);
-          }
-          
-          // Set default name if undefined
-          if (!name || name === 'undefined') {
-            if (isAI) {
-              name = 'AI Assistant';
-            } else {
-              name = 'Unnamed Contact';
-            }
-          }
-          
-          console.log(`[ContactList] Display name for contact ${contact.idHash}: "${name}"`);
-          
-          // Create a preview object for this contact
-          contactPreviews.push({
-            name,
+          // Create the contact preview object
+          const contactPreview: ExtendedSomeonePreview = {
+            name: displayName,
+            displayName: displayName,
             mainProfile: profile,
-            model: contact,
-            isAI,
-          });
-        } catch (error) {
-          console.error(`[ContactList] Error processing contact:`, error);
-        }
-      }
-      
-      console.log(`[ContactList] Processed ${contactPreviews.length} valid contacts`);
-      console.log(`[ContactList] Contact names:`, contactPreviews.map(c => ({ 
-        name: c.name, 
-        personId: c.model.personId, 
-        profileId: c.mainProfile.idHash,
-        isAI: c.isAI
-      })));
-      
-      // Set the processed contacts
-      setOthers(contactPreviews);
-      
-      // Diagnostic logging - print the personId for each contact
-      console.log("======= CONTACT DIAGNOSTIC LOG =======");
-      console.log(`Total contacts found: ${contactPreviews.length}`);
-      
-      // Group contacts by Person ID for analysis
-      const personIdGroups = new Map();
-      
-      // Count by Person ID
-      for (const preview of contactPreviews) {
-        try {
-          // Get Person ID for this contact
-          const someone = preview.model as SomeoneModelWithMethods;
-          let personId = '<unknown>';
+            model: someoneModel as SomeoneModelWithMethods,
+            isAI: isAI,
+            avatar: undefined // Will be loaded separately if needed
+          };
           
-          if (someone.mainIdentity && typeof someone.mainIdentity === 'function') {
-            const id = await someone.mainIdentity();
-            personId = id ? id.toString() : '<unknown>';
-          } else if (someone.personId) {
-            personId = someone.personId.toString();
-          }
+          processedContacts.push(contactPreview);
+          console.log(`[ContactList] ✅ Contact ${i + 1} processed successfully:`, displayName);
           
-          // Add to group
-          if (!personIdGroups.has(personId)) {
-            personIdGroups.set(personId, []);
-          }
-          personIdGroups.get(personId).push({
-            someoneId: someone.idHash,
-            name: preview.name,
-            isAI: preview.isAI
-          });
-        } catch (error) {
-          console.error('Error getting Person ID:', error);
+        } catch (contactError) {
+          console.warn(`[ContactList] ❌ Error processing contact ${i + 1}:`, contactError);
         }
       }
       
-      // Print all person groups
-      console.log("Person ID groups (duplicate contacts have same Person ID):");
-      for (const [personId, contacts] of personIdGroups.entries()) {
-        console.log(`Person ID: ${personId}`);
-        console.log(`  Has ${contacts.length} Someone objects`);
-        for (const contact of contacts) {
-          console.log(`  - Someone ID: ${contact.someoneId} | Name: ${contact.name} | AI: ${contact.isAI ? 'YES' : 'No'}`);
-        }
-      }
+      console.log('[ContactList] 📊 Final processed contacts count:', processedContacts.length);
+      console.log('[ContactList] 📱 Setting contacts in state...');
+      setOthers(processedContacts);
+      console.log('[ContactList] ✅ Contacts state updated successfully');
       
-      // Check for AI contacts specifically
-      const aiContacts = contactPreviews.filter(c => c.isAI);
-      console.log(`AI Contacts Found: ${aiContacts.length}`);
-      for (const ai of aiContacts) {
-        console.log(`- AI: ${ai.name} | Someone ID: ${ai.model.idHash}`);
-      }
-      
-      console.log("======= END DIAGNOSTIC LOG =======");
     } catch (error) {
-      console.error('[ContactList] Error loading contacts:', error);
-      setError('Failed to load contacts');
+      console.error('[ContactList] ❌ Error loading contacts:', error);
+      setError(error instanceof Error ? error.message : 'Failed to load contacts');
     }
-  }, [leuteModel, channelManager, aiModel]);
+  }, [leuteModel, refreshKey, aiModel]); // Include aiModel in dependencies
 
   // Load contacts when the screen is focused
   useFocusEffect(
     useCallback(() => {
-      console.log('[ContactList] Focus effect triggered, loading contacts');
+      console.log('[ContactList] 📱 Screen focused, triggering loadContacts');
+      console.log('[ContactList] Current refreshKey at focus:', refreshKey);
       loadContacts();
-    }, [refreshKey, loadContacts])
+    }, [loadContacts, refreshKey])
   );
 
   // Filter contacts based on search query
@@ -911,6 +775,22 @@ export default function ContactList({ leuteModel, channelManager, aiModel }: Con
       />
     );
   });
+
+  // Add logging to track contacts state changes
+  useEffect(() => {
+    console.log('[ContactList] 📊 Contacts state changed - count:', others.length);
+    if (others.length > 0) {
+      console.log('[ContactList] First few contacts in state:', others.slice(0, 3).map(c => ({
+        displayName: c.displayName,
+        personId: c.personId?.toString().slice(0, 16) + '...'
+      })));
+    }
+  }, [others]);
+
+  // Add logging to track refreshKey changes
+  useEffect(() => {
+    console.log('[ContactList] 🔄 RefreshKey changed to:', refreshKey);
+  }, [refreshKey]);
 
   return (
     <View style={styles.container}>

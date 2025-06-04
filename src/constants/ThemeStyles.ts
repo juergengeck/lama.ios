@@ -29,6 +29,7 @@ export function createThemedStyles(theme: MD3Theme) {
       paddingTop: standardPadding,
       paddingBottom: smallPadding,
       color: theme.colors.onBackground,
+      textAlign: 'left',
     },
     sectionHeader: {
       fontSize: 13,
@@ -41,11 +42,13 @@ export function createThemedStyles(theme: MD3Theme) {
         default: theme.colors.onSurfaceVariant,
       }),
       textTransform: 'uppercase',
+      textAlign: 'left',
     },
     itemTitle: {
       fontSize: 17,
       fontWeight: '400',
       color: theme.colors.onSurface,
+      textAlign: 'left',
     },
     itemDescription: {
       fontSize: 13,
@@ -95,6 +98,7 @@ export function createThemedStyles(theme: MD3Theme) {
       }),
       textTransform: 'uppercase',
       marginBottom: 8,
+      textAlign: 'left',
     },
     settingsItem: {
       paddingVertical: smallPadding,
@@ -125,6 +129,7 @@ export function createThemedStyles(theme: MD3Theme) {
       fontSize: 17,
       color: theme.colors.onSurface,
       marginBottom: 8,
+      textAlign: 'left',
     },
     input: {
       backgroundColor: 'transparent',
@@ -218,6 +223,7 @@ export function createThemedStyles(theme: MD3Theme) {
       fontSize: 17,
       fontWeight: '600',
       color: theme.colors.onSurface,
+      textAlign: 'left',
     },
     collapsibleContent: {
       paddingHorizontal: standardPadding,

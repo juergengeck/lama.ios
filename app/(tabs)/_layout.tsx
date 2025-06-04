@@ -66,12 +66,24 @@ export default function TabsLayout() {
             elevation: 0,
             shadowOpacity: 0,
             borderBottomWidth: 0,
+            height: 120, // Increase header height to accommodate larger title and padding
           },
           headerTitleStyle: {
-            fontWeight: '600',
+            fontWeight: 'bold',
+            fontSize: 34, // Large Apple-style title
             color: theme.colors.onBackground,
+            textAlign: 'left', // Apple-style left alignment
+            marginLeft: 16, // Standard padding from theme
+            alignSelf: 'flex-start', // Force left alignment
+            marginTop: 8, // Add some top margin
+            paddingBottom: 16, // Add 16px padding below the title
           },
+          headerTitleAlign: 'left', // Expo Router specific left alignment
           headerShadowVisible: false,
+          headerTitleContainerStyle: {
+            left: 0, // Align title container to the left
+            right: 60, // Leave space for the settings button
+          },
           headerRight: () => (
             <MaterialCommunityIcons
               name="cog"
@@ -90,6 +102,7 @@ export default function TabsLayout() {
         <Tabs.Screen 
           name="home" 
           options={{
+            title: t('navigation:home.title', { defaultValue: 'Home' }),
             tabBarLabel: 'Home',
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="home" size={size} color={color} />
@@ -107,9 +120,9 @@ export default function TabsLayout() {
             headerRight: () => (
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <IconButton
-                  icon="plus"
+                  icon="account-plus"
                   size={24}
-                  onPress={() => router.push('/(screens)/chat/new')}
+                  onPress={() => router.push('/(screens)/contacts/invite')}
                   iconColor={theme.colors.primary}
                 />
                 <IconButton
@@ -126,6 +139,7 @@ export default function TabsLayout() {
         <Tabs.Screen 
           name="journal" 
           options={{
+            title: t('navigation:journal.title', { defaultValue: 'Journal' }),
             tabBarLabel: 'Journal',
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="notebook" size={size} color={color} />
@@ -153,6 +167,7 @@ export default function TabsLayout() {
         <Tabs.Screen 
           name="contacts" 
           options={{
+            title: t('navigation:contacts.title', { defaultValue: 'Contacts' }),
             tabBarLabel: 'Contacts',
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="account-group" size={size} color={color} />
