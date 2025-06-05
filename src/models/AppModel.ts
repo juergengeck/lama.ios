@@ -285,11 +285,11 @@ export class AppModel implements Model {
         
         // Create models that don't depend on ChannelManager
         console.log('[AppModel] Creating ConnectionsModel...');
-        this.connections = new ConnectionsModel(this.leuteModel, {
+                this.connections = new ConnectionsModel(this.leuteModel, {
             commServerUrl,
             acceptIncomingConnections: true,
             acceptUnknownInstances: true,
-            acceptUnknownPersons: true,  // CRITICAL: Must be true for IOP pairing
+            acceptUnknownPersons: false,  // CRITICAL: Match one.leute exactly (false, not true)
             allowPairing: true,
             allowDebugRequests: true,
             pairingTokenExpirationDuration: 60000 * 15, // 15 minute invitation timeout
@@ -593,40 +593,9 @@ export class AppModel implements Model {
         // Access rights managers can only be created/initialized after login is complete
         console.log('[AppModel] LeuteAccessRightsManager will be created after login completion');
         
-        // 13. NOW Initialize ConnectionsModel AFTER LeuteAccessRightsManager (following one.leute pattern exactly)
-        // This is critical because the access rights must be set up before connections can sync properly
-        console.log('[AppModel] Initializing ConnectionsModel (AFTER LeuteAccessRightsManager - following one.leute pattern exactly)');
-        console.log('[AppModel] 🔍 Pre-init ConnectionsModel debug info:');
-        console.log('[AppModel] 🔍   - connections object exists:', !!this.connections);
-        console.log('[AppModel] 🔍   - connections.config:', this.connections?.config);
-        console.log('[AppModel] 🔍   - blacklistModel exists:', !!this.blacklistModel);
-        console.log('[AppModel] 🔍   - blacklistModel.blacklistGroupModel exists:', !!this.blacklistModel?.blacklistGroupModel);
-        
-        await this.connections.init(this.blacklistModel.blacklistGroupModel);
-        
-        console.log('[AppModel] 🔍 Post-init ConnectionsModel debug info:');
-        console.log('[AppModel] 🔍   - connections.onlineState:', this.connections.onlineState);
-        console.log('[AppModel] 🔍   - connections.newRoutesEnabled:', this.connections.newRoutesEnabled);
-        console.log('[AppModel] 🔍   - connections state:', this.connections.state?.currentState);
-        console.log('[AppModel] 🔍   - connections.pairing exists:', !!this.connections.pairing);
-        
-        // Try to get connection info to see if CommServer routes were set up
-        try {
-            const connectionsInfo = this.connections.connectionsInfo();
-            console.log('[AppModel] 🔍   - connections info count:', connectionsInfo?.length || 0);
-            if (connectionsInfo && connectionsInfo.length > 0) {
-                console.log('[AppModel] 🔍   - first connection info:', connectionsInfo[0]);
-            }
-        } catch (error) {
-            console.log('[AppModel] 🔍   - Error getting connections info:', error);
-        }
-        
-        console.log('[AppModel] ConnectionsModel initialized successfully');
-        
-        // 13.5. Create LeuteAccessRightsManager AFTER ConnectionsModel.init() (like one.leute pattern)
-        // NOTE: LeuteAccessRightsManager will be created AFTER login completion
-        // Services like access rights managers can only be created after login is complete
-        console.log('[AppModel] LeuteAccessRightsManager will be created after login completion');
+        // 13. NOTE: ConnectionsModel initialization also moved to post-login handler
+        // ConnectionsModel requires user to be logged in before initialization
+        console.log('[AppModel] ConnectionsModel will be initialized after login completion');
         
         // 14. Create system topics
         if (!(await this.createSystemTopics())) {

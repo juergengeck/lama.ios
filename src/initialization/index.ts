@@ -336,6 +336,336 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
           }
         }
         
+        // CRITICAL: Initialize ConnectionsModel AFTER login completion (required for pairing)
+        console.log('[Initialization] Initializing ConnectionsModel after login completion...');
+        if (model && model.connections) {
+          try {
+            console.log('[Initialization] 🔍 Pre-init ConnectionsModel debug info:');
+            console.log('[Initialization] 🔍   - connections object exists:', !!model.connections);
+            console.log('[Initialization] 🔍   - connections.config:', model.connections?.config);
+            console.log('[Initialization] 🔍   - blacklistModel exists:', !!model.blacklistModel);
+            console.log('[Initialization] 🔍   - blacklistModel.blacklistGroupModel exists:', !!model.blacklistModel?.blacklistGroupModel);
+            
+            await model.connections.init(model.blacklistModel.blacklistGroupModel);
+            
+            console.log('[Initialization] 🔍 Post-init ConnectionsModel debug info:');
+            console.log('[Initialization] 🔍   - connections.onlineState:', model.connections.onlineState);
+            console.log('[Initialization] 🔍   - connections.newRoutesEnabled:', model.connections.newRoutesEnabled);
+            console.log('[Initialization] 🔍   - connections state:', model.connections.state?.currentState);
+            console.log('[Initialization] 🔍   - connections.pairing exists:', !!model.connections.pairing);
+            
+            // CRITICAL DISCOVERY: ConnectionsModel handles pairing automatically through built-in routing!
+            // Our manual onUnknownConnection handler was INTERFERING with the built-in pairing mechanism.
+            // ConnectionsModel.constructor() registers its own handlers (lines 209-216 in ConnectionsModel.ts):
+            //   - this.leuteConnectionsModule.onUnknownConnection(() => this.onUnknownConnection())
+            //   - this.onUnknownConnection() routes 'pairing' connections to this.pairing.acceptInvitation()
+            // 
+            // No manual handler needed - let ConnectionsModel handle pairing automatically!
+            console.log('[Initialization] ✅ ConnectionsModel will handle pairing automatically through built-in routing');
+            console.log('[Initialization] 🔍 ConnectionsModel pairing config:');
+            console.log('[Initialization] 🔍   - allowPairing:', model.connections.config?.allowPairing);
+            console.log('[Initialization] 🔍   - acceptIncomingConnections:', model.connections.config?.acceptIncomingConnections);
+            console.log('[Initialization] 🔍   - pairing manager exists:', !!model.connections.pairing);
+            
+            // Set up onKnownConnection handler for established contacts
+            if (model.connections.onKnownConnection && typeof model.connections.onKnownConnection.listen === 'function') {
+              model.connections.onKnownConnection.listen(async (conn: any) => {
+                if (conn.remoteId) {
+                  console.log('[Initialization] 🔗 Known connection established:', {
+                    remoteId: conn.remoteId.toString().slice(0, 16) + '...',
+                    remoteInstanceId: conn.remoteInstanceId?.toString().slice(0, 16) + '...',
+                    connectionType: conn.connectionRoutesGroupName || 'unknown'
+                  });
+                }
+              });
+              console.log('[Initialization] ✅ onKnownConnection handler set up successfully');
+            }
+            
+            // Try to get connection info to see if CommServer routes were set up
+            try {
+              const connectionsInfo = model.connections.connectionsInfo();
+              console.log('[Initialization] 🔍   - connections info count:', connectionsInfo?.length || 0);
+              if (connectionsInfo && connectionsInfo.length > 0) {
+                console.log('[Initialization] 🔍   - first connection info:', connectionsInfo[0]);
+              }
+            } catch (error) {
+              console.log('[Initialization] 🔍   - Error getting connections info:', error);
+            }
+            
+            // Add periodic logging to track connection status
+            const logConnectionStatus = () => {
+              try {
+                const connectionsInfo = model.connections.connectionsInfo();
+                console.log('[Initialization] 📊 Connection Status Check:');
+                console.log('[Initialization] 📊   - Online state:', model.connections.onlineState);
+                console.log('[Initialization] 📊   - Total connections:', connectionsInfo?.length || 0);
+                console.log('[Initialization] 📊   - New routes enabled:', model.connections.newRoutesEnabled);
+                if (connectionsInfo && connectionsInfo.length > 0) {
+                  connectionsInfo.forEach((conn, idx) => {
+                    console.log(`[Initialization] 📊   - Connection ${idx}:`, {
+                      remoteId: conn.remoteId?.toString().slice(0, 16) + '...',
+                      remoteInstanceId: conn.remoteInstanceId?.toString().slice(0, 16) + '...',
+                      state: conn.state
+                    });
+                  });
+                }
+              } catch (err) {
+                console.log('[Initialization] 📊 Error checking connection status:', err);
+              }
+            };
+            
+            // Log connection status every 10 seconds for debugging
+            setInterval(logConnectionStatus, 10000);
+            console.log('[Initialization] 📊 Started periodic connection status logging');
+            
+            // CRITICAL: Add pairing-specific route debugging - delayed to allow routes to register
+            console.log('[Initialization] 🎯 Scheduling pairing route analysis...');
+            
+            // Wait for routes to be fully registered before checking them
+            setTimeout(async () => {
+              console.log('[Initialization] 🎯 Analyzing registered routes and CommServer setup...');
+              
+              try {
+                // First check what ConnectionsModel tells us about routes
+                const connectionsInfo = model.connections.connectionsInfo();
+                console.log('[Initialization] 🎯 ConnectionsInfo total entries:', connectionsInfo.length);
+                
+                connectionsInfo.forEach((info, index) => {
+                  console.log(`[Initialization] 🎯   Connection ${index + 1}:`);
+                  console.log(`[Initialization] 🎯     - Protocol: ${info.protocolName}`);
+                  console.log(`[Initialization] 🎯     - Type: ${info.connectionType}`);
+                  console.log(`[Initialization] 🎯     - Connected: ${info.isConnected}`);
+                  console.log(`[Initialization] 🎯     - CatchAll: ${info.isCatchAll}`);
+                  console.log(`[Initialization] 🎯     - Enabled: ${info.enabled}`);
+                  if (info.routes?.length > 0) {
+                    info.routes.forEach((subRoute, subIndex) => {
+                      console.log(`[Initialization] 🎯       Route ${subIndex + 1}: ${subRoute.name} (active: ${subRoute.active})`);
+                    });
+                  }
+                });
+                
+                // Check the underlying communication module directly
+                const commModule = (model.connections as any)?.communicationModule;
+                if (commModule) {
+                  console.log('[Initialization] 🎯 CommunicationModule analysis:');
+                  console.log('[Initialization] 🎯   - Module type:', commModule.constructor?.name || 'unknown');
+                  console.log('[Initialization] 🎯   - Available methods:', Object.getOwnPropertyNames(commModule).filter(name => typeof commModule[name] === 'function'));
+                  
+                  // Check for route-related properties
+                  if (commModule.incomingRoutes) {
+                    console.log('[Initialization] 🎯   - Incoming routes count:', commModule.incomingRoutes.length);
+                  }
+                  if (commModule.catchAllRoutes) {
+                    console.log('[Initialization] 🎯   - CatchAll routes count:', commModule.catchAllRoutes.length);
+                  }
+                  if (commModule.incomingRoutesGroupIds) {
+                    console.log('[Initialization] 🎯   - Route group IDs:', commModule.incomingRoutesGroupIds);
+                  }
+                }
+                
+                // Test pairing availability by checking if PairingManager is accessible
+                const pairingManager = model.connections.pairing;
+                console.log('[Initialization] 🎯 PairingManager availability check:');
+                console.log('[Initialization] 🎯   - PairingManager exists:', !!pairingManager);
+                if (pairingManager) {
+                  console.log('[Initialization] 🎯   - PairingManager methods:', Object.getOwnPropertyNames(pairingManager).filter(name => typeof pairingManager[name] === 'function'));
+                  console.log('[Initialization] 🎯   - Active invitations:', pairingManager.activeInvitations?.length || 0);
+                }
+                
+              } catch (error) {
+                console.error('[Initialization] 🎯 Error in route analysis:', error);
+              }
+            }, 3000); // Wait 3 seconds for full route registration
+            
+            // Add comprehensive connection monitoring and debugging
+            console.log('[Initialization] 🌐 Setting up comprehensive connection monitoring...');
+            console.log('[Initialization] 🌐   - CommServer URL:', model.connections.config?.commServerUrl);
+            console.log('[Initialization] 🌐   - acceptUnknownPersons:', model.connections.config?.acceptUnknownPersons);
+            console.log('[Initialization] 🌐   - acceptUnknownInstances:', model.connections.config?.acceptUnknownInstances);
+            console.log('[Initialization] 🌐   - allowPairing:', model.connections.config?.allowPairing);
+            
+            // Monitor CommServer activity if available
+            if (model.connections.communicationModule) {
+              console.log('[Initialization] 🌐 CommServer module available, properties:', Object.keys(model.connections.communicationModule || {}));
+              
+              try {
+                const commModule = model.connections.communicationModule;
+                
+                // Monitor for any incoming messages/connections if available
+                if (commModule.onIncomingConnection) {
+                  commModule.onIncomingConnection.listen((details: any) => {
+                    console.log('[Initialization] 🌐 INCOMING COMMSERVER CONNECTION:', details);
+                  });
+                }
+                
+                if (commModule.onMessage) {
+                  commModule.onMessage.listen((message: any) => {
+                    console.log('[Initialization] 🌐 COMMSERVER MESSAGE RECEIVED:', message);
+                  });
+                }
+                
+                if (commModule.onError) {
+                  commModule.onError.listen((error: any) => {
+                    console.log('[Initialization] 🌐 COMMSERVER ERROR:', error);
+                  });
+                }
+              } catch (commError) {
+                console.log('[Initialization] 🌐 CommServer monitoring setup error:', commError);
+              }
+            } else {
+              console.log('[Initialization] 🌐 No communicationModule available');
+            }
+            
+            // Add monitoring for the key connection events that should trigger during pairing
+            console.log('[Initialization] 🌐 Setting up connection state monitoring...');
+            
+            // Monitor pairing-specific events from PairingManager
+            if (model.connections.pairing) {
+              console.log('[Initialization] 🌐 Setting up PairingManager event monitoring...');
+              
+              // Listen for incoming pairing attempts - this is the key event we need!
+              if (model.connections.pairing.onIncomingPairingRequest) {
+                model.connections.pairing.onIncomingPairingRequest.listen((request: any) => {
+                  console.log('[Initialization] 🚨🚨🚨 INCOMING PAIRING REQUEST DETECTED! 🚨🚨🚨');
+                  console.log('[Initialization] 🚨   - Request details:', request);
+                });
+              }
+              
+              // Listen for pairing success/failure
+              if (model.connections.pairing.onPairingSuccess) {
+                model.connections.pairing.onPairingSuccess.listen((result: any) => {
+                  console.log('[Initialization] 🎉 PAIRING SUCCESS!', result);
+                });
+              }
+              
+              if (model.connections.pairing.onPairingFailure) {
+                model.connections.pairing.onPairingFailure.listen((error: any) => {
+                  console.log('[Initialization] 💥 PAIRING FAILED:', error);
+                });
+              }
+              
+              // Listen for any unknown connection attempts (this covers the pairing flow)
+              // Note: onUnknownConnection might not exist on all ConnectionsModel versions
+              try {
+                if (model.connections.onUnknownConnection?.listen) {
+                  model.connections.onUnknownConnection.listen((connection: any) => {
+                    console.log('[Initialization] 🚨 UNKNOWN CONNECTION ATTEMPT - potential pairing!');
+                    console.log('[Initialization] 🚨   - Connection details:', {
+                      remotePersonId: connection.remotePersonId?.slice(0, 8) + '...',
+                      connectionType: connection.connectionType,
+                      protocolName: connection.protocolName,
+                      state: connection.state
+                    });
+                  });
+                } else {
+                  console.log('[Initialization] 🚨 onUnknownConnection not available on this ConnectionsModel');
+                }
+              } catch (unknownConnError) {
+                console.log('[Initialization] 🚨 Could not set up onUnknownConnection listener:', unknownConnError);
+              }
+            }
+            
+            // Monitor route changes - this should change when someone connects
+            try {
+              if (model.connections.onRoutesChange?.listen) {
+                model.connections.onRoutesChange.listen(() => {
+                  console.log('[Initialization] 🚨 ROUTES CHANGED - someone may be connecting!');
+                  try {
+                    const routes = model.connections.getRoutes?.() || [];
+                    console.log('[Initialization] 🚨   - Current routes count:', routes.length);
+                  } catch (error) {
+                    console.log('[Initialization] 🚨   - Error getting routes:', error);
+                  }
+                });
+              } else {
+                console.log('[Initialization] 🚨 onRoutesChange not available on this ConnectionsModel');
+              }
+            } catch (routesError) {
+              console.log('[Initialization] 🚨 Could not set up onRoutesChange listener:', routesError);
+            }
+            
+            // Monitor connection info changes - this should change when new connections appear
+            try {
+              if (model.connections.onConnectionsChange?.listen) {
+                model.connections.onConnectionsChange.listen(() => {
+                  console.log('[Initialization] 🚨 CONNECTIONS CHANGED - analyzing...');
+                  try {
+                    const connectionsInfo = model.connections.connectionsInfo();
+                    console.log('[Initialization] 🚨   - Total connections now:', connectionsInfo.length);
+                    connectionsInfo.forEach((info, index) => {
+                      console.log(`[Initialization] 🚨   - Connection ${index}:`, {
+                        type: info.connectionType,
+                        state: info.state,
+                        isConnected: info.isConnected,
+                        remotePersonId: info.remotePersonId?.slice(0, 8) + '...' || 'none'
+                      });
+                    });
+                  } catch (error) {
+                    console.log('[Initialization] 🚨   - Error analyzing connections:', error);
+                  }
+                });
+              } else {
+                console.log('[Initialization] 🚨 onConnectionsChange not available on this ConnectionsModel');
+              }
+            } catch (connectionsError) {
+              console.log('[Initialization] 🚨 Could not set up onConnectionsChange listener:', connectionsError);
+            }
+
+            // Try to access the CommunicationModule directly for more detailed connection debugging
+            try {
+              if (model.connections.communicationModule) {
+                console.log('[Initialization] 🔗 Accessing CommunicationModule for connection debugging');
+                const commModule = model.connections.communicationModule;
+                
+                // Monitor all incoming connections
+                if (commModule.onIncomingConnection?.listen) {
+                  commModule.onIncomingConnection.listen((connection: any) => {
+                    console.log('[Initialization] 🚨🚨🚨 NEW INCOMING CONNECTION!', {
+                      id: connection.id,
+                      state: connection.state,
+                      remoteInstanceId: connection.remoteInstanceId?.slice(0, 8) + '...',
+                      connectionType: connection.connectionType,
+                      timestamp: new Date().toISOString()
+                    });
+                  });
+                }
+
+                // Monitor connection state changes
+                if (commModule.onConnectionStateChange?.listen) {
+                  commModule.onConnectionStateChange.listen((connectionId: string, newState: string, oldState: string) => {
+                    console.log('[Initialization] 🔄 CONNECTION STATE CHANGE:', {
+                      connectionId,
+                      oldState,
+                      newState,
+                      timestamp: new Date().toISOString()
+                    });
+                  });
+                }
+
+                // Monitor connection closures
+                if (commModule.onConnectionClosed?.listen) {
+                  commModule.onConnectionClosed.listen((connectionId: string, reason: any) => {
+                    console.log('[Initialization] 💥 CONNECTION CLOSED:', {
+                      connectionId,
+                      reason,
+                      timestamp: new Date().toISOString()
+                    });
+                  });
+                }
+              }
+            } catch (commModuleError) {
+              console.log('[Initialization] 🚨 Could not access CommunicationModule for debugging:', commModuleError);
+            }
+            
+            console.log('[Initialization] ConnectionsModel initialized successfully after login');
+          } catch (error) {
+            console.error('[Initialization] Error initializing ConnectionsModel after login:', error);
+            throw error; // Don't continue if ConnectionsModel fails - pairing won't work
+          }
+        } else {
+          console.error('[Initialization] Model or connections not available for post-login initialization');
+        }
+        
         // Verify secret keys
         console.log('[Initialization] Verifying secret keys...');
         await verifySecretKeysAfterLogin();
@@ -526,7 +856,18 @@ export async function initializePlatform(): Promise<void> {
   try {
     console.log('[Initialization] Starting platform initialization');
     
-    // CRITICAL: Initialize crypto helpers FIRST (fixes "no PRNG" error)
+    // CRITICAL: Load Expo platform modules FIRST - this initializes WebSocket factory
+    console.log('[Initialization] Loading Expo platform modules (WebSocket, crypto, storage)...');
+    try {
+      // This is the missing piece! Load all Expo platform implementations
+      await import('@refinio/one.core/lib/system/load-expo.js');
+      console.log('[Initialization] ✅ Expo platform modules loaded successfully');
+    } catch (error) {
+      console.error('[Initialization] ❌ CRITICAL: Failed to load Expo platform modules:', error);
+      throw error; // This is critical - WebSocket won't work without this
+    }
+    
+    // CRITICAL: Initialize crypto helpers SECOND (fixes "no PRNG" error)
     console.log('[Initialization] Initializing crypto helpers...');
     try {
       await initCryptoHelpers();
@@ -536,8 +877,8 @@ export async function initializePlatform(): Promise<void> {
       throw error; // This is critical - pairing will fail without PRNG
     }
     
-    // CRITICAL: Initialize platform-specific features SECOND
-    console.log('[Initialization] Initializing platform-specific features (WebSocket, QUIC, etc.)');
+    // CRITICAL: Initialize platform-specific features THIRD
+    console.log('[Initialization] Initializing platform-specific features (QUIC, etc.)');
     try {
       const { initPlatform } = await import('../platform/init');
       await initPlatform();

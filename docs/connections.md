@@ -2,6 +2,56 @@
 
 This document describes the architecture and implementation of the network connections stack in Lama. The stack handles device discovery, connections to leute.one servers, and peer-to-peer communication.
 
+## ⚠️ **CURRENT PAIRING STATUS** ⚠️
+
+### **Working Configurations**
+- ✅ **edda.one ↔ edda.one**: Perfect bidirectional pairing
+- ✅ **edda.one creates invite → lama accepts**: Full pairing and CHUM sync
+- ✅ **lama → lama**: IOM (Instance of Mine) pairing works
+
+### **Known Issues**
+- ❌ **lama creates invite → edda.one accepts**: Connection setup fails
+  - **Problem**: edda.one cannot connect to lama-generated invitations
+  - **Impact**: Prevents lama from acting as pairing host for IOP (Instance of Person) connections
+  - **Status**: Under investigation - connection flow breaks before pairing handler is called
+
+### **Technical Analysis**
+
+#### **Root Cause Analysis**
+The asymmetric pairing behavior indicates a **lama-specific issue** when acting as invitation host:
+
+1. **PairingManager.createInvitation()** ✅ Works - invitation URL generated successfully
+2. **ConnectionsModel routing** ❌ Fails - incoming connections from edda.one don't reach lama's handlers
+3. **onUnknownConnection handler** ❌ Not triggered - no logs show incoming connection attempts
+
+#### **Key Discoveries**
+- **Timing Dependencies**: ConnectionsModel must be initialized **after login completion**, not during app startup
+- **Event Handler Registration**: `onPairingSuccess.listen()` vs incorrect `onPairingSuccess()` function call
+- **IOM vs IOP Distinction**: Different parameter patterns for `enableConnectionsToPerson()`
+  - **IOM**: `enableConnectionsToPerson(remotePersonId, localPersonId)` 
+  - **IOP**: `enableConnectionsToPerson(remotePersonId)` (no second parameter)
+
+#### **Implemented Fixes**
+1. **LeuteAccessRightsManager**: Moved creation to post-login handler ✅
+2. **ConnectionsModel**: Moved initialization to post-login handler ✅  
+3. **Event Handler Syntax**: Fixed `.listen()` method call ✅
+4. **IOM/IOP Logic**: Added proper distinction in `trustPairingKeys` ✅
+5. **onUnknownConnection**: Attempted to register handler via `leuteConnectionsModule` ✅
+
+#### **Remaining Issue**
+Despite all fixes, **no connection logs appear** when edda.one tries to connect to lama's invitation. This suggests:
+- Network routing issue specific to lama as host
+- Missing connection handler registration
+- Platform-specific networking limitation
+
+### **Next Steps**
+1. **Add comprehensive connection debugging** to trace exactly where the flow breaks
+2. **Compare working vs non-working scenarios** in detail
+3. **Verify network listener setup** in lama vs edda.one
+4. **Document working patterns** for future reference
+
+---
+
 ## Architecture Overview
 
 The network stack follows a layered architecture:
@@ -183,236 +233,82 @@ Detailed network settings screen with multiple tabs:
 
 ### Pairing Flow
 
-1. User requests a pairing invitation
-2. PairingService creates invitation through ConnectionsModel
-3. QR code is generated and displayed
-4. Another device scans the QR code
-5. ConnectionsModel validates and accepts the invitation
-6. Devices are paired and connection is established
+#### **Working Flow: edda.one → lama**
+1. ✅ edda.one creates invitation via `PairingManager.createInvitation()`
+2. ✅ lama connects to invitation via `PairingManager.connectUsingInvitation()`
+3. ✅ edda.one calls `PairingManager.acceptInvitation()` 
+4. ✅ Both sides emit `onPairingSuccess` with proper parameters
+5. ✅ `LeuteAccessRightsManager.trustPairingKeys()` called on both sides
+6. ✅ `enableConnectionsToPerson()` establishes CHUM connections
+7. ✅ CHUM sync transfers objects and completes pairing
+
+#### **Broken Flow: lama → edda.one**
+1. ✅ lama creates invitation via `PairingManager.createInvitation()`
+2. ❌ edda.one attempts to connect to lama's invitation - **FAILS HERE**
+3. ❌ No connection logs appear in lama
+4. ❌ lama's `onUnknownConnection` handler never triggered
+5. ❌ Pairing never completes
+
+### **Pairing Implementation Details**
+
+#### **LeuteAccessRightsManager Integration**
+```typescript
+// Post-login initialization (CRITICAL TIMING)
+if (model && !model.leuteAccessRightsManager) {
+  model.leuteAccessRightsManager = new LeuteAccessRightsManager(
+    model.channelManager,
+    model.connections,  // Must be initialized first
+    model.leuteModel
+  );
+}
+
+// Event handler registration
+connectionsModel.pairing.onPairingSuccess.listen(  // .listen() NOT direct call
+  LeuteAccessRightsManager.trustPairingKeys.bind(this, leuteModel.trust, connectionsModel)
+);
+```
+
+#### **IOM vs IOP Distinction**
+```typescript
+const isIOM = localPersonId.toString() === remotePersonId.toString();
+
+if (isIOM) {
+    // Same user's devices - provide localPersonId for bidirectional trust
+    await connectionsModel.enableConnectionsToPerson(remotePersonId, localPersonId);
+} else {
+    // Different users - only establish one-way connection  
+    await connectionsModel.enableConnectionsToPerson(remotePersonId);
+}
+```
 
 ## Connection Issues and Fixes
 
-After analyzing the connection flow, we've identified several issues that are preventing successful connections. This section outlines the problems and proposes solutions.
+### **Resolved Issues** ✅
 
-### Current Issues
+1. **Timing Dependencies**
+   - **Problem**: ConnectionsModel initialized too early (before login)
+   - **Fix**: Moved to post-login handler in initialization sequence
 
-1. **Service Registration Problem**
-   - DeviceSettingsService is not properly registered with the AppModel's services map
-   - When NetworkSettingsScreen tries to access it via `appModel.services?.get('deviceSettings')`, it returns null
-   - This forces fallback to hooks which don't properly update all state
+2. **Event Handler Syntax** 
+   - **Problem**: `onPairingSuccess()` called as function instead of `.listen()`
+   - **Fix**: Corrected to use proper event listener registration
 
-2. **State Synchronization Failure**
-   - After connecting to the commserver (switch), the connection state isn't properly propagated:
-     ```
-     Connection model state: {"newRoutesEnabled": true, "onlineState": true}
-     Network settings state: {"autoConnectEnabled": false, "discoveryEnabled": false, "leuteConnected": false}
-     ```
-   - NetworkSettingsService is unaware of the successful commserver connection
+3. **Access Rights Manager**
+   - **Problem**: Created before dependencies were ready
+   - **Fix**: Moved to post-login initialization after ConnectionsModel
 
-3. **Incomplete Connection Establishment**
-   - The app successfully connects to the commserver (switch) but fails to establish data paths:
-     ```
-     Active connections: 0
-     ```
-   - After commserver connection, no additional connections are being established
+4. **IOM/IOP Parameter Confusion**
+   - **Problem**: Always passed `localPersonId` to `enableConnectionsToPerson`
+   - **Fix**: Added logic to distinguish between same-user and different-user pairings
 
-4. **Missing Event Propagation**
-   - LeuteConnectService reports successful connection, but NetworkSettingsService isn't notified
-   - Events aren't flowing properly between service layers
+### **Outstanding Issues** ❌
 
-### Required Fixes
+1. **lama as Invitation Host**
+   - **Problem**: Incoming connections from edda.one don't reach lama's connection handlers
+   - **Evidence**: No debug logs show connection attempts
+   - **Status**: Network/routing issue - connection flow breaks before application layer
 
-1. **Fix DeviceSettingsService Registration**
-
-   ```typescript
-   // In AppModel.ts - make sure DeviceSettingsService is properly registered
-   
-   /**
-    * Initialize device settings service and register it with services map
-    */
-   private async initializeDeviceSettingsService(): Promise<void> {
-     try {
-       // Create device settings service
-       const deviceSettingsService = new DeviceSettingsService();
-       await deviceSettingsService.init();
-       
-       // Register with services map
-       this.services.set('deviceSettings', deviceSettingsService);
-       console.log('[AppModel] DeviceSettingsService registered successfully');
-     } catch (error) {
-       console.error('[AppModel] Failed to initialize DeviceSettingsService:', error);
-     }
-   }
-   
-   // Call this during AppModel initialization
-   public async init(): Promise<boolean> {
-     // Existing initialization code...
-     
-     // Initialize and register DeviceSettingsService
-     await this.initializeDeviceSettingsService();
-     
-     // Continue with other initialization...
-   }
-   ```
-
-2. **Improve State Synchronization**
-
-   ```typescript
-   // In NetworkSettingsService.ts - enhance synchronization to check LeuteConnectService directly
-   
-   /**
-    * Synchronize internal state with device settings and LeuteConnectService
-    */
-   private _syncWithDeviceSettings(): void {
-     try {
-       // Check device settings service first
-       const deviceSettingsAvailable = !!this._deviceSettingsService;
-       console.log(`[NetworkSettingsService] Device settings service available: ${deviceSettingsAvailable}`);
-       
-       // Even if device settings are unavailable, sync with LeuteConnectService
-       const leuteConnected = this._leuteConnectService.isConnected;
-       
-       // Get connection status directly from ConnectionsModel if possible
-       let onlineState = false;
-       const appModel = ModelService.getModel();
-       if (appModel?.connections) {
-         onlineState = !!appModel.connections.onlineState;
-       }
-       
-       // Log current state
-       console.log('[NetworkSettingsService] Current connection state:', {
-         leuteServiceConnected: leuteConnected,
-         connectionsModelOnline: onlineState
-       });
-       
-       // Force consistent state
-       if (leuteConnected && this.onNetworkStateChanged) {
-         console.log('[NetworkSettingsService] Forcing connection state update to:', leuteConnected);
-         this.onNetworkStateChanged.emit(leuteConnected);
-       }
-     } catch (error) {
-       console.error('[NetworkSettingsService] Error in _syncWithDeviceSettings:', error);
-     }
-   }
-   ```
-
-3. **Improve Connection Establishment**
-
-   ```typescript
-   // In NetworkSettingsScreen.tsx - after commserver connection success
-   
-   // After successful commserver connection
-   if (connectionSuccess) {
-     console.log('Attempting to establish data path connections...');
-     
-     try {
-       // Ensure connections are enabled
-       if (appModel.connections) {
-         appModel.connections.newRoutesEnabled = true;
-         
-         // Force token-based connection if needed
-         if (typeof appModel.connections.enableConnection === 'function' && connectionData.token) {
-           console.log('Using token to establish direct connection');
-           await appModel.connections.enableConnection(connectionData.token);
-         }
-         
-         // Attempt connection with other parameters
-         if (connectionData.publicKey && typeof appModel.connections.connectToPublicKey === 'function') {
-           console.log('Using public key to establish connection');
-           await appModel.connections.connectToPublicKey(connectionData.publicKey);
-         }
-       }
-     } catch (error) {
-       console.error('Error establishing data path connection:', error);
-     }
-   }
-   ```
-
-4. **Add Event Hooks Between Services**
-
-   ```typescript
-   // In LeuteConnectService.ts - ensure events propagate
-   
-   public async connect(): Promise<boolean> {
-     // Existing connect code...
-     
-     // If connection succeeds
-     if (connectionEstablished) {
-       this._isConnected = true;
-       
-       // Emit events with multiple attempts to ensure delivery
-       this.onConnectionStateChanged.emit(true);
-       
-       // Log to confirm event was emitted
-       console.log('[LeuteConnectService] Emitted onConnectionStateChanged(true)');
-       
-       // Force notification to NetworkSettingsService if available
-       try {
-         const networkSettingsService = require('./NetworkSettingsService').getNetworkSettingsService();
-         if (networkSettingsService) {
-           networkSettingsService.onNetworkStateChanged.emit(true);
-           console.log('[LeuteConnectService] Directly notified NetworkSettingsService of connection');
-         }
-       } catch (notifyError) {
-         console.error('[LeuteConnectService] Error notifying NetworkSettingsService:', notifyError);
-       }
-       
-       return true;
-     }
-     
-     return false;
-   }
-   ```
-
-### Implementation Plan
-
-1. **Phase 1: Service Registration**
-   - Fix AppModel to properly register DeviceSettingsService
-   - Add diagnostic logging to verify service registration
-   - Test service access from NetworkSettingsScreen
-
-2. **Phase 2: State Synchronization**
-   - Update NetworkSettingsService to properly sync with LeuteConnectService
-   - Enhance event handling to ensure state changes propagate
-   - Add redundant state checks to prevent inconsistencies
-
-3. **Phase 3: Connection Establishment**
-   - Update NetworkSettingsScreen to use all connection parameters from invitation
-   - Improve connection attempt sequence with proper logging
-   - Implement connection recovery if first attempt fails
-
-4. **Phase 4: Testing and Verification**
-   - Test full connection flow with diagnostic logging
-   - Verify state consistency between all services
-   - Add runtime verification checks to catch state inconsistencies
-
-### Deviation from Event-Driven Approach and Refactoring Plan
-
-**Current Deviation:**
-
-Analysis of the current `lama` codebase (`PairingService.ts` and `NetworkSettingsScreen.tsx`) has revealed a deviation from the intended event-driven connection handling described above and implemented in the reference `one.leute` application. Specifically:
-- `PairingService.acceptInvitation` includes an explicit retry loop with `setTimeout` delays (1 second) to repeatedly check `connectionsModel.connectionsInfo()` after initiating a connection via `connectUsingInvitation`. It also incorrectly marks success based solely on `connectionsModel.onlineState` even if no peer connections are active.
-- `NetworkSettingsScreen.tsx` implements a polling mechanism using `setTimeout` with increasing delays (5s, 10s, 20s) to monitor connection status after attempting an invitation acceptance.
-
-This approach violates the `delaysaredumb` rule, introduces unnecessary complexity, and masks potential underlying issues in the connection establishment process that should ideally be handled by `ConnectionsModel` events.
-
-**Refactoring Plan:**
-
-To align `lama` with the `one.leute` reference, the `delaysaredumb` rule, and best practices for using `ConnectionsModel`, the following refactoring will be performed:
-
-1.  **Remove Retries from `PairingService`:**
-    -   The `while` loop, associated `setTimeout`, and connection checking logic within `PairingService.acceptInvitation` will be removed.
-    -   The function will simply initiate the connection using `connectionsModel.pairing.connectUsingInvitation`.
-    -   Success/failure indication will rely entirely on events propagated from `ConnectionsModel`.
-
-2.  **Remove Polling from `NetworkSettingsScreen`:**
-    -   The `setTimeout`-based `checkConnectionStatus` loop will be removed from the invitation acceptance flow in `NetworkSettingsScreen.tsx`.
-    -   The UI will be updated to react *only* to state changes driven by events from `ConnectionsModel`, likely propagated through existing hooks (`useConnection`, `useNetworkSettings`) and services (`LeuteConnectService`, `NetworkSettingsService`).
-
-3.  **Verify Event Propagation:**
-    -   Ensure that `ConnectionsModel` events (e.g., `onConnectionsChange`, `onOnlineStateChange`) are correctly listened to by the relevant services (`LeuteConnectService`) and hooks (`useConnection`), and that these updates reliably propagate to the UI components to reflect the true connection status without manual polling.
-
-This refactoring aims to simplify the connection logic, improve reliability by relying on the core model's events, and adhere to the project's development principles.
+### **Current Investigation**
 
 ## Implementation Guidelines
 

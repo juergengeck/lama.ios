@@ -1113,32 +1113,32 @@ export const Chat: React.FC<ChatProps> = ({
           style={styles.fullFlex}
         >
           {/* Main message area */}
-          <MessageList
-            ref={messageListRef}
-            messages={messages.map(msg => ({
-              ...msg,
-              messageRef: msg.messageRef ? {
-                ...msg.messageRef,
-                // Clean AI message text
-                text: processMessageText(msg)
-              } : msg.messageRef
-            }))}
-            myPersonId={myPersonId}
-            onLoadMore={loadNextBatch}
-            isGenerating={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
-            emptyMessage={error || tMessages('empty')}
-            loadingMessage={isGenerating ? tMessages('generating') : tMessages('loading')}
-            contentContainerStyle={{ 
-              paddingTop: showTopicName ? 10 : 5,
-              paddingBottom: insets.bottom + 80,
-            }}
-            onShowSignatures={handleShowSignatures}
-            onScrollPositionChange={handleScrollPositionChange}
-            autoScrollToBottom={shouldAutoScroll}
-            inputHeight={inputMeasurements.current.height || 60}
-            getSenderName={getSenderName}
-            isGroupChat={isGroupChat}
-          />
+            <MessageList
+              ref={messageListRef}
+              messages={messages.map(msg => ({
+                ...msg,
+                messageRef: msg.messageRef ? {
+                  ...msg.messageRef,
+                  // Clean AI message text
+                  text: processMessageText(msg)
+                } : msg.messageRef
+              }))}
+              myPersonId={myPersonId}
+              onLoadMore={loadNextBatch}
+              isGenerating={(loading && !isInitialLoadComplete) || isProcessing || isGenerating}
+              emptyMessage={error || tMessages('empty')}
+              loadingMessage={isGenerating ? tMessages('generating') : tMessages('loading')}
+              contentContainerStyle={{ 
+                paddingTop: showTopicName ? 10 : 5,
+                paddingBottom: insets.bottom + 80,
+              }}
+              onShowSignatures={handleShowSignatures}
+              onScrollPositionChange={handleScrollPositionChange}
+              autoScrollToBottom={shouldAutoScroll}
+              inputHeight={inputMeasurements.current.height || 60}
+              getSenderName={getSenderName}
+              isGroupChat={isGroupChat}
+            />
           
           {/* Scroll to bottom button - only shows when not at bottom */}
           {!isAtBottom && (

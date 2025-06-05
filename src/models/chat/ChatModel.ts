@@ -609,24 +609,24 @@ export class ChatModel {
       this.onLoadingStateChanged.emit(true);
       
       // Use channelManager directly for all chats - treat LLMs as regular Persons
-      const messageObjects = await this.channelManager.getObjectsWithType('ChatMessage' as any, {
-        channelId: this.currentTopicId,
-        orderBy: Order.Descending,
-        limit: limit,
-        before: beforeTimestamp ? new Date(beforeTimestamp) : undefined
-      } as any);
-      
+        const messageObjects = await this.channelManager.getObjectsWithType('ChatMessage' as any, {
+          channelId: this.currentTopicId,
+          orderBy: Order.Descending,
+          limit: limit,
+          before: beforeTimestamp ? new Date(beforeTimestamp) : undefined
+        } as any);
+        
       console.log(`[ChatModel] Loaded ${messageObjects.length} additional messages from channelManager`);
-      
-      // Process and add these messages
-      if (messageObjects.length > 0) {
-        await this.refreshMessages(); // Use existing refresh logic
-        return true;
-      }
-      
-      // No more messages
-      this._hasMoreMessages = false;
-      return false;
+        
+        // Process and add these messages
+        if (messageObjects.length > 0) {
+          await this.refreshMessages(); // Use existing refresh logic
+          return true;
+        }
+        
+        // No more messages
+        this._hasMoreMessages = false;
+        return false;
     } catch (error) {
       console.error('[ChatModel] Error loading next batch of messages:', error);
       return false;
@@ -657,10 +657,10 @@ export class ChatModel {
     // External AI services should mark their messages with AI certificates
     // The detection happens at the message level, not sender level
     const isAI = false;
-    
-    // Cache the result before returning
-    this.aiSenderCache.set(senderIdStr, isAI);
-    return isAI;
+      
+      // Cache the result before returning
+      this.aiSenderCache.set(senderIdStr, isAI);
+      return isAI;
   }
 
   /**

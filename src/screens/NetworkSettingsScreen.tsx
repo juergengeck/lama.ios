@@ -128,6 +128,7 @@ export const NetworkSettingsScreen: React.FC = () => {
   const [isInvitePersonVisible, setIsInvitePersonVisible] = useState(false);
   const [inviteQRData, setInviteQRData] = useState<string | null>(null);
   const [isGeneratingInvite, setIsGeneratingInvite] = useState(false);
+  const [invitationType, setInvitationType] = useState<'person' | 'device'>('person');
   
   // QR Scanner state
   const [isQRScannerVisible, setIsQRScannerVisible] = useState(false);
@@ -291,10 +292,48 @@ export const NetworkSettingsScreen: React.FC = () => {
     }
   };
   
+  // Generate IOM (Instance of Mine) invitation for user's own devices
+  const generateDeviceInvitation = async () => {
+    setIsGeneratingInvite(true);
+    try {
+      const { ModelService } = await import('../services/ModelService');
+      const appModel = ModelService.getModel();
+      
+      if (!appModel || !appModel.leuteModel) {
+        throw new Error('LeuteModel not available');
+      }
+
+      if (!appModel.inviteManager) {
+        throw new Error('InviteManager not available - app may not be fully initialized');
+      }
+      
+      // Generate invitation URL for IOM (same user's devices)
+      // Note: This uses the same invitation mechanism, but when the same user's device connects,
+      // it will be treated as IOM (Instance of Mine) rather than IOP (Instance of Person)
+      const inviteUrl = await appModel.inviteManager.generateInvitationUrl();
+      setInviteQRData(inviteUrl);
+      console.log('[NetworkSettings] Generated IOM invitation URL for device pairing');
+      
+    } catch (error) {
+      console.error('[NetworkSettings] Failed to generate device invitation:', error);
+      Alert.alert('Error', 'Failed to generate device invitation. Please try again.');
+    } finally {
+      setIsGeneratingInvite(false);
+    }
+  };
+  
   // Handle add person button press
   const handleAddPersonPress = () => {
+    setInvitationType('person');
     setIsInvitePersonVisible(true);
     generatePersonInvitation();
+  };
+  
+  // Handle add device button press (IOM invitation)
+  const handleAddDevicePress = () => {
+    setInvitationType('device');
+    setIsInvitePersonVisible(true); // Reuse the same modal for consistency
+    generateDeviceInvitation();
   };
   
   // Copy invitation data to clipboard
@@ -491,12 +530,17 @@ export const NetworkSettingsScreen: React.FC = () => {
             >
               <Ionicons name="close" size={28} color="#007aff" />
             </TouchableOpacity>
-            <Text style={styles.inviteModalTitle}>Invite Person</Text>
+            <Text style={styles.inviteModalTitle}>
+              {invitationType === 'person' ? 'Invite Person' : 'Add Device'}
+            </Text>
           </View>
           
           <ScrollView style={styles.inviteModalContent}>
             <Text style={styles.inviteDescription}>
-              Share this QR code or invitation link with someone to add them to your network. They can scan the QR code or click the link to connect.
+              {invitationType === 'person' 
+                ? 'Share this QR code or invitation link with someone to add them to your network. They can scan the QR code or click the link to connect.'
+                : 'Use this QR code or invitation link to add another device of yours to your network. Scan this with your other device or share the link to yourself.'
+              }
             </Text>
             
             {isGeneratingInvite ? (
@@ -513,13 +557,16 @@ export const NetworkSettingsScreen: React.FC = () => {
                   backgroundColor="#fff"
                 />
                 <Text style={styles.inviteInstructions}>
-                  Have the person scan this QR code with their camera or QR scanner app
+                  {invitationType === 'person'
+                    ? 'Have the person scan this QR code with their camera or QR scanner app'
+                    : 'Scan this QR code with your other device or share the link to yourself'
+                  }
                 </Text>
                 
                 <View style={styles.buttonRow}>
                   <TouchableOpacity 
                     style={styles.regenerateButton}
-                    onPress={generatePersonInvitation}
+                    onPress={invitationType === 'person' ? generatePersonInvitation : generateDeviceInvitation}
                   >
                     <Text style={styles.regenerateButtonText}>Generate New Code</Text>
                   </TouchableOpacity>
@@ -538,7 +585,7 @@ export const NetworkSettingsScreen: React.FC = () => {
                 <Text style={styles.inviteErrorText}>Failed to generate invitation code</Text>
                 <TouchableOpacity 
                   style={styles.retryButton}
-                  onPress={generatePersonInvitation}
+                  onPress={invitationType === 'person' ? generatePersonInvitation : generateDeviceInvitation}
                 >
                   <Text style={styles.retryButtonText}>Try Again</Text>
                 </TouchableOpacity>
@@ -865,9 +912,9 @@ export const NetworkSettingsScreen: React.FC = () => {
             <View style={styles.buttonContainer}>
               <TouchableOpacity 
                 style={styles.addButton}
-                onPress={() => router.push(routes.screens.deviceList)}
+                onPress={handleAddDevicePress}
               >
-                <Text style={styles.addButtonText}>MANAGE DEVICES</Text>
+                <Text style={styles.addButtonText}>ADD DEVICE</Text>
               </TouchableOpacity>
             </View>
           );

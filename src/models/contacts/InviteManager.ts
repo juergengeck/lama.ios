@@ -54,7 +54,7 @@ const defaultAvatarBase64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAA
 const INVITE_CONFIG = {
   BASE_URL: 'https://edda.one',
   INVITE_PATH: '/invites/invitePartner/',
-  INVITE_PARAMS: '?invited=true'
+  INVITE_PARAMS: '?invited=true'  // CRITICAL: Match edda.one's exact format
 };
 
 /**
@@ -306,11 +306,28 @@ export class InviteManager {
       
       // Create an invitation using the PairingManager
       console.log('[InviteManager] 🎯 Calling PairingManager.createInvitation()...');
+      
+      // CRITICAL: Check if we're properly online and listening before creating invitation
+      console.log('[InviteManager] 🔍 Pre-invitation checks:');
+      console.log('  - ConnectionsModel online:', appModel.connections.onlineState);
+      console.log('  - Total connections:', appModel.connections.connectionsInfo ? appModel.connections.connectionsInfo(undefined).length : 'unknown');
+      console.log('  - Accept incoming connections:', appModel.connections.acceptIncomingConnections);
+      console.log('  - Allow pairing:', appModel.connections.allowPairing);
+      
       const invitation = await appModel.connections.pairing.createInvitation();
       
       if (!invitation) {
         throw new Error('Failed to create invitation via PairingManager');
       }
+      
+      // CRITICAL: Verify that invitation contains valid listener information
+      console.log('[InviteManager] 🔍 Post-invitation verification:');
+      console.log('  - Invitation publicKey matches current listening key?', invitation.publicKey);
+      console.log('  - CommServer URL in invitation:', invitation.url);
+      
+      // Add a small delay to ensure routes are fully established
+      console.log('[InviteManager] ⏱️  Giving time for routes to establish...');
+      await new Promise(resolve => setTimeout(resolve, 1000));
       
       console.log('[InviteManager] Generated invitation object:', {
         hasToken: !!invitation.token,
