@@ -134,11 +134,35 @@ export default function InviteScreen() {
     
     if (inviteUrl) {
       try {
-        await Clipboard.setStringAsync(inviteUrl);
-        console.log('[InviteScreen] Successfully copied to clipboard:', inviteUrl.substring(0, 50) + '...');
+        // Enhanced debugging for copy issues
+        console.log('[InviteScreen] 🔍 COPY DEBUG - Full URL details:');
+        console.log('  - URL length:', inviteUrl.length);
+        console.log('  - URL starts with:', inviteUrl.substring(0, 50));
+        console.log('  - URL ends with:', inviteUrl.substring(inviteUrl.length - 50));
+        console.log('  - Contains hash (#):', inviteUrl.includes('#'));
+        console.log('  - Hash position:', inviteUrl.indexOf('#'));
         
-        // Show user feedback that copy was successful
-        Alert.alert('Copied!', 'Invitation link copied to clipboard.');
+        // Perform the copy operation
+        await Clipboard.setStringAsync(inviteUrl);
+        
+        // Immediately verify what was actually copied
+        const copiedContent = await Clipboard.getStringAsync();
+        console.log('[InviteScreen] 🔍 COPY VERIFICATION:');
+        console.log('  - Copied length:', copiedContent.length);
+        console.log('  - Copied starts with:', copiedContent.substring(0, 50));
+        console.log('  - Copied ends with:', copiedContent.substring(copiedContent.length - 50));
+        console.log('  - Copy matches original:', copiedContent === inviteUrl ? '✅ YES' : '❌ NO');
+        
+        if (copiedContent !== inviteUrl) {
+          console.error('[InviteScreen] ❌ COPY CORRUPTION DETECTED!');
+          console.error('  - Original URL:', inviteUrl);
+          console.error('  - Copied content:', copiedContent);
+          Alert.alert('Copy Warning', 'The copied link may be corrupted. Please try generating a new code.');
+        } else {
+          console.log('[InviteScreen] ✅ Copy verification successful');
+          Alert.alert('Copied!', 'Invitation link copied to clipboard.');
+        }
+        
       } catch (error) {
         console.error('[InviteScreen] Failed to copy to clipboard:', error);
         Alert.alert('Error', 'Failed to copy invitation link.');

@@ -284,7 +284,10 @@ export class NetworkSettingsService {
     try {
       // Use the actual pairing property and its createInvitation method
       if (appModel?.connections?.pairing && typeof appModel.connections.pairing.createInvitation === 'function') {
-        return await appModel.connections.pairing.createInvitation(expirationMs);
+        // FIXED: Pass myPersonId as first parameter, not expirationMs
+        // PairingManager.createInvitation signature: (myPersonId, token)
+        const myPersonId = await appModel.leuteModel.myMainIdentity();
+        return await appModel.connections.pairing.createInvitation(myPersonId);
       }
       return null;
     } catch (error) {

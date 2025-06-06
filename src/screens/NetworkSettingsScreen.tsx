@@ -111,9 +111,13 @@ const UDPDiagnosticsComponent = ({ maxPackets = 100 }: { maxPackets?: number }) 
   );
 };
 
-export const NetworkSettingsScreen: React.FC = () => {
+interface NetworkSettingsScreenProps {
+  initialTab?: 'discovery' | 'connection' | 'advanced' | 'diagnostics';
+}
+
+export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ initialTab = 'discovery' }) => {
   const { t } = useTranslation();
-  const [activeTab, setActiveTab] = useState<'discovery' | 'connection' | 'advanced' | 'diagnostics'>('discovery');
+  const [activeTab, setActiveTab] = useState<'discovery' | 'connection' | 'advanced' | 'diagnostics'>(initialTab);
   const [diagnosticsResult, setDiagnosticsResult] = useState<any>(null);
   const router = useRouter();
   

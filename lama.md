@@ -2619,3 +2619,192 @@ The pairing process between Lama and one.leute follows a specific sequence:
 - **State Verification**: Check connection objects and event emissions
 - **Performance Monitoring**: Track timing for connection establishment
 - **Logging Strategy**: Use structured logging with clear phase indicators
+
+# Connections & Pairing in ONE Architecture
+
+## Overview
+
+ONE uses a sophisticated pairing protocol that establishes secure peer-to-peer connections between instances. This document explains how pairing works in the ONE ecosystem and specifically in lama.one.
+
+## Architecture Components
+
+### ConnectionsModel
+- **Purpose**: Main orchestrator for connection management
+- **Location**: `@refinio/one.models/lib/models/ConnectionsModel.ts`
+- **Responsibilities**:
+  - Manages incoming/outgoing connections
+  - Routes connections based on `connectionRoutesGroupName`
+  - Handles catch-all routes for unknown peers (pairing)
+  - Delegates pairing to PairingManager
+
+### ConnectionRouteManager
+- **Purpose**: Low-level connection routing and WebSocket management
+- **Location**: `@refinio/one.models/src/misc/ConnectionEstablishment/ConnectionRouteManager.ts`
+- **Key Fix Applied**:
+  ```typescript
+  // FIXED: Catch-all connections now properly route to pairing
+  this.onConnectionViaCatchAll.emit(conn, localPublicKey, remotePublicKey, 'pairing', false);
+  ```
+
+### PairingManager
+- **Purpose**: Handles the actual pairing protocol
+- **Location**: `@refinio/one.models/src/misc/ConnectionEstablishment/PairingManager.ts`
+- **Key Methods**:
+  - `createInvitation()`: Creates invitation with token + publicKey + CommServer URL
+  - `connectUsingInvitation()`: Connects to remote instance using invitation
+  - `acceptInvitation()`: Accepts incoming pairing connection
+
+## Pairing Flow (Detailed)
+
+### Phase 1: Invitation Creation (Inviting Side)
+1. **User initiates pairing** (e.g., "Create Invitation" in lama.one)
+2. **PairingManager.createInvitation()** called:
+   ```typescript
+   const invitation = await pairing.createInvitation();
+   // Returns: { token: "secret", publicKey: "hex", url: "wss://comm10.dev.refinio.one" }
+   ```
+3. **Token stored** in `activeInvitations` map with expiration timer
+4. **QR code/URL generated** containing invitation data
+5. **Catch-all routes enabled** to listen for incoming connections
+
+### Phase 2: Connection Establishment (Accepting Side)
+1. **User scans QR/clicks URL** on accepting device
+2. **Connection initiated** to `invitation.url` using `invitation.publicKey`
+3. **Transport layer** establishes WebSocket + encryption
+4. **ConnectionRouteManager** receives connection:
+   ```typescript
+   // Routes to catch-all handler since remote peer is unknown
+   const isCatchAllRoute = this.catchAllRoutes.has(localPublicKey);
+   if (isCatchAllRoute) {
+     this.onConnectionViaCatchAll.emit(conn, localPublicKey, remotePublicKey, 'pairing', false);
+   }
+   ```
+5. **ConnectionsModel** receives catch-all connection and routes to pairing:
+   ```typescript
+   if (connectionRoutesGroupName === 'pairing') {
+     await this.pairing.acceptInvitation(conn, localPersonId, localInstanceId, remotePersonId, remoteInstanceId);
+   }
+   ```
+
+### Phase 3: Authentication & Identity Exchange
+1. **PairingManager.acceptInvitation()** on inviting side:
+   - Waits for `authentication_token` message
+   - Validates token against `activeInvitations`
+   - Sends local identity (OneInstanceEndpoint)
+   - Receives remote identity
+   
+2. **PairingManager.connectUsingInvitation()** on accepting side:
+   - Sends `authentication_token` from invitation
+   - Receives remote identity  
+   - Sends local identity
+   - Both sides exchange OneInstanceEndpoint objects
+
+### Phase 4: Profile & Contact Creation
+1. **Identity conversion** happens via `convertIdentityToProfile()`:
+   ```typescript
+   // Creates Person object if doesn't exist
+   const personHash = await storeIdObject({ $type$: 'Person', email: identity.personEmail });
+   
+   // Creates Profile using ProfileModel.constructWithNewProfile()
+   const profile = await ProfileModel.constructWithNewProfile(
+     personId, owner, profileId, [oneInstanceEndpoint], [signKeyDescriptor]
+   );
+   ```
+
+2. **Trust establishment**:
+   ```typescript
+   await leuteModel.trust.certify('TrustKeysCertificate', { profile: profile.loadedVersion });
+   ```
+
+3. **Pairing success event** emitted:
+   ```typescript
+   this.onPairingSuccess.emit(initiatedLocally, localPersonId, localInstanceId, remotePersonId, remoteInstanceId, token);
+   ```
+
+### Phase 5: Contact Integration (App-Specific)
+1. **LeuteAccessRightsManager** receives pairing success event
+2. **Someone object created** to represent the contact:
+   ```typescript
+   const someone = await SomeoneModel.constructWithNewSomeone(someoneId, profileIdHash);
+   await someone.addIdentity(personId);
+   ```
+3. **Contact added** to LeuteModel:
+   ```typescript
+   await leuteModel.addSomeoneElse(someone.idHash);
+   ```
+4. **Access rights granted** for data sync
+
+## Connection Types & Routing
+
+### connectionRoutesGroupName Values
+- **`'pairing'`**: One-time authentication flow for unknown peers
+- **`'chum'`**: Ongoing data sync for known contacts  
+- **`'debug'`**: Debug protocol connections
+
+### Route Types
+- **Regular routes**: For known peers (Person/Instance combinations)
+- **Catch-all routes**: For unknown peers (pairing invitations)
+
+## Key Objects & Relationships
+
+### Person → Profile → Someone Chain
+```
+Person (Identity)
+  ↓ (creates)
+Profile (Public profile data + communication endpoints)
+  ↓ (creates)  
+Someone (Contact representation in UI)
+  ↓ (adds to)
+LeuteModel.contacts (Contact list)
+```
+
+### Data Flow
+```
+Invitation QR Code → WebSocket Connection → Authentication → Identity Exchange → Profile Creation → Someone Creation → Contact Added
+```
+
+## Error Patterns & Debugging
+
+### Common Issues
+
+1. **"No Set of accessible hashes found for person X"**
+   - **Cause**: Access rights not properly set up for remote Person
+   - **Fix**: Ensure LeuteAccessRightsManager properly handles pairing success
+   - **Debug**: Check if Person/Profile/Someone chain was completed
+
+2. **Connection hangs during handover**
+   - **Cause**: Connection routing misconfiguration
+   - **Fix**: Verify catch-all routes are enabled and connectionRoutesGroupName='pairing'
+   - **Debug**: Check ConnectionRouteManager logs
+
+3. **Token validation fails**
+   - **Cause**: Token expired or invitation URL corrupted
+   - **Fix**: Generate fresh invitation, check expiration duration
+   - **Debug**: Verify token in PairingManager.activeInvitations
+
+### Debug Logging
+Enable comprehensive connection debugging:
+```typescript
+// Environment variables for debugging
+process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'true';
+process.env.ONE_MODELS_PAIRING_DEBUG = 'true';
+process.env.ONE_MODELS_CONNECTION_DEBUG = 'true';
+```
+
+## Current Status (lama.one)
+
+### ✅ Fixed Issues
+- **Catch-all route detection**: ConnectionRouteManager now properly identifies catch-all connections
+- **Pairing route name**: Fixed empty string → 'pairing' in onConnectionViaCatchAll.emit()
+- **Connection establishment**: Transport layer works correctly
+
+### ❌ Current Issue  
+- **Access rights setup**: After successful pairing, the remote Person lacks proper access rights
+- **Root cause**: Access rights not being granted during Person/Profile/Someone creation
+- **Next fix**: Ensure LeuteAccessRightsManager properly processes onPairingSuccess events
+
+### Architecture Notes
+- **one.core**: Handles low-level WebSocket connections and encryption
+- **one.models**: Handles high-level connection management and pairing protocols
+- **Pairing is stateful**: Uses tokens and active invitation tracking
+- **Security**: All connections are end-to-end encrypted with key exchange

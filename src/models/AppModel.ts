@@ -293,7 +293,8 @@ export class AppModel implements Model {
             allowPairing: true,
             allowDebugRequests: true,
             pairingTokenExpirationDuration: 60000 * 15, // 15 minute invitation timeout
-            establishOutgoingConnections: true
+            establishOutgoingConnections: true,
+            newRoutesEnabled: true  // CRITICAL: Ensure catch-all routes are enabled for pairing
         });
         console.log('[AppModel] ConnectionsModel created successfully');
         
@@ -426,7 +427,9 @@ export class AppModel implements Model {
         this.blacklistModel = new BlacklistModel();
         
         // Create InviteManager after LeuteModel is set up
-        this.inviteManager = new InviteManager(this.leuteModel);
+        this.inviteManager = new InviteManager();
+        this.inviteManager.setLeuteModel(this.leuteModel);
+        this.inviteManager.setAppModel(this);
     }
 
     /**
@@ -589,20 +592,30 @@ export class AppModel implements Model {
         };
         console.log('[AppModel] Groups prepared for access rights manager');
         
-        // 12. NOTE: LeuteAccessRightsManager creation moved to onLogin handler (after login completion)
+        // 12. NOTE: ConnectionsModel initialization moved to post-login handler
+        // ConnectionsModel requires user identity and authentication to be fully established
+        console.log('[AppModel] ConnectionsModel will be initialized after login completion (requires user identity)');
+        
+        // 13. NOTE: LeuteAccessRightsManager creation moved to onLogin handler (after login completion)
         // Access rights managers can only be created/initialized after login is complete
         console.log('[AppModel] LeuteAccessRightsManager will be created after login completion');
-        
-        // 13. NOTE: ConnectionsModel initialization also moved to post-login handler
-        // ConnectionsModel requires user to be logged in before initialization
-        console.log('[AppModel] ConnectionsModel will be initialized after login completion');
         
         // 14. Create system topics
         if (!(await this.createSystemTopics())) {
             throw new Error('System topics creation failed - app cannot function without working topics');
         }
         
-        // 15. Initialize AIAssistantModel
+        // 15. Initialize InviteManager
+        try {
+            console.log('[AppModel] Initializing InviteManager');
+            await this.inviteManager.init();
+            console.log('[AppModel] InviteManager initialized successfully');
+        } catch (error) {
+            console.error('[AppModel] Error initializing InviteManager:', error);
+            // Continue despite InviteManager initialization failure
+        }
+
+        // 16. Initialize AIAssistantModel
         try {
             console.log('[AppModel] Initializing AIAssistantModel');
             await this.initializeAIAssistantModel();
@@ -612,13 +625,13 @@ export class AppModel implements Model {
             // Continue despite AIAssistantModel initialization failure
         }
         
-        // 16. Complete initialization
+        // 17. Complete initialization
         console.log('[AppModel] Completing initialization');
         this.state.triggerEvent('init');
         this.isInitialized = true;
         console.log('[AppModel] Initialization completed, state:', this.state.currentState);
         
-        // 17. Initialize device components
+        // 18. Initialize device components
         this._deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
         this._deviceDiscoveryModel.setQuicModel(this.quicModel);
         await this.setDeviceDiscoveryIdentity();
@@ -1808,78 +1821,7 @@ export class AppModel implements Model {
      * Wait for ConnectionsModel to be fully ready with catch-all connections established
      * This ensures that the CommServer registration is complete before generating invitations
      */
-    private async waitForConnectionsModelReady(timeoutMs: number = 10000): Promise<boolean> {
-        console.log('[AppModel] 🕐 Waiting for ConnectionsModel to establish catch-all connections...');
-        
-        const startTime = Date.now();
-        
-        return new Promise((resolve, reject) => {
-            const checkInterval = 500; // Check every 500ms
-            let attempts = 0;
-            const maxAttempts = Math.floor(timeoutMs / checkInterval);
-            
-            const checkReady = () => {
-                attempts++;
-                const elapsed = Date.now() - startTime;
-                
-                try {
-                    // Check if online
-                    if (!this.connections.onlineState) {
-                        console.log(`[AppModel] 🕐 Attempt ${attempts}/${maxAttempts}: ConnectionsModel not online yet (${elapsed}ms)`);
-                        
-                        if (attempts >= maxAttempts) {
-                            console.log('[AppModel] ❌ Timeout waiting for ConnectionsModel to go online');
-                            resolve(false);
-                            return;
-                        }
-                        
-                        setTimeout(checkReady, checkInterval);
-                        return;
-                    }
-                    
-                    // Check for catch-all connections
-                    const connectionsInfo = this.connections.connectionsInfo(undefined);
-                    const catchAllConnections = connectionsInfo.filter((info: any) => info.isCatchAll);
-                    
-                    if (catchAllConnections.length === 0) {
-                        console.log(`[AppModel] 🕐 Attempt ${attempts}/${maxAttempts}: No catch-all connections yet (${elapsed}ms)`);
-                        console.log(`[AppModel] 🕐   - Total connections: ${connectionsInfo.length}`);
-                        
-                        if (attempts >= maxAttempts) {
-                            console.log('[AppModel] ❌ Timeout waiting for catch-all connections');
-                            resolve(false);
-                            return;
-                        }
-                        
-                        setTimeout(checkReady, checkInterval);
-                        return;
-                    }
-                    
-                    // Success! We have catch-all connections
-                    console.log(`[AppModel] ✅ ConnectionsModel fully ready after ${elapsed}ms`);
-                    console.log(`[AppModel] ✅   - Online: ${this.connections.onlineState}`);
-                    console.log(`[AppModel] ✅   - Total connections: ${connectionsInfo.length}`);
-                    console.log(`[AppModel] ✅   - Catch-all connections: ${catchAllConnections.length}`);
-                    
-                    resolve(true);
-                    
-                } catch (error) {
-                    console.log(`[AppModel] ❌ Error checking ConnectionsModel ready state: ${error}`);
-                    
-                    if (attempts >= maxAttempts) {
-                        console.log('[AppModel] ❌ Timeout due to repeated errors');
-                        resolve(false);
-                        return;
-                    }
-                    
-                    setTimeout(checkReady, checkInterval);
-                }
-            };
-            
-            // Start checking
-            checkReady();
-        });
-    }
+
 
     /**
      * Debug keychain state and crypto API creation
@@ -1974,7 +1916,7 @@ export class AppModel implements Model {
             });
             
             // Check connections
-            const connectionsInfo = this.connections.connectionsInfo(undefined);
+            const connectionsInfo = this.connections.connectionsInfo();
             console.log('  - Total connections:', connectionsInfo.length);
             
             const catchAllConnections = connectionsInfo.filter((info: any) => info.isCatchAll);
@@ -2051,7 +1993,7 @@ export class AppModel implements Model {
             console.log('  - CommServer URL:', this.connections.config?.commServerUrl);
             
             // Check connections info
-            const connectionsInfo = this.connections.connectionsInfo(undefined);
+            const connectionsInfo = this.connections.connectionsInfo();
             console.log('  - Total connections:', connectionsInfo.length);
             
             // Check for catch-all connections specifically
@@ -2075,7 +2017,7 @@ export class AppModel implements Model {
                 console.log('  - ConnectionsModel should auto-manage connections after init()');
                 
                 // Check current state
-                const newConnectionsInfo = this.connections.connectionsInfo(undefined);
+                const newConnectionsInfo = this.connections.connectionsInfo();
                 console.log('  - Current connections info count:', newConnectionsInfo.length);
                 console.log('  - ConnectionsModel onlineState:', this.connections.onlineState);
             }
@@ -2148,27 +2090,27 @@ export class AppModel implements Model {
                 console.warn('[AppModel] Could not set up debug package override:', debugError);
             }
             
-            // Use the messageBusModule for MessageBus debugging
+            // Use the messageBusModule for MessageBus debugging (FOCUSED MODE)
             if (messageBusModule && typeof messageBusModule.createMessageBus === 'function') {
                 const debugBus = messageBusModule.createMessageBus('lama-debug');
                 
-                // Listen for all possible message types that one.models might send
-                const messageTypes = ['log', 'debug', 'error', 'warn', 'info', 'trace'];
+                // Only listen for important message types, not the noisy ones
+                const messageTypes = ['error', 'warn']; // Skip 'log', 'debug', 'info', 'trace' - too noisy
                 messageTypes.forEach(type => {
                     debugBus.on(type, (...args: unknown[]) => {
-                        console.log(`[ONE_MODELS_BUS_${type.toUpperCase()}]`, ...args);
+                        // Only log connection-related messages
+                        const message = args.join(' ').toLowerCase();
+                        if (message.includes('connection') || 
+                            message.includes('pairing') || 
+                            message.includes('access') ||
+                            message.includes('topic') ||
+                            message.includes('someone')) {
+                            console.log(`[ONE_MODELS_BUS_${type.toUpperCase()}]`, ...args);
+                        }
                     });
                 });
                 
-                // Listen for any message type using a wildcard pattern
-                const originalOn = debugBus.on.bind(debugBus);
-                debugBus.on = function(event: string, callback: Function) {
-                    // Log what events are being registered
-                    console.log(`[AppModel] MessageBus listener registered for: ${event}`);
-                    return originalOn(event, callback);
-                };
-                
-                console.log('[AppModel] MessageBus debug listeners configured');
+                console.log('[AppModel] MessageBus focused debug listeners configured (errors & warnings only)');
             }
             
             // Import and configure one.core logging if available

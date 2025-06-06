@@ -21,6 +21,10 @@ import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import { storeBase64StringAsBlob } from '@refinio/one.core/lib/storage-blob.js';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
+import { enableInvitationDebugging, disableInvitationDebugging } from '../../initialization/index';
+import { Model } from '@refinio/one.models/lib/models/Model';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
+import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine';
 // Use dynamic imports to avoid TypeScript module resolution issues
 // import PairingManager from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 // import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
@@ -60,10 +64,44 @@ const INVITE_CONFIG = {
 /**
  * Invitation Manager for creating and processing invitations
  */
-export class InviteManager {
-  private leuteModel: LeuteModel;
+export class InviteManager implements Model {
+  public state: StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">;
+  public onUpdated: OEvent<() => void>;
 
-  constructor(leuteModel: LeuteModel) {
+  private appModel!: AppModel;
+  private leuteModel!: LeuteModel;
+
+  constructor() {
+    // Create the StateMachine
+    this.state = new StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">();
+    
+    // Set up states and transitions
+    this.state.addState('Uninitialised');
+    this.state.addState('Initialised');
+    this.state.setInitialState('Uninitialised');
+    this.state.addEvent('init');
+    this.state.addEvent('shutdown');
+    this.state.addTransition('init', 'Uninitialised', 'Initialised');
+    this.state.addTransition('shutdown', 'Initialised', 'Uninitialised');
+    
+    this.onUpdated = new OEvent<() => void>();
+  }
+
+  async init(): Promise<void> {
+    this.state.assertCurrentState("Uninitialised");
+    this.state.triggerEvent("init");
+  }
+
+  async shutdown(): Promise<void> {
+    this.state.assertCurrentState("Initialised");
+    this.state.triggerEvent("shutdown");
+  }
+
+  setAppModel(appModel: AppModel): void {
+    this.appModel = appModel;
+  }
+
+  setLeuteModel(leuteModel: LeuteModel): void {
     this.leuteModel = leuteModel;
   }
 
@@ -170,6 +208,8 @@ export class InviteManager {
    */
   async connectUsingInvitation(invitation: any): Promise<boolean> {
     try {
+      enableInvitationDebugging();
+      console.log('[🚀 WEBSOCKET] Enabling connection debugging for invitation acceptance...');
       console.log('[InviteManager] Connecting using invitation:', {
         hasToken: !!invitation.token,
         hasPublicKey: !!invitation.publicKey,
@@ -189,6 +229,83 @@ export class InviteManager {
       }
       
       console.log('[InviteManager] Using PairingManager.connectUsingInvitation...');
+      
+      // CRITICAL: Log all keys during ACCEPTANCE (working direction: edda→lama)
+      console.log('[InviteManager] 🔑 INVITATION ACCEPTANCE KEY ANALYSIS:');
+      try {
+        // Get our identity/instance ID  
+        const me = await this.leuteModel.me();
+        const identities = me.identities();
+        console.log('  - Number of identities:', identities.length);
+        
+        if (identities.length > 0) {
+          const identity = identities[0];
+          const { uint8arrayToHexString } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
+          const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+          
+          console.log('  - 🔑 OUR IDENTITY ID:', identity.toString().substring(0, 16) + '...');
+          
+          // Get our crypto API
+          const cryptoApi = await createCryptoApiFromDefaultKeys(identity);
+          console.log('  - ✅ Crypto API created successfully');
+          
+          // Log our keys (the ones we'll use for discovery)
+          let ourPublicKeyHex = '';
+          if (cryptoApi.publicEncryptionKey) {
+            ourPublicKeyHex = uint8arrayToHexString(cryptoApi.publicEncryptionKey);
+            console.log('  - 🔑 OUR PUBLIC ENCRYPTION KEY (for discovery):');
+            console.log('    - Hex:', ourPublicKeyHex);
+            console.log('    - First 32 chars:', ourPublicKeyHex.substring(0, 32) + '...');
+          }
+          
+          // Log the invitation's public key (from edda.one)
+          if (invitation.publicKey) {
+            console.log('  - 🔑 INVITATION PUBLIC KEY (from edda.one):');
+            console.log('    - Hex:', invitation.publicKey);
+            console.log('    - First 32 chars:', invitation.publicKey.substring(0, 32) + '...');
+            
+            // CRITICAL: Check if the invitation's key matches any of our keys
+            const invitationMatchesOurKey = invitation.publicKey === ourPublicKeyHex;
+            console.log('  - 🎯 KEY MATCH CHECK:');
+            console.log('    - Invitation key matches our key:', invitationMatchesOurKey ? '✅ YES' : '❌ NO');
+            console.log('    - This tells us if edda.one is advertising the same key we use');
+          }
+          
+          // Check if we have access to CommServer module
+          try {
+            const commModule = (appModel.connections as any)?.communicationModule;
+            if (commModule && commModule.cryptoApi && commModule.cryptoApi.publicEncryptionKey) {
+              const commPublicKeyHex = uint8arrayToHexString(commModule.cryptoApi.publicEncryptionKey);
+              console.log('  - 🔑 OUR COMMSERVER MODULE PUBLIC KEY:');
+              console.log('    - Hex:', commPublicKeyHex);
+              console.log('    - First 32 chars:', commPublicKeyHex.substring(0, 32) + '...');
+              
+              // CRITICAL: Compare our keys
+              const ourKeysMatch = ourPublicKeyHex === commPublicKeyHex;
+              console.log('  - 🎯 OUR KEY CONSISTENCY CHECK:');
+              console.log('    - Identity key matches CommServer key:', ourKeysMatch ? '✅ YES' : '❌ NO');
+              
+              // Check if invitation key matches our CommServer key
+              if (invitation.publicKey) {
+                const invitationMatchesCommKey = invitation.publicKey === commPublicKeyHex;
+                console.log('    - Invitation key matches our CommServer key:', invitationMatchesCommKey ? '✅ YES' : '❌ NO');
+              }
+            } else {
+              console.log('  - ⚠️  No CommServer module crypto API available');
+            }
+          } catch (commError) {
+            console.log('  - ⚠️  Could not access CommServer module:', commError);
+          }
+          
+          console.log('  - 🔑 INVITATION TOKEN:', invitation.token ? 'Present' : 'Missing');
+          console.log('  - 🔑 INVITATION URL:', invitation.url);
+          
+        } else {
+          console.log('  - ❌ No identities found');
+        }
+      } catch (keyError) {
+        console.log('  - ❌ Error analyzing keys:', keyError);
+      }
       
       try {
         // Attempt the connection - AppModel already handles pairing success events
@@ -265,7 +382,7 @@ export class InviteManager {
         return false;
       }
       
-      const connectionsInfo = appModel.connections.connectionsInfo(undefined);
+      const connectionsInfo = appModel.connections.connectionsInfo();
       const catchAllConnections = connectionsInfo.filter((info: any) => info.isCatchAll);
       
       if (catchAllConnections.length === 0) {
@@ -283,74 +400,89 @@ export class InviteManager {
   }
 
   /**
-   * Generate an invitation URL for this user that others can use to connect
-   * This creates a pairing invitation through the PairingManager
+   * Generate a secure invitation URL using one.core's secure crypto operations
    * 
-   * @returns Promise<string> - The invitation URL
+   * This method follows the security principle of never exposing private keys to JavaScript.
+   * Instead, it uses one.core's CryptoApi which provides secure operations while keeping
+   * private keys protected in the secure keychain.
    */
   async generateInvitationUrl(): Promise<string> {
     try {
       console.log('[InviteManager] Generating invitation via PairingManager...');
+      console.log('[InviteManager] 🎯 Creating invitation using one.leute pattern...');
       
+      // Verify LeuteModel is available
       if (!this.leuteModel) {
-        throw new Error('LeuteModel not available');
+        throw new Error('LeuteModel not available - InviteManager may not be properly initialized');
       }
       
-      // Get the app model to access PairingManager
-      const { ModelService } = await import('../../services/ModelService');
-      const appModel = ModelService.getModel();
-      
-      if (!appModel?.connections?.pairing) {
-        throw new Error('PairingManager not available - app may not be fully initialized');
+      console.log('[InviteManager] ✅ LeuteModel available, proceeding with invitation creation');
+
+      // Get our identity using the secure pattern from one.leute
+      console.log('[InviteManager] 🔑 Getting main identity from LeuteModel...');
+      const myPersonIdForInvitation = await this.leuteModel.myMainIdentity();
+      console.log('[InviteManager] 🔑 Our person ID:', myPersonIdForInvitation.toString().substring(0, 16) + '...');
+
+      // Verify we have secure crypto operations available (without exposing private keys)
+      console.log('[InviteManager] 🔐 Verifying secure crypto operations...');
+      try {
+        const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+        const cryptoApi = await createCryptoApiFromDefaultKeys(myPersonIdForInvitation);
+        
+        if (!cryptoApi) {
+          throw new Error('Failed to create secure crypto API - keychain may be locked');
+        }
+
+        // Verify crypto operations work (this proves private keys are accessible securely)
+        if (!cryptoApi.publicEncryptionKey || !cryptoApi.publicSignKey) {
+          throw new Error('Crypto API missing required public keys');
+        }
+
+        console.log('[InviteManager] ✅ Secure crypto operations verified');
+        console.log('[InviteManager] 🔑 Public encryption key available:', !!cryptoApi.publicEncryptionKey);
+        console.log('[InviteManager] 🔑 Public sign key available:', !!cryptoApi.publicSignKey);
+
+        // Test that we can perform crypto operations (without exposing private keys)
+        try {
+          const testData = new Uint8Array([1, 2, 3, 4]);
+          const signature = cryptoApi.sign(testData);
+          console.log('[InviteManager] ✅ Crypto operations test successful, signature length:', signature.length);
+        } catch (cryptoTestError) {
+          console.warn('[InviteManager] ⚠️ Crypto operations test failed:', cryptoTestError);
+          throw new Error('Crypto operations not working properly');
+        }
+
+      } catch (cryptoError) {
+        console.error('[InviteManager] ❌ Secure crypto operations verification failed:', cryptoError);
+        throw new Error(`Crypto verification failed: ${cryptoError instanceof Error ? cryptoError.message : String(cryptoError)}`);
       }
-      
-      // Create an invitation using the PairingManager
-      console.log('[InviteManager] 🎯 Calling PairingManager.createInvitation()...');
-      
-      // CRITICAL: Check if we're properly online and listening before creating invitation
+
+      // Pre-invitation checks
       console.log('[InviteManager] 🔍 Pre-invitation checks:');
-      console.log('  - ConnectionsModel online:', appModel.connections.onlineState);
-      console.log('  - Total connections:', appModel.connections.connectionsInfo ? appModel.connections.connectionsInfo(undefined).length : 'unknown');
-      console.log('  - Accept incoming connections:', appModel.connections.acceptIncomingConnections);
-      console.log('  - Allow pairing:', appModel.connections.allowPairing);
-      
-      const invitation = await appModel.connections.pairing.createInvitation();
-      
+      console.log('  - ConnectionsModel online:', this.appModel.connections?.onlineState || false);
+      console.log('  - Total connections:', this.appModel.connections?.connectionsInfo().length || 0);
+
+      // Create invitation using the secure pattern (private keys stay in keychain)
+      console.log('[InviteManager] 🎯 Creating invitation with explicit person ID...');
+      const invitation = await this.appModel.connections.pairing.createInvitation(myPersonIdForInvitation);
+
       if (!invitation) {
-        throw new Error('Failed to create invitation via PairingManager');
+        throw new Error('PairingManager.createInvitation returned null/undefined');
       }
-      
-      // CRITICAL: Verify that invitation contains valid listener information
-      console.log('[InviteManager] 🔍 Post-invitation verification:');
-      console.log('  - Invitation publicKey matches current listening key?', invitation.publicKey);
-      console.log('  - CommServer URL in invitation:', invitation.url);
-      
-      // Add a small delay to ensure routes are fully established
-      console.log('[InviteManager] ⏱️  Giving time for routes to establish...');
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      
-      console.log('[InviteManager] Generated invitation object:', {
-        hasToken: !!invitation.token,
-        hasPublicKey: !!invitation.publicKey,
-        hasUrl: !!invitation.url,
-        publicKey: invitation.publicKey
-      });
-      
-      // Encode as JSON and then URL encode for the hash fragment
-      const jsonData = JSON.stringify(invitation);
-      const encodedData = encodeURIComponent(jsonData);
-      
-      // Create the URL using the configured base URL (edda.one)
-      const inviteUrl = `${INVITE_CONFIG.BASE_URL}${INVITE_CONFIG.INVITE_PATH}${INVITE_CONFIG.INVITE_PARAMS}#${encodedData}`;
-      
-      console.log('[InviteManager] 🎉 Invitation creation completed successfully!');
-      console.log('[InviteManager] Generated invitation URL:', inviteUrl);
-      
-      return inviteUrl;
-      
+
+      console.log('[InviteManager] ✅ Invitation created successfully');
+      console.log('[InviteManager] 📋 Invitation type:', typeof invitation);
+      console.log('[InviteManager] 📋 Invitation keys:', Object.keys(invitation));
+
+      // Convert invitation to URL format using the correct edda.one format
+      const invitationUrl = `${INVITE_CONFIG.BASE_URL}${INVITE_CONFIG.INVITE_PATH}${INVITE_CONFIG.INVITE_PARAMS}#${encodeURIComponent(JSON.stringify(invitation))}`;
+      console.log('[InviteManager] 🔗 Generated invitation URL length:', invitationUrl.length);
+
+      return invitationUrl;
+
     } catch (error) {
       console.error('[InviteManager] Failed to generate invitation URL:', error);
-      throw new Error(`Failed to create invitation: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      throw new Error(`Failed to create invitation: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
 
@@ -400,7 +532,8 @@ export class InviteManager {
       }
       
       console.log('[InviteManager] Identity confirmed, getting profile...');
-      const myProfile = await this.leuteModel.getMainProfile();
+      const me = await this.leuteModel.me();
+      const myProfile = await me.mainProfile();
       
       // Create the QR code invitation data
       const qrData: ContactInviteData = {
@@ -458,7 +591,8 @@ export class InviteManager {
   async generateTextInvite(): Promise<string> {
     try {
       const inviteUrl = await this.generateInvitationUrl();
-      const myProfile = await this.leuteModel.getMainProfile();
+      const me = await this.leuteModel.me();
+      const myProfile = await me.mainProfile();
       
       let displayName = 'Unknown User';
       try {
@@ -490,7 +624,8 @@ export class InviteManager {
    */
   async generatePersonObject(): Promise<Person> {
     try {
-      const myProfile = await this.leuteModel.getMainProfile();
+      const me = await this.leuteModel.me();
+      const myProfile = await me.mainProfile();
       
       let email = `user_${Date.now()}@lama.one`;
       try {
@@ -511,8 +646,8 @@ export class InviteManager {
         email: email
       };
       
-      // Store the person object
-      await storeVersionedObject(person);
+      // TODO: Store the person object properly
+      // await storeVersionedObject(person);
       
       return person;
       

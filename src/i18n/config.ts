@@ -9,7 +9,7 @@
 import i18next from 'i18next';
 // Then import the initialized instance (should match the root i18n)
 import i18n from '../../i18n';
-import * as SecureStore from 'expo-secure-store';
+import { SettingsStore } from '@refinio/one.core/lib/system/settings-store.js';
 
 // Import translations
 import navigationDE from '../locales/de/navigation.json';
@@ -90,7 +90,7 @@ const resources = {
 // Function to load stored language (can be used after initialization)
 export async function getStoredLanguage(): Promise<string | null> {
   try {
-    return await SecureStore.getItemAsync('app_language');
+    return await SettingsStore.getItem('app_language') as string | null;
   } catch (error) {
     console.error('[i18n] Error getting stored language:', error);
     return null;
@@ -100,7 +100,7 @@ export async function getStoredLanguage(): Promise<string | null> {
 // Function to save language preference
 export async function setStoredLanguage(language: string): Promise<void> {
   try {
-    await SecureStore.setItemAsync('app_language', language);
+    await SettingsStore.setItem('app_language', language);
     await i18n.changeLanguage(language);
   } catch (error) {
     console.error('[i18n] Error setting stored language:', error);

@@ -5,7 +5,7 @@ import { JournalCard } from '@src/components/home/JournalCard';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
 import { useTranslation } from 'react-i18next';
 import { Namespaces } from '@src/i18n/namespaces';
-import { getModel } from '@src/initialization';
+import { useInstance } from '@src/providers/app';
 
 console.log('=== LOADING TABS HOME PAGE ===');
 
@@ -13,14 +13,14 @@ export default function TabsHome() {
   const { styles: themedStyles } = useAppTheme();
   const { t } = useTranslation(Namespaces.NAVIGATION);
   
-  // Get model for conditional rendering - auth is handled by TabsLayout
-  const model = getModel();
+  // Use same hook as Messages tab for consistency and reactivity
+  const { instance, isAuthenticated, models } = useInstance();
   
-  console.log(`[TabsHome] Auth state: logged_in, model available: ${!!model}`);
+  console.log(`[TabsHome] Auth state: ${isAuthenticated ? 'authenticated' : 'not authenticated'}, models available: ${!!models}`);
   
-  // If model not available, show loading (auth is guaranteed by TabsLayout)
-  if (!model) {
-    console.log('[TabsHome] Logged in but model not available yet');
+  // If not authenticated or models not available, show loading
+  if (!isAuthenticated || !models) {
+    console.log('[TabsHome] Not authenticated or models not available yet');
     return (
       <View style={[themedStyles.screenContainer, styles.centered]}>
         <ActivityIndicator size="large" />

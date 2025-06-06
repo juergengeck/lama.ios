@@ -67,16 +67,10 @@ export default class LeuteAccessRightsManager {
         
         if (connectionsModel?.pairing?.onPairingSuccess) {
             console.log('[LeuteAccessRightsManager] ✅ Registering pairing success handler in constructor (like one.leute)');
-            connectionsModel.pairing.onPairingSuccess.listen(
-                LeuteAccessRightsManager.trustPairingKeys.bind(this, leuteModel.trust, connectionsModel)
+            connectionsModel.pairing.onPairingSuccess(
+                LeuteAccessRightsManager.trustPairingKeys.bind(this, leuteModel.trust)
             );
             console.log('[LeuteAccessRightsManager] ✅ Pairing success handler registered successfully');
-            
-            // Additional debug: Verify the handler registration
-            console.log('[LeuteAccessRightsManager] 🔍 Verifying pairing success handler...');
-            console.log('[LeuteAccessRightsManager] 🔍   - onPairingSuccess type:', typeof connectionsModel.pairing.onPairingSuccess);
-            console.log('[LeuteAccessRightsManager] 🔍   - onPairingSuccess.listen type:', typeof connectionsModel.pairing.onPairingSuccess.listen);
-            console.log('[LeuteAccessRightsManager] 🔍   - Pairing success handler registration completed');
         } else {
             console.error('[LeuteAccessRightsManager] ❌ connectionsModel.pairing.onPairingSuccess not available in constructor');
             console.error('[LeuteAccessRightsManager] connectionsModel exists:', !!connectionsModel);
@@ -165,12 +159,9 @@ export default class LeuteAccessRightsManager {
 
     /**
      * This function trusts the keys of the newly paired connection.
-     * 
-     * Since keys are transported after the established connection via chum, we need to wait
-     * for them to be available.
+     * Based exactly on one.leute implementation.
      *
      * @param trust
-     * @param connectionsModel
      * @param _initiatedLocally
      * @param localPersonId
      * @param _localInstanceId
@@ -180,7 +171,6 @@ export default class LeuteAccessRightsManager {
      */
     private static async trustPairingKeys(
         trust: TrustedKeysManager,
-        connectionsModel: ConnectionsModel,
         _initiatedLocally: boolean,
         localPersonId: SHA256IdHash<Person>,
         _localInstanceId: SHA256IdHash<Instance>,
@@ -189,15 +179,11 @@ export default class LeuteAccessRightsManager {
         _token: string
     ): Promise<void> {
         try {
-            console.log(`[LeuteAccessRightsManager] 🚨 PAIRING SUCCESS CALLED!`);
-            console.log(`[LeuteAccessRightsManager]   - Local Person ID: ${localPersonId}`);
-            console.log(`[LeuteAccessRightsManager]   - Remote Person ID: ${remotePersonId}`);
+            console.log('[LeuteAccessRightsManager] Trust pairing keys for remote person:', remotePersonId.slice(0, 8) + '...');
             
-            console.log(`[LeuteAccessRightsManager] Attempting to get keys for ${remotePersonId}`);
             const keys = await getAllEntries(remotePersonId, 'Keys');
 
             if (keys.length > 0) {
-                console.log(`[LeuteAccessRightsManager] Found ${keys.length} keys for ${remotePersonId}`);
                 const key = await getObject(keys[0]);
 
                 const signKey: SignKey = {
@@ -217,32 +203,14 @@ export default class LeuteAccessRightsManager {
                     throw new Error('Profile model has no hash for profile with sign key');
                 }
 
-                await trust.certify('TrustKeysCertificate', { profile: profile.loadedVersion });
+                await trust.certify('TrustKeysCertificate', {profile: profile.loadedVersion});
                 await trust.refreshCaches();
-                console.log(`[LeuteAccessRightsManager] ✅ Key signing succeeded for ${remotePersonId}`);
-                
-                // CRITICAL: Grant access rights to remote person for CHUM sync to work
-                console.log(`[LeuteAccessRightsManager] 🔑 Granting access rights to remote person for CHUM sync...`);
-                try {
-                    // Grant access to all our owned objects to the remote person
-                    await createAccess([
-                        {
-                            id: localPersonId, // Our person object
-                            person: [remotePersonId], // Grant access to remote person
-                            group: [],
-                            mode: SET_ACCESS_MODE.ADD
-                        }
-                    ]);
-                    console.log(`[LeuteAccessRightsManager] ✅ Access rights granted to ${remotePersonId} for local person ${localPersonId}`);
-                } catch (accessError) {
-                    console.error(`[LeuteAccessRightsManager] ❌ Failed to grant access rights:`, accessError);
-                    // Don't throw - key trust succeeded, access rights failure shouldn't break pairing
-                }
+                console.log('[LeuteAccessRightsManager] Key signing succeeded for', remotePersonId.slice(0, 8) + '...');
             } else {
-                console.warn(`[LeuteAccessRightsManager] No keys found for ${remotePersonId} - CHUM sync may not have completed yet`);
+                console.warn('[LeuteAccessRightsManager] No keys found for remote person:', remotePersonId.slice(0, 8) + '...');
             }
         } catch (e) {
-            console.error(`[LeuteAccessRightsManager] Error in trustPairingKeys:`, e);
+            console.error('[LeuteAccessRightsManager] Trust pairing keys failed:', e);
         }
     }
 

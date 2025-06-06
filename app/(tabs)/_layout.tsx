@@ -82,15 +82,15 @@ export default function TabsLayout() {
           headerShadowVisible: false,
           headerTitleContainerStyle: {
             left: 0, // Align title container to the left
-            right: 60, // Leave space for the settings button
+            right: 60, // Leave space for the header buttons
           },
           headerRight: () => (
-            <MaterialCommunityIcons
-              name="cog"
+            <IconButton
+              icon="cog"
               size={24}
-              color={theme.colors.primary}
-              style={{ marginRight: 16 }}
               onPress={() => router.push('/(screens)/settings')}
+              iconColor={theme.colors.primary}
+              style={{ marginRight: 8 }}
             />
           ),
           tabBarStyle: {
@@ -106,6 +106,28 @@ export default function TabsLayout() {
             tabBarLabel: 'Home',
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="home" size={size} color={color} />
+            ),
+            headerTitleContainerStyle: {
+              left: 0, // Align title container to the left
+              right: 100, // Leave space for both QR code and settings buttons
+            },
+            headerRight: () => (
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <IconButton
+                  icon="qrcode"
+                  size={24}
+                  onPress={() => router.push('/(screens)/network-settings?tab=connection')}
+                  iconColor={theme.colors.primary}
+                  style={{ marginRight: 4 }}
+                />
+                <IconButton
+                  icon="cog"
+                  size={24}
+                  onPress={() => router.push('/(screens)/settings')}
+                  iconColor={theme.colors.primary}
+                  style={{ marginRight: 8 }}
+                />
+              </View>
             ),
           }}
         />

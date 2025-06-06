@@ -14,10 +14,11 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine';
 import { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
-import { getDefaultKeys, getDefaultSecretKeysAsBase64 } from '@refinio/one.core/lib/keychain/keychain.js';
+import { getDefaultKeys, createCryptoApiFromDefaultKeys } from '@refinio/one.core/lib/keychain/keychain.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import * as tweetnacl from 'tweetnacl';
+import { SettingsStore } from '@refinio/one.core/lib/system/settings-store.js';
 
 /**
  * Device credentials for secure communication
@@ -239,50 +240,42 @@ export class TrustModel implements Model {
     
     /**
      * Get device credentials from one.core's secure keychain
-     * This is the proper way to handle device credentials in production
+     * Uses secure crypto API without exposing private keys to JavaScript
      */
     private async getDeviceCredentialsFromKeychain(personId: SHA256IdHash<Person>): Promise<{ secretKey: string, publicKey: string }> {
         try {
             console.log('[TrustModel] Getting device credentials from secure keychain');
             
-            // Use one.core's proper API to get secret keys from SecureStore
-            const secretKeys = await getDefaultSecretKeysAsBase64(personId);
-            
-            if (!secretKeys || !secretKeys.secretEncryptionKey || !secretKeys.secretSignKey) {
-                console.log('[TrustModel] No secret keys available from keychain, will generate device-specific keys');
-                // This is normal - generate device-specific keys instead of throwing
-                throw new Error('No secret keys available from SecureStore');
-            }
-            
-            // Get the public keys from the Keys object
+            // Check if default keys exist first
             const keysHash = await getDefaultKeys(personId);
             if (!keysHash) {
                 console.log('[TrustModel] No default keys found in keychain, will generate device-specific keys');
                 throw new Error('No default keys found in keychain for person');
             }
             
+            // Try to create crypto API to verify keys exist and are accessible
+            const cryptoApi = await createCryptoApiFromDefaultKeys(personId);
+            if (!cryptoApi) {
+                console.log('[TrustModel] Could not create secure crypto API, will generate device-specific keys');
+                throw new Error('Could not create secure crypto API from default keys');
+            }
+            
+            // Get the public keys from the Keys object
             const keyObject = await getObject(keysHash);
             if (!keyObject || !keyObject.publicSignKey) {
                 console.log('[TrustModel] Could not retrieve public keys from keychain, will generate device-specific keys');
                 throw new Error('Could not retrieve public keys from keychain');
             }
             
-            // Convert base64 secret keys to hex for DeviceDiscoveryModel
-            const secretKeyHex = base64ToHex(secretKeys.secretSignKey);
-            const publicKeyHex = keyObject.publicSignKey;
-            
-            console.log('[TrustModel] Successfully retrieved device credentials from SecureStore');
-            console.log(`[TrustModel] Secret key length: ${secretKeyHex.length}, Public key length: ${publicKeyHex.length}`);
-            
-            return { 
-                secretKey: secretKeyHex, 
-                publicKey: publicKeyHex 
-            };
+            // For device discovery, we need the raw key material, but we should avoid this
+            // Instead, let's generate device-specific keys that don't expose the master keys
+            console.log('[TrustModel] Master keys exist but generating device-specific keys for security');
+            throw new Error('Using device-specific keys instead of master keys for security');
             
         } catch (error) {
             console.log('[TrustModel] Using keychain keys failed, generating device-specific keys:', error instanceof Error ? error.message : String(error));
             
-            // This is the normal path for device-specific keys
+            // This is the secure path - generate device-specific keys instead of exposing master keys
             return await this.generateSecureDeviceCredentials(personId);
         }
     }
@@ -295,12 +288,11 @@ export class TrustModel implements Model {
         console.log('[TrustModel] Generating device-specific credentials for:', personId.slice(0, 16) + '...');
         
         // Check for existing keys first
-        const SecureStore = await import('expo-secure-store');
         const deviceKeyId = `device_keys_${personId}`;
-        const storedKeys = await SecureStore.getItemAsync(deviceKeyId);
+        const storedKeys = await SettingsStore.getItem(deviceKeyId) as string | undefined;
         
         if (storedKeys) {
-            console.log('[TrustModel] Using existing device keys from SecureStore');
+            console.log('[TrustModel] Using existing device keys from SettingsStore');
             const parsedKeys = JSON.parse(storedKeys);
             return {
                 secretKey: parsedKeys.secretKey,
@@ -326,7 +318,7 @@ export class TrustModel implements Model {
             personId: personId
         };
         
-        await SecureStore.setItemAsync(deviceKeyId, JSON.stringify(keysToStore));
+        await SettingsStore.setItem(deviceKeyId, JSON.stringify(keysToStore));
         console.log('[TrustModel] Stored new device credentials');
         
         return { secretKey, publicKey };
@@ -384,19 +376,7 @@ export class TrustModel implements Model {
     }
 }
 
-/**
- * Convert base64 to hex using one.core's buffer functions
- */
-function base64ToHex(base64: string): string {
-    // Simple base64 to hex conversion using atob
-    const binaryString = atob(base64);
-    let hex = '';
-    for (let i = 0; i < binaryString.length; i++) {
-        const hexByte = binaryString.charCodeAt(i).toString(16).padStart(2, '0');
-        hex += hexByte;
-    }
-    return hex;
-}
+// Note: Removed base64ToHex function as we no longer expose raw private keys for security
 
 /**
  * Convert Uint8Array to hex string

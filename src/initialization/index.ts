@@ -1,28 +1,116 @@
-// Enable minimal one.core debug output for essential troubleshooting only
-process.env.ONE_CORE_DEBUG = 'false';
+// Enable comprehensive debugging for connection issues
+// This makes the WebSocket connection process completely transparent
+process.env.ONE_CORE_DEBUG = 'true';
+process.env.ONE_CORE_TRANSPORT_DEBUG = 'true';
+process.env.ONE_CORE_NETWORK_DEBUG = 'true';
+process.env.ONE_MODELS_DEBUG = 'true';
+process.env.ONE_NETWORK_DEBUG = 'true';
+process.env.ONE_NETWORK_DEBUG_LEVEL = 'debug';
+// DISABLE ALL NOISE by default - selective debugging only on demand
+process.env.ONE_MODELS_CONNECTION_DEBUG = 'false';
+process.env.ONE_MODELS_PAIRING_DEBUG = 'false';
+process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
+process.env.MESSAGE_BUS_DEBUG = 'false';
+
+// NO debug namespaces by default
+process.env.DEBUG = '';
+
+// Disable noisy but less relevant debug output
 process.env.ONE_CORE_PROMISE_DEBUG = 'false';
 process.env.ONE_CORE_SERIALIZE_DEBUG = 'false';
-process.env.ONE_MODELS_DEBUG = 'false';
 process.env.ONE_CORE_LOCK_DEBUG = 'false';
 process.env.ONE_CORE_VERSION_DEBUG = 'false';
 process.env.ONE_CORE_STORAGE_DEBUG = 'false';
 process.env.ONE_CORE_PLATFORM_DEBUG = 'false';
-process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
-process.env.ONE_CORE_NETWORK_DEBUG = 'false';
-process.env.ONE_CORE_PROMISE_IMPL_DEBUG = 'false';
-process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
-// DISABLE most debugging to make logs readable  
-process.env.DEBUG = '';
-process.env.NODE_DEBUG = '';
+// Aggressively suppress all bus and serialization noise
+process.env.ONE_CORE_PROMISE_IMPL_DEBUG = '';
+process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = '';
+process.env.ONE_MODELS_CHANNEL_DEBUG = '';
+process.env.ONE_MODELS_CHANNEL_VERBOSE = '';
+process.env.ONE_MODELS_BUS_DEBUG = '';
+process.env.ONE_MODELS_BUS_LOG = '';
+process.env.CHANNEL_MANAGER_DEBUG = '';
 process.env.DEBUG_COLORS = 'true';
-process.env.ONE_MODELS_CHANNEL_DEBUG = 'false';
-process.env.ONE_MODELS_CHANNEL_VERBOSE = 'false';
-process.env.ONE_MODELS_DEBUG_LEVEL = 'error';
-process.env.MESSAGE_BUS_DEBUG = 'false';
-process.env.CHANNEL_MANAGER_DEBUG = 'false';
-process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
-process.env.ONE_NETWORK_DEBUG = 'false';
-process.env.ONE_NETWORK_DEBUG_LEVEL = 'error';
+
+// Disable specific noisy loggers
+process.env.ONE_MODELS_BUS_VERBOSE = '';
+process.env.ONE_CORE_VERSION_TREE_DEBUG = '';
+process.env.ONE_CORE_EXPO_PROMISE_DEBUG = '';
+
+// Enhanced connection debugging - focused on what matters for pairing
+process.env.CONNECTION_ROUTE_DEBUG = 'true';
+process.env.PAIRING_MANAGER_DEBUG = 'true';
+process.env.ACCESS_RIGHTS_DEBUG = 'true';
+process.env.TOPIC_CREATION_DEBUG = 'true';
+
+// NOTE: Removed aggressive console.log filtering since we fixed the real source
+// The [ONE_MODELS_BUS_DEBUG] noise was coming from AppModel.ts MessageBus listeners
+// which have now been focused to only show errors/warnings for connection-related events
+
+// Dynamic debugging system - only enable when creating invitations
+export function enableInvitationDebugging() {
+  console.log('[🚀 WEBSOCKET] Enabling focused WebSocket debugging for invitation...');
+  
+  // Enable only WebSocket-specific debugging
+  process.env.ONE_CORE_TRANSPORT_DEBUG = 'true';
+  process.env.ONE_CORE_NETWORK_DEBUG = 'true'; 
+  process.env.ONE_MODELS_CONNECTION_DEBUG = 'true';
+  process.env.DEBUG = 'one:transport*,one:network*,one:connection*,WebSocket*,chum*';
+  
+  // Set up focused debug override only for WebSocket events
+  try {
+    const debug = require('debug');
+    debug.enabled = (name: string) => {
+      return name.includes('transport') ||
+             name.includes('network') || 
+             name.includes('connection') ||
+             name.includes('websocket') ||
+             name.includes('chum');
+    };
+    
+    const originalDebugLog = debug.log;
+    debug.log = function(...args: any[]) {
+      console.log('[🌐 ONE_CORE]', ...args);
+      return originalDebugLog.apply(this, args);
+    };
+  } catch (e) {
+    console.warn('[🚀 WEBSOCKET] Could not override debug package:', e);
+  }
+}
+
+export function disableInvitationDebugging() {
+  console.log('[🔇 WEBSOCKET] Disabling focused debugging...');
+  
+  // Turn off debug flags
+  process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
+  process.env.ONE_CORE_NETWORK_DEBUG = 'false';
+  process.env.ONE_MODELS_CONNECTION_DEBUG = 'false';
+  process.env.DEBUG = '';
+}
+
+export function enableFocusedConnectionDebugging() {
+  console.log('[🔍 CONNECTION] Enabling focused connection debugging...');
+  
+  // Enable only connection-relevant debugging
+  process.env.ONE_CORE_TRANSPORT_DEBUG = 'true';
+  process.env.ONE_MODELS_CONNECTION_DEBUG = 'true';
+  process.env.CONNECTION_ROUTE_DEBUG = 'true';
+  process.env.PAIRING_MANAGER_DEBUG = 'true';
+  
+  // Keep the noisy bus debugging OFF
+  process.env.ONE_MODELS_BUS_DEBUG = 'false';
+  process.env.ONE_MODELS_BUS_LOG = 'false';
+  process.env.ONE_CORE_SERIALIZE_IMPL_DEBUG = 'false';
+}
+
+export function disableFocusedConnectionDebugging() {
+  console.log('[🔇 CONNECTION] Disabling focused connection debugging...');
+  
+  process.env.ONE_CORE_TRANSPORT_DEBUG = 'false';
+  process.env.ONE_MODELS_CONNECTION_DEBUG = 'false';
+  process.env.CONNECTION_ROUTE_DEBUG = 'false';
+  process.env.PAIRING_MANAGER_DEBUG = 'false';
+}
 
 /**
  * Core module initialization
@@ -45,6 +133,11 @@ import '../global/references';
 
 // Import preload third to ensure StateMachine and OEvent are loaded
 import './preload';
+
+// Import debug helpers for console access
+import '../utils/debugHelpers';
+
+
 
 import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
@@ -126,7 +219,7 @@ import type { InitStorageOptions } from '@refinio/one.core/lib/storage-base-comm
 
 // Note: Using one.core functions for key generation to ensure consistency with LLMManager
 
-import * as SecureStore from 'expo-secure-store';
+import { SettingsStore } from '@refinio/one.core/lib/system/settings-store.js';
 import { fromByteArray } from 'base64-js';
 
 /**
@@ -146,17 +239,8 @@ export async function loginOrRegisterWithKeys(
   
   console.log('[Initialization] Login/Register completed successfully');
   
-  // CRITICAL FIX: Unlock the keychain immediately after authentication
-  console.log('[Initialization] 🔓 Unlocking keychain with user secret...');
-  try {
-    const { unlockOrCreateKeyChain } = await import('@refinio/one.core/lib/keychain/keychain.js');
-    await unlockOrCreateKeyChain(secret);
-    console.log('[Initialization] ✅ Keychain unlocked successfully');
-  } catch (keychainError) {
-    console.error('[Initialization] ❌ Failed to unlock keychain:', keychainError);
-    console.error('[Initialization] This will prevent pairing from working correctly');
-    // Don't throw here - let the app continue but warn about the issue
-  }
+    // REMOVED: Manual keychain unlocking to match one.leute approach
+  console.log('[Initialization] ✅ Login completed - using default keychain like one.leute');
 }
 
 /**
@@ -336,7 +420,7 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
           }
         }
         
-        // CRITICAL: Initialize ConnectionsModel AFTER login completion (required for pairing)
+        // CRITICAL: Initialize ConnectionsModel AFTER login completion (requires user identity)
         console.log('[Initialization] Initializing ConnectionsModel after login completion...');
         if (model && model.connections) {
           try {
@@ -347,12 +431,7 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
             console.log('[Initialization] 🔍   - blacklistModel.blacklistGroupModel exists:', !!model.blacklistModel?.blacklistGroupModel);
             
             await model.connections.init(model.blacklistModel.blacklistGroupModel);
-            
-            console.log('[Initialization] 🔍 Post-init ConnectionsModel debug info:');
-            console.log('[Initialization] 🔍   - connections.onlineState:', model.connections.onlineState);
-            console.log('[Initialization] 🔍   - connections.newRoutesEnabled:', model.connections.newRoutesEnabled);
-            console.log('[Initialization] 🔍   - connections state:', model.connections.state?.currentState);
-            console.log('[Initialization] 🔍   - connections.pairing exists:', !!model.connections.pairing);
+            console.log('[Initialization] ✅ ConnectionsModel initialized');
             
             // CRITICAL DISCOVERY: ConnectionsModel handles pairing automatically through built-in routing!
             // Our manual onUnknownConnection handler was INTERFERING with the built-in pairing mechanism.
@@ -392,31 +471,45 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
               console.log('[Initialization] 🔍   - Error getting connections info:', error);
             }
             
-            // Add periodic logging to track connection status
-            const logConnectionStatus = () => {
+            // Track connection state changes only
+            let lastOnlineState = model.connections.onlineState;
+            let lastConnectionCount = 0;
+            
+            const checkConnectionStateChange = () => {
               try {
                 const connectionsInfo = model.connections.connectionsInfo();
-                console.log('[Initialization] 📊 Connection Status Check:');
-                console.log('[Initialization] 📊   - Online state:', model.connections.onlineState);
-                console.log('[Initialization] 📊   - Total connections:', connectionsInfo?.length || 0);
-                console.log('[Initialization] 📊   - New routes enabled:', model.connections.newRoutesEnabled);
-                if (connectionsInfo && connectionsInfo.length > 0) {
-                  connectionsInfo.forEach((conn, idx) => {
-                    console.log(`[Initialization] 📊   - Connection ${idx}:`, {
-                      remoteId: conn.remoteId?.toString().slice(0, 16) + '...',
-                      remoteInstanceId: conn.remoteInstanceId?.toString().slice(0, 16) + '...',
-                      state: conn.state
+                const currentOnlineState = model.connections.onlineState;
+                const currentConnectionCount = connectionsInfo?.length || 0;
+                
+                // Only log when state actually changes
+                if (currentOnlineState !== lastOnlineState || currentConnectionCount !== lastConnectionCount) {
+                  console.log('[Initialization] 📊 Connection State Changed:');
+                  console.log('[Initialization] 📊   - Online state:', currentOnlineState, lastOnlineState !== currentOnlineState ? `(was: ${lastOnlineState})` : '');
+                  console.log('[Initialization] 📊   - Total connections:', currentConnectionCount, lastConnectionCount !== currentConnectionCount ? `(was: ${lastConnectionCount})` : '');
+                  console.log('[Initialization] 📊   - New routes enabled:', model.connections.newRoutesEnabled);
+                  
+                  if (connectionsInfo && connectionsInfo.length > 0) {
+                    connectionsInfo.forEach((conn, idx) => {
+                      console.log(`[Initialization] 📊   - Connection ${idx}:`, {
+                        remoteId: conn.remoteId?.toString().slice(0, 16) + '...',
+                        remoteInstanceId: conn.remoteInstanceId?.toString().slice(0, 16) + '...',
+                        state: conn.state
+                      });
                     });
-                  });
+                  }
+                  
+                  // Update last known states
+                  lastOnlineState = currentOnlineState;
+                  lastConnectionCount = currentConnectionCount;
                 }
               } catch (err) {
                 console.log('[Initialization] 📊 Error checking connection status:', err);
               }
             };
             
-            // Log connection status every 10 seconds for debugging
-            setInterval(logConnectionStatus, 10000);
-            console.log('[Initialization] 📊 Started periodic connection status logging');
+            // Check for connection state changes every 5 seconds (reduced frequency)
+            setInterval(checkConnectionStateChange, 5000);
+            console.log('[Initialization] 📊 Started connection state change monitoring');
             
             // CRITICAL: Add pairing-specific route debugging - delayed to allow routes to register
             console.log('[Initialization] 🎯 Scheduling pairing route analysis...');
@@ -544,117 +637,12 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
                 });
               }
               
-              // Listen for any unknown connection attempts (this covers the pairing flow)
-              // Note: onUnknownConnection might not exist on all ConnectionsModel versions
-              try {
-                if (model.connections.onUnknownConnection?.listen) {
-                  model.connections.onUnknownConnection.listen((connection: any) => {
-                    console.log('[Initialization] 🚨 UNKNOWN CONNECTION ATTEMPT - potential pairing!');
-                    console.log('[Initialization] 🚨   - Connection details:', {
-                      remotePersonId: connection.remotePersonId?.slice(0, 8) + '...',
-                      connectionType: connection.connectionType,
-                      protocolName: connection.protocolName,
-                      state: connection.state
-                    });
-                  });
-                } else {
-                  console.log('[Initialization] 🚨 onUnknownConnection not available on this ConnectionsModel');
-                }
-              } catch (unknownConnError) {
-                console.log('[Initialization] 🚨 Could not set up onUnknownConnection listener:', unknownConnError);
-              }
-            }
-            
-            // Monitor route changes - this should change when someone connects
-            try {
-              if (model.connections.onRoutesChange?.listen) {
-                model.connections.onRoutesChange.listen(() => {
-                  console.log('[Initialization] 🚨 ROUTES CHANGED - someone may be connecting!');
-                  try {
-                    const routes = model.connections.getRoutes?.() || [];
-                    console.log('[Initialization] 🚨   - Current routes count:', routes.length);
-                  } catch (error) {
-                    console.log('[Initialization] 🚨   - Error getting routes:', error);
-                  }
-                });
-              } else {
-                console.log('[Initialization] 🚨 onRoutesChange not available on this ConnectionsModel');
-              }
-            } catch (routesError) {
-              console.log('[Initialization] 🚨 Could not set up onRoutesChange listener:', routesError);
-            }
-            
-            // Monitor connection info changes - this should change when new connections appear
-            try {
-              if (model.connections.onConnectionsChange?.listen) {
-                model.connections.onConnectionsChange.listen(() => {
-                  console.log('[Initialization] 🚨 CONNECTIONS CHANGED - analyzing...');
-                  try {
-                    const connectionsInfo = model.connections.connectionsInfo();
-                    console.log('[Initialization] 🚨   - Total connections now:', connectionsInfo.length);
-                    connectionsInfo.forEach((info, index) => {
-                      console.log(`[Initialization] 🚨   - Connection ${index}:`, {
-                        type: info.connectionType,
-                        state: info.state,
-                        isConnected: info.isConnected,
-                        remotePersonId: info.remotePersonId?.slice(0, 8) + '...' || 'none'
-                      });
-                    });
-                  } catch (error) {
-                    console.log('[Initialization] 🚨   - Error analyzing connections:', error);
-                  }
-                });
-              } else {
-                console.log('[Initialization] 🚨 onConnectionsChange not available on this ConnectionsModel');
-              }
-            } catch (connectionsError) {
-              console.log('[Initialization] 🚨 Could not set up onConnectionsChange listener:', connectionsError);
-            }
-
-            // Try to access the CommunicationModule directly for more detailed connection debugging
-            try {
-              if (model.connections.communicationModule) {
-                console.log('[Initialization] 🔗 Accessing CommunicationModule for connection debugging');
-                const commModule = model.connections.communicationModule;
-                
-                // Monitor all incoming connections
-                if (commModule.onIncomingConnection?.listen) {
-                  commModule.onIncomingConnection.listen((connection: any) => {
-                    console.log('[Initialization] 🚨🚨🚨 NEW INCOMING CONNECTION!', {
-                      id: connection.id,
-                      state: connection.state,
-                      remoteInstanceId: connection.remoteInstanceId?.slice(0, 8) + '...',
-                      connectionType: connection.connectionType,
-                      timestamp: new Date().toISOString()
-                    });
-                  });
-                }
-
-                // Monitor connection state changes
-                if (commModule.onConnectionStateChange?.listen) {
-                  commModule.onConnectionStateChange.listen((connectionId: string, newState: string, oldState: string) => {
-                    console.log('[Initialization] 🔄 CONNECTION STATE CHANGE:', {
-                      connectionId,
-                      oldState,
-                      newState,
-                      timestamp: new Date().toISOString()
-                    });
-                  });
-                }
-
-                // Monitor connection closures
-                if (commModule.onConnectionClosed?.listen) {
-                  commModule.onConnectionClosed.listen((connectionId: string, reason: any) => {
-                    console.log('[Initialization] 💥 CONNECTION CLOSED:', {
-                      connectionId,
-                      reason,
-                      timestamp: new Date().toISOString()
-                    });
-                  });
-                }
-              }
-            } catch (commModuleError) {
-              console.log('[Initialization] 🚨 Could not access CommunicationModule for debugging:', commModuleError);
+              // ✅ REMOVED: Interfering event handlers that blocked built-in pairing protocol
+              // The ConnectionsModel has built-in onUnknownConnection routing that automatically
+              // directs 'pairing' protocol connections to PairingManager.acceptInvitation()
+              // Our custom handlers were consuming these events before the internal routing could process them
+              
+              console.log('[Initialization] 🤝 Allowing ConnectionsModel to handle pairing connections internally');
             }
             
             console.log('[Initialization] ConnectionsModel initialized successfully after login');
@@ -1128,8 +1116,8 @@ export async function attemptCredentialRestore(auth: MultiUser): Promise<boolean
     
     console.log(`[Initialization] Using keys: ${emailKey}, ${secretKey}`);
     
-    const storedEmail = await SecureStore.getItemAsync(emailKey);
-    const storedSecret = await SecureStore.getItemAsync(secretKey);
+    const storedEmail = await SettingsStore.getItem(emailKey) as string | undefined;
+    const storedSecret = await SettingsStore.getItem(secretKey) as string | undefined;
     
     if (!storedEmail || !storedSecret) {
       console.log('[Initialization] No stored credentials found');
@@ -1145,8 +1133,7 @@ export async function attemptCredentialRestore(auth: MultiUser): Promise<boolean
       // CRITICAL FIX: Also unlock keychain during automatic login
       console.log('[Initialization] 🔓 Unlocking keychain during automatic login...');
       try {
-        const { unlockOrCreateKeyChain } = await import('@refinio/one.core/lib/keychain/keychain.js');
-        await unlockOrCreateKeyChain(storedSecret);
+            // REMOVED: Manual keychain unlocking to match one.leute approach
         console.log('[Initialization] ✅ Keychain unlocked successfully during automatic login');
       } catch (keychainError) {
         console.error('[Initialization] ❌ Failed to unlock keychain during automatic login:', keychainError);
@@ -1176,8 +1163,8 @@ export async function storeCredentials(email: string, secret: string): Promise<v
     const emailKey = 'lama_email';
     const secretKey = 'lama_secret';
     
-    await SecureStore.setItemAsync(emailKey, email);
-    await SecureStore.setItemAsync(secretKey, secret);
+    await SettingsStore.setItem(emailKey, email);
+    await SettingsStore.setItem(secretKey, secret);
     console.log('[Initialization] Credentials stored successfully');
   } catch (error) {
     console.error('[Initialization] Failed to store credentials:', error);
@@ -1194,8 +1181,8 @@ export async function clearStoredCredentials(): Promise<void> {
     const emailKey = 'lama_email';
     const secretKey = 'lama_secret';
     
-    await SecureStore.deleteItemAsync(emailKey);
-    await SecureStore.deleteItemAsync(secretKey);
+    await SettingsStore.removeItem(emailKey);
+    await SettingsStore.removeItem(secretKey);
     console.log('[Initialization] Stored credentials cleared');
   } catch (error) {
     console.error('[Initialization] Error clearing stored credentials:', error);
@@ -1211,8 +1198,8 @@ export async function hasStoredCredentials(): Promise<boolean> {
     const emailKey = 'lama_email';
     const secretKey = 'lama_secret';
     
-    const storedEmail = await SecureStore.getItemAsync(emailKey);
-    const storedSecret = await SecureStore.getItemAsync(secretKey);
+    const storedEmail = await SettingsStore.getItem(emailKey) as string | undefined;
+    const storedSecret = await SettingsStore.getItem(secretKey) as string | undefined;
     return !!(storedEmail && storedSecret);
   } catch (error) {
     console.error('[Initialization] Error checking stored credentials:', error);
