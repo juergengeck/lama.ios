@@ -30,6 +30,9 @@ export const useNetworkSettings = () => {
   const [someoneConnections, setSomeoneConnections] = useState<SomeoneConnectionSummary[]>(
     []
   );
+  const [commServerUrl, setCommServerUrl] = useState<string>(
+    networkSettingsService.getCommServerUrl()
+  );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   
@@ -69,12 +72,19 @@ export const useNetworkSettings = () => {
       loadConnections();
     });
 
+    // Set up CommServer URL change listener
+    const unsubscribe2 = networkSettingsService.onCommServerUrlChanged.listen((url: string) => {
+      console.log('[useNetworkSettings] CommServer URL changed:', url);
+      setCommServerUrl(url);
+    });
+
     // NOTE: Removed direct LeuteModel.onUpdated listener to eliminate redundant SomeoneService calls
     // Components that need Someone data should use SomeoneContactList or similar dedicated components
     // NetworkSettings should focus on network state, not Someone contact management
     
     return () => {
       unsubscribe1();
+      unsubscribe2();
     };
   }, []);
   
@@ -152,22 +162,7 @@ export const useNetworkSettings = () => {
     networkSettingsService.setLeuteConnectionsEnabled(enabled);
   }, []);
   
-  // Create a pairing invitation
-  const createInvitation = useCallback(async (expirationMs?: number): Promise<Invitation | null> => {
-    setIsLoading(true);
-    setError(null);
-    
-    try {
-      const invitation = await networkSettingsService.createInvitation(expirationMs);
-      return invitation;
-    } catch (err) {
-      const errorMessage = err instanceof Error ? err.message : String(err);
-      setError(`Error creating invitation: ${errorMessage}`);
-      return null;
-    } finally {
-      setIsLoading(false);
-    }
-  }, []);
+
   
   // Accept a pairing invitation
   const acceptInvitation = useCallback(async (invitation: Invitation): Promise<boolean> => {
@@ -186,27 +181,59 @@ export const useNetworkSettings = () => {
     }
   }, []);
   
-  // Accept a pairing invitation from a URL
+  // Accept a pairing invitation from a URL - simplified to use core pairing directly
   const acceptInvitationFromUrl = useCallback(async (url: string): Promise<boolean> => {
-    const hookAttemptId = `hook_${Date.now()}_${Math.random().toString(36).substr(2, 9)}`;
-    console.log(`🎣 [${hookAttemptId}] useNetworkSettings.acceptInvitationFromUrl CALLED with URL:`, url);
-    console.log(`🎣 [${hookAttemptId}] Current loading state:`, isLoading);
+    console.log('[useNetworkSettings] acceptInvitationFromUrl called with URL:', url);
     
     setIsLoading(true);
     setError(null);
     
     try {
-      console.log(`🎣 [${hookAttemptId}] Calling networkSettingsService.acceptInvitationFromUrl`);
-      const success = await networkSettingsService.acceptInvitationFromUrl(url);
-      console.log(`🎣 [${hookAttemptId}] networkSettingsService.acceptInvitationFromUrl returned:`, success);
-      return success;
+      // Use the simplified InviteManager method which calls core pairing directly
+      const appModel = ModelService.getModel();
+      if (!appModel?.inviteManager) {
+        throw new Error('InviteManager not available');
+      }
+      
+      await appModel.inviteManager.acceptInvitationFromUrl(url);
+      console.log('[useNetworkSettings] acceptInvitationFromUrl completed successfully');
+      return true;
     } catch (err) {
       const errorMessage = err instanceof Error ? err.message : String(err);
-      console.error(`🎣 [${hookAttemptId}] Error in acceptInvitationFromUrl:`, errorMessage);
+      console.error('[useNetworkSettings] Error in acceptInvitationFromUrl:', errorMessage);
       setError(`Error accepting invitation from URL: ${errorMessage}`);
       return false;
     } finally {
-      console.log(`🎣 [${hookAttemptId}] Setting loading state to false`);
+      setIsLoading(false);
+    }
+  }, []);
+
+  // Update CommServer URL
+  const updateCommServerUrl = useCallback(async (url: string) => {
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      await networkSettingsService.setCommServerUrl(url);
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      setError(`Error updating CommServer URL: ${errorMessage}`);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
+
+  // Reset CommServer URL to default
+  const resetCommServerUrl = useCallback(async () => {
+    setIsLoading(true);
+    setError(null);
+    
+    try {
+      await networkSettingsService.resetCommServerUrl();
+    } catch (err) {
+      const errorMessage = err instanceof Error ? err.message : String(err);
+      setError(`Error resetting CommServer URL: ${errorMessage}`);
+    } finally {
       setIsLoading(false);
     }
   }, []);
@@ -218,6 +245,7 @@ export const useNetworkSettings = () => {
     autoConnectEnabled,
     connections,
     someoneConnections,
+    commServerUrl,
     isLoading,
     error,
     
@@ -228,8 +256,11 @@ export const useNetworkSettings = () => {
     toggleAutoConnect,
     toggleLeuteConnectionsEnabled,
     
+    // CommServer URL actions
+    updateCommServerUrl,
+    resetCommServerUrl,
+    
     // Pairing actions
-    createInvitation,
     acceptInvitation,
     acceptInvitationFromUrl
   };

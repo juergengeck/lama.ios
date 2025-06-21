@@ -56,4 +56,47 @@ export const debugHelpers = {
 };
 
 // Make it available globally for console debugging
-(global as any).debugHelpers = debugHelpers; 
+(global as any).debugHelpers = debugHelpers;
+
+/**
+ * Task #30 Route Lifecycle Debugging Helpers
+ * Quick access to CHUM protocol compliance status
+ */
+export async function checkRouteStatus(): Promise<void> {
+  console.log('🔬 === ROUTE STATUS CHECK (Task #30) ===');
+  
+  try {
+    const { checkCHUMCompliance, getRouteReport } = await import('./routeLifecycleDiagnostics');
+    
+    const compliance = checkCHUMCompliance();
+    console.log(`CHUM Compliance: ${compliance.compliant ? '✅ COMPLIANT' : '❌ VIOLATION'}`);
+    console.log(`Reason: ${compliance.reason}`);
+    
+    if (!compliance.compliant) {
+      console.log('🚨 This explains why lama→edda connections fail!');
+    }
+    
+  } catch (error) {
+    console.error('❌ Error checking route status:', error);
+  }
+}
+
+export async function generateRouteReport(): Promise<void> {
+  console.log('📊 === GENERATING ROUTE LIFECYCLE REPORT ===');
+  
+  try {
+    const { getRouteReport } = await import('./routeLifecycleDiagnostics');
+    const report = getRouteReport();
+    console.log(report);
+  } catch (error) {
+    console.error('❌ Error generating route report:', error);
+  }
+}
+
+/**
+ * Global window functions for easy debugging in dev tools
+ */
+if (typeof window !== 'undefined') {
+  (window as any).checkRouteStatus = checkRouteStatus;
+  (window as any).generateRouteReport = generateRouteReport;
+} 

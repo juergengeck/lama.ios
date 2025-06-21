@@ -171,8 +171,7 @@ export default function ContactDetailsScreen() {
     }
   };
   
-  useEffect(() => {
-    async function loadContact() {
+  const loadContact = async () => {
       addDebugLog(`Starting to load contact with ID: ${id}`);
       
       if (!instance?.leuteModel) {
@@ -493,8 +492,9 @@ export default function ContactDetailsScreen() {
         setError(t('details.errors.loading'));
         setLoading(false);
       }
-    }
-    
+    };
+
+  useEffect(() => {
     loadContact();
   }, [id, instance, t]);
   

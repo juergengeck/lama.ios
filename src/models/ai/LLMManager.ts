@@ -237,13 +237,9 @@ export class LLMManager {
       
       // 7. Check that registered models have contacts in LeuteModel
       try {
-        if (this._aiAssistantModel) {
-          console.log('[LLMManager] Initialize: Ensuring contacts for models');
-          await this.ensureContactsForModels();
-          console.log('[LLMManager] Initialize: Contacts ensured for models');
-        } else {
-          console.warn('[LLMManager] Cannot ensure contacts - AIAssistantModel not available');
-        }
+        console.log('[LLMManager] Initialize: Ensuring contacts for models');
+        await this.ensureContactsForModels();
+        console.log('[LLMManager] Initialize: Contacts ensured for models');
       } catch (e) {
         console.error('[LLMManager] Error ensuring contacts:', e);
       }
@@ -454,6 +450,55 @@ export class LLMManager {
     }
   }
 
+
+
+  /**
+   * Creates a topic for a newly imported LLM model
+   * This method gets the required models from AppModel and creates a chat topic
+   */
+  private async createTopicForImportedModel(model: LLM): Promise<void> {
+    try {
+      console.log(`[LLMManager.createTopicForImportedModel] Creating topic for model ${model.name}`);
+      
+      // Get required models from global app instance
+      const { getAppModel } = await import('../../models/AppModel');
+      const appModel = getAppModel();
+      
+      if (!appModel?.topicModel) {
+        console.warn('[LLMManager.createTopicForImportedModel] TopicModel not available, skipping topic creation');
+        return;
+      }
+      
+      if (!this.leuteModel) {
+        console.warn('[LLMManager.createTopicForImportedModel] LeuteModel not available, skipping topic creation');
+        return;
+      }
+      
+      // Import topic creation utility
+      const { getOrCreateTopicForLLM } = await import('../../utils/contactUtils');
+      
+      // Create topic
+      const topic = await getOrCreateTopicForLLM(
+        model, 
+        {
+          leuteModel: this.leuteModel,
+          topicModel: appModel.topicModel,
+          channelManager: this.channelManager
+        },
+        this
+      );
+      
+      if (topic) {
+        console.log(`[LLMManager.createTopicForImportedModel] Successfully created topic for model ${model.name}`);
+      } else {
+        console.warn(`[LLMManager.createTopicForImportedModel] Topic creation returned null for model ${model.name}`);
+      }
+    } catch (error) {
+      console.error(`[LLMManager.createTopicForImportedModel] Error creating topic for model ${model.name}:`, error);
+      throw error;
+    }
+  }
+
   /**
    * Helper method to ensure AI contacts are created for LLM models
    * This ensures that even if leuteModel wasn't available during import,
@@ -471,12 +516,45 @@ export class LLMManager {
       console.log(`[LLMManager] Ensuring contacts exist for ${models.length} models`);
       
       // Import the centralized contact creation utility
-      const { ensureContactsForModels: batchEnsureContacts } = await import('../../models/ensureContactsForModels');
+      const { ensureContactsForModels: batchEnsureContacts, ensureTopicsForModels } = await import('../../models/ensureContactsForModels');
       
       // Use the centralized utility for batch processing
       const processedCount = await batchEnsureContacts(models, this.leuteModel);
       
       console.log(`[LLMManager] Processed contacts for ${processedCount} models`);
+      
+      // Also ensure topics exist for these models - this was the missing piece!
+      try {
+        // Get required models from global app instance
+        const { getAppModel } = await import('../../models/AppModel');
+        
+        // Check if getAppModel function exists and is callable
+        if (typeof getAppModel !== 'function') {
+          console.log('[LLMManager] getAppModel not available during startup - will defer topic creation');
+          return;
+        }
+        
+        const appModel = getAppModel();
+        
+        if (appModel?.topicModel && appModel?.channelManager) {
+          console.log(`[LLMManager] Ensuring topics exist for ${models.length} models`);
+          const topicCount = await ensureTopicsForModels(
+            models,
+            {
+              leuteModel: this.leuteModel,
+              topicModel: appModel.topicModel,
+              channelManager: appModel.channelManager
+            },
+            this
+          );
+          console.log(`[LLMManager] Processed topics for ${topicCount} models`);
+        } else {
+          console.log('[LLMManager] AppModel not fully ready yet - will defer topic creation');
+        }
+      } catch (topicError) {
+        console.log('[LLMManager] Topic creation deferred - AppModel not ready during startup:', topicError.message);
+        // Don't throw - contacts are still working even if topics fail
+      }
     } catch (error) {
       console.error('[LLMManager] Error ensuring contacts for models:', error);
     }
@@ -1113,6 +1191,28 @@ export class LLMManager {
       const encryptionKeyPair = createKeyPair();
       const signKeyPair = createSignKeyPair();
       
+      // 🔍 LOG KEY CREATION DETAILS
+      console.log('[LLMManager] 🔍 KEY CREATION DEBUG:');
+      console.log('[LLMManager] 🔍   - Encryption keypair created');
+      console.log('[LLMManager] 🔍     * Public key type:', typeof encryptionKeyPair.publicKey);
+      console.log('[LLMManager] 🔍     * Public key length:', encryptionKeyPair.publicKey?.length);
+      console.log('[LLMManager] 🔍     * Public key value:', encryptionKeyPair.publicKey);
+      console.log('[LLMManager] 🔍     * Public key first 10 chars:', encryptionKeyPair.publicKey?.slice(0, 10));
+      console.log('[LLMManager] 🔍     * Public key last 10 chars:', encryptionKeyPair.publicKey?.slice(-10));
+      console.log('[LLMManager] 🔍     * Has 0x prefix:', encryptionKeyPair.publicKey?.startsWith('0x'));
+      console.log('[LLMManager] 🔍     * Is lowercase:', encryptionKeyPair.publicKey === encryptionKeyPair.publicKey?.toLowerCase());
+      console.log('[LLMManager] 🔍     * Contains only hex chars:', /^[0-9a-f]+$/i.test(encryptionKeyPair.publicKey || ''));
+      
+      console.log('[LLMManager] 🔍   - Sign keypair created');
+      console.log('[LLMManager] 🔍     * Public sign key type:', typeof signKeyPair.publicKey);
+      console.log('[LLMManager] 🔍     * Public sign key length:', signKeyPair.publicKey?.length);
+      console.log('[LLMManager] 🔍     * Public sign key value:', signKeyPair.publicKey);
+      console.log('[LLMManager] 🔍     * Public sign key first 10 chars:', signKeyPair.publicKey?.slice(0, 10));
+      console.log('[LLMManager] 🔍     * Public sign key last 10 chars:', signKeyPair.publicKey?.slice(-10));
+      console.log('[LLMManager] 🔍     * Has 0x prefix:', signKeyPair.publicKey?.startsWith('0x'));
+      console.log('[LLMManager] 🔍     * Is lowercase:', signKeyPair.publicKey === signKeyPair.publicKey?.toLowerCase());
+      console.log('[LLMManager] 🔍     * Contains only hex chars:', /^[0-9a-f]+$/i.test(signKeyPair.publicKey || ''));
+      
       // Create the keys
       const keysHash = await createDefaultKeys(personId, encryptionKeyPair, signKeyPair);
       
@@ -1317,7 +1417,17 @@ export class LLMManager {
       // 14. Create diagnostic log
       await this.createDiagnosticLog(newLLM);
       
-      // 15. Emit events
+      // 15. Create contact and topic for the newly imported model
+      try {
+        console.log(`[LLMManager.importFromFile] Creating contact and topic for newly imported model ${modelName}`);
+        await this.ensureContactsForModels();
+        console.log(`[LLMManager.importFromFile] Successfully created contact and topic for ${modelName}`);
+      } catch (contactError) {
+        console.error(`[LLMManager.importFromFile] Failed to create contact/topic for ${modelName}:`, contactError);
+        // Don't fail the import if contact creation fails, but log it
+      }
+      
+      // 16. Emit events
       this.onModelImported.emit(newLLM, idHash, fullHash);
       this.onModelUpdated.emit(newLLM);
       

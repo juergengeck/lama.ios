@@ -96,6 +96,27 @@ export class ContactCreationService {
             await this.leuteModel.addSomeoneElse(someoneIdHash);
             console.log('[ContactCreationService] ✅ Contact added to LeuteModel');
             
+            // Enable connection to this new diary contact
+            console.log('[ContactCreationService] Enabling connection to new diary contact...');
+            try {
+                const { ModelService } = await import('../services/ModelService');
+                const appModel = ModelService.getModel();
+                
+                if (appModel?.enableConnectionToDiaryContact) {
+                    const connectionEnabled = await appModel.enableConnectionToDiaryContact(remotePersonId);
+                    if (connectionEnabled) {
+                        console.log('[ContactCreationService] ✅ Connection enabled to new diary contact');
+                    } else {
+                        console.warn('[ContactCreationService] ⚠️ Could not enable connection to diary contact');
+                    }
+                } else {
+                    console.warn('[ContactCreationService] ⚠️ AppModel.enableConnectionToDiaryContact not available');
+                }
+            } catch (connectionError) {
+                console.warn('[ContactCreationService] Error enabling connection to diary contact:', connectionError);
+                // Don't fail the whole operation for this
+            }
+            
             // Create one-to-one topic for messaging  
             await this.ensureTopicExists(remotePersonId);
             

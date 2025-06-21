@@ -200,8 +200,8 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
     }
   }, [appModel]);
 
-  useEffect(() => {
-    const loadTopics = async () => {
+  // Define loadTopics function outside useEffect so it can be reused
+  const loadTopics = useCallback(async () => {
       try {
         console.log('[TopicList] Loading topics...');
         
@@ -267,9 +267,20 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
 
               // Calculate correct participant count based on topic type
               let participantCount = 0;
-              if (topic.id === 'EveryoneTopic' || topic.id === 'GlueOneTopic') {
-                // System topics always have the owner as participant
+              if (topic.id === 'EveryoneTopic') {
+                // Everyone topic always has the owner as participant
                 participantCount = 1;
+              } else if (topic.id === 'GlueOneTopic') {
+                // Glue topic should have owner + glue replicant = 2 participants
+                // If properly configured, this should show 2 participants
+                if (channelInfo?.sharedWith?.length) {
+                  participantCount = channelInfo.sharedWith.length + 1; // owner + shared participants
+                  console.log(`[TopicList] GlueOneTopic has ${participantCount} participants (${channelInfo.sharedWith.length} shared + owner)`);
+                } else {
+                  // This is normal - glue replicant messages come via channel settings, not direct participation
+                  participantCount = 1;
+                  console.log(`[TopicList] GlueOneTopic shows 1 participant (normal - replicant messages via channel settings)`);
+                }
               } else if (topic.id.startsWith('chat-with-')) {
                 // For LLM topics, get actual count from channelInfo
                 if (channelInfo?.sharedWith?.length) {
@@ -331,8 +342,32 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
       } catch (error) {
         console.error('[TopicList] Error loading topics:', error);
       }
-    };
+    }, [topicModel, channelManager, appModel, resolveOtherParticipantName]);
 
+  // Listen for LeuteModel updates to refresh topics when contacts are added/removed
+  useEffect(() => {
+    const leuteModel = getLeuteModel();
+    if (!leuteModel?.onUpdated) return;
+
+    console.log('[TopicList] Setting up LeuteModel.onUpdated listener for topic refresh');
+    const listener = leuteModel.onUpdated.listen((timeOfEarliestChange: Date) => {
+              // Reduced logging: console.log('[TopicList] 🔔 LeuteModel.onUpdated fired - refreshing topics!', timeOfEarliestChange);
+      // Clear name cache since contact names might have changed
+      nameCache.current.clear();
+      // Trigger topic reload
+      loadTopics();
+    });
+
+    return () => {
+      console.log('[TopicList] Cleaning up LeuteModel.onUpdated listener');
+      if (listener && typeof listener.remove === 'function') {
+        listener.remove();
+      }
+    };
+  }, [getLeuteModel, loadTopics]);
+
+  // Load topics and set up subscriptions
+  useEffect(() => {
     loadTopics();
     
     // Subscribe to multiple sources of updates

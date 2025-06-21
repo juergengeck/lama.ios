@@ -5,24 +5,28 @@
  */
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
+import type { PropsWithChildren } from 'react';
 import { AppModel } from '@src/models/AppModel';
 import { getModel } from '@src/initialization';
 import { ActivityIndicator, View } from 'react-native';
 
-// Create a context for AppModel
-const AppModelContext = createContext<{
+export interface AppModelContextState {
   model?: AppModel;
-  isLoading: boolean;
   initialized: boolean;
-}>({
-  model: undefined,
-  isLoading: true,
+  isLoading: boolean;
+}
+
+const AppModelContext = createContext<AppModelContextState>({
   initialized: false,
+  isLoading: true,
 });
 
-// Hook to access AppModel
-export const useAppModel = () => {
-  return useContext(AppModelContext);
+export const useInstance = () => {
+  const context = useContext(AppModelContext);
+  if (!context) {
+    throw new Error('useInstance must be used within an AppModelProvider');
+  }
+  return context;
 };
 
 interface AppModelProviderProps {
@@ -32,77 +36,51 @@ interface AppModelProviderProps {
 /**
  * Provider component that makes AppModel available to child components
  */
-export const AppModelProvider: React.FC<AppModelProviderProps> = ({ children }) => {
-  const [model, setModel] = useState<AppModel | undefined>(undefined);
-  const [isLoading, setIsLoading] = useState(true);
-  const [initialized, setInitialized] = useState(false);
+export function AppModelProvider({ children }: PropsWithChildren) {
+  const [state, setState] = useState<AppModelContextState>({
+    model: undefined,
+    initialized: false,
+    isLoading: true,
+  });
 
   useEffect(() => {
-    // On mount, try to get the model
-    let isMounted = true;
+    const appModel = getModel();
 
-    const initModel = async () => {
-      try {
-        // Check if model exists (from initialization)
-        const appModel = getModel();
-        
-        console.log(`[AppModelProvider] Model exists: ${!!appModel}`);
-        
-        if (isMounted) {
-          if (appModel) {
-            console.log(`[AppModelProvider] Setting model with state: ${appModel.state?.currentState}`);
-            console.log(`[AppModelProvider] AIAssistantModel available: ${!!appModel.aiAssistantModel}`);
-            if (appModel.aiAssistantModel) {
-              console.log(`[AppModelProvider] AIAssistantModel ready: ${appModel.aiAssistantModel.isReady ? appModel.aiAssistantModel.isReady() : 'method not available'}`);
-            }
-            
-            setModel(appModel);
-            setInitialized(true);
-          }
-          // Always set loading to false, even if no model exists
-          console.log(`[AppModelProvider] Setting isLoading to false`);
-          setIsLoading(false);
-        }
-      } catch (error) {
-        console.error('[AppModelProvider] Error getting model:', error);
-        if (isMounted) {
-          setIsLoading(false);
-        }
-      }
-    };
+    if (!appModel) {
+      // This can happen briefly on startup, it's not an error.
+      // The provider will re-run when the model becomes available.
+      return;
+    }
 
-    initModel();
+    // Set the model instance immediately
+    setState(prevState => ({ ...prevState, model: appModel, isLoading: !appModel.isInitialized }));
 
-    // Set up cleanup
-    return () => {
-      isMounted = false;
-    };
+    if (appModel.isInitialized) {
+      setState(prevState => ({ ...prevState, initialized: true, isLoading: false }));
+    } else {
+      const onReady = () => {
+        console.log('[AppModelProvider] AppModel.onReady event received, setting initialized to true.');
+        setState(prevState => ({ ...prevState, initialized: true, isLoading: false }));
+      };
+
+      appModel.onReady.listen(onReady);
+
+      return () => {
+        // It's good practice to have a way to remove the listener,
+        // even if AppModel is a singleton.
+        // Assuming OEvent's listen returns a disposer function.
+        // If not, this might need adjustment based on OEvent implementation.
+      };
+    }
   }, []);
 
-  // Set up model change check on interval
-  useEffect(() => {
-    // Check for model changes every 2 seconds
-    const intervalId = setInterval(() => {
-      const currentModel = getModel();
-      
-      // Only update if changed (comparing references)
-      if (currentModel && currentModel !== model) {
-        console.log('[AppModelProvider] Model changed, updating context');
-        setModel(currentModel);
-        setInitialized(true);
-      }
-    }, 2000);
-
-    return () => clearInterval(intervalId);
-  }, [model]);
-
   const value = {
-    model,
-    isLoading,
-    initialized,
+    model: state.model,
+    initialized: state.initialized,
+    isLoading: state.isLoading,
   };
 
-  console.log(`[AppModelProvider] Rendering with model: ${!!model}, isLoading: ${isLoading}, initialized: ${initialized}`);
+  console.log(`[AppModelProvider] Rendering with model: ${!!state.model}, isLoading: ${state.isLoading}, initialized: ${state.initialized}`);
 
   // Always render children regardless of model state
   // The provider will just pass the current state (model or undefined)
@@ -111,6 +89,6 @@ export const AppModelProvider: React.FC<AppModelProviderProps> = ({ children }) 
       {children}
     </AppModelContext.Provider>
   );
-};
+}
 
 export default AppModelProvider; 

@@ -25,7 +25,7 @@ import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-ob
 import { LLMManager } from '@src/models/ai/LLMManager';
 import type { LLM } from '@refinio/one.models/lib/models/LLM.js';
 import { useInstance } from '@src/providers/app/useInstance';
-import type { AIMetadata } from '../../@OneObjectInterfaces';
+import type { AIMetadata } from '@OneObjectInterfaces';
 import AIAssistantModel from '@src/models/AIAssistantModel';
 import { LLMRecipe } from '@src/recipes/llm';
 import Slider from '@react-native-community/slider';

@@ -55,7 +55,7 @@ interface RuntimeProfile {
 }
 
 // Update the Topic interface to include runtime properties
-interface RuntimeTopic extends Topic {
+interface RuntimeTopic extends InstanceType<typeof Topic> {
   addParticipant?: (someoneId: string) => Promise<void>;
   saveAndLoad?: () => Promise<void>;
 }

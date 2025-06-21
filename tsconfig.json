@@ -22,6 +22,8 @@
     "resolveJsonModule": true,
     "esModuleInterop": true,
     "moduleResolution": "bundler",
+    "customConditions": [],
+    "allowSyntheticDefaultImports": true,
     "types": ["react", "react-native", "node"],
     "typeRoots": ["./node_modules/@types"],
     "skipLibCheck": true,
@@ -31,10 +33,17 @@
     "**/*.ts",
     "**/*.tsx",
     "llama-module/src/*.d.ts",
-    "@OneObjectInterfaces.d.ts"
+    "@OneObjectInterfaces.d.ts",
+    "@OneCoreTypes.d.ts",
+    "@OneCoreErrors.d.ts",
+    "@OneCoreObjects.d.ts"
   ],
   "exclude": [
     "src/@OneObjectInterfaces.d.ts",
-    "src/types/@OneObjectInterfaces.d.ts"
+    "src/types/@OneObjectInterfaces.d.ts",
+    "one.leute.replicant/**/*",
+    "expo/one.core/test/**/*",
+    "expo/one.core/test-bringup/**/*",
+    "examples/**/*"
   ]
 }

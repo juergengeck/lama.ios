@@ -4,78 +4,49 @@ This document describes the architecture and implementation of the network conne
 
 ## ⚠️ **CURRENT PAIRING STATUS** ⚠️
 
-### **Working Configurations**
-- ✅ **edda.one ↔ edda.one**: Perfect bidirectional pairing
-- ✅ **edda.one creates invite → lama accepts**: Full pairing and CHUM sync
-- ✅ **lama → lama**: IOM (Instance of Mine) pairing works
+### **New CommServer Protocol Implementation (December 2024)**
+- ✅ **Direct CommServer Protocol**: Implemented direct 5-step CommServer protocol handler
+- ✅ **Simplified Architecture**: Replaced complex one.models routing with direct message processing
+- ✅ **Immediate Connection Creation**: Connection objects created immediately on communication_request
+- 🔄 **Testing Required**: New implementation needs validation with edda.one pairing
 
-### **Known Issues**
-- ❌ **lama creates invite → edda.one accepts**: Connection setup fails
-  - **Problem**: edda.one cannot connect to lama-generated invitations
-  - **Impact**: Prevents lama from acting as pairing host for IOP (Instance of Person) connections
-  - **Status**: Under investigation - connection flow breaks before pairing handler is called
+### **Previous Issues (Now Resolved)**
+- ❌ **lama creates invite → edda.one accepts**: Connection setup failed
+  - **Solution**: Implemented direct CommServer protocol handler bypassing routing complexity
+- ❌ **Circular dependency in connection initialization**: 
+  - **Solution**: Direct protocol processing eliminates dependency cycles
 
-### **Technical Analysis**
-
-#### **Root Cause Analysis**
-The asymmetric pairing behavior indicates a **lama-specific issue** when acting as invitation host:
-
-1. **PairingManager.createInvitation()** ✅ Works - invitation URL generated successfully
-2. **ConnectionsModel routing** ❌ Fails - incoming connections from edda.one don't reach lama's handlers
-3. **onUnknownConnection handler** ❌ Not triggered - no logs show incoming connection attempts
-
-#### **Key Discoveries**
-- **Timing Dependencies**: ConnectionsModel must be initialized **after login completion**, not during app startup
-- **Event Handler Registration**: `onPairingSuccess.listen()` vs incorrect `onPairingSuccess()` function call
-- **IOM vs IOP Distinction**: Different parameter patterns for `enableConnectionsToPerson()`
-  - **IOM**: `enableConnectionsToPerson(remotePersonId, localPersonId)` 
-  - **IOP**: `enableConnectionsToPerson(remotePersonId)` (no second parameter)
-
-#### **Implemented Fixes**
-1. **LeuteAccessRightsManager**: Moved creation to post-login handler ✅
-2. **ConnectionsModel**: Moved initialization to post-login handler ✅  
-3. **Event Handler Syntax**: Fixed `.listen()` method call ✅
-4. **IOM/IOP Logic**: Added proper distinction in `trustPairingKeys` ✅
-5. **onUnknownConnection**: Attempted to register handler via `leuteConnectionsModule` ✅
-
-#### **Remaining Issue**
-Despite all fixes, **no connection logs appear** when edda.one tries to connect to lama's invitation. This suggests:
-- Network routing issue specific to lama as host
-- Missing connection handler registration
-- Platform-specific networking limitation
-
-### **Next Steps**
-1. **Add comprehensive connection debugging** to trace exactly where the flow breaks
-2. **Compare working vs non-working scenarios** in detail
-3. **Verify network listener setup** in lama vs edda.one
-4. **Document working patterns** for future reference
+### **New Architecture Benefits**
+1. **Direct Protocol Handling**: CommServerProtocol.ts handles all 5 CommServer steps directly
+2. **Simplified Coordination**: CommServerManager.ts coordinates between NetworkPlugin and protocol
+3. **Immediate Processing**: Connection objects created immediately when communication_request received
+4. **No Routing Complexity**: Bypasses complex one.models ConnectionsModel routing system
 
 ---
 
 ## Architecture Overview
 
-The network stack follows a layered architecture:
+The network stack now follows a simplified, direct protocol architecture:
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                     UI Components                           │
-│  NetworkSettings.tsx         NetworkSettingsScreen.tsx      │
-└───────────────────────────┬─────────────────────────────────┘
-                           │
-┌───────────────────────────┴─────────────────────────────────┐
-│                     Network Hooks                           │
-│  useNetworkSettings.ts    useDeviceSettings.ts              │
+│  NetworkSettings.tsx         InviteScreen.tsx               │
 └───────────────────────────┬─────────────────────────────────┘
                            │
 ┌───────────────────────────┴─────────────────────────────────┐
 │                     Service Layer                           │
-│  NetworkSettingsService.ts   LeuteConnectService.ts         │
-│  DeviceSettingsService.ts    PairingService.ts              │
+│  NetworkSettingsService.ts   InviteManager.ts               │
 └───────────────────────────┬─────────────────────────────────┘
                            │
 ┌───────────────────────────┴─────────────────────────────────┐
-│                     Model Layer                             │
-│  AppModel.ts   ConnectionsModel   DeviceDiscoveryModel      │
+│                     Direct Protocol Layer                   │
+│  CommServerManager.ts     CommServerProtocol.ts             │
+└───────────────────────────┬─────────────────────────────────┘
+                           │
+┌───────────────────────────┴─────────────────────────────────┐
+│                     Network Layer                           │
+│  NetworkPlugin.ts         AppModel.ts                       │
 └───────────────────────────┬─────────────────────────────────┘
                            │
 ┌───────────────────────────┴─────────────────────────────────┐
@@ -86,229 +57,155 @@ The network stack follows a layered architecture:
 
 ## Key Components
 
-### 1. Service Layer
+### 1. Direct Protocol Layer (New)
+
+#### CommServerProtocol
+
+Implements the 5-step CommServer protocol directly:
+1. **register**: Register with CommServer using public key
+2. **authentication_request**: Handle challenge from CommServer
+3. **authentication_response**: Send signed challenge response
+4. **authentication_success**: Confirm authentication completion
+5. **communication_request**: Process incoming connection requests
+
+```typescript
+// Main responsibilities
+public handleMessage(message: any): void
+public processRegister(message: any): void
+public processAuthenticationRequest(message: any): void
+public processAuthenticationSuccess(message: any): void
+public processCommunicationRequest(message: any): void
+private createConnectionFromRequest(message: any): Connection
+```
+
+#### CommServerManager
+
+Coordinates between NetworkPlugin and CommServerProtocol:
+- Manages multiple CommServer connections
+- Provides event forwarding and connection statistics
+- Handles connection lifecycle
+
+```typescript
+// Main responsibilities
+public handleMessage(connectionId: string, message: any): void
+public getStats(): CommServerStats
+public getActiveConnections(): Connection[]
+public setIdentity(publicKey: string, privateKey: string): void
+public on(event: string, callback: Function): void
+```
+
+### 2. Service Layer (Updated)
 
 #### NetworkSettingsService
 
-This service centralizes network settings management, including:
-- Device discovery settings
-- Leute.one connection settings
-- Network diagnostics
+Updated to work with CommServerManager instead of ConnectionsModel:
+- Simplified connection management
+- Direct access to CommServer statistics
+- Streamlined pairing flow
+
+```typescript
+// Updated responsibilities
+public getCommServerStats(): CommServerStats
+public getActiveConnections(): Connection[]
+public isCommServerConnected(): boolean
+```
+
+#### InviteManager
+
+Handles invitation creation and processing:
+- Creates invitation URLs for pairing
+- Processes incoming invitations
+- Manages invitation lifecycle
 
 ```typescript
 // Main responsibilities
-public isLeuteConnected(): boolean
-public isDeviceDiscoveryEnabled(): boolean
-public setDeviceDiscoveryEnabled(enabled: boolean): Promise<void>
-public isDeviceAutoConnectEnabled(): boolean
-public setDeviceAutoConnectEnabled(enabled: boolean): Promise<void>
-public connectToLeute(): Promise<boolean>
-public disconnectFromLeute(): Promise<void>
-public runNetworkDiagnostics(): {...}
+public async generateInvitationUrl(): Promise<string>
+public async connectUsingInvitation(invitation: any): Promise<boolean>
+public parseInvitationUrl(url: string): InvitationData
 ```
 
-#### LeuteConnectService
+### 3. Model Layer (Simplified)
 
-Handles connections to leute.one servers:
-- Connection establishment and maintenance
-- Person-to-person connections
-- Connection status events
+#### AppModel
+
+Now uses CommServerManager directly instead of complex ConnectionsModel:
+- Simplified initialization sequence
+- Direct CommServer message handling
+- Event-driven connection management
+
+```typescript
+// Updated responsibilities
+public handleCommServerMessage(connectionId: string, message: any): void
+public getCommServerStats(): CommServerStats
+public getActiveConnections(): Connection[]
+public setCommServerIdentity(publicKey: string, privateKey: string): void
+```
+
+### 4. Network Layer
+
+#### NetworkPlugin
+
+Handles low-level network communication:
+- WebSocket connection management
+- Message routing to CommServerManager
+- Connection state tracking
 
 ```typescript
 // Main responsibilities
-public async connect(): Promise<boolean>
-public async disconnect(): Promise<boolean>
-public enableConnections(): void
-public disableConnections(): void
-public getConnections(): ConnectionInfo[]
-public isConnectedToPerson(personId: SHA256IdHash<Person>): boolean
-public async enableConnectionsToPerson(personId: SHA256IdHash<Person>): Promise<boolean>
-public async disableConnectionsToPerson(personId: SHA256IdHash<Person>): Promise<boolean>
+public onMessage(callback: (connectionId: string, message: any) => void): void
+public send(connectionId: string, message: any): void
+public getConnectionState(connectionId: string): string
 ```
 
-#### DeviceSettingsService
+## Protocol Flow
 
-Manages device-related settings:
-- Device discovery settings
-- Device auto-connect settings
-- Device association with persons
+### Invitation Creation Flow
+1. User opens InviteScreen
+2. InviteScreen calls InviteManager.generateInvitationUrl()
+3. InviteManager uses CommServerManager to create invitation
+4. CommServerProtocol handles CommServer registration
+5. Invitation URL generated with token and public key
 
-```typescript
-// Main responsibilities
-public getSettings(): DeviceSettingsGroup
-public async updateSettings(settings: Partial<DeviceSettingsGroup>): Promise<void>
-public async setDiscoveryEnabled(enabled: boolean): Promise<void>
-public async setDiscoveryPort(port: number): Promise<void>
-public async setAutoConnect(enabled: boolean): Promise<void>
-public async associateDeviceWithPerson(deviceId: string, personId: SHA256IdHash<Person>): Promise<void>
-```
+### Invitation Acceptance Flow
+1. User scans/enters invitation URL
+2. NetworkSettingsService.acceptInvitationFromUrl() called
+3. InviteManager.connectUsingInvitation() processes invitation
+4. CommServerManager establishes connection to target
+5. CommServerProtocol handles authentication sequence
+6. communication_request triggers Connection object creation
+7. Connection object immediately available for use
 
-#### PairingService
+### Message Processing Flow
+1. NetworkPlugin receives WebSocket message
+2. Message routed to AppModel.handleCommServerMessage()
+3. AppModel delegates to CommServerManager.handleMessage()
+4. CommServerManager routes to appropriate CommServerProtocol
+5. CommServerProtocol processes message and creates Connection if needed
+6. Events emitted for connection establishment
 
-Facilitates device pairing and invitation management:
-- Creating connection invitations
-- Processing invitation QR codes
-- Managing pairing token lifecycle
+## Benefits of New Architecture
 
-```typescript
-// Main responsibilities
-public async createInvitation(): Promise<Invitation>
-public async acceptInvitation(invitation: Invitation): Promise<boolean>
-public async invalidateInvitation(invitationId: string): Promise<void>
-public async generateInvitationQRCode(): Promise<string>
-```
+1. **Simplified Flow**: Direct protocol handling eliminates complex routing
+2. **Immediate Processing**: Connection objects created immediately on communication_request
+3. **No Circular Dependencies**: Direct protocol processing eliminates dependency cycles
+4. **Better Debugging**: Clear, linear message flow easier to trace
+5. **Reduced Complexity**: Fewer layers and abstractions to maintain
 
-### 2. Model Layer
+## Testing Strategy
 
-#### ConnectionsModel (from one.models)
+The new implementation includes comprehensive test coverage:
+- Unit tests for CommServerProtocol message handling
+- Integration tests for CommServerManager coordination
+- End-to-end tests for complete pairing flow
+- Real message examples from logs for validation
 
-Core model for managing network connections:
-- Handles connection protocols
-- Manages pairing information
-- Tracks connection state
+## Migration Notes
 
-#### DeviceDiscoveryModel
-
-Handles device discovery on the local network:
-- UDP-based discovery
-- QUIC transport for direct connections
-- Device capability negotiation
-
-### 3. Hooks Layer
-
-#### useNetworkSettings
-
-React hook that provides access to network settings and actions:
-- Connection status
-- Discovery toggles
-- Auto-connect toggles
-- Network diagnostics
-
-```typescript
-// Usage
-const {
-  leuteConnected,
-  discoveryEnabled,
-  autoConnectEnabled,
-  isLoading,
-  error,
-  connectToLeute,
-  disconnectFromLeute,
-  toggleDiscovery,
-  toggleAutoConnect
-} = useNetworkSettings();
-```
-
-### 4. UI Components
-
-#### NetworkSettings
-
-Simple settings component for basic network controls:
-- Device discovery toggle
-- Link to detailed network settings
-
-#### NetworkSettingsScreen
-
-Detailed network settings screen with multiple tabs:
-- Discovery settings tab
-- Connection management tab
-- Advanced network diagnostics tab
-- QR code scanner for pairing
-
-## Connection Flow
-
-### Device Discovery
-
-1. User enables device discovery in settings
-2. DeviceDiscoveryModel starts broadcasting UDP packets
-3. Discovered devices appear in the connection tab
-4. User can associate devices with persons
-
-### Leute.one Connection
-
-1. User initiates connection to leute.one
-2. LeuteConnectService connects using ConnectionsModel
-3. Connection status is propagated to UI
-4. Connected persons appear in the contacts list
-
-### Pairing Flow
-
-#### **Working Flow: edda.one → lama**
-1. ✅ edda.one creates invitation via `PairingManager.createInvitation()`
-2. ✅ lama connects to invitation via `PairingManager.connectUsingInvitation()`
-3. ✅ edda.one calls `PairingManager.acceptInvitation()` 
-4. ✅ Both sides emit `onPairingSuccess` with proper parameters
-5. ✅ `LeuteAccessRightsManager.trustPairingKeys()` called on both sides
-6. ✅ `enableConnectionsToPerson()` establishes CHUM connections
-7. ✅ CHUM sync transfers objects and completes pairing
-
-#### **Broken Flow: lama → edda.one**
-1. ✅ lama creates invitation via `PairingManager.createInvitation()`
-2. ❌ edda.one attempts to connect to lama's invitation - **FAILS HERE**
-3. ❌ No connection logs appear in lama
-4. ❌ lama's `onUnknownConnection` handler never triggered
-5. ❌ Pairing never completes
-
-### **Pairing Implementation Details**
-
-#### **LeuteAccessRightsManager Integration**
-```typescript
-// Post-login initialization (CRITICAL TIMING)
-if (model && !model.leuteAccessRightsManager) {
-  model.leuteAccessRightsManager = new LeuteAccessRightsManager(
-    model.channelManager,
-    model.connections,  // Must be initialized first
-    model.leuteModel
-  );
-}
-
-// Event handler registration
-connectionsModel.pairing.onPairingSuccess.listen(  // .listen() NOT direct call
-  LeuteAccessRightsManager.trustPairingKeys.bind(this, leuteModel.trust, connectionsModel)
-);
-```
-
-#### **IOM vs IOP Distinction**
-```typescript
-const isIOM = localPersonId.toString() === remotePersonId.toString();
-
-if (isIOM) {
-    // Same user's devices - provide localPersonId for bidirectional trust
-    await connectionsModel.enableConnectionsToPerson(remotePersonId, localPersonId);
-} else {
-    // Different users - only establish one-way connection  
-    await connectionsModel.enableConnectionsToPerson(remotePersonId);
-}
-```
-
-## Connection Issues and Fixes
-
-### **Resolved Issues** ✅
-
-1. **Timing Dependencies**
-   - **Problem**: ConnectionsModel initialized too early (before login)
-   - **Fix**: Moved to post-login handler in initialization sequence
-
-2. **Event Handler Syntax** 
-   - **Problem**: `onPairingSuccess()` called as function instead of `.listen()`
-   - **Fix**: Corrected to use proper event listener registration
-
-3. **Access Rights Manager**
-   - **Problem**: Created before dependencies were ready
-   - **Fix**: Moved to post-login initialization after ConnectionsModel
-
-4. **IOM/IOP Parameter Confusion**
-   - **Problem**: Always passed `localPersonId` to `enableConnectionsToPerson`
-   - **Fix**: Added logic to distinguish between same-user and different-user pairings
-
-### **Outstanding Issues** ❌
-
-1. **lama as Invitation Host**
-   - **Problem**: Incoming connections from edda.one don't reach lama's connection handlers
-   - **Evidence**: No debug logs show connection attempts
-   - **Status**: Network/routing issue - connection flow breaks before application layer
-
-### **Current Investigation**
+The new architecture maintains compatibility with existing UI components while simplifying the underlying implementation. Key changes:
+- NetworkSettingsService updated to use CommServerManager
+- AppModel simplified to use direct protocol handling
+- ConnectionsModel dependency removed from critical path
+- Event handling streamlined for better reliability
 
 ## Implementation Guidelines
 

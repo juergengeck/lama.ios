@@ -380,12 +380,12 @@ export default class AIAssistantModel {
       
       this.setupEventListeners();
       
-      // Delegate to AITopicManager
-      // await this.initializeAITopics(); // This will be this.aiTopicManager.initializeAITopics() later
-      // For now, let's assume initializeAITopics is a larger method to be moved in a subsequent step.
-      // We are only refactoring the smaller methods in this current edit.
-      
+      // Ensure topics and contacts exist for all models during startup
       await this.refreshModels();
+      
+      // CRITICAL: Create contacts and topics for loaded models during startup
+      console.log('[AIAssistantModel] Ensuring contacts and topics exist for loaded models');
+      await this.diagnoseAndRepairContacts();
       
       console.log('[AIAssistantModel] Starting model preloading after initialization');
       this.preloadModels().catch((error: Error) => {
@@ -1959,16 +1959,7 @@ export default class AIAssistantModel {
     }
   }
 
-  /**
-   * Force creation of topics for all AI models
-   * This method is called by AppModel during initialization
-   * @deprecated Use ensureTopicsForModels instead
-   * @returns The number of topics created
-   */
-  public async forceTopicCreationForAllModels(): Promise<number> {
-    console.log('[AIAssistantModel] forceTopicCreationForAllModels is deprecated. Using ensureTopicsForModels instead.');
-    return this.ensureTopicsForModels();
-  }
+
 
   /**
    * Generate a response using the specified model
@@ -2812,10 +2803,38 @@ export default class AIAssistantModel {
   }
   
   /**
-   * Set the enabled AI provider
-   * @param providerId The provider to enable ('local' or 'cloud')
-   * @param enabled Whether to enable the provider
+   * Get provider configuration for a specific provider
    */
+  public getProviderConfig(providerId: 'local' | 'cloud'): { enabled: boolean; settings?: any } | null {
+    // For now, return basic configuration based on enabled provider
+    if (providerId === 'local') {
+      return {
+        enabled: this.enabledProvider === 'local',
+        settings: this.llmManager?.getLocalSettings?.() || {}
+      };
+    } else if (providerId === 'cloud') {
+      return {
+        enabled: this.enabledProvider === 'cloud',
+        settings: {}
+      };
+    }
+    return null;
+  }
+
+  /**
+   * Update provider configuration for a specific provider
+   */
+  public async updateProviderConfig(providerId: 'local' | 'cloud', config: { enabled: boolean; settings?: any }): Promise<void> {
+    if (providerId === 'local' && config.enabled) {
+      this.enabledProvider = 'local';
+      if (config.settings && this.llmManager?.updateLocalSettings) {
+        await this.llmManager.updateLocalSettings(config.settings);
+      }
+    } else if (providerId === 'cloud' && config.enabled) {
+      this.enabledProvider = 'cloud';
+    }
+  }
+
   public async setProviderEnabled(providerId: 'local' | 'cloud', enabled: boolean): Promise<void> {
     if (enabled) {
       this.enabledProvider = providerId;

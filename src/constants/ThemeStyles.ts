@@ -18,7 +18,7 @@ export function createThemedStyles(theme: MD3Theme) {
     screenContainer: {
       flex: 1,
       paddingTop: standardPadding,
-      backgroundColor: 'transparent',
+      backgroundColor: theme.colors.background,
     },
     
     // Typography

@@ -13,24 +13,15 @@ export default function ShareContactScreen() {
   const router = useRouter();
   const { t } = useTranslation();
   const { instance } = useInstance();
-  const [inviteManager, setInviteManager] = useState<InviteManager | null>(null);
   const [isSharing, setIsSharing] = useState(false);
-
-  // Initialize the invite manager
-  useEffect(() => {
-    if (instance) {
-      const appId = Constants.expoConfig?.slug || 'lama';
-      setInviteManager(new InviteManager(instance, appId));
-    }
-  }, [instance]);
 
   // Share invite as deep link
   const handleShareDeepLink = useCallback(async () => {
-    if (!inviteManager) return;
+    if (!instance?.inviteManager) return;
     
     setIsSharing(true);
     try {
-      const deepLink = await inviteManager.generateDeepLink();
+      const deepLink = await instance.inviteManager.generateDeepLink();
       await Share.share({
         message: `${t('contacts:share_contact.share_message')}\n${deepLink}`,
         url: deepLink,
@@ -40,15 +31,15 @@ export default function ShareContactScreen() {
     } finally {
       setIsSharing(false);
     }
-  }, [inviteManager, t]);
+  }, [instance?.inviteManager, t]);
 
   // Share invite as text
   const handleShareText = useCallback(async () => {
-    if (!inviteManager) return;
+    if (!instance?.inviteManager) return;
     
     setIsSharing(true);
     try {
-      const textInvite = await inviteManager.generateTextInvite();
+      const textInvite = await instance.inviteManager.generateTextInvite();
       await Share.share({
         message: textInvite,
       });
@@ -57,7 +48,7 @@ export default function ShareContactScreen() {
     } finally {
       setIsSharing(false);
     }
-  }, [inviteManager, t]);
+  }, [instance?.inviteManager, t]);
 
   // Return to the contacts list
   const handleClose = useCallback(() => {
@@ -78,10 +69,10 @@ export default function ShareContactScreen() {
           {t('contacts:share_contact.description')}
         </Text>
 
-        {inviteManager && (
+        {instance?.inviteManager && (
           <View style={styles.qrContainer}>
             <InviteQRCode 
-              inviteManager={inviteManager} 
+              inviteManager={instance.inviteManager} 
               size={250}
             />
           </View>
@@ -94,7 +85,7 @@ export default function ShareContactScreen() {
             mode="contained"
             onPress={handleShareDeepLink}
             loading={isSharing}
-            disabled={!inviteManager || isSharing}
+            disabled={!instance?.inviteManager || isSharing}
             style={styles.button}
             icon="link"
           >
@@ -105,7 +96,7 @@ export default function ShareContactScreen() {
             mode="outlined"
             onPress={handleShareText}
             loading={isSharing}
-            disabled={!inviteManager || isSharing}
+            disabled={!instance?.inviteManager || isSharing}
             style={styles.button}
             icon="text"
           >

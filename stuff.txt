@@ -1,61 +1,9 @@
-lama.one is a mobile app that uses one.models and one.core for its backend. 
-it collects, stores, processes and shares data of cancer patients together with their doctors for research. 
 
-you are an agent in the lama.one project. look around. please read 
+read 
 
 one.core/src/recipes.ts, 
-one.core/src/instance.ts, rr
+one.core/src/instance.ts,
 one.core/src/util/object.ts,
 one.core/src/object-recipes.ts,
 
 especially the comments, and the README.md in one.core.
-
-
-we 
-
-- maintain the llama.rn module here in expo
-- export it via ambient datatypes
-- re-export it from one.core to have a common hardware abstraction layer
-- consume it here in our expo app
-
-we have set this up and it works with metro and the build system
-
-
-make no changes until you know what you are doing.
-
-one.core is a port to expo. 
-
-one.models mainly relies on one.core and should probably work as it has no ui components. 
-one.core has extensions for set and buffer to support expo. we can use these in our project and for other packages.
-
-we are using ios-custom-modules as our staging area, because we use expo prebuild.
----
-
-
-our objective then is to get
-
-- an ai model loaded from drive locally, this should work 
-- proper setup of Profile and Topic for the ai model, this has not worked so far
-- use of model in Topic / chat
-
-next step, after the former have been achieved:
-
-- integration with https://leute.one . you have the full sourcecode of that service in our package root folder, and it is based on the same one.core, one.models packages we are using
-
----
-
-one.models is a local dependency, and contains sourcecode.
-one.leute is the software stack we want to communicate with,
-including a web ui, and it is for your reference in our package root folder
-
----
-
-one.leute is in our package root folder, and it contains the sourcecode of the web ui.
-
---
-
-
-we want to do the same for a new turbo module for bluetooth. similar to what we did with udp, use existing oss software as template and build a clean stack from it, we will do the same for bluetooth based on react-native-ble. plese write a document ble.md that describes the architecture. start with a high level overview, we will fill in the details when we have the components installed.
-
-      "./plugins/withLlamaFix.js"
-      ./plugins/withUdpHeaderPaths.js

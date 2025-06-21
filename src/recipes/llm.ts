@@ -1,5 +1,5 @@
 import type { Recipe, RecipeRule } from '@refinio/one.core/lib/recipes.js'
-import type { LLM } from '../../@OneObjectInterfaces'
+import type { LLM } from '@OneObjectInterfaces'
 
 /**
  * Recipe for Large Language Models (LLMs)

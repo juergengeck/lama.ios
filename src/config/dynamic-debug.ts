@@ -195,17 +195,17 @@ export function enableConnectionDebug(): void {
         console.warn('[DynamicDebug] Could not set up MessageBus listeners:', error);
     }
     
-    // Enable environment-based debug flags for maximum transparency
-    process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'true';
-    process.env.ONE_MODELS_DEBUG = 'true';
-    process.env.ONE_NETWORK_DEBUG = 'true';
-    process.env.ONE_NETWORK_DEBUG_LEVEL = 'debug';
-    process.env.ONE_MODELS_PAIRING_DEBUG = 'true';
-    process.env.ONE_MODELS_CONNECTION_DEBUG = 'true';
+    // Enable environment-based debug flags - REDUCED to avoid spam
+    process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
+    process.env.ONE_MODELS_DEBUG = 'false';
+    process.env.ONE_NETWORK_DEBUG = 'false';
+    process.env.ONE_NETWORK_DEBUG_LEVEL = 'error';
+    process.env.ONE_MODELS_PAIRING_DEBUG = 'false';
+    process.env.ONE_MODELS_CONNECTION_DEBUG = 'false';
     
-    // CRITICAL: Add connection handover debugging
-    process.env.ONE_CORE_COMM_SERVER_DEBUG = 'true';
-    process.env.ONE_CORE_HANDOVER_DEBUG = 'true';
+    // CRITICAL: Add connection handover debugging - BUT MINIMAL
+    process.env.ONE_CORE_COMM_SERVER_DEBUG = 'false';
+    process.env.ONE_CORE_HANDOVER_DEBUG = 'false';
     
     debugState.isEnabled = true;
     console.log('[DynamicDebug] 🔊 Connection debugging enabled with handover tracking');

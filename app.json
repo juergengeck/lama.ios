@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "lama.one",
-    "slug": "lama_one",
+    "slug": "lamaone",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./src/assets/images/lama.one.square.png",
@@ -32,7 +32,8 @@
         "NSCameraUsageDescription": "Allow $(PRODUCT_NAME) to use the camera",
         "NSPhotoLibraryUsageDescription": "Allow $(PRODUCT_NAME) to access your photos",
         "NSPhotoLibraryAddUsageDescription": "Allow $(PRODUCT_NAME) to save photos",
-        "UIFileSharingEnabled": true
+        "UIFileSharingEnabled": true,
+        "ITSAppUsesNonExemptEncryption": false
       },
       "appleTeamId": "26W8AC52QS"
     },

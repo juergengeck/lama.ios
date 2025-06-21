@@ -1,4 +1,4 @@
-import { DeviceSettingsGroup } from '@src/recipes/device';
+import { DeviceSettingsGroup } from '@OneObjectInterfaces';
 
 /**
  * Settings types

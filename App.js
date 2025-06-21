@@ -13,9 +13,6 @@ import React from 'react';
 // CRITICAL: Import debug configuration first (from index.js)
 import './src/config/debug';
 
-// CRITICAL: Import load-expo.js to initialize platform - MUST come before any native module access
-import '@refinio/one.core/lib/system/load-expo';
-
 // CRITICAL: Initialize platform-specific code (from index.js)
 import './src/platform';
 

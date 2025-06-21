@@ -69,7 +69,7 @@ export default function ContactsScreen() {
       {/* Contacts List */}
       <View style={styles.contentContainer}>
       <SomeoneContactList 
-        filter="people_and_self"
+        filter="all"
         searchQuery={searchQuery}
         onSomeoneSelected={handleContactSelected}
       />

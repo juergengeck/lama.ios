@@ -31,6 +31,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Button } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
+import { useTheme } from '../providers/app/AppTheme';
 // Import camera components correctly for SDK 50
 import CameraView from 'expo-camera/build/CameraView';
 import type { BarcodeScanningResult } from 'expo-camera/build/Camera.types';
@@ -44,9 +45,12 @@ import * as Clipboard from 'expo-clipboard';
 import { InviteManager } from '@src/models/contacts/InviteManager';
 import { ModelService } from '@src/services/ModelService';
 import type { SomeoneConnectionSummary } from '../types/someone';
+import { testEddaProcessingLogic } from '../utils/eddaProcessingTest';
+import CommServerProtocolTestComponent from '../components/diagnostics/CommServerProtocolTestComponent';
 
 // Create a simple UDP diagnostics component
 const UDPDiagnosticsComponent = ({ maxPackets = 100 }: { maxPackets?: number }) => {
+  const { theme } = useTheme();
   const [logs, setLogs] = useState<string[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   
@@ -94,14 +98,14 @@ const UDPDiagnosticsComponent = ({ maxPackets = 100 }: { maxPackets?: number }) 
           Clear
         </Button>
       </View>
-      <ScrollView style={{ flex: 1, padding: 10, backgroundColor: '#111' }}>
+      <ScrollView style={{ flex: 1, padding: 10, backgroundColor: theme.colors.surfaceVariant }}>
         {logs.length === 0 ? (
-          <Text style={{ color: '#aaa', padding: 10 }}>
+          <Text style={{ color: theme.colors.onSurfaceVariant, padding: 10 }}>
             Press "Start Diagnostics" to monitor UDP packets
           </Text>
         ) : (
           logs.map((log, index) => (
-            <Text key={index} style={{ color: '#fff', fontSize: 12, fontFamily: 'monospace', marginBottom: 4 }}>
+            <Text key={index} style={{ color: theme.colors.onSurface, fontSize: 12, fontFamily: 'monospace', marginBottom: 4 }}>
               {log}
             </Text>
           ))
@@ -117,9 +121,16 @@ interface NetworkSettingsScreenProps {
 
 export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ initialTab = 'discovery' }) => {
   const { t } = useTranslation();
+  const { theme, isDarkMode } = useTheme();
   const [activeTab, setActiveTab] = useState<'discovery' | 'connection' | 'advanced' | 'diagnostics'>(initialTab);
   const [diagnosticsResult, setDiagnosticsResult] = useState<any>(null);
   const router = useRouter();
+  
+  // Enhanced debugging for NetworkSettingsScreen initialization
+  console.log('[NetworkSettings] 🔧 COMPONENT INITIALIZATION:');
+  console.log('  - Initial tab:', initialTab);
+  console.log('  - Active tab state:', activeTab);
+  console.log('  - Component render timestamp:', new Date().toISOString());
   
   // Connection tab state
   const [invitationsExpanded, setInvitationsExpanded] = useState(true);
@@ -134,6 +145,13 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
   const [isGeneratingInvite, setIsGeneratingInvite] = useState(false);
   const [invitationType, setInvitationType] = useState<'person' | 'device'>('person');
   
+  // Enhanced debugging for invitation state initialization
+  console.log('[NetworkSettings] 🔧 INVITATION STATE INITIALIZED:');
+  console.log('  - isInvitePersonVisible:', isInvitePersonVisible);
+  console.log('  - inviteQRData:', inviteQRData ? 'has data' : 'null');
+  console.log('  - isGeneratingInvite:', isGeneratingInvite);
+  console.log('  - invitationType:', invitationType);
+  
   // QR Scanner state
   const [isQRScannerVisible, setIsQRScannerVisible] = useState(false);
   const [scanned, setScanned] = useState(false);
@@ -146,6 +164,9 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
   // Current user Person ID state for IoM filtering - MOVED FROM renderConnectionTab to fix hooks violation
   const [myPersonId, setMyPersonId] = useState<string | null>(null);
   
+  // State for edda processing test
+  const [isTestingEddaProcessing, setIsTestingEddaProcessing] = useState(false);
+  
   // Check and request permissions are implemented elsewhere in the app
   // This is a simplified implementation for the demo
   
@@ -154,6 +175,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
     leuteConnected,
     discoveryEnabled,
     autoConnectEnabled,
+    commServerUrl,
     isLoading,
     error,
     connectToLeute,
@@ -161,6 +183,8 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
     toggleDiscovery,
     toggleAutoConnect,
     toggleLeuteConnectionsEnabled,
+    updateCommServerUrl,
+    resetCommServerUrl,
     acceptInvitationFromUrl,
     connections: liveConnections,
     someoneConnections
@@ -172,6 +196,709 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
     setDiscoveryPort,
     toggleAddOnlyConnectedDevices
   } = useDeviceSettings();
+  
+  // State for CommServer URL editing
+  const [editingCommServerUrl, setEditingCommServerUrl] = useState(false);
+  const [tempCommServerUrl, setTempCommServerUrl] = useState(commServerUrl);
+
+  // Create dynamic styles that use the theme
+  const styles = useMemo(() => StyleSheet.create({
+    // Common styles
+    container: {
+      flex: 1,
+      backgroundColor: theme.colors.background,
+    },
+    tabContainer: {
+      flexDirection: 'row',
+      backgroundColor: theme.colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.colors.outline,
+    },
+    tab: {
+      flex: 1,
+      paddingVertical: 16,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    activeTab: {
+      borderBottomWidth: 2,
+      borderBottomColor: theme.colors.primary,
+    },
+    tabText: {
+      fontSize: 16,
+      fontWeight: '500',
+      color: theme.colors.onSurfaceVariant,
+    },
+    activeTabText: {
+      color: theme.colors.primary,
+      fontWeight: '600',
+    },
+    content: {
+      flex: 1,
+      backgroundColor: theme.colors.background,
+    },
+    // Advanced tab styles
+    advancedContainer: {
+      padding: 16,
+    },
+    commServerSection: {
+      backgroundColor: theme.colors.surface,
+      borderRadius: 12,
+      padding: 16,
+      marginBottom: 16,
+    },
+    commServerTitle: {
+      fontSize: 18,
+      fontWeight: '600',
+      color: theme.colors.onSurface,
+      marginBottom: 8,
+    },
+    commServerDescription: {
+      fontSize: 14,
+      color: theme.colors.onSurfaceVariant,
+      marginBottom: 16,
+      lineHeight: 20,
+    },
+    urlContainer: {
+      backgroundColor: theme.colors.surfaceVariant,
+      borderRadius: 8,
+      padding: 12,
+      marginBottom: 12,
+    },
+    urlLabel: {
+      fontSize: 12,
+      fontWeight: '600',
+      color: theme.colors.onSurfaceVariant,
+      marginBottom: 4,
+      textTransform: 'uppercase',
+      letterSpacing: 0.5,
+    },
+    urlText: {
+      fontSize: 14,
+      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+      color: theme.colors.onSurface,
+      lineHeight: 20,
+    },
+    editContainer: {
+      backgroundColor: theme.colors.surfaceVariant,
+      borderRadius: 8,
+      padding: 12,
+      marginBottom: 12,
+    },
+    urlInput: {
+      fontSize: 14,
+      fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+      color: theme.colors.onSurface,
+      borderWidth: 1,
+      borderColor: theme.colors.outline,
+      borderRadius: 6,
+      padding: 8,
+      backgroundColor: theme.colors.surface,
+    },
+    buttonRow: {
+      flexDirection: 'row',
+      gap: 12,
+    },
+    editButton: {
+      backgroundColor: theme.colors.primary,
+      borderRadius: 8,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: 80,
+    },
+    editButtonText: {
+      color: theme.colors.onPrimary,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    saveButton: {
+      backgroundColor: theme.colors.primary,
+      borderRadius: 8,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flex: 1,
+    },
+    saveButtonText: {
+      color: theme.colors.onPrimary,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    cancelButton: {
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: theme.colors.outline,
+      borderRadius: 8,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      flex: 1,
+    },
+    cancelButtonText: {
+      color: theme.colors.onSurface,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    resetButton: {
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: theme.colors.error,
+      borderRadius: 8,
+      paddingHorizontal: 16,
+      paddingVertical: 10,
+      alignItems: 'center',
+      justifyContent: 'center',
+      minWidth: 80,
+    },
+    resetButtonText: {
+      color: theme.colors.error,
+      fontSize: 14,
+      fontWeight: '600',
+    },
+    // Diagnostics styles
+    diagnosticsContainer: {
+      padding: 16,
+    },
+    sectionSubtitle: {
+      fontSize: 15,
+      color: theme.colors.onSurfaceVariant,
+      marginBottom: 12,
+    },
+    diagnosticsWrapper: {
+      height: 500,
+      backgroundColor: theme.colors.surfaceVariant,
+      borderRadius: 8,
+      marginTop: 10,
+      overflow: 'hidden',
+    },
+    // Invitation modal styles
+    inviteModalContainer: {
+      flex: 1,
+      backgroundColor: theme.colors.background,
+    },
+    inviteModalHeader: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      padding: 16,
+      backgroundColor: theme.colors.surface,
+      borderBottomWidth: 1,
+      borderBottomColor: theme.colors.outline,
+    },
+    inviteModalCloseButton: {
+      padding: 8,
+    },
+    inviteModalTitle: {
+      fontSize: 18,
+      fontWeight: '600',
+      marginLeft: 16,
+      color: theme.colors.onSurface,
+    },
+    inviteModalContent: {
+      flex: 1,
+      padding: 16,
+      backgroundColor: theme.colors.background,
+    },
+    inviteDescription: {
+      fontSize: 16,
+      color: theme.colors.onSurfaceVariant,
+      textAlign: 'center',
+      marginBottom: 24,
+      lineHeight: 22,
+    },
+    inviteLoadingContainer: {
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingVertical: 40,
+    },
+    inviteLoadingText: {
+      fontSize: 16,
+      color: theme.colors.onSurfaceVariant,
+      marginTop: 16,
+    },
+    qrCodeContainer: {
+      alignItems: 'center',
+      backgroundColor: theme.colors.surface,
+      borderRadius: 12,
+      padding: 24,
+      marginVertical: 16,
+      shadowColor: '#000',
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: 0.1,
+      shadowRadius: 4,
+      elevation: 3,
+    },
+    inviteInstructions: {
+      fontSize: 14,
+      color: theme.colors.onSurfaceVariant,
+      textAlign: 'center',
+      marginTop: 16,
+      marginBottom: 24,
+      lineHeight: 20,
+    },
+    copyButton: {
+      backgroundColor: 'transparent',
+      borderWidth: 1,
+      borderColor: theme.colors.primary,
+      borderRadius: 8,
+      paddingHorizontal: 16,
+      paddingVertical: 14,
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      minWidth: 100,
+    },
+         copyButtonText: {
+       color: theme.colors.primary,
+       fontSize: 17,
+       fontWeight: '400',
+     },
+     // QR Scanner styles
+     qrScannerContainer: {
+       flex: 1,
+       backgroundColor: theme.colors.background,
+     },
+     qrScannerHeader: {
+       flexDirection: 'row',
+       alignItems: 'center',
+       padding: 16,
+       backgroundColor: theme.colors.surface,
+       borderBottomWidth: 1,
+       borderBottomColor: theme.colors.outline,
+     },
+     qrScannerCloseButton: {
+       padding: 8,
+     },
+     qrScannerTitle: {
+       fontSize: 18,
+       fontWeight: '600',
+       marginLeft: 16,
+       color: theme.colors.onSurface,
+     },
+     qrScannerCameraContainer: {
+       flex: 1,
+       position: 'relative',
+     },
+     camera: {
+       ...StyleSheet.absoluteFillObject,
+     },
+     cameraOverlay: {
+       ...StyleSheet.absoluteFillObject,
+       justifyContent: 'center',
+       alignItems: 'center',
+       backgroundColor: 'rgba(0,0,0,0.6)',
+     },
+     scannerTarget: {
+       width: 250,
+       height: 250,
+       borderWidth: 2,
+       borderColor: '#fff',
+       backgroundColor: 'transparent',
+     },
+     regenerateButton: {
+       backgroundColor: 'transparent',
+       borderWidth: 1,
+       borderColor: theme.colors.primary,
+       borderRadius: 8,
+       paddingHorizontal: 20,
+       paddingVertical: 14,
+       flex: 1,
+       alignItems: 'center',
+       justifyContent: 'center',
+     },
+     regenerateButtonText: {
+       color: theme.colors.primary,
+       fontSize: 17,
+       fontWeight: '400',
+     },
+     // Additional missing styles
+     inviteErrorContainer: {
+       alignItems: 'center',
+       justifyContent: 'center',
+       paddingVertical: 40,
+     },
+     inviteErrorText: {
+       fontSize: 16,
+       color: theme.colors.error,
+       textAlign: 'center',
+       marginBottom: 24,
+     },
+     retryButton: {
+       backgroundColor: 'transparent',
+       borderWidth: 1,
+       borderColor: theme.colors.error,
+       borderRadius: 8,
+       paddingHorizontal: 20,
+       paddingVertical: 14,
+       alignItems: 'center',
+       justifyContent: 'center',
+     },
+     retryButtonText: {
+       color: theme.colors.error,
+       fontSize: 17,
+       fontWeight: '400',
+     },
+     tabContent: {
+       flex: 1,
+       backgroundColor: theme.colors.background,
+     },
+     portContainer: {
+       flexDirection: 'row',
+       alignItems: 'center',
+       justifyContent: 'space-between',
+       paddingVertical: 8,
+     },
+     portValue: {
+       fontSize: 16,
+       color: theme.colors.onSurface,
+       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+     },
+     portButton: {
+       backgroundColor: theme.colors.primary,
+       borderRadius: 6,
+       paddingHorizontal: 12,
+       paddingVertical: 6,
+     },
+     portButtonText: {
+       color: theme.colors.onPrimary,
+       fontSize: 14,
+       fontWeight: '600',
+     },
+     sectionHeader: {
+       fontSize: 18,
+       fontWeight: '600',
+       color: theme.colors.onSurface,
+       marginBottom: 16,
+     },
+     sectionHeaderText: {
+       fontSize: 18,
+       fontWeight: '600',
+       color: theme.colors.onSurface,
+       marginBottom: 16,
+     },
+     sectionCard: {
+       backgroundColor: theme.colors.surface,
+       borderRadius: 12,
+       padding: 16,
+       marginBottom: 16,
+     },
+     invitationContainer: {
+       flexDirection: 'row',
+       alignItems: 'center',
+       gap: 12,
+       marginBottom: 16,
+     },
+     invitationInput: {
+       flex: 1,
+       borderWidth: 1,
+       borderColor: theme.colors.outline,
+       borderRadius: 8,
+       padding: 12,
+       fontSize: 16,
+       color: theme.colors.onSurface,
+       backgroundColor: theme.colors.surface,
+     },
+     connectButton: {
+       backgroundColor: theme.colors.primary,
+       borderRadius: 8,
+       paddingHorizontal: 16,
+       paddingVertical: 12,
+       alignItems: 'center',
+       justifyContent: 'center',
+     },
+     connectingButton: {
+       backgroundColor: theme.colors.surfaceVariant,
+       borderRadius: 8,
+       paddingHorizontal: 16,
+       paddingVertical: 12,
+       alignItems: 'center',
+       justifyContent: 'center',
+     },
+     connectButtonText: {
+       color: theme.colors.onPrimary,
+       fontSize: 16,
+       fontWeight: '600',
+     },
+     statusText: {
+       fontSize: 14,
+       color: theme.colors.onSurfaceVariant,
+       marginTop: 8,
+     },
+     qrButton: {
+       backgroundColor: theme.colors.secondary,
+       borderRadius: 8,
+       paddingHorizontal: 16,
+       paddingVertical: 12,
+       alignItems: 'center',
+       justifyContent: 'center',
+       marginTop: 8,
+     },
+     qrButtonText: {
+       color: theme.colors.onSecondary,
+       fontSize: 16,
+       fontWeight: '600',
+     },
+     disabledText: {
+       color: theme.colors.onSurfaceVariant,
+       fontSize: 14,
+       fontStyle: 'italic',
+     },
+     tableHeader: {
+       flexDirection: 'row',
+       backgroundColor: theme.colors.surfaceVariant,
+       paddingVertical: 12,
+       paddingHorizontal: 16,
+       borderTopLeftRadius: 8,
+       borderTopRightRadius: 8,
+     },
+     tableHeaderText: {
+       fontSize: 14,
+       fontWeight: '600',
+       color: theme.colors.onSurfaceVariant,
+       flex: 1,
+       textAlign: 'center',
+     },
+     tableRow: {
+       flexDirection: 'row',
+       backgroundColor: theme.colors.surface,
+       paddingVertical: 12,
+       paddingHorizontal: 16,
+       borderBottomWidth: 1,
+       borderBottomColor: theme.colors.outline,
+       alignItems: 'center',
+     },
+     deviceName: {
+       fontSize: 16,
+       fontWeight: '600',
+       color: theme.colors.onSurface,
+       marginBottom: 4,
+     },
+     deviceDetails: {
+       fontSize: 12,
+       color: theme.colors.onSurfaceVariant,
+       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+     },
+     personIdDetails: {
+       fontSize: 12,
+       color: theme.colors.onSurfaceVariant,
+       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+       marginTop: 2,
+     },
+     statusIndicator: {
+       width: 12,
+       height: 12,
+       borderRadius: 6,
+       marginLeft: 8,
+     },
+     emptyState: {
+       alignItems: 'center',
+       justifyContent: 'center',
+       paddingVertical: 40,
+       backgroundColor: theme.colors.surface,
+       borderRadius: 8,
+       marginTop: 16,
+     },
+     emptyStateText: {
+       fontSize: 16,
+       color: theme.colors.onSurfaceVariant,
+       textAlign: 'center',
+     },
+     paginationRow: {
+       flexDirection: 'row',
+       justifyContent: 'space-between',
+       alignItems: 'center',
+       paddingVertical: 16,
+       paddingHorizontal: 16,
+       backgroundColor: theme.colors.surface,
+       borderBottomLeftRadius: 8,
+       borderBottomRightRadius: 8,
+     },
+     rowsPerPage: {
+       flexDirection: 'row',
+       alignItems: 'center',
+       gap: 8,
+     },
+     paginationText: {
+       fontSize: 14,
+       color: theme.colors.onSurfaceVariant,
+     },
+     rowsPerPageSelector: {
+       borderWidth: 1,
+       borderColor: theme.colors.outline,
+       borderRadius: 4,
+       paddingHorizontal: 8,
+       paddingVertical: 4,
+       backgroundColor: theme.colors.surface,
+     },
+     paginationControls: {
+       flexDirection: 'row',
+       alignItems: 'center',
+       gap: 16,
+     },
+     buttonContainer: {
+       flexDirection: 'row',
+       justifyContent: 'space-around',
+       paddingVertical: 16,
+       paddingHorizontal: 16,
+       backgroundColor: theme.colors.surface,
+       borderRadius: 8,
+       marginTop: 16,
+     },
+     addButton: {
+       backgroundColor: theme.colors.primary,
+       borderRadius: 8,
+       paddingHorizontal: 20,
+       paddingVertical: 12,
+       alignItems: 'center',
+       justifyContent: 'center',
+       flex: 1,
+       marginHorizontal: 4,
+     },
+     addButtonText: {
+       color: theme.colors.onPrimary,
+       fontSize: 16,
+       fontWeight: '600',
+     },
+     personName: {
+       fontSize: 16,
+       fontWeight: '600',
+       color: theme.colors.onSurface,
+       marginBottom: 4,
+     },
+     personDetails: {
+       fontSize: 12,
+       color: theme.colors.onSurfaceVariant,
+       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+     },
+     advancedDescription: {
+       fontSize: 14,
+       color: theme.colors.onSurfaceVariant,
+       marginBottom: 16,
+       lineHeight: 20,
+     },
+     commServerUrlContainer: {
+       backgroundColor: theme.colors.surface,
+       borderRadius: 12,
+       padding: 16,
+       marginBottom: 16,
+     },
+     settingLabel: {
+       fontSize: 12,
+       fontWeight: '600',
+       color: theme.colors.onSurfaceVariant,
+       marginBottom: 4,
+       textTransform: 'uppercase',
+       letterSpacing: 0.5,
+     },
+     urlEditContainer: {
+       backgroundColor: theme.colors.surfaceVariant,
+       borderRadius: 8,
+       padding: 12,
+       marginBottom: 12,
+     },
+     urlButtonContainer: {
+       flexDirection: 'row',
+       gap: 12,
+     },
+     urlButton: {
+       backgroundColor: theme.colors.primary,
+       borderRadius: 8,
+       paddingHorizontal: 16,
+       paddingVertical: 10,
+       alignItems: 'center',
+       justifyContent: 'center',
+       minWidth: 80,
+     },
+     urlButtonText: {
+       color: theme.colors.onPrimary,
+       fontSize: 14,
+       fontWeight: '600',
+     },
+     urlDisplayContainer: {
+       backgroundColor: theme.colors.surfaceVariant,
+       borderRadius: 8,
+       padding: 12,
+       marginBottom: 12,
+     },
+     urlDisplay: {
+       fontSize: 14,
+       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+       color: theme.colors.onSurface,
+       lineHeight: 20,
+     },
+     diagnosticButton: {
+       backgroundColor: theme.colors.secondary,
+       borderRadius: 8,
+       paddingHorizontal: 16,
+       paddingVertical: 12,
+       alignItems: 'center',
+       justifyContent: 'center',
+       marginVertical: 8,
+     },
+     diagnosticButtonText: {
+       color: theme.colors.onSecondary,
+       fontSize: 16,
+       fontWeight: '600',
+     },
+     diagnosticItem: {
+       flexDirection: 'row',
+       justifyContent: 'space-between',
+       paddingVertical: 8,
+       paddingHorizontal: 16,
+       backgroundColor: theme.colors.surface,
+       borderBottomWidth: 1,
+       borderBottomColor: theme.colors.outline,
+     },
+     diagnosticKey: {
+       fontSize: 14,
+       fontWeight: '600',
+       color: theme.colors.onSurface,
+       flex: 1,
+     },
+     diagnosticValue: {
+       fontSize: 14,
+       color: theme.colors.onSurfaceVariant,
+       fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+       flex: 2,
+       textAlign: 'right',
+     },
+     navigationArea: {
+       flex: 1,
+       backgroundColor: theme.colors.background,
+     },
+     header: {
+       flexDirection: 'row',
+       alignItems: 'center',
+       padding: 16,
+       backgroundColor: theme.colors.surface,
+       borderBottomWidth: 1,
+       borderBottomColor: theme.colors.outline,
+     },
+     backButton: {
+       padding: 8,
+       marginRight: 8,
+     },
+     backButtonText: {
+       fontSize: 16,
+       color: theme.colors.primary,
+       fontWeight: '600',
+     },
+     tabBar: {
+       flexDirection: 'row',
+       backgroundColor: theme.colors.surface,
+       borderBottomWidth: 1,
+       borderBottomColor: theme.colors.outline,
+     },
+   }), [theme]);
+  
+  // Sync temp URL when actual URL changes
+  useEffect(() => {
+    setTempCommServerUrl(commServerUrl);
+  }, [commServerUrl]);
   
   // Get current user's Person ID for proper IoM filtering - MOVED FROM renderConnectionTab to fix hooks violation
   useEffect(() => {
@@ -195,6 +922,17 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
   const runNetworkDiagnostics = () => {
     const networkSettingsService = require('../services/NetworkSettingsService').getNetworkSettingsService();
     return networkSettingsService.runNetworkDiagnostics?.() || { status: 'not available' };
+  };
+  
+  // Run invitation compatibility test
+  const runInvitationTest = async () => {
+    console.log('[NetworkSettings] Running invitation compatibility test...');
+    try {
+      const { runInvitationCompatibilityTest } = await import('../utils/invitationTesting');
+      await runInvitationCompatibilityTest();
+    } catch (error) {
+      console.error('[NetworkSettings] Invitation test failed:', error);
+    }
   };
   
   // Process invitation URL
@@ -246,8 +984,9 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                   hasUrl: !!invitation.url
                 });
                 
-                // Connect using the extracted invitation
-                await appModel.inviteManager!.connectUsingInvitation(invitation);
+                // Connect using the proper invitation URL acceptance method
+                // This uses NetworkSettingsService which handles the correct flow for incoming invitations
+                await appModel.inviteManager!.acceptInvitationFromUrl(invitationUrl);
                 
                 console.log('[NetworkSettings] ✅ Successfully connected via invitation');
               } catch (error) {
@@ -283,10 +1022,20 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
         throw new Error('InviteManager not available - app may not be fully initialized');
       }
       
-      // Generate invitation URL using AppModel's InviteManager
+      // ✅ UNIFIED: Using the single authoritative invitation creation method
       const inviteUrl = await appModel.inviteManager.generateInvitationUrl();
+      
+      // Enhanced debugging for generation
+      console.log('[NetworkSettings] 🔍 PERSON INVITATION GENERATION:');
+      console.log('  - Generated URL length:', inviteUrl.length);
+      console.log('  - Generated URL starts with:', inviteUrl.substring(0, 50));
+      console.log('  - Generated URL ends with:', inviteUrl.substring(inviteUrl.length - 50));
+      console.log('  - Contains edda.one:', inviteUrl.includes('edda.one') ? '✅ YES' : '❌ NO');
+      console.log('  - Contains hash (#):', inviteUrl.includes('#'));
+      console.log('  - Full generated URL:', inviteUrl);
+      
       setInviteQRData(inviteUrl);
-      console.log('[NetworkSettings] Generated invitation URL for person');
+      console.log('[NetworkSettings] Generated invitation URL for person successfully');
       
     } catch (error) {
       console.error('[NetworkSettings] Failed to generate person invitation:', error);
@@ -311,12 +1060,22 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
         throw new Error('InviteManager not available - app may not be fully initialized');
       }
       
-      // Generate invitation URL for IOM (same user's devices)
+      // ✅ UNIFIED: Using the single authoritative invitation creation method for IOM
       // Note: This uses the same invitation mechanism, but when the same user's device connects,
       // it will be treated as IOM (Instance of Mine) rather than IOP (Instance of Person)
       const inviteUrl = await appModel.inviteManager.generateInvitationUrl();
+      
+      // Enhanced debugging for generation
+      console.log('[NetworkSettings] 🔍 DEVICE INVITATION GENERATION:');
+      console.log('  - Generated URL length:', inviteUrl.length);
+      console.log('  - Generated URL starts with:', inviteUrl.substring(0, 50));
+      console.log('  - Generated URL ends with:', inviteUrl.substring(inviteUrl.length - 50));
+      console.log('  - Contains edda.one:', inviteUrl.includes('edda.one') ? '✅ YES' : '❌ NO');
+      console.log('  - Contains hash (#):', inviteUrl.includes('#'));
+      console.log('  - Full generated URL:', inviteUrl);
+      
       setInviteQRData(inviteUrl);
-      console.log('[NetworkSettings] Generated IOM invitation URL for device pairing');
+      console.log('[NetworkSettings] Generated IOM invitation URL for device pairing successfully');
       
     } catch (error) {
       console.error('[NetworkSettings] Failed to generate device invitation:', error);
@@ -328,8 +1087,18 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
   
   // Handle add person button press
   const handleAddPersonPress = () => {
+    const buttonPressId = `press_${Date.now()}`;
+    console.log(`[NetworkSettings] 🔧 BUTTON ${buttonPressId}: "INVITE PERSON" button pressed`);
+    console.log(`[NetworkSettings] 🔧 BUTTON ${buttonPressId}: Current state before press:`);
+    console.log('  - inviteQRData:', inviteQRData ? 'has data' : 'null');
+    console.log('  - isInvitePersonVisible:', isInvitePersonVisible);
+    console.log('  - invitationType:', invitationType);
+    console.log('  - isGeneratingInvite:', isGeneratingInvite);
+    
     setInvitationType('person');
     setIsInvitePersonVisible(true);
+    
+    console.log(`[NetworkSettings] 🔧 BUTTON ${buttonPressId}: State set, calling generatePersonInvitation()`);
     generatePersonInvitation();
   };
   
@@ -342,14 +1111,52 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
   
   // Copy invitation data to clipboard
   const copyInvitationData = async () => {
+    const copyId = `copy_${Date.now()}`;
+    console.log(`[NetworkSettings] 🔧 COPY ${copyId}: Copy button pressed, inviteQRData:`, inviteQRData ? 'exists' : 'null');
+    
     if (inviteQRData) {
       try {
+        // Enhanced debugging for copy issues (matching InviteScreen debugging)
+        console.log(`[NetworkSettings] 🔧 COPY ${copyId}: 🔍 COPY DEBUG - Full URL details:`);
+        console.log('  - URL length:', inviteQRData.length);
+        console.log('  - URL starts with:', inviteQRData.substring(0, 50));
+        console.log('  - URL ends with:', inviteQRData.substring(inviteQRData.length - 50));
+        console.log('  - Contains hash (#):', inviteQRData.includes('#'));
+        console.log('  - Hash position:', inviteQRData.indexOf('#'));
+        console.log('  - Contains semicolon (;):', inviteQRData.includes(';') ? '⚠️ YES - BROKEN FORMAT!' : '✅ NO');
+        console.log('  - Contains edda.one:', inviteQRData.includes('edda.one') ? '✅ YES' : '❌ NO');
+        console.log('  - Contains {:', inviteQRData.includes('{') ? '✅ YES (JSON)' : '❌ NO');
+        console.log('  - Full URL:', inviteQRData);
+        
+        // Perform the copy operation
         await Clipboard.setStringAsync(inviteQRData);
-        // Silently copied - no popup alert
+        
+        // Immediately verify what was actually copied
+        const copiedContent = await Clipboard.getStringAsync();
+        console.log('[NetworkSettings] 🔍 COPY VERIFICATION:');
+        console.log('  - Copied length:', copiedContent.length);
+        console.log('  - Copied starts with:', copiedContent.substring(0, 50));
+        console.log('  - Copied ends with:', copiedContent.substring(copiedContent.length - 50));
+        console.log('  - Copy matches original:', copiedContent === inviteQRData ? '✅ YES' : '❌ NO');
+        console.log('  - Full copied content:', copiedContent);
+        
+        if (copiedContent !== inviteQRData) {
+          console.error('[NetworkSettings] ❌ COPY CORRUPTION DETECTED!');
+          console.error('  - Original URL:', inviteQRData);
+          console.error('  - Copied content:', copiedContent);
+          Alert.alert('Copy Warning', 'The copied link may be corrupted. Please try generating a new code.');
+        } else {
+          console.log('[NetworkSettings] ✅ Copy verification successful');
+          Alert.alert('Copied!', 'Invitation link copied to clipboard.');
+        }
+        
       } catch (error) {
-        console.error('Failed to copy to clipboard:', error);
+        console.error('[NetworkSettings] Failed to copy to clipboard:', error);
         Alert.alert('Error', 'Failed to copy invitation data.');
       }
+    } else {
+      console.warn('[NetworkSettings] No invitation data to copy');
+      Alert.alert('Error', 'No invitation data available to copy.');
     }
   };
   
@@ -488,7 +1295,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
               style={styles.qrScannerCloseButton}
               onPress={() => setIsQRScannerVisible(false)}
             >
-              <Ionicons name="close" size={28} color="#fff" />
+              <Ionicons name="close" size={28} color={theme.colors.onSurface} />
             </TouchableOpacity>
             <Text style={styles.qrScannerTitle}>Scan QR Code</Text>
           </View>
@@ -518,12 +1325,14 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
       <Modal
         visible={isInvitePersonVisible}
         animationType="slide"
+        presentationStyle="fullScreen"
         onRequestClose={() => {
           setIsInvitePersonVisible(false);
           setInviteQRData(null);
         }}
       >
-        <SafeAreaView style={styles.inviteModalContainer}>
+        <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+          <SafeAreaView style={[styles.inviteModalContainer, { backgroundColor: theme.colors.background }]}>
           <View style={styles.inviteModalHeader}>
             <TouchableOpacity
               style={styles.inviteModalCloseButton}
@@ -532,14 +1341,14 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                 setInviteQRData(null);
               }}
             >
-              <Ionicons name="close" size={28} color="#007aff" />
+              <Ionicons name="close" size={28} color={theme.colors.primary} />
             </TouchableOpacity>
             <Text style={styles.inviteModalTitle}>
               {invitationType === 'person' ? 'Invite Person' : 'Add Device'}
             </Text>
           </View>
           
-          <ScrollView style={styles.inviteModalContent}>
+          <ScrollView style={[styles.inviteModalContent, { backgroundColor: theme.colors.background }]}>
             <Text style={styles.inviteDescription}>
               {invitationType === 'person' 
                 ? 'Share this QR code or invitation link with someone to add them to your network. They can scan the QR code or click the link to connect.'
@@ -549,7 +1358,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
             
             {isGeneratingInvite ? (
               <View style={styles.inviteLoadingContainer}>
-                <ActivityIndicator size="large" color="#007aff" />
+                <ActivityIndicator size="large" color={theme.colors.primary} />
                 <Text style={styles.inviteLoadingText}>Generating invitation...</Text>
               </View>
             ) : inviteQRData ? (
@@ -557,8 +1366,8 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                 <QRCode
                   value={inviteQRData}
                   size={250}
-                  color="#000"
-                  backgroundColor="#fff"
+                  color={theme.colors.onSurface}
+                  backgroundColor={theme.colors.surface}
                 />
                 <Text style={styles.inviteInstructions}>
                   {invitationType === 'person'
@@ -579,7 +1388,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                     style={styles.copyButton}
                     onPress={copyInvitationData}
                   >
-                    <Ionicons name="copy-outline" size={20} color="#fff" />
+                    <Ionicons name="copy-outline" size={20} color={theme.colors.primary} />
                     <Text style={styles.copyButtonText}>Copy</Text>
                   </TouchableOpacity>
                 </View>
@@ -597,6 +1406,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
             )}
           </ScrollView>
         </SafeAreaView>
+        </View>
       </Modal>
     );
   };
@@ -776,7 +1586,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                 <Ionicons 
                   name={invitationsExpanded ? "chevron-up" : "chevron-down"} 
                   size={24} 
-                  color="#007aff" 
+                  color={theme.colors.primary} 
                 />
               </TouchableOpacity>
             </View>
@@ -799,7 +1609,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                   onPress={handleConnectPress}
                 >
                   {isProcessingInvitation ? (
-                    <ActivityIndicator size="small" color="#007aff" />
+                    <ActivityIndicator size="small" color={theme.colors.primary} />
                   ) : (
                   <Text style={styles.connectButtonText}>CONNECT</Text>
                   )}
@@ -828,7 +1638,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                 <Ionicons 
                   name={internetOfMeExpanded ? "chevron-up" : "chevron-down"} 
                   size={24} 
-                  color="#007aff" 
+                  color={theme.colors.primary} 
                 />
               </TouchableOpacity>
             </View>
@@ -866,12 +1676,12 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
               <View style={{ alignItems: 'center' }}>
                 <View style={[
                   styles.statusIndicator, 
-                  { backgroundColor: device.isConnected ? '#4CAF50' : '#F44336' }
+                  { backgroundColor: device.isConnected ? theme.colors.primary : theme.colors.error }
                 ]} />
                 <Ionicons 
                   name="chevron-forward" 
                   size={16} 
-                  color="#757575" 
+                  color={theme.colors.onSurfaceVariant} 
                   style={{ marginTop: 4 }}
                 />
             </View>
@@ -892,7 +1702,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                 <Text style={styles.paginationText}>Rows per page:</Text>
                 <TouchableOpacity style={styles.rowsPerPageSelector}>
                   <Text style={styles.paginationText}>10</Text>
-                  <Ionicons name="chevron-down" size={16} color="#757575" />
+                  <Ionicons name="chevron-down" size={16} color={theme.colors.onSurfaceVariant} />
                 </TouchableOpacity>
               </View>
               
@@ -902,10 +1712,10 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
               
               <View style={styles.paginationControls}>
                 <TouchableOpacity disabled={true}>
-                  <Ionicons name="chevron-back" size={24} color="#D0D0D0" />
+                  <Ionicons name="chevron-back" size={24} color={theme.colors.outline} />
                 </TouchableOpacity>
                 <TouchableOpacity disabled={true}>
-                  <Ionicons name="chevron-forward" size={24} color="#D0D0D0" />
+                  <Ionicons name="chevron-forward" size={24} color={theme.colors.outline} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -931,7 +1741,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                 <Ionicons 
                   name={internetOfPeopleExpanded ? "chevron-up" : "chevron-down"} 
                   size={24} 
-                  color="#007aff" 
+                  color={theme.colors.primary} 
                 />
               </TouchableOpacity>
             </View>
@@ -976,15 +1786,15 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
               <View style={[
                 styles.statusIndicator, 
                 { 
-                  backgroundColor: connection.summary.activeConnections > 0 ? '#4CAF50' : '#F44336',
+                  backgroundColor: connection.summary.activeConnections > 0 ? theme.colors.primary : theme.colors.error,
                   borderWidth: connection.summary.activeConnections > 0 && connection.summary.activeConnections < connection.summary.totalConnections ? 2 : 0,
-                  borderColor: '#FF9800'
+                  borderColor: theme.colors.tertiary
                 }
               ]} />
                 <Ionicons 
                   name="chevron-forward" 
                   size={16} 
-                  color="#757575" 
+                  color={theme.colors.onSurfaceVariant} 
                   style={{ marginTop: 4 }}
                 />
             </View>
@@ -1009,7 +1819,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                 <Text style={styles.paginationText}>Rows per page:</Text>
                 <TouchableOpacity style={styles.rowsPerPageSelector}>
                   <Text style={styles.paginationText}>10</Text>
-                  <Ionicons name="chevron-down" size={16} color="#757575" />
+                  <Ionicons name="chevron-down" size={16} color={theme.colors.onSurfaceVariant} />
                 </TouchableOpacity>
               </View>
               
@@ -1019,10 +1829,10 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
               
               <View style={styles.paginationControls}>
                 <TouchableOpacity>
-                  <Ionicons name="chevron-back" size={24} color="#757575" />
+                  <Ionicons name="chevron-back" size={24} color={theme.colors.onSurfaceVariant} />
                 </TouchableOpacity>
                 <TouchableOpacity>
-                  <Ionicons name="chevron-forward" size={24} color="#757575" />
+                  <Ionicons name="chevron-forward" size={24} color={theme.colors.onSurfaceVariant} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -1052,7 +1862,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
         keyExtractor={(item, index) => `${item.type}-${index}`}
         renderItem={renderFlatListItem}
         showsVerticalScrollIndicator={true}
-        contentContainerStyle={{ paddingBottom: 20 }}
+        contentContainerStyle={{ paddingBottom: 20, backgroundColor: theme.colors.background }}
       />
     );
   };
@@ -1060,6 +1870,89 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
   // Render advanced settings tab
   const renderAdvancedTab = () => (
     <ScrollView style={styles.tabContent}>
+      <SettingsSection title="CommServer Configuration">
+        <Text style={styles.advancedDescription}>
+          Configure the CommServer URL for peer-to-peer connections.
+        </Text>
+        
+        <View style={styles.commServerUrlContainer}>
+          <Text style={styles.settingLabel}>CommServer URL:</Text>
+          {editingCommServerUrl ? (
+            <View style={styles.urlEditContainer}>
+              <TextInput
+                style={styles.urlInput}
+                value={tempCommServerUrl}
+                onChangeText={setTempCommServerUrl}
+                placeholder="wss://comm10.dev.refinio.one"
+                autoCapitalize="none"
+                autoCorrect={false}
+              />
+              <View style={styles.urlButtonContainer}>
+                <TouchableOpacity
+                  style={[styles.urlButton, styles.saveButton]}
+                  onPress={async () => {
+                    try {
+                      await updateCommServerUrl(tempCommServerUrl);
+                      setEditingCommServerUrl(false);
+                    } catch (error) {
+                      Alert.alert('Error', 'Failed to update CommServer URL');
+                    }
+                  }}
+                >
+                  <Text style={styles.urlButtonText}>Save</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.urlButton, styles.cancelButton]}
+                  onPress={() => {
+                    setTempCommServerUrl(commServerUrl);
+                    setEditingCommServerUrl(false);
+                  }}
+                >
+                  <Text style={styles.urlButtonText}>Cancel</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.urlDisplayContainer}>
+              <Text style={styles.urlDisplay}>{commServerUrl}</Text>
+              <View style={styles.urlButtonContainer}>
+                <TouchableOpacity
+                  style={[styles.urlButton, styles.editButton]}
+                  onPress={() => setEditingCommServerUrl(true)}
+                >
+                  <Text style={styles.urlButtonText}>Edit</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.urlButton, styles.resetButton]}
+                  onPress={async () => {
+                    Alert.alert(
+                      'Reset CommServer URL',
+                      'Reset to default URL (wss://comm10.dev.refinio.one)?',
+                      [
+                        { text: 'Cancel', style: 'cancel' },
+                        { 
+                          text: 'Reset', 
+                          style: 'destructive',
+                          onPress: async () => {
+                            try {
+                              await resetCommServerUrl();
+                            } catch (error) {
+                              Alert.alert('Error', 'Failed to reset CommServer URL');
+                            }
+                          }
+                        }
+                      ]
+                    );
+                  }}
+                >
+                  <Text style={styles.urlButtonText}>Reset</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </View>
+      </SettingsSection>
+
       <SettingsSection title="Advanced Network Settings">
         <Text style={styles.advancedDescription}>
           These settings are for advanced users and may affect application stability.
@@ -1073,6 +1966,25 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
           }}
         >
           <Text style={styles.diagnosticButtonText}>Run Network Diagnostics</Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          style={[styles.diagnosticButton]}
+          onPress={async () => {
+            try {
+              setIsTestingEddaProcessing(true);
+              await testEddaProcessingLogic();
+            } catch (error) {
+              console.error('[NetworkSettings] Edda processing test error:', error);
+            } finally {
+              setIsTestingEddaProcessing(false);
+            }
+          }}
+          disabled={isTestingEddaProcessing}
+        >
+          <Text style={styles.diagnosticButtonText}>
+            {isTestingEddaProcessing ? '🔍 Testing edda.one Logic...' : '🔍 Test edda.one Processing'}
+          </Text>
         </TouchableOpacity>
       </SettingsSection>
       
@@ -1092,6 +2004,40 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
   // Render diagnostics tab
   const renderDiagnosticsTab = () => (
     <ScrollView style={styles.tabContent}>
+      <SettingsSection title="CommServer Protocol Test">
+        <View style={styles.diagnosticsContainer}>
+          <Text style={styles.sectionSubtitle}>
+            Validate CommServer protocol implementation and identity consistency
+          </Text>
+          <View style={styles.diagnosticsWrapper}>
+            <CommServerProtocolTestComponent />
+          </View>
+        </View>
+      </SettingsSection>
+      
+      <SettingsSection title="Invitation Compatibility Test">
+        <View style={styles.diagnosticsContainer}>
+          <Text style={styles.sectionSubtitle}>
+            Test lama invitation generation and edda.one compatibility
+          </Text>
+          <TouchableOpacity
+            style={{
+              backgroundColor: theme.colors.primary,
+              paddingVertical: 12,
+              paddingHorizontal: 20,
+              borderRadius: 8,
+              alignItems: 'center',
+              marginTop: 10
+            }}
+            onPress={runInvitationTest}
+          >
+            <Text style={{ color: theme.colors.onPrimary, fontWeight: '500' }}>
+              Run Invitation Test
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </SettingsSection>
+      
       <SettingsSection title="UDP Packet Monitor">
         <View style={styles.diagnosticsContainer}>
           <Text style={styles.sectionSubtitle}>
@@ -1115,7 +2061,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
             onPress={() => router.back()}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 20 }}
           >
-            <Ionicons name="chevron-back" size={24} color="#007aff" />
+            <Ionicons name="chevron-back" size={24} color={theme.colors.primary} />
             <Text style={styles.backButtonText}>Back</Text>
           </TouchableOpacity>
         </View>
@@ -1173,547 +2119,6 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
       {renderPersonInvitationModal()}
     </SafeAreaView>
   );
-};
-
-// Split the StyleSheet to avoid duplicate property names
-const commonStyles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: '#f6f6f6',
-  },
-  navigationArea: {
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 6,
-    backgroundColor: '#fff',
-  },
-  backButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 8,
-  },
-  backButtonText: {
-    fontSize: 17,
-    color: '#007aff',
-    fontWeight: '400',
-    marginLeft: 2,
-  },
-  tabBar: {
-    flexDirection: 'row',
-    backgroundColor: '#fff',
-  },
-  tab: {
-    flex: 1,
-    paddingVertical: 14,
-    alignItems: 'center',
-  },
-  activeTab: {
-    borderBottomWidth: 2,
-    borderBottomColor: '#007aff',
-  },
-  tabText: {
-    fontSize: 16,
-    color: '#8e8e93',
-  },
-  activeTabText: {
-    color: '#007aff',
-    fontWeight: '500',
-  },
-  tabContent: {
-    flex: 1,
-    paddingTop: 16,
-  },
-  // Original status indicator
-  statusIndicator: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    marginRight: 8,
-  },
-});
-
-// Connection tab specific styles
-const connectionStyles = StyleSheet.create({
-  sectionHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    backgroundColor: '#f6f6f6',
-  },
-  sectionHeaderText: {
-    fontSize: 17,
-    fontWeight: '500',
-    color: '#007aff',
-  },
-  sectionCard: {
-    backgroundColor: '#ffffff',
-    borderRadius: 8,
-    margin: 16,
-    padding: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.1,
-    shadowRadius: 2,
-    elevation: 2,
-  },
-  invitationContainer: {
-    flexDirection: 'row',
-    marginBottom: 16,
-  },
-  invitationInput: {
-    flex: 1,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-    paddingVertical: 8,
-    marginRight: 12,
-    fontSize: 16,
-  },
-  connectButton: {
-    backgroundColor: '#f5f5f5',
-    borderRadius: 4,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    justifyContent: 'center',
-  },
-  connectButtonText: {
-    color: '#007aff',
-    fontWeight: '500',
-  },
-  qrButton: {
-    borderWidth: 1,
-    borderColor: '#007aff',
-    borderRadius: 4,
-    padding: 12,
-    alignItems: 'center',
-  },
-  qrButtonText: {
-    color: '#007aff',
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  tableHeader: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-    backgroundColor: '#fff',
-  },
-  tableHeaderText: {
-    flex: 1,
-    fontSize: 16,
-    fontWeight: '500',
-    color: '#424242',
-  },
-  emptyState: {
-    padding: 16,
-    alignItems: 'center',
-    backgroundColor: '#fff',
-  },
-  emptyStateText: {
-    color: '#757575',
-  },
-  tableRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-    backgroundColor: '#fff',
-  },
-  deviceName: {
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  deviceDetails: {
-    fontSize: 14,
-    color: '#757575',
-    marginTop: 2,
-  },
-  personName: {
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  personDetails: {
-    fontSize: 14,
-    color: '#757575',
-    fontWeight: '500',
-  },
-  personIdDetails: {
-    fontSize: 12,
-    color: '#999999',
-    marginTop: 2,
-    fontFamily: 'monospace',
-  },
-  addToIoMButton: {
-    width: 40,
-    height: 40,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  paginationRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 16,
-    backgroundColor: '#fff',
-  },
-  rowsPerPage: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  rowsPerPageSelector: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginLeft: 8,
-  },
-  paginationText: {
-    color: '#757575',
-    fontSize: 14,
-  },
-  paginationControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  buttonContainer: {
-    padding: 16,
-    alignItems: 'flex-end',
-    backgroundColor: '#fff',
-  },
-  addButton: {
-    borderWidth: 1,
-    borderColor: '#007aff',
-    borderRadius: 4,
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-  },
-  addButtonText: {
-    color: '#007aff',
-    fontWeight: '500',
-    fontSize: 15,
-  },
-  connectingButton: {
-    backgroundColor: '#f0f0f0',
-    opacity: 0.8,
-  },
-  statusText: {
-    color: '#007aff',
-    fontSize: 14,
-    textAlign: 'center',
-    marginBottom: 16,
-  },
-  disabledText: {
-    opacity: 0.5,
-  },
-});
-
-// Discovery tab styles
-const discoveryStyles = StyleSheet.create({
-  portContainer: {
-    padding: 16,
-  },
-  portValue: {
-    fontSize: 15,
-    color: '#6d6d72',
-    marginBottom: 12,
-  },
-  portButton: {
-    backgroundColor: '#e9e9eb',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 8,
-    alignSelf: 'flex-start',
-  },
-  portButtonText: {
-    fontSize: 15,
-    color: '#007aff',
-    fontWeight: '500',
-  }
-});
-
-// Advanced tab styles
-const advancedStyles = StyleSheet.create({
-  advancedDescription: {
-    fontSize: 15,
-    color: '#6d6d72',
-    padding: 16,
-    paddingBottom: 8,
-  },
-  diagnosticButton: {
-    backgroundColor: '#e9e9eb',
-    paddingVertical: 12,
-    paddingHorizontal: 20,
-    borderRadius: 8,
-    alignItems: 'center',
-    margin: 16,
-    marginTop: 8,
-  },
-  diagnosticButtonText: {
-    fontSize: 15,
-    color: '#007aff',
-    fontWeight: '500',
-  },
-  diagnosticItem: {
-    padding: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-    flexDirection: 'row',
-  },
-  diagnosticKey: {
-    fontSize: 15,
-    fontWeight: '500',
-    marginRight: 8,
-    width: 120,
-  },
-  diagnosticValue: {
-    fontSize: 15,
-    color: '#6d6d72',
-    flex: 1,
-  }
-});
-
-// QR Scanner styles
-const qrScannerStyles = StyleSheet.create({
-  qrScannerContainer: {
-    flex: 1,
-    backgroundColor: '#000',
-  },
-  qrScannerHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    backgroundColor: '#000',
-  },
-  qrScannerCloseButton: {
-    padding: 8,
-  },
-  qrScannerTitle: {
-    color: '#fff',
-    fontSize: 18,
-    fontWeight: '600',
-    marginLeft: 16,
-  },
-  qrScannerLoading: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  qrScannerLoadingText: {
-    color: '#fff',
-    marginTop: 16,
-  },
-  qrScannerError: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  qrScannerErrorText: {
-    color: '#fff',
-    textAlign: 'center',
-    marginTop: 16,
-    marginBottom: 24,
-  },
-  qrScannerRetryButton: {
-    backgroundColor: '#007aff',
-    paddingVertical: 12,
-    paddingHorizontal: 24,
-    borderRadius: 8,
-  },
-  qrScannerRetryButtonText: {
-    color: '#fff',
-    fontWeight: '600',
-  },
-  qrScannerCameraContainer: {
-    flex: 1,
-    position: 'relative',
-  },
-  camera: {
-    ...StyleSheet.absoluteFillObject,
-  },
-  cameraOverlay: {
-    ...StyleSheet.absoluteFillObject,
-    justifyContent: 'center',
-    alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.6)',
-  },
-  scannerTarget: {
-    width: 250,
-    height: 250,
-    borderWidth: 2,
-    borderColor: '#fff',
-    backgroundColor: 'transparent',
-  },
-  scannerContainer: {
-    flex: 1,
-    position: 'relative',
-  },
-  cameraContainer: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-});
-
-// Add diagnostics tab styles
-const diagnosticsStyles = StyleSheet.create({
-  diagnosticsContainer: {
-    padding: 16,
-  },
-  sectionSubtitle: {
-    fontSize: 15,
-    color: '#6d6d72',
-    marginBottom: 12,
-  },
-  diagnosticsWrapper: {
-    height: 500, // Fixed height for the diagnostics component
-    backgroundColor: '#f5f5f5',
-    borderRadius: 8,
-    marginTop: 10,
-    overflow: 'hidden',
-  }
-});
-
-// Add invitation modal styles
-const invitationModalStyles = StyleSheet.create({
-  inviteModalContainer: {
-    flex: 1,
-    backgroundColor: '#f6f6f6',
-  },
-  inviteModalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    padding: 16,
-    backgroundColor: '#fff',
-    borderBottomWidth: 1,
-    borderBottomColor: '#e0e0e0',
-  },
-  inviteModalCloseButton: {
-    padding: 8,
-  },
-  inviteModalTitle: {
-    fontSize: 18,
-    fontWeight: '600',
-    marginLeft: 16,
-    color: '#000',
-  },
-  inviteModalContent: {
-    flex: 1,
-    padding: 16,
-  },
-  inviteDescription: {
-    fontSize: 16,
-    color: '#424242',
-    textAlign: 'center',
-    marginBottom: 24,
-    lineHeight: 22,
-  },
-  inviteLoadingContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 40,
-  },
-  inviteLoadingText: {
-    fontSize: 16,
-    color: '#757575',
-    marginTop: 16,
-  },
-  qrCodeContainer: {
-    alignItems: 'center',
-    backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 24,
-    marginVertical: 16,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.1,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  inviteInstructions: {
-    fontSize: 14,
-    color: '#757575',
-    textAlign: 'center',
-    marginTop: 16,
-    marginBottom: 24,
-    lineHeight: 20,
-  },
-  buttonRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    gap: 12,
-  },
-  regenerateButton: {
-    backgroundColor: '#007aff',
-    borderRadius: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-    flex: 1,
-    alignItems: 'center',
-  },
-  regenerateButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  copyButton: {
-    backgroundColor: '#007aff',
-    borderRadius: 8,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  copyButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '500',
-  },
-  inviteErrorContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 40,
-  },
-  inviteErrorText: {
-    fontSize: 16,
-    color: '#F44336',
-    textAlign: 'center',
-    marginBottom: 24,
-  },
-  retryButton: {
-    backgroundColor: '#F44336',
-    borderRadius: 8,
-    paddingHorizontal: 20,
-    paddingVertical: 12,
-  },
-  retryButtonText: {
-    color: '#fff',
-    fontSize: 16,
-    fontWeight: '500',
-  },
-});
-
-// Combine all styles into one object
-const styles = {
-  ...commonStyles,
-  ...connectionStyles,
-  ...discoveryStyles,
-  ...advancedStyles,
-  ...qrScannerStyles,
-  ...diagnosticsStyles,
-  ...invitationModalStyles
 };
 
 export default NetworkSettingsScreen; 

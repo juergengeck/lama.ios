@@ -40,6 +40,9 @@
     "generation_error": "Failed to generate QR code",
     "no_data": "No data available",
     "scan_to_connect": "Scan to connect",
+    "scan_qr_code": "Scan this QR code to connect with me",
+    "copy_link": "Copy Link",
+    "regenerate_code": "Regenerate Code",
     "share_message": "Scan this QR code to connect with me"
   },
   "list": {

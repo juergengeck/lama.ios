@@ -56,11 +56,11 @@ const withLlamaRnAppDelegate = config => {
         let appDelegateContent = fs.readFileSync(appDelegateMMPath, 'utf8');
         
         // Check if we've already added our import
-        if (!appDelegateContent.includes('#import <RNLlama/RNLlama.h>')) {
+        if (!appDelegateContent.includes('#import <llama-rn/RNLlama.h>')) {
           // Add RNLlama import near other imports
           appDelegateContent = appDelegateContent.replace(
             '#import "AppDelegate.h"',
-            '#import "AppDelegate.h"\n#import <RNLlama/RNLlama.h>'
+            '#import "AppDelegate.h"\n#import <llama-rn/RNLlama.h>'
           );
           
           fs.writeFileSync(appDelegateMMPath, appDelegateContent);

@@ -1,16 +1,16 @@
 /**
  * Discovery Protocol Implementation
  * 
- * Implements device discovery using the transport interface.
- * This is the proper place for discovery functionality, not in the transport.
+ * Handles device discovery and peer communication over UDP.
  */
 
-import { IQuicTransport, QuicTransportOptions, Device, DiscoveryMessage, NetworkServiceType } from '../interfaces';
-import { QuicTransport } from '../transport/QuicTransport';
+import { IQuicTransport, DeviceIdentityCredential, VCPresentationMessage, NetworkServiceType, QuicTransportOptions, Device, DiscoveryMessage } from '../interfaces';
+import { UdpModel, UdpRemoteInfo } from '../UdpModel';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import { UdpRemoteInfo } from '../UdpModel';
 import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 import Debug from 'debug';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 // Initialize debug but don't enable it - controlled by message bus
 const debug = Debug('one:discovery:protocol');
@@ -86,11 +86,8 @@ export class DiscoveryProtocol {
       this.transport = transport;
       this.wasTransportProvided = true;
     } else {
-      this.transport = new QuicTransport({
-        port: this.config.discoveryPort,
-        // Consider adding host from config if applicable:
-        // host: this.config.host || '0.0.0.0', 
-      });
+      // Lazy load ExpoQuicTransport to avoid platform mismatch errors
+      this.transport = null as any; // Will be created lazily in init()
       this.wasTransportProvided = false;
     }
     
@@ -117,11 +114,9 @@ export class DiscoveryProtocol {
     try {
       console.log(`[DiscoveryProtocol] Creating fresh transport (retry ${retryCount}/${MAX_RETRIES})...`);
       
-      // Create new transport instance
-      this.transport = new QuicTransport({
-        port: this.config.discoveryPort,
-        ...options
-      });
+      // Create new transport instance (lazy load to avoid platform mismatch)
+      const { ExpoQuicTransport } = await import('@refinio/one.core/lib/system/expo/quic-transport');
+      this.transport = new ExpoQuicTransport() as IQuicTransport;
       
       // Initialize the transport
       await this.transport.init();
@@ -171,6 +166,13 @@ export class DiscoveryProtocol {
     console.log(`[DiscoveryProtocol] Initializing with config: port=${this.config.discoveryPort}, broadcastAddress=${this.config.broadcastAddress}`);
     
     try {
+      // Create transport if it was not provided externally
+      if (!this.transport && !this.wasTransportProvided) {
+        debug('Creating transport instance');
+        const { ExpoQuicTransport } = await import('@refinio/one.core/lib/system/expo/quic-transport');
+        this.transport = new ExpoQuicTransport() as IQuicTransport;
+      }
+      
       // Initialize transport if needed
       if (!this.transport.isInitialized()) {
         debug('Transport not initialized, initializing now');

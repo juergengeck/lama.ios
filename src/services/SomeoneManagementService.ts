@@ -64,6 +64,9 @@ export class SomeoneManagementService {
   // Track processed contacts to avoid re-scanning all contacts
   private processedContactIds = new Set<string>();
   
+  // Prevent infinite loops in topic creation
+  private isProcessingTopics = false;
+  
   // Event for components to subscribe to instead of LeuteModel.onUpdated directly
   public readonly onSomeoneDataChanged = {
     listen: (callback: () => void) => this.dataChangeEmitter.listen(callback)
@@ -83,14 +86,16 @@ export class SomeoneManagementService {
       if (this.leuteModel?.onUpdated) {
         console.log('[SomeoneService] 🔧 Setting up centralized LeuteModel.onUpdated listener');
         this.leuteModelListener = this.leuteModel.onUpdated.listen(() => {
-          console.log('[SomeoneService] 🔔 LeuteModel.onUpdated fired - clearing cache and notifying components');
+                      // Reduced logging: console.log('[SomeoneService] 🔔 LeuteModel.onUpdated fired - clearing cache and notifying components');
           this.cachedSomeoneDisplayInfos = null; // Clear cache
           this.lastUpdateTime = Date.now();
           
-          // Automatically create topics for new contacts
-          this.ensureTopicsForNewContacts().catch(error => {
-            console.warn('[SomeoneService] Failed to ensure topics for contacts:', error);
-          });
+          // Automatically create topics for new contacts (with loop prevention)
+          if (!this.isProcessingTopics) {
+            this.ensureTopicsForNewContacts().catch(error => {
+              console.warn('[SomeoneService] Failed to ensure topics for contacts:', error);
+            });
+          }
           
           this.dataChangeEmitter.emit(); // Notify all subscribers
         });
@@ -854,6 +859,74 @@ This violates content-addressed database principles where each Person ID should 
 
   private async getConnectionsForSomeone(someoneId: SHA256IdHash<any>, personId: SHA256IdHash<Person>) {
     try {
+      // First check if this is a replicant by looking at their Someone object
+      let isReplicant = false;
+      let replicantName = '';
+      
+      try {
+        const someone = await this.leuteModel.getSomeone(someoneId);
+        if (someone?.pSomeone) {
+          // Check if this Someone has a profile with replicant characteristics
+          const profiles = someone.pSomeone.mainProfile ? [someone.pSomeone.mainProfile] : [];
+          
+          for (const profileIdHash of profiles) {
+            try {
+              const profile = await this.leuteModel.getProfile(profileIdHash);
+              if (profile?.personDescriptions) {
+                const nameDesc = profile.personDescriptions.find((desc: any) => 
+                  desc.$type$ === 'PersonName' && desc.name
+                );
+                if (nameDesc?.name) {
+                  const name = nameDesc.name;
+                  if (name.includes('GLUE.ONE Replicant') || name.includes('LEUTE.ONE Replicant')) {
+                    isReplicant = true;
+                    replicantName = name;
+                    break;
+                  }
+                }
+              }
+            } catch (profileError) {
+              // Continue checking other profiles
+            }
+          }
+        }
+      } catch (someoneError) {
+        // Not a problem - continue with regular connection checking
+      }
+      
+      // Special handling for replicants
+      if (isReplicant) {
+        console.log(`[SomeoneService] Detected replicant: ${replicantName} - providing CommServer connection info`);
+        
+        // For replicants, check if we have any CommServer connections available
+        let hasCommServerConnection = false;
+        try {
+          if (this.leuteModel.connections && typeof this.leuteModel.connections.connectionsInfo === 'function') {
+            const allConnections = this.leuteModel.connections.connectionsInfo();
+            hasCommServerConnection = Array.isArray(allConnections) && allConnections.length > 0;
+          }
+        } catch (connectionCheckError) {
+          // Ignore errors, assume no connection
+        }
+        
+        // Return appropriate connection info for replicants
+        return {
+          total: 1, // Replicants have one conceptual connection (via CommServer)
+          active: hasCommServerConnection ? 1 : 0,
+          lastSeen: hasCommServerConnection ? new Date() : undefined,
+          connectionDetails: [{
+            connectionId: `replicant-${replicantName}`,
+            remoteInstanceId: 'commserver-replicant',
+            isConnected: hasCommServerConnection,
+            isInternetOfMe: false,
+            isReplicant: true,
+            replicantName: replicantName,
+            connectionType: 'CommServer WebSocket'
+          }]
+        };
+      }
+      
+      // Regular contact connection handling
       // Check if connections API is available
       if (!this.leuteModel.connections || typeof this.leuteModel.connections.getConnectionMap !== 'function') {
         console.warn(`[SomeoneService] connections.getConnectionMap not available for Someone ${someoneId}`);
@@ -1050,8 +1123,14 @@ This violates content-addressed database principles where each Person ID should 
    * Only processes contacts we haven't seen before to avoid wasteful re-scanning
    */
   private async ensureTopicsForNewContacts(): Promise<void> {
+    if (this.isProcessingTopics) {
+      console.log('[SomeoneService] Already processing topics, skipping to prevent loop');
+      return;
+    }
+    
+    this.isProcessingTopics = true;
     try {
-      console.log('[SomeoneService] 🎯 Checking for new contacts to create topics...');
+      // Reduced logging: console.log('[SomeoneService] 🎯 Checking for new contacts to create topics...');
       
       // Get the app model to access TopicModel
       const { ModelService } = await import('./ModelService');
@@ -1094,7 +1173,7 @@ This violates content-addressed database principles where each Person ID should 
         return;
       }
       
-      console.log(`[SomeoneService] Creating topics for ${newContacts.length} new contacts...`);
+              // Reduced logging: console.log(`[SomeoneService] Creating topics for ${newContacts.length} new contacts...`);
       
       // Create topics for new contacts only
       let topicsCreated = 0;
@@ -1119,6 +1198,8 @@ This violates content-addressed database principles where each Person ID should 
       
     } catch (error) {
       console.error('[SomeoneService] Error ensuring topics for new contacts:', error);
+    } finally {
+      this.isProcessingTopics = false;
     }
   }
 } 

@@ -254,6 +254,7 @@ export class TrustModel implements Model {
             }
             
             // Try to create crypto API to verify keys exist and are accessible
+            const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
             const cryptoApi = await createCryptoApiFromDefaultKeys(personId);
             if (!cryptoApi) {
                 console.log('[TrustModel] Could not create secure crypto API, will generate device-specific keys');
@@ -292,12 +293,16 @@ export class TrustModel implements Model {
         const storedKeys = await SettingsStore.getItem(deviceKeyId) as string | undefined;
         
         if (storedKeys) {
-            console.log('[TrustModel] Using existing device keys from SettingsStore');
-            const parsedKeys = JSON.parse(storedKeys);
-            return {
-                secretKey: parsedKeys.secretKey,
-                publicKey: parsedKeys.publicKey
-            };
+            try {
+                const parsedKeys = JSON.parse(storedKeys);
+                return {
+                    secretKey: parsedKeys.secretKey,
+                    publicKey: parsedKeys.publicKey
+                };
+            } catch {
+                // Corrupted, regenerate
+                await SettingsStore.removeItem(deviceKeyId);
+            }
         }
         
         // Generate new keys using tweetnacl
@@ -373,6 +378,15 @@ export class TrustModel implements Model {
             console.error('[TrustModel] Error saving trust database:', error);
             // Don't throw - this is not critical
         }
+    }
+
+    /**
+     * Public method to get crypto API for other models
+     * This creates a fresh crypto API each time as intended by one.core design
+     */
+    public async getCryptoApi(personId: SHA256IdHash<Person>): Promise<any> {
+        const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+        return await createCryptoApiFromDefaultKeys(personId);
     }
 }
 

@@ -85,8 +85,8 @@ export default function SignaturesScreen() {
         
         try {
           // Check if we have a topic model with access to this channel
-          if (instance?.instance?.appModel?.topicModel) {
-            const topicModel = instance.instance.appModel.topicModel;
+          if (instance?.models?.topicModel) {
+            const topicModel = instance.models.topicModel;
             try {
               console.log(`[SignaturesScreen] Trying to enter topic room for: ${topicId}`);
               const topicRoom = await topicModel.enterTopicRoom(topicId);
@@ -109,7 +109,7 @@ export default function SignaturesScreen() {
         }
         
         // Fallback to direct object access but handle HTML errors
-        let message = null;
+        let message: InstanceType<typeof ChatMessage> | null = null;
         try {
           console.log(`[SignaturesScreen] Using direct object access with getObjectByIdHash`);
           const result = await getObjectByIdHash(ensureIdHash(messageHash));
@@ -134,7 +134,7 @@ export default function SignaturesScreen() {
               throw new Error(`Invalid object type: ${result.obj?.$type$ || 'unknown'}`);
             }
           } else {
-            message = result.obj as ChatMessage;
+            message = result.obj as InstanceType<typeof ChatMessage>;
           }
         } catch (err) {
           // Check for the M2O-PH1 error which indicates HTML parsing issues
@@ -182,10 +182,13 @@ export default function SignaturesScreen() {
           throw new Error('Could not load message data');
         }
         
-        console.log(`[SignaturesScreen] Message loaded: ${message.$type$}, attachments: ${message.attachments?.length || 0}`);
+        // TypeScript assertion: we know message is not null after the check above
+        const typedMessage = message as InstanceType<typeof ChatMessage>;
+        
+        console.log(`[SignaturesScreen] Message loaded: ${typedMessage.$type$}, attachments: ${typedMessage.attachments?.length || 0}`);
         
         // Get signatures from attachments
-        const signatureHashes = (message.attachments || []) as SHA256Hash[];
+        const signatureHashes = (typedMessage.attachments || []) as SHA256Hash[];
         const messageSignatures: MessageSignature[] = [];
         
         if (signatureHashes.length === 0) {

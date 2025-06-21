@@ -137,9 +137,8 @@ import './preload';
 // Import debug helpers for console access
 import '../utils/debugHelpers';
 
-
-
-import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
+// Remove direct import - will be imported lazily when needed
+// import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus.js';
 import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
@@ -149,7 +148,7 @@ import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/cry
 // import { diagnoseUDPModule } from '@src/UDPDirectModule';
 // Only import as a type
 import type { Model } from '@refinio/one.models/lib/models/Model';
-import { AppModel } from '@src/models/AppModel';
+import { AppModel } from '../models/AppModel';
 import { LLMManager } from '@src/models/ai/LLMManager';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
@@ -157,7 +156,7 @@ import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors.js';
 import { APP_CONFIG } from '@src/config/app';
-import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
+import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
 // Only import as a type
 import type { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import { onUnversionedObj } from '@refinio/one.core/lib/storage-unversioned-objects';
@@ -168,8 +167,8 @@ import { ALL_RECIPES } from '../recipes/index';
 import { getInstanceIdHash } from '@refinio/one.core/lib/instance.js';
 import { createDeviceSettingsService } from '@src/services/createDeviceSettingsService';
 import { registerServices } from '@src/services/registerServices';
-import { ModelService } from '@src/services/ModelService';
-import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
+import { ModelService } from '../services/ModelService';
+import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import { COMMSERVER_URL } from '@src/config/server';
 
 // Import recipes and maps
@@ -221,6 +220,8 @@ import type { InitStorageOptions } from '@refinio/one.core/lib/storage-base-comm
 
 import { SettingsStore } from '@refinio/one.core/lib/system/settings-store.js';
 import { fromByteArray } from 'base64-js';
+
+
 
 /**
  * Enhanced loginOrRegister that uses the basic MultiUser method
@@ -342,18 +343,30 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
     return;
   }
   
-  console.log('[Initialization] Attaching auth handlers...');
+    console.log('[Initialization] Attaching auth handlers...');
   
   try {
     // Add debug log for initial state
     console.log(`[Initialization] Auth state before handler attachment: ${auth.authState?.currentState}`);
     
-    // Log listener attachment
+    // Log listener attachment - with null check for onStateChange
     console.log('[Initialization] Adding auth state change listener for debugging');
-    const debugUnsubscribe = auth.authState.onStateChange.listen((fromState, toState) => {
-      console.log(`[Initialization] AUTH STATE CHANGE: ${fromState} -> ${toState}`);
-    });
+    let debugUnsubscribe: (() => void) | undefined;
     
+    if (auth.authState?.onStateChange?.listen) {
+      debugUnsubscribe = auth.authState.onStateChange.listen((fromState, toState) => {
+        console.log(`[Initialization] AUTH STATE CHANGE: ${fromState} -> ${toState}`);
+      });
+      console.log('[Initialization] ✅ Auth state change listener attached successfully');
+    } else {
+      console.warn('[Initialization] ⚠️ Auth state change listener not available - onStateChange is undefined');
+      console.log('[Initialization] ⚠️ Auth state object:', {
+        hasAuthState: !!auth.authState,
+        hasOnStateChange: !!auth.authState?.onStateChange,
+        hasListen: !!auth.authState?.onStateChange?.listen
+      });
+    }
+
     // Set up login/logout handlers
     console.log('[Initialization] Attaching onLogin handler');
     auth.onLogin(async (instanceName, _secret) => {
@@ -369,11 +382,14 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
         isLoggedIn = true;
         
         // Initialize storage
+        console.log('[Initialization] 🔍 STEP 1: Getting instance ID hash...');
         const instanceId = getInstanceIdHash();
         if (!instanceId) {
           throw new Error('Instance ID hash not available after login');
         }
-        console.log(`[Initialization] Initializing storage for instance: ${instanceId}`);
+        console.log(`[Initialization] ✅ STEP 1 Complete: Instance ID: ${instanceId}`);
+        
+        console.log('[Initialization] 🔍 STEP 2: Initializing storage...');
         const storageOptions: InitStorageOptions = {
            instanceIdHash: instanceId,
            name: APP_CONFIG.name,
@@ -381,288 +397,78 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
            secretForStorageKey: _secret
         };
         await initStorage(storageOptions);
-        console.log('[Initialization] Storage system initialized');
+        console.log('[Initialization] ✅ STEP 2 Complete: Storage system initialized');
         
         // Initialize model (only called once now)
-        console.log('[Initialization] Initializing model...');
-        await initModel(auth);
-        console.log('[Initialization] Model initialized successfully');
+        console.log('[Initialization] 🔍 STEP 3: Creating model...');
+        const model = await initModel(auth);
+        console.log('[Initialization] ✅ STEP 3 Complete: Model created successfully');
         
-        // Initialize LeuteAccessRightsManager AFTER login completion (like one.leute)
-        console.log('[Initialization] Creating LeuteAccessRightsManager after login completion...');
-        const model = ModelService.getModel();
-        if (model && !model.leuteAccessRightsManager) {
-          const LeuteAccessRightsManager = (await import('../models/LeuteAccessRightsManager')).default;
-          
-          // Create the LeuteAccessRightsManager instance
-          model.leuteAccessRightsManager = new LeuteAccessRightsManager(
-            model.channelManager,
-            model.connections,
-            model.leuteModel
-          );
-          console.log('[Initialization] LeuteAccessRightsManager created successfully after login');
-          
-          // Initialize with groups (like the original AppModel implementation)
-          console.log('[Initialization] Initializing LeuteAccessRightsManager with groups...');
-          try {
-            // Get the required groups using AppModel's getGroupHash method
-            const groups = {
-              leuteReplicant: await (model as any).getGroupHash('leuteReplicant'),
-              glueReplicant: await (model as any).getGroupHash('glueReplicant'),
-              everyone: model.everyoneGroup.groupIdHash
-            };
+        // NOW initialize AppModel after login is complete and user identity is established
+        console.log('[Initialization] 🔍 STEP 4: Initializing user-dependent models...');
+        await model.init();
+        console.log('[Initialization] ✅ STEP 4 Complete: User-dependent models initialized successfully');
+        
+        // The AppModel handles its own CommServerManager event setup in setupCommServerEventListeners()
+        // No need to set up event handlers here - they're already configured in AppModel.init()
+        console.log('[Initialization] ✅ CommServerManager events are handled by AppModel');
+        
+        // Pairing success is handled by LeuteAccessRightsManager - no conflicting listener needed
+        console.log('[Initialization] ✅ PairingManager monitoring will be handled by LeuteAccessRightsManager');
+
+        // Note: LeuteConnectionsModule monitoring removed due to private access
+
+        // Note: LeuteConnectionsModule is private, monitoring via ConnectionsModel events instead
+        
+        // Note: Cannot directly monitor onUnknownConnection (private method)
+        // Will monitor via pairing success/failure events instead
+        console.log('[Initialization] 🔍 Will monitor pairing events to detect routing issues');
+
+        // CRITICAL: Add CommServerManager state monitoring
+        console.log('[Initialization] 🔍 Setting up CommServerManager state monitoring...');
+        try {
+          const commServerManager = model.commServerManager;
+          if (commServerManager) {
+            console.log('[Initialization] 🔍 CommServerManager state:');
+            console.log('[Initialization] 🔍   - CommServerManager initialized:', !!commServerManager);
+            const stats = commServerManager.getStats();
+            console.log('[Initialization] 🔍   - CommServer connections:', stats.commServerConnections);
+            console.log('[Initialization] 🔍   - Total connections:', stats.totalConnections);
+            console.log('[Initialization] ✅ CommServerManager is ready');
+            console.log('[Initialization] ✅ lama should be able to receive CommServer connections');
             
-            await model.leuteAccessRightsManager.init(groups);
-            console.log('[Initialization] LeuteAccessRightsManager initialized with groups successfully');
-          } catch (error) {
-            console.error('[Initialization] Error initializing LeuteAccessRightsManager with groups:', error);
-            // Continue despite this error - the basic pairing should still work
+            // CommServerManager handles CommServer connections automatically
+            console.log('[Initialization] ✅ CommServerManager will handle CommServer connections automatically');
+            
+            // CommServer protocol is now integrated via CommServerManager
+            console.log('[Initialization] ✅ CommServer protocol integrated via CommServerManager');
+            
+          } else {
+            console.log('[Initialization] ❌ CommServerManager not available');
           }
+        } catch (error) {
+          console.error('[Initialization] Error setting up CommServerManager monitoring:', error);
+        }
+        console.log('[Initialization] ✅ CommServerManager state monitoring set up');
+        
+        // Verify secret keys AFTER all initialization is complete
+        console.log('[Initialization] Verifying secret keys after initialization...');
+        try {
+          await verifySecretKeysAfterLogin();
+          console.log('[Initialization] Secret key verification completed successfully');
+        } catch (verifyError) {
+          console.warn('[Initialization] Secret key verification failed (non-critical):', verifyError);
+          // Don't fail the entire login process for key verification
         }
         
-        // CRITICAL: Initialize ConnectionsModel AFTER login completion (requires user identity)
-        console.log('[Initialization] Initializing ConnectionsModel after login completion...');
-        if (model && model.connections) {
-          try {
-            console.log('[Initialization] 🔍 Pre-init ConnectionsModel debug info:');
-            console.log('[Initialization] 🔍   - connections object exists:', !!model.connections);
-            console.log('[Initialization] 🔍   - connections.config:', model.connections?.config);
-            console.log('[Initialization] 🔍   - blacklistModel exists:', !!model.blacklistModel);
-            console.log('[Initialization] 🔍   - blacklistModel.blacklistGroupModel exists:', !!model.blacklistModel?.blacklistGroupModel);
-            
-            await model.connections.init(model.blacklistModel.blacklistGroupModel);
-            console.log('[Initialization] ✅ ConnectionsModel initialized');
-            
-            // CRITICAL DISCOVERY: ConnectionsModel handles pairing automatically through built-in routing!
-            // Our manual onUnknownConnection handler was INTERFERING with the built-in pairing mechanism.
-            // ConnectionsModel.constructor() registers its own handlers (lines 209-216 in ConnectionsModel.ts):
-            //   - this.leuteConnectionsModule.onUnknownConnection(() => this.onUnknownConnection())
-            //   - this.onUnknownConnection() routes 'pairing' connections to this.pairing.acceptInvitation()
-            // 
-            // No manual handler needed - let ConnectionsModel handle pairing automatically!
-            console.log('[Initialization] ✅ ConnectionsModel will handle pairing automatically through built-in routing');
-            console.log('[Initialization] 🔍 ConnectionsModel pairing config:');
-            console.log('[Initialization] 🔍   - allowPairing:', model.connections.config?.allowPairing);
-            console.log('[Initialization] 🔍   - acceptIncomingConnections:', model.connections.config?.acceptIncomingConnections);
-            console.log('[Initialization] 🔍   - pairing manager exists:', !!model.connections.pairing);
-            
-            // Set up onKnownConnection handler for established contacts
-            if (model.connections.onKnownConnection && typeof model.connections.onKnownConnection.listen === 'function') {
-              model.connections.onKnownConnection.listen(async (conn: any) => {
-                if (conn.remoteId) {
-                  console.log('[Initialization] 🔗 Known connection established:', {
-                    remoteId: conn.remoteId.toString().slice(0, 16) + '...',
-                    remoteInstanceId: conn.remoteInstanceId?.toString().slice(0, 16) + '...',
-                    connectionType: conn.connectionRoutesGroupName || 'unknown'
-                  });
-                }
-              });
-              console.log('[Initialization] ✅ onKnownConnection handler set up successfully');
-            }
-            
-            // Try to get connection info to see if CommServer routes were set up
-            try {
-              const connectionsInfo = model.connections.connectionsInfo();
-              console.log('[Initialization] 🔍   - connections info count:', connectionsInfo?.length || 0);
-              if (connectionsInfo && connectionsInfo.length > 0) {
-                console.log('[Initialization] 🔍   - first connection info:', connectionsInfo[0]);
-              }
-            } catch (error) {
-              console.log('[Initialization] 🔍   - Error getting connections info:', error);
-            }
-            
-            // Track connection state changes only
-            let lastOnlineState = model.connections.onlineState;
-            let lastConnectionCount = 0;
-            
-            const checkConnectionStateChange = () => {
-              try {
-                const connectionsInfo = model.connections.connectionsInfo();
-                const currentOnlineState = model.connections.onlineState;
-                const currentConnectionCount = connectionsInfo?.length || 0;
-                
-                // Only log when state actually changes
-                if (currentOnlineState !== lastOnlineState || currentConnectionCount !== lastConnectionCount) {
-                  console.log('[Initialization] 📊 Connection State Changed:');
-                  console.log('[Initialization] 📊   - Online state:', currentOnlineState, lastOnlineState !== currentOnlineState ? `(was: ${lastOnlineState})` : '');
-                  console.log('[Initialization] 📊   - Total connections:', currentConnectionCount, lastConnectionCount !== currentConnectionCount ? `(was: ${lastConnectionCount})` : '');
-                  console.log('[Initialization] 📊   - New routes enabled:', model.connections.newRoutesEnabled);
-                  
-                  if (connectionsInfo && connectionsInfo.length > 0) {
-                    connectionsInfo.forEach((conn, idx) => {
-                      console.log(`[Initialization] 📊   - Connection ${idx}:`, {
-                        remoteId: conn.remoteId?.toString().slice(0, 16) + '...',
-                        remoteInstanceId: conn.remoteInstanceId?.toString().slice(0, 16) + '...',
-                        state: conn.state
-                      });
-                    });
-                  }
-                  
-                  // Update last known states
-                  lastOnlineState = currentOnlineState;
-                  lastConnectionCount = currentConnectionCount;
-                }
-              } catch (err) {
-                console.log('[Initialization] 📊 Error checking connection status:', err);
-              }
-            };
-            
-            // Check for connection state changes every 5 seconds (reduced frequency)
-            setInterval(checkConnectionStateChange, 5000);
-            console.log('[Initialization] 📊 Started connection state change monitoring');
-            
-            // CRITICAL: Add pairing-specific route debugging - delayed to allow routes to register
-            console.log('[Initialization] 🎯 Scheduling pairing route analysis...');
-            
-            // Wait for routes to be fully registered before checking them
-            setTimeout(async () => {
-              console.log('[Initialization] 🎯 Analyzing registered routes and CommServer setup...');
-              
-              try {
-                // First check what ConnectionsModel tells us about routes
-                const connectionsInfo = model.connections.connectionsInfo();
-                console.log('[Initialization] 🎯 ConnectionsInfo total entries:', connectionsInfo.length);
-                
-                connectionsInfo.forEach((info, index) => {
-                  console.log(`[Initialization] 🎯   Connection ${index + 1}:`);
-                  console.log(`[Initialization] 🎯     - Protocol: ${info.protocolName}`);
-                  console.log(`[Initialization] 🎯     - Type: ${info.connectionType}`);
-                  console.log(`[Initialization] 🎯     - Connected: ${info.isConnected}`);
-                  console.log(`[Initialization] 🎯     - CatchAll: ${info.isCatchAll}`);
-                  console.log(`[Initialization] 🎯     - Enabled: ${info.enabled}`);
-                  if (info.routes?.length > 0) {
-                    info.routes.forEach((subRoute, subIndex) => {
-                      console.log(`[Initialization] 🎯       Route ${subIndex + 1}: ${subRoute.name} (active: ${subRoute.active})`);
-                    });
-                  }
-                });
-                
-                // Check the underlying communication module directly
-                const commModule = (model.connections as any)?.communicationModule;
-                if (commModule) {
-                  console.log('[Initialization] 🎯 CommunicationModule analysis:');
-                  console.log('[Initialization] 🎯   - Module type:', commModule.constructor?.name || 'unknown');
-                  console.log('[Initialization] 🎯   - Available methods:', Object.getOwnPropertyNames(commModule).filter(name => typeof commModule[name] === 'function'));
-                  
-                  // Check for route-related properties
-                  if (commModule.incomingRoutes) {
-                    console.log('[Initialization] 🎯   - Incoming routes count:', commModule.incomingRoutes.length);
-                  }
-                  if (commModule.catchAllRoutes) {
-                    console.log('[Initialization] 🎯   - CatchAll routes count:', commModule.catchAllRoutes.length);
-                  }
-                  if (commModule.incomingRoutesGroupIds) {
-                    console.log('[Initialization] 🎯   - Route group IDs:', commModule.incomingRoutesGroupIds);
-                  }
-                }
-                
-                // Test pairing availability by checking if PairingManager is accessible
-                const pairingManager = model.connections.pairing;
-                console.log('[Initialization] 🎯 PairingManager availability check:');
-                console.log('[Initialization] 🎯   - PairingManager exists:', !!pairingManager);
-                if (pairingManager) {
-                  console.log('[Initialization] 🎯   - PairingManager methods:', Object.getOwnPropertyNames(pairingManager).filter(name => typeof pairingManager[name] === 'function'));
-                  console.log('[Initialization] 🎯   - Active invitations:', pairingManager.activeInvitations?.length || 0);
-                }
-                
-              } catch (error) {
-                console.error('[Initialization] 🎯 Error in route analysis:', error);
-              }
-            }, 3000); // Wait 3 seconds for full route registration
-            
-            // Add comprehensive connection monitoring and debugging
-            console.log('[Initialization] 🌐 Setting up comprehensive connection monitoring...');
-            console.log('[Initialization] 🌐   - CommServer URL:', model.connections.config?.commServerUrl);
-            console.log('[Initialization] 🌐   - acceptUnknownPersons:', model.connections.config?.acceptUnknownPersons);
-            console.log('[Initialization] 🌐   - acceptUnknownInstances:', model.connections.config?.acceptUnknownInstances);
-            console.log('[Initialization] 🌐   - allowPairing:', model.connections.config?.allowPairing);
-            
-            // Monitor CommServer activity if available
-            if (model.connections.communicationModule) {
-              console.log('[Initialization] 🌐 CommServer module available, properties:', Object.keys(model.connections.communicationModule || {}));
-              
-              try {
-                const commModule = model.connections.communicationModule;
-                
-                // Monitor for any incoming messages/connections if available
-                if (commModule.onIncomingConnection) {
-                  commModule.onIncomingConnection.listen((details: any) => {
-                    console.log('[Initialization] 🌐 INCOMING COMMSERVER CONNECTION:', details);
-                  });
-                }
-                
-                if (commModule.onMessage) {
-                  commModule.onMessage.listen((message: any) => {
-                    console.log('[Initialization] 🌐 COMMSERVER MESSAGE RECEIVED:', message);
-                  });
-                }
-                
-                if (commModule.onError) {
-                  commModule.onError.listen((error: any) => {
-                    console.log('[Initialization] 🌐 COMMSERVER ERROR:', error);
-                  });
-                }
-              } catch (commError) {
-                console.log('[Initialization] 🌐 CommServer monitoring setup error:', commError);
-              }
-            } else {
-              console.log('[Initialization] 🌐 No communicationModule available');
-            }
-            
-            // Add monitoring for the key connection events that should trigger during pairing
-            console.log('[Initialization] 🌐 Setting up connection state monitoring...');
-            
-            // Monitor pairing-specific events from PairingManager
-            if (model.connections.pairing) {
-              console.log('[Initialization] 🌐 Setting up PairingManager event monitoring...');
-              
-              // Listen for incoming pairing attempts - this is the key event we need!
-              if (model.connections.pairing.onIncomingPairingRequest) {
-                model.connections.pairing.onIncomingPairingRequest.listen((request: any) => {
-                  console.log('[Initialization] 🚨🚨🚨 INCOMING PAIRING REQUEST DETECTED! 🚨🚨🚨');
-                  console.log('[Initialization] 🚨   - Request details:', request);
-                });
-              }
-              
-              // Listen for pairing success/failure
-              if (model.connections.pairing.onPairingSuccess) {
-                model.connections.pairing.onPairingSuccess.listen((result: any) => {
-                  console.log('[Initialization] 🎉 PAIRING SUCCESS!', result);
-                });
-              }
-              
-              if (model.connections.pairing.onPairingFailure) {
-                model.connections.pairing.onPairingFailure.listen((error: any) => {
-                  console.log('[Initialization] 💥 PAIRING FAILED:', error);
-                });
-              }
-              
-              // ✅ REMOVED: Interfering event handlers that blocked built-in pairing protocol
-              // The ConnectionsModel has built-in onUnknownConnection routing that automatically
-              // directs 'pairing' protocol connections to PairingManager.acceptInvitation()
-              // Our custom handlers were consuming these events before the internal routing could process them
-              
-              console.log('[Initialization] 🤝 Allowing ConnectionsModel to handle pairing connections internally');
-            }
-            
-            console.log('[Initialization] ConnectionsModel initialized successfully after login');
-          } catch (error) {
-            console.error('[Initialization] Error initializing ConnectionsModel after login:', error);
-            throw error; // Don't continue if ConnectionsModel fails - pairing won't work
-          }
-        } else {
-          console.error('[Initialization] Model or connections not available for post-login initialization');
-        }
-        
-        // Verify secret keys
-        console.log('[Initialization] Verifying secret keys...');
-        await verifySecretKeysAfterLogin();
+        console.log('[Initialization] Login/Register completed successfully');
+        console.log('[Initialization] ✅ Login completed - using default keychain like one.leute');
       } catch (error: any) {
         console.error('[Initialization] Login failed:', error);
         isLoggedIn = false;
       }
     });
-    
+
     console.log('[Initialization] Attaching onLogout handler');
     auth.onLogout(async () => {
       console.log('[Initialization] Logout handler triggered');
@@ -678,11 +484,11 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
       }
       
       // B. Shutdown the model
-      const model = ModelService.getModel();
-      if (model) {
+            const model = ModelService.getModel();
+            if (model) {
         console.log('[Initialization] Shutting down model...');
         try {
-          await model.shutdown();
+                await model.shutdown();
           console.log('[Initialization] Model shutdown completed');
         } catch (error: any) { // Use any or unknown
           console.error('[Initialization] Error during model shutdown:', error);
@@ -769,8 +575,7 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
   console.log('[initModel] Registering model...');
   ModelService.setModel(model);
 
-  console.log('[initModel] Initializing AppModel...');
-  await model.init();
+  console.log('[initModel] AppModel created and registered - initialization will happen after login completes');
 
   console.log('[initModel] Registering services...');
   registerServices(model);
@@ -854,6 +659,32 @@ export async function initializePlatform(): Promise<void> {
       console.error('[Initialization] ❌ CRITICAL: Failed to load Expo platform modules:', error);
       throw error; // This is critical - WebSocket won't work without this
     }
+
+    // NOW it's safe to call ensurePlatformLoaded after Expo is ready
+    console.log('[Initialization] Ensuring one.core platform is loaded...');
+    try {
+      const { ensurePlatformLoaded } = await import('@refinio/one.core/lib/system/platform.js');
+      await ensurePlatformLoaded();
+      console.log('[Initialization] ✅ one.core platform loaded successfully');
+    } catch (error) {
+      console.error('[Initialization] ❌ Failed to load one.core platform:', error);
+      throw error; // This is critical for one.core functionality
+    }
+
+    // Initialize one.core logging after platform is loaded
+    console.log('[Initialization] Initializing one.core logging...');
+    try {
+      const { initOneCoreLogging } = await import('../config/debug');
+      await initOneCoreLogging();
+      console.log('[Initialization] ✅ one.core logging initialized successfully');
+    } catch (error) {
+      console.warn('[Initialization] Could not initialize one.core logging:', error);
+      // Continue - this is not critical for basic functionality
+    }
+
+    // The one.core library handles CommServer protocol internally through 
+    // addIncomingWebsocketRouteCatchAll_CommServer - no manual protocol fix needed
+    console.log('[Initialization] ✅ one.core handles CommServer protocol automatically');
     
     // CRITICAL: Initialize crypto helpers SECOND (fixes "no PRNG" error)
     console.log('[Initialization] Initializing crypto helpers...');
@@ -962,7 +793,9 @@ export function getQuestionnaireModel(): any {
     console.warn('[Initialization] Cannot get QuestionnaireModel - model not initialized');
     return undefined;
   }
-  return model.questionnaireModel;
+  // QuestionnaireModel is not part of AppModel in this implementation
+  console.warn('[Initialization] QuestionnaireModel not available in this AppModel implementation');
+  return undefined;
 }
 
 /**
@@ -1070,31 +903,8 @@ export async function createTestJournalEntry(): Promise<boolean> {
   try {
         console.log('[Test] Creating test journal entry');
         
-        // Only proceed if we have a valid journal model
-        if (!model.journalModel) {
-            console.error('[Test] JournalModel not available');
-            return false;
-        }
-        
-        // Create a test entry using the appropriate method
-        // Since we don't have direct access to the JournalModel implementation,
-        // we'll use type assertion to access methods we know should exist
-        const journalModel = model.journalModel as any;
-        if (typeof journalModel.addEntry === 'function') {
-            const entry = await journalModel.addEntry({
-                title: `Test Journal Entry ${Date.now()}`,
-                content: 'This is a test entry created to verify journal functionality',
-                date: new Date()
-            });
-            
-            if (entry) {
-                console.log('[Test] Successfully created test journal entry');
-                return true;
-            }
-        } else {
-            console.error('[Test] JournalModel does not have expected addEntry method');
-        }
-        
+        // JournalModel is not part of AppModel in this implementation
+        console.warn('[Test] JournalModel not available in this AppModel implementation');
         return false;
     } catch (error) {
         console.error('[Test] Error creating test journal entry:', error);
@@ -1278,6 +1088,8 @@ export async function logout(): Promise<void> {
     throw error;
   }
 }
+
+
 
 export default {
   createInstance,

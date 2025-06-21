@@ -8,19 +8,20 @@ import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablis
  * NetworkSettingsService
  * 
  * React interface for network settings and connection operations.
- * Delegates to ConnectionsModel which is now safely preloaded in phase 1.
+ * UPDATED: Now uses CommServerManager instead of ConnectionsModel to eliminate duplication.
  * 
- * NOTE: Now that chum-sync loading is fixed, we can safely call ConnectionsModel methods.
+ * NOTE: CommServerManager provides the single connection system for lama.
  */
 export class NetworkSettingsService {
   private static _instance: NetworkSettingsService | null = null;
   private _deviceSettingsService: any = null;
-  private _connectionModelReadyLogged = false;
+  private _commServerReadyLogged = false;
 
   // Events for network state changes
   public readonly onNetworkStateChanged = new OEvent<(isConnected: boolean) => void>();
   public readonly onConnectionsChanged = new OEvent<() => void>();
   public readonly onDeviceDiscoveryChanged = new OEvent<() => void>();
+  public readonly onCommServerUrlChanged = new OEvent<(url: string) => void>();
 
   /**
    * Private constructor - use getInstance() instead
@@ -32,7 +33,7 @@ export class NetworkSettingsService {
       this._deviceSettingsService = appModel.services.get('deviceSettings') || null;
     }
     
-    console.log('[NetworkSettingsService] Full-featured service initialized - ConnectionsModel preloaded in phase 1');
+    console.log('[NetworkSettingsService] Full-featured service initialized - using CommServerManager');
   }
   
   /**
@@ -46,61 +47,66 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Check if ConnectionsModel is ready for use
-   * CRITICAL: This method must not access any ConnectionsModel properties that could trigger chum-sync
+   * Check if CommServerManager is ready for use
+   * UPDATED: Now checks CommServerManager instead of ConnectionsModel
    */
-  private isConnectionsModelReady(): boolean {
+  private isCommServerManagerReady(): boolean {
     const appModel = ModelService.getModel();
     
     // Basic existence checks
-    if (!appModel?.connections) {
-      console.log('[NetworkSettingsService] ❌ ConnectionsModel not ready: appModel.connections does not exist');
+    if (!appModel?.commServerManager) {
+      console.log('[NetworkSettingsService] ❌ CommServerManager not ready: appModel.commServerManager does not exist');
       return false;
     }
     
-    // Check AppModel initialization state without triggering chum operations
+    // Check AppModel initialization state
     if (!appModel.state || appModel.state.currentState !== 'Initialised') {
-      console.log(`[NetworkSettingsService] ❌ ConnectionsModel not ready: AppModel state is '${appModel.state?.currentState}', expected 'Initialised'`);
+      console.log(`[NetworkSettingsService] ❌ CommServerManager not ready: AppModel state is '${appModel.state?.currentState}', expected 'Initialised'`);
       return false;
     }
     
     try {
-      // Check for ACTUAL available methods on ConnectionsModel, not the wrong ones
+      // Check for required methods on CommServerManager
       const hasRequiredMethods = (
-        typeof appModel.connections.enableAllConnections === 'function' &&
-        typeof appModel.connections.init === 'function'
+        typeof appModel.commServerManager.getStats === 'function' &&
+        typeof appModel.commServerManager.getAllConnections === 'function' &&
+        typeof appModel.commServerManager.handleMessage === 'function'
       );
       
       if (!hasRequiredMethods) {
-        console.log('[NetworkSettingsService] ❌ ConnectionsModel not ready: Required methods missing');
+        console.log('[NetworkSettingsService] ❌ CommServerManager not ready: Required methods missing');
         return false;
       }
       
       // Only log success once per session to reduce noise
-      if (!this._connectionModelReadyLogged) {
-        console.log('[NetworkSettingsService] ✅ ConnectionsModel is ready');
-        this._connectionModelReadyLogged = true;
+      if (!this._commServerReadyLogged) {
+        console.log('[NetworkSettingsService] ✅ CommServerManager is ready');
+        this._commServerReadyLogged = true;
       }
       return true;
     } catch (error) {
-      console.error('[NetworkSettingsService] ❌ ConnectionsModel not ready: Error checking methods:', error);
+      console.error('[NetworkSettingsService] ❌ CommServerManager not ready: Error checking methods:', error);
       return false;
     }
   }
 
   /**
-   * Get connection status from ConnectionsModel
+   * Get connection status from CommServerManager
    */
   public isLeuteConnected(): boolean {
-    if (!this.isConnectionsModelReady()) {
-      console.log('[NetworkSettingsService] ConnectionsModel not ready, returning false for isLeuteConnected');
+    const appModel = ModelService.getModel();
+    if (!appModel) {
+      console.log('[NetworkSettingsService] AppModel not ready, returning false for isLeuteConnected');
       return false;
     }
     
-    const appModel = ModelService.getModel();
     try {
-      // Use the actual available property from ConnectionsModel
-      return appModel?.connections?.onlineState || false;
+      // Use CommServerManager to check connection status
+      if (appModel.getCommServerStats) {
+        const stats = appModel.getCommServerStats();
+        return stats.authenticatedConnections > 0;
+      }
+      return false;
     } catch (error) {
       console.warn('[NetworkSettingsService] Could not check connection status:', error);
       return false;
@@ -108,42 +114,24 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Get current connections from ConnectionsModel - simplified to use working AppModel data
+   * Get current connections from CommServerManager
    */
   public getConnections(): any[] {
-    if (!this.isConnectionsModelReady()) {
-      console.log('[NetworkSettingsService] ConnectionsModel not ready, returning empty array for getConnections');
+    const appModel = ModelService.getModel();
+    if (!appModel) {
+      console.log('[NetworkSettingsService] AppModel not available, returning empty array');
       return [];
     }
     
-    const appModel = ModelService.getModel();
     try {
-      // The AppModel is successfully tracking connections (as seen in logs)
-      // Let's access the connection data directly from what's working
-      if (appModel && (appModel as any)._connectionStates) {
-        const connectionStates = (appModel as any)._connectionStates;
-        console.log('[NetworkSettingsService] Found AppModel._connectionStates:', Object.keys(connectionStates).length);
-        
-        // Convert connection states to connection list format
-        const connections = Object.entries(connectionStates).map(([key, state]: [string, any]) => ({
-          id: key,
-          isConnected: state?.isConnected || false,
-          remotePersonId: state?.remotePersonId,
-          ...state
-        })).filter(conn => conn.isConnected);
-        
-        console.log('[NetworkSettingsService] Returning active connections:', connections.length);
+      // Use the new CommServerManager to get connections
+      if (appModel.getActiveConnections) {
+        const connections = appModel.getActiveConnections();
+        console.log('[NetworkSettingsService] CommServerManager connections:', connections.length);
         return connections;
       }
       
-      // If that doesn't work, try the original method
-      if (appModel?.connections && typeof appModel.connections.connectionsInfo === 'function') {
-        const connectionsData = appModel.connections.connectionsInfo();
-        console.log('[NetworkSettingsService] connectionsInfo() returned:', connectionsData?.length || 0);
-        return connectionsData || [];
-      }
-      
-      console.log('[NetworkSettingsService] No connection data source found');
+      console.log('[NetworkSettingsService] CommServerManager not available');
       return [];
       
     } catch (error) {
@@ -156,26 +144,25 @@ export class NetworkSettingsService {
    * Enable all connections (this is what "connect to leute" should do)
    */
   public async connectToLeute(): Promise<boolean> {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot connect to leute');
+    const appModel = ModelService.getModel();
+    if (!appModel) {
+      console.warn('[NetworkSettingsService] AppModel not ready, cannot connect to leute');
       return false;
     }
     
-    const appModel = ModelService.getModel();
     try {
-      // Note: Following one.leute pattern - no manual enableAllConnections() needed
-      // ConnectionsModel should auto-manage connections after init()
-      console.log('[NetworkSettingsService] ConnectionsModel managed automatically (following one.leute pattern)');
+      // With our new CommServerManager, connections are automatically managed
+      console.log('[NetworkSettingsService] CommServerManager handles connections automatically');
       
-      if (appModel?.connections) {
-        console.log('[NetworkSettingsService] ConnectionsModel onlineState:', appModel.connections.onlineState);
-        console.log('[NetworkSettingsService] ConnectionsModel connections count:', appModel.connections.connectionsInfo()?.length || 0);
+      if (appModel.getCommServerStats) {
+        const stats = appModel.getCommServerStats();
+        console.log('[NetworkSettingsService] CommServer stats:', stats);
         this.onConnectionsChanged.emit();
-        return true;
+        return stats.commServerConnections > 0;
       }
       return false;
     } catch (error) {
-      console.error('[NetworkSettingsService] Error checking leute connection state:', error);
+      console.error('[NetworkSettingsService] Error checking CommServer connection state:', error);
       return false;
     }
   }
@@ -184,15 +171,15 @@ export class NetworkSettingsService {
    * Disconnect from leute.one
    */
   public async disconnectFromLeute(): Promise<void> {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot disconnect from leute');
+    const appModel = ModelService.getModel();
+    if (!appModel) {
+      console.warn('[NetworkSettingsService] AppModel not ready, cannot disconnect from leute');
       return;
     }
     
-    const appModel = ModelService.getModel();
     try {
-      if (appModel?.connections && typeof appModel.connections.disableAllConnections === 'function') {
-        await appModel.connections.disableAllConnections();
+      if (appModel.commServerManager) {
+        await appModel.commServerManager.shutdown();
         this.onNetworkStateChanged.emit(false);
       }
     } catch (error) {
@@ -203,35 +190,21 @@ export class NetworkSettingsService {
 
   /**
    * Check if device discovery is enabled
+   * UPDATED: Device discovery is handled by CommServerManager automatically
    */
   public isDeviceDiscoveryEnabled(): boolean {
-    const appModel = ModelService.getModel();
-    try {
-      return appModel?.deviceDiscoveryModel?.isDiscovering() || false;
-    } catch (error) {
-      console.warn('[NetworkSettingsService] Could not check discovery status:', error);
-      return false;
-    }
+    // CommServerManager handles discovery automatically when connected
+    return this.isLeuteConnected();
   }
 
   /**
    * Set device discovery enabled state
+   * UPDATED: Device discovery is handled by CommServerManager automatically
    */
   public async setDeviceDiscoveryEnabled(enabled: boolean): Promise<void> {
-    const appModel = ModelService.getModel();
-    try {
-      if (appModel?.deviceDiscoveryModel) {
-        if (enabled) {
-          await appModel.deviceDiscoveryModel.startDiscovery();
-        } else {
-          await appModel.deviceDiscoveryModel.stopDiscovery();
-        }
-        this.onDeviceDiscoveryChanged.emit();
-      }
-    } catch (error) {
-      console.error('[NetworkSettingsService] Error setting discovery enabled:', error);
-      throw error;
-    }
+    // CommServerManager handles discovery automatically
+    console.log(`[NetworkSettingsService] Device discovery is handled automatically by CommServerManager: ${enabled}`);
+    this.onDeviceDiscoveryChanged.emit();
   }
 
   /**
@@ -252,8 +225,8 @@ export class NetworkSettingsService {
    * Set leute connections enabled state (placeholder - not available in actual ConnectionsModel)
    */
   public setLeuteConnectionsEnabled(enabled: boolean): void {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot set leute connections enabled');
+    if (!this.isCommServerManagerReady()) {
+      console.warn('[NetworkSettingsService] CommServerManager not ready, cannot set leute connections enabled');
       return;
     }
     
@@ -272,45 +245,24 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Create a pairing invitation using the actual PairingManager
-   */
-  public async createInvitation(expirationMs?: number): Promise<Invitation | null> {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot create invitation');
-      return null;
-    }
-    
-    const appModel = ModelService.getModel();
-    try {
-      // Use the actual pairing property and its createInvitation method
-      if (appModel?.connections?.pairing && typeof appModel.connections.pairing.createInvitation === 'function') {
-        // FIXED: Pass myPersonId as first parameter, not expirationMs
-        // PairingManager.createInvitation signature: (myPersonId, token)
-        const myPersonId = await appModel.leuteModel.myMainIdentity();
-        return await appModel.connections.pairing.createInvitation(myPersonId);
-      }
-      return null;
-    } catch (error) {
-      console.error('[NetworkSettingsService] Error creating invitation:', error);
-      return null;
-    }
-  }
-
-  /**
-   * Accept a pairing invitation using the actual PairingManager
+   * Accept a pairing invitation using CommServerManager
+   * UPDATED: Now uses CommServerManager instead of ConnectionsModel
    */
   public async acceptInvitation(invitation: Invitation): Promise<boolean> {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot accept invitation');
+    if (!this.isCommServerManagerReady()) {
+      console.warn('[NetworkSettingsService] CommServerManager not ready, cannot accept invitation');
       return false;
     }
     
     const appModel = ModelService.getModel();
     try {
-      // Use the actual pairing property and its acceptInvitation method
-      if (appModel?.connections?.pairing && typeof appModel.connections.pairing.acceptInvitation === 'function') {
-        await appModel.connections.pairing.acceptInvitation(invitation);
-        return true;
+      // Use InviteManager which works with CommServerManager
+      if (appModel?.inviteManager && typeof appModel.inviteManager.connectUsingInvitation === 'function') {
+        const success = await appModel.inviteManager.connectUsingInvitation(invitation);
+        if (success) {
+          this.onConnectionsChanged.emit();
+        }
+        return success;
       }
       return false;
     } catch (error) {
@@ -320,107 +272,79 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Accept a pairing invitation from URL - using connectUsingInvitation if available
+   * Accept a pairing invitation from URL - Simplified approach using core pairing
+   * Just use the core connectUsingInvitation directly like one.leute does
    */
   public async acceptInvitationFromUrl(invitationUrl: string): Promise<boolean> {
     console.log('[NetworkSettingsService] 🔍 acceptInvitationFromUrl called with URL:', invitationUrl);
     
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ❌ ConnectionsModel not ready, cannot accept invitation from URL');
+    if (!this.isCommServerManagerReady()) {
+      console.warn('[NetworkSettingsService] ❌ CommServerManager not ready, cannot accept invitation from URL');
       return false;
     }
-    console.log('[NetworkSettingsService] ✅ ConnectionsModel is ready');
     
     const appModel = ModelService.getModel();
-    console.log('[NetworkSettingsService] 🔍 AppModel available:', !!appModel);
-    console.log('[NetworkSettingsService] 🔍 AppModel.connections available:', !!appModel?.connections);
-    console.log('[NetworkSettingsService] 🔍 AppModel.connections.pairing available:', !!appModel?.connections?.pairing);
-    
-    if (appModel?.connections?.pairing) {
-      console.log('[NetworkSettingsService] 🔍 Available pairing methods:', Object.getOwnPropertyNames(appModel.connections.pairing));
-      console.log('[NetworkSettingsService] 🔍 connectUsingInvitation method type:', typeof appModel.connections.pairing.connectUsingInvitation);
+    if (!appModel?.inviteManager) {
+      console.error('[NetworkSettingsService] ❌ InviteManager not available');
+      return false;
     }
-    
+
     try {
-      // Parse the invitation from URL and use connectUsingInvitation
-      if (appModel?.connections?.pairing && typeof appModel.connections.pairing.connectUsingInvitation === 'function') {
-        console.log('[NetworkSettingsService] ✅ connectUsingInvitation method found');
-        
-        // Extract invitation data from URL
-        console.log('[NetworkSettingsService] 🔍 Parsing URL for invitation data...');
-        const urlParts = invitationUrl.split('#');
-        console.log('[NetworkSettingsService] 🔍 URL parts count:', urlParts.length);
-        
-        if (urlParts.length > 1) {
-          console.log('[NetworkSettingsService] 🔍 Fragment part:', urlParts[1]);
-          
-          try {
-            const invitationData = JSON.parse(decodeURIComponent(urlParts[1]));
-            console.log('[NetworkSettingsService] ✅ Parsed invitation data:', invitationData);
-            console.log('[NetworkSettingsService] 🔍 Invitation data keys:', Object.keys(invitationData));
-            
-            console.log('[NetworkSettingsService] 🚀 Calling connectUsingInvitation...');
-            
-            // Get the current user's person ID (required parameter)
-            let myPersonId;
-            try {
-              if (appModel.leuteModel && typeof appModel.leuteModel.myMainIdentity === 'function') {
-                myPersonId = await appModel.leuteModel.myMainIdentity();
-                console.log('[NetworkSettingsService] 🔍 Got myPersonId:', myPersonId);
-              } else {
-                console.error('[NetworkSettingsService] ❌ Cannot get myMainIdentity from leuteModel');
-                return false;
-              }
-            } catch (personIdError) {
-              console.error('[NetworkSettingsService] ❌ Error getting myPersonId:', personIdError);
-              return false;
-            }
-            
-            const result = await appModel.connections.pairing.connectUsingInvitation(invitationData, myPersonId);
-            console.log('[NetworkSettingsService] 🔍 connectUsingInvitation result:', result);
-            console.log('[NetworkSettingsService] 🔍 Result type:', typeof result);
-            console.log('[NetworkSettingsService] 🔍 Result truthy:', !!result);
-            
-            this.onConnectionsChanged.emit();
-            const finalResult = !!result;
-            console.log('[NetworkSettingsService] 🎯 Final return value:', finalResult);
-            return finalResult;
-          } catch (parseError) {
-            console.error('[NetworkSettingsService] ❌ Error parsing invitation data:', parseError);
-            return false;
-          }
-        } else {
-          console.error('[NetworkSettingsService] ❌ URL does not contain invitation fragment');
-          return false;
-        }
-      } else {
-        console.error('[NetworkSettingsService] ❌ connectUsingInvitation method not found or not a function');
+      // Extract invitation data from URL  
+      const invitationData = this.parseInvitationUrl(invitationUrl);
+      
+      if (!invitationData.token || !invitationData.publicKey || !invitationData.url) {
+        console.error('[NetworkSettingsService] ❌ Invalid invitation data in URL');
         return false;
       }
-    } catch (error) {
-      console.error('[NetworkSettingsService] ❌ Error accepting invitation from URL:', error);
-      console.error('[NetworkSettingsService] ❌ Error stack:', error instanceof Error ? error.stack : 'No stack trace available');
+      
+      const myPersonId = await appModel.leuteModel.myMainIdentity();
+      
+      // Use our Expo-compatible InviteManager instead of browser one.models
+      const success = await appModel.inviteManager.connectUsingInvitation(invitationData);
+      if (!success) {
+        throw new Error('Failed to connect using invitation');
+      }
+      console.log('[NetworkSettingsService] ✅ connectUsingInvitation completed successfully');
+      this.onConnectionsChanged.emit();
+      return true;
+      
+    } catch (error: any) {
+      console.error('[NetworkSettingsService] ❌ Failed to accept invitation from URL:', {
+        message: error.message,
+        name: error.name
+      });
       return false;
     }
   }
 
   /**
-   * Enable connections to a person using actual ConnectionsModel method
+   * Parse invitation URL to extract invitation data
+   */
+  private parseInvitationUrl(invitationUrl: string): any {
+    const urlParts = invitationUrl.split('#');
+    if (urlParts.length <= 1) {
+      throw new Error('URL does not contain invitation fragment');
+    }
+    
+    return JSON.parse(decodeURIComponent(urlParts[1]));
+  }
+
+  /**
+   * Enable connections to a person using CommServerManager
+   * UPDATED: CommServerManager handles connections automatically
    */
   public async enableConnectionsToPerson(personId: SHA256IdHash<Person>): Promise<boolean> {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot enable connections to person');
+    if (!this.isCommServerManagerReady()) {
+      console.warn('[NetworkSettingsService] CommServerManager not ready, cannot enable connections to person');
       return false;
     }
     
-    const appModel = ModelService.getModel();
     try {
-      if (appModel?.connections && typeof appModel.connections.enableConnectionsToPerson === 'function') {
-        await appModel.connections.enableConnectionsToPerson(personId);
-        this.onConnectionsChanged.emit();
-        return true;
-      }
-      return false;
+      // CommServerManager handles connections automatically when pairing succeeds
+      console.log(`[NetworkSettingsService] CommServerManager handles connections automatically for person: ${personId}`);
+      this.onConnectionsChanged.emit();
+      return true;
     } catch (error) {
       console.error('[NetworkSettingsService] Error enabling connections to person:', error);
       return false;
@@ -428,22 +352,20 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Disable connections to a person using actual ConnectionsModel method
+   * Disable connections to a person using CommServerManager
+   * UPDATED: CommServerManager handles connections automatically
    */
   public async disableConnectionsToPerson(personId: SHA256IdHash<Person>): Promise<boolean> {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot disable connections to person');
+    if (!this.isCommServerManagerReady()) {
+      console.warn('[NetworkSettingsService] CommServerManager not ready, cannot disable connections to person');
       return false;
     }
     
-    const appModel = ModelService.getModel();
     try {
-      if (appModel?.connections && typeof appModel.connections.disableConnectionsToPerson === 'function') {
-        await appModel.connections.disableConnectionsToPerson(personId);
-        this.onConnectionsChanged.emit();
-        return true;
-      }
-      return false;
+      // CommServerManager handles connection management automatically
+      console.log(`[NetworkSettingsService] CommServerManager handles connection management automatically for person: ${personId}`);
+      this.onConnectionsChanged.emit();
+      return true;
     } catch (error) {
       console.error('[NetworkSettingsService] Error disabling connections to person:', error);
       return false;
@@ -451,18 +373,19 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Check if connected to a person - use connectionsInfo to check
+   * Check if connected to a person using CommServerManager
+   * UPDATED: Now uses CommServerManager connections
    */
   public isConnectedToPerson(personId: SHA256IdHash<Person>): boolean {
-    if (!this.isConnectionsModelReady()) {
-      console.log('[NetworkSettingsService] ConnectionsModel not ready, returning false for isConnectedToPerson');
+    if (!this.isCommServerManagerReady()) {
+      console.log('[NetworkSettingsService] CommServerManager not ready, returning false for isConnectedToPerson');
       return false;
     }
     
     const appModel = ModelService.getModel();
     try {
-      if (appModel?.connections && typeof appModel.connections.connectionsInfo === 'function') {
-        const connections = appModel.connections.connectionsInfo();
+      if (appModel?.commServerManager) {
+        const connections = appModel.commServerManager.getAllConnections();
         // Check if any connection exists for this person
         return connections.some((conn: any) => conn.remotePersonId === personId);
       }
@@ -474,30 +397,27 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Run network diagnostics - use connectionsInfo and debugDump
+   * Run network diagnostics using CommServerManager
+   * UPDATED: Now uses CommServerManager stats and connections
    */
   public runNetworkDiagnostics(): any {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot run network diagnostics');
+    if (!this.isCommServerManagerReady()) {
+      console.warn('[NetworkSettingsService] CommServerManager not ready, cannot run network diagnostics');
       return null;
     }
     
     const appModel = ModelService.getModel();
     try {
       const diagnostics = {
-        onlineState: appModel?.connections?.onlineState || false,
-        connections: [],
-        debugInfo: null as string | null
+        onlineState: this.isLeuteConnected(),
+        connections: [] as any[],
+        commServerStats: null as any,
+        debugInfo: 'CommServerManager diagnostics'
       };
       
-      if (appModel?.connections && typeof appModel.connections.connectionsInfo === 'function') {
-        diagnostics.connections = appModel.connections.connectionsInfo();
-      }
-      
-      if (appModel?.connections && typeof appModel.connections.debugDump === 'function') {
-        // debugDump typically logs to console, but we'll capture what we can
-        appModel.connections.debugDump('[NetworkSettingsService] Network Diagnostics');
-        diagnostics.debugInfo = 'Debug information logged to console';
+      if (appModel?.commServerManager) {
+        diagnostics.connections = appModel.commServerManager.getAllConnections();
+        diagnostics.commServerStats = appModel.commServerManager.getStats();
       }
       
       return diagnostics;
@@ -508,18 +428,78 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Debug dump connections
+   * Get current CommServer URL from settings
+   */
+  public getCommServerUrl(): string {
+    const appModel = ModelService.getModel();
+    if (appModel?.propertyTree) {
+      try {
+        // Try to get from property tree first
+        const savedUrl = appModel.propertyTree.getValue('commServerUrl');
+        if (savedUrl) {
+          return savedUrl;
+        }
+      } catch (error) {
+        console.warn('[NetworkSettingsService] Could not get CommServer URL from property tree:', error);
+      }
+    }
+    
+    // Return default URL if not found
+    return 'wss://comm10.dev.refinio.one';
+  }
+
+  /**
+   * Set CommServer URL in settings
+   */
+  public async setCommServerUrl(url: string): Promise<void> {
+    const appModel = ModelService.getModel();
+    if (!appModel?.propertyTree) {
+      throw new Error('PropertyTree not available');
+    }
+    
+    try {
+      // Validate URL format
+      if (!url.startsWith('wss://') && !url.startsWith('ws://')) {
+        throw new Error('CommServer URL must start with wss:// or ws://');
+      }
+      
+      // Save to property tree
+      await appModel.propertyTree.setValue('commServerUrl', url);
+      console.log('[NetworkSettingsService] CommServer URL saved:', url);
+      
+      // Emit change event
+      this.onCommServerUrlChanged.emit(url);
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error saving CommServer URL:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Reset CommServer URL to default
+   */
+  public async resetCommServerUrl(): Promise<void> {
+    const defaultUrl = 'wss://comm10.dev.refinio.one';
+    await this.setCommServerUrl(defaultUrl);
+  }
+
+  /**
+   * Debug dump connections using CommServerManager
+   * UPDATED: Now uses CommServerManager connection info
    */
   public debugDumpConnections(): void {
-    if (!this.isConnectionsModelReady()) {
-      console.warn('[NetworkSettingsService] ConnectionsModel not ready, cannot debug dump connections');
+    if (!this.isCommServerManagerReady()) {
+      console.warn('[NetworkSettingsService] CommServerManager not ready, cannot debug dump connections');
       return;
     }
     
     const appModel = ModelService.getModel();
     try {
-      if (appModel?.connections && typeof appModel.connections.debugDump === 'function') {
-        appModel.connections.debugDump();
+      if (appModel?.commServerManager) {
+        const connections = appModel.commServerManager.getAllConnections();
+        const stats = appModel.commServerManager.getStats();
+        console.log('[NetworkSettingsService] CommServer connections:', connections);
+        console.log('[NetworkSettingsService] CommServer stats:', stats);
       }
     } catch (error) {
       console.error('[NetworkSettingsService] Error dumping connections:', error);

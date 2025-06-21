@@ -1,5 +1,4 @@
-/// <reference path="../../node_modules/@refinio/one.core/@OneObjectInterfaces.d.ts" />
-/// <reference path="../../node_modules/@refinio/one.models/@OneObjectInterfaces.d.ts" />
+/// <reference path="../../@OneObjectInterfaces.d.ts" />
 
 import type { Person } from '@refinio/one.core/lib/recipes';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone';
@@ -49,29 +48,8 @@ declare module '@refinio/one.core/lib/recipes' {
   }
 }
 
-declare module '@OneObjectInterfaces' {
-  interface OneUnversionedObjectInterfaces {
-    AIMetadata: AIMetadata;
-    AICapability: AICapability;
-  }
-
-  interface OneIdObjectInterfaces {
-    AIMetadata: {
-      $type$: 'AIMetadata';
-      filename: string;
-    };
-    LLMSettings: {
-      $type$: 'LLMSettings';
-      name: string;
-      llm: string;
-    };
-  }
-
-  interface OneVersionedObjectInterfaces {
-    AIMetadata: AIMetadata;
-    LLMSettings: import('../types/ai').LLMSettings;
-  }
-}
+// Removed conflicting @OneObjectInterfaces declaration
+// All ambient module declarations are now centralized in @OneObjectInterfaces.d.ts
 
 declare module '@refinio/one.core' {
   // Type declarations for one.core/lib

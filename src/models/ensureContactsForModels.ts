@@ -5,7 +5,7 @@
  * for LLM models, ensuring consistent contact creation across all components.
  */
 
-import { getOrCreateSomeoneForLLM, createContact } from '../utils/contactUtils';
+import { getOrCreateSomeoneForLLM, createContact, getOrCreateTopicForLLM } from '../utils/contactUtils';
 import type { LLM } from '../types/llm';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
@@ -143,4 +143,63 @@ export async function createContactForModelName(
   }
   
   return someone;
+}
+
+/**
+ * Ensures topics exist for a list of LLM models
+ * This creates chat topics for each model so users can chat with them
+ * 
+ * @param models Array of LLM models to create topics for
+ * @param modelContainer Object containing required models (leuteModel, topicModel, channelManager)
+ * @param llmManager The LLMManager instance
+ * @returns Number of topics created or verified
+ */
+export async function ensureTopicsForModels(
+  models: LLM[],
+  modelContainer: { leuteModel: LeuteModel, topicModel: any, channelManager: any },
+  llmManager: any
+): Promise<number> {
+  console.log(`[ensureTopicsForModels] Creating/verifying topics for ${models.length} models`);
+  
+  // Check for missing dependencies
+  if (!modelContainer.leuteModel || !modelContainer.topicModel || !modelContainer.channelManager || !llmManager) {
+    console.warn(`[ensureTopicsForModels] Missing required dependencies, aborting`);
+    return 0;
+  }
+  
+  // Having 0 models is normal for fresh instances - no warning needed
+  if (models.length === 0) {
+    console.log(`[ensureTopicsForModels] No models to process - this is normal for fresh instances`);
+    return 0;
+  }
+  
+  let topicCount = 0;
+  
+  // Process each model
+  for (const model of models) {
+    try {
+      if (!model?.name) {
+        console.warn(`[ensureTopicsForModels] Skipping model with no name`);
+        continue;
+      }
+      
+      console.log(`[ensureTopicsForModels] Creating topic for model ${model.name}`);
+      
+      // Create or get the topic for this model
+      const topic = await getOrCreateTopicForLLM(model, modelContainer, llmManager);
+      
+      if (topic) {
+        topicCount++;
+        console.log(`[ensureTopicsForModels] Successfully processed topic for model ${model.name}`);
+      } else {
+        console.warn(`[ensureTopicsForModels] Failed to create topic for model ${model.name}`);
+      }
+    } catch (error) {
+      console.error(`[ensureTopicsForModels] Error processing topic for model ${model?.name}:`, error);
+      // Continue with next model rather than failing entire batch
+    }
+  }
+  
+  console.log(`[ensureTopicsForModels] Successfully processed ${topicCount} of ${models.length} model topics`);
+  return topicCount;
 } 

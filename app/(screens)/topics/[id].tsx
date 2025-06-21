@@ -7,7 +7,7 @@ import { useTranslation } from 'react-i18next';
 import { Namespaces } from '@src/i18n/namespaces';
 import { ChatModel } from '@src/models/chat/ChatModel';
 import { Chat } from '@src/components/chat/Chat';
-import { getAppModelInstance } from '@src/models/AppModel';
+import { getAppModelInstance } from '../../../src/models/AppModel';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
 // Remove the isTopicEntryPending import
 // Import ONE core types for proper typing
@@ -22,9 +22,9 @@ import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js'
 
 // Define a proper interface for the instance to avoid type errors
 interface AppInstance {
-  topicModel: TopicModel;
-  channelManager: ChannelManager;
-  leuteModel: LeuteModel;
+  topicModel: InstanceType<typeof TopicModel>;
+  channelManager: InstanceType<typeof ChannelManager>;
+  leuteModel: InstanceType<typeof LeuteModel>;
 }
 
 export default function TopicScreen() {

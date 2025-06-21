@@ -11,7 +11,6 @@ import Debug from 'debug';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js'; 
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import * as tweetnacl from 'tweetnacl';
-import { QuicTransport } from '../transport/QuicTransport';
 import { UdpRemoteInfo } from '../UdpModel';
 import { CredentialVerifier } from '../credentials/CredentialVerifier';
 

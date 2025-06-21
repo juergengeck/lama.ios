@@ -375,16 +375,13 @@ export class ChatModel {
         limit: 50  // Get a reasonable batch size
       } as any);
       
+      // Log only summary instead of every message
       console.log(`[ChatModel:refreshMessages] Retrieved ${messageObjects.length} raw message objects for topic ${this.currentTopicId}`);
       
-      // Debug log message hash IDs to help diagnose issues
       if (messageObjects.length > 0) {
-        console.log('[ChatModel:refreshMessages] Message IDs in channel:');
-        messageObjects.forEach((msg, idx) => {
-          if (msg.dataHash) {
-            console.log(`[ChatModel:refreshMessages] Message #${idx}: ${msg.dataHash.substring(0, 8)}, time: ${msg.creationTime}`);
-          }
-        });
+        const oldest = messageObjects[messageObjects.length - 1];
+        const newest = messageObjects[0];
+        console.log(`[ChatModel:refreshMessages] Range: ${oldest.dataHash.substring(0, 8)}...${newest.dataHash.substring(0, 8)} (${messageObjects.length} messages)`);
       }
       
       // Process messages

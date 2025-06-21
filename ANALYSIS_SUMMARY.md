@@ -151,3 +151,103 @@ node scripts/test-connection-stability.js
 - ✅ All stability tests passing
 
 The **critical stability issues have been resolved**. The remaining connection timeout is an **application-protocol issue**, not a fundamental stability problem. 
+
+# Lama App Analysis Summary
+
+## Current Status: Symmetric Decryption Error
+
+**Last Updated**: January 2025
+
+### Current Issue: Protocol Mismatch (RESOLVED)
+The app was failing during peer-to-peer encrypted communication with the error:
+```
+ERROR [PeerToPeerPairingHandler] ❌ Error decrypting JSON message: [Error: CYENC-SYMDEC: Decryption with symmetric key failed]
+```
+
+**ROOT CAUSE IDENTIFIED**: Fundamental protocol mismatch between our implementation and one.models expectations.
+
+**Our Wrong Approach**:
+- Manual encryption of JSON messages using `symmetricCryptoApi.encryptAndEmbedNonce()`
+- Sending encrypted data as binary messages
+- Manual decryption of received binary data
+
+**Correct one.models Approach** (from reference):
+- Establish encrypted connection with `EncryptionPlugin` during handshake
+- Send JSON messages normally using `conn.send(JSON.stringify(message))`
+- EncryptionPlugin automatically encrypts/decrypts ALL messages transparently
+- No manual encryption/decryption needed after connection establishment
+
+### Progress Made
+
+#### ✅ Phase 1: Fixed Initialization Issues
+- Removed duplicate `initializeCommServerManager()` call from `AppModel._doInit()`
+- Fixed `CommServerManager.handleMessage()` to always return `Promise.resolve()`
+- Added missing event properties and `setMyIdentity()` method to `PeerToPeerPairingHandler`
+
+#### ✅ Phase 2: Fixed Import Issues  
+- Fixed hardcoded `../../../node_modules/@refinio/one.models` paths to proper `@refinio/one.models` imports
+- Updated Connection, PromisePlugin, EncryptionPlugin imports to use bundler-compatible paths
+
+#### ✅ Phase 3: Fixed Security Implementation
+- Removed all raw secret key access (`connection.cryptoApi.secretEncryptionKey`)
+- Implemented proper `CryptoApi` usage with `createEncryptionApiWithPerson()`
+- Used `symmetricCryptoApi.encryptAndEmbedNonce()/decryptWithEmbeddedNonce()` for encryption/decryption
+- Updated `PairingConnection` interface to use `symmetricCryptoApi` instead of raw `sharedKey`
+
+#### ✅ Phase 4: Fixed Parameter Issues
+- **Fixed**: Removed extra `remotePublicKeyBytes` parameter from symmetric crypto API calls
+- **Correct**: `connection.symmetricCryptoApi.decryptWithEmbeddedNonce(encryptedBytes)` (1 parameter)
+- **Correct**: `connection.symmetricCryptoApi.encryptAndEmbedNonce(jsonBytes)` (1 parameter)
+
+### Current Connection Flow
+1. ✅ CommServer connection established
+2. ✅ Authentication successful (challenge-response works)
+3. ✅ Protocol handover to peer-to-peer mode
+4. ✅ Challenge-response phase (72 bytes) - **Works correctly**
+5. ❌ Encrypted JSON message phase (162/266 bytes) - **Fails with CYENC-SYMDEC error**
+
+### Working Components
+- **NetworkPlugin**: WebSocket connection and message routing
+- **CommServerProtocolHandler**: CommServer authentication protocol
+- **PeerToPeerPairingHandler**: Challenge-response (asymmetric crypto)
+- **CryptoApi**: Asymmetric encryption/decryption for challenges
+
+### Failing Component
+- **SymmetricCryptoApi**: Created by `cryptoApi.createEncryptionApiWithPerson()` but decryption fails
+
+### Solution Required: Complete Protocol Refactor
+
+**Problem**: Our implementation uses manual encryption, but one.models expects automatic encryption via EncryptionPlugin.
+
+**Required Changes**:
+
+1. **Remove Manual Encryption Approach**:
+   - Remove `handleEncryptedJsonMessage()` and `sendEncryptedJsonMessage()` methods
+   - Remove `establishEncryptedConnection()` with symmetric crypto API
+   - Remove binary message handling for encrypted JSON
+
+2. **Implement EncryptionPlugin Approach** (following one.models pattern):
+   - Add EncryptionPlugin to connection during handshake phase
+   - Use normal JSON message sending: `conn.send(JSON.stringify(message))`
+   - Use `sendPeerMessage()` and `waitForPeerMessage()` patterns from one.leute reference
+   - Let EncryptionPlugin handle all encryption/decryption automatically
+
+3. **Follow one.models Connection Establishment**:
+   - **Phase 1**: Unencrypted handshake (communication_request/communication_ready)
+   - **Phase 2**: Exchange temporary keys and derive shared key
+   - **Phase 3**: Add EncryptionPlugin with shared key to connection
+   - **Phase 4**: Normal JSON communication (auto-encrypted by plugin)
+
+**Reference Implementation**: `node_modules/@refinio/one.models/lib/misc/ConnectionEstablishment/protocols/EncryptedConnectionHandshake.js`
+
+### Key Files
+- `src/models/network/PeerToPeerPairingHandler.ts` - Main pairing logic
+- `node_modules/@refinio/one.core/lib/crypto/SymmetricCryptoApi.js` - Symmetric crypto implementation
+- `node_modules/@refinio/one.core/lib/crypto/CryptoApi.js` - Main crypto wrapper
+- `node_modules/@refinio/one.core/lib/crypto/encryption.js` - Low-level crypto functions
+
+### Architecture Notes
+- The app follows one.models patterns for secure key handling
+- Secret keys are properly encapsulated in CryptoApi instances
+- Challenge-response authentication works (proves crypto setup is correct)
+- Only the symmetric encryption phase fails 

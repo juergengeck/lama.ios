@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { useModel } from '@src/providers/app/OneProvider';
 import { llmSettingsManager, GlobalLLMSettings, DEFAULT_LLM_SETTINGS } from '@src/models/ai/LLMSettingsManager';
-import type { LLM } from '@src/types/llm';
+import type { LLM } from '@OneObjectInterfaces';
 import type { AppModel } from '@src/models/AppModel';
 import { hasRecipe } from '@refinio/one.core/lib/object-recipes';
 
@@ -136,12 +136,20 @@ export function useLLMSettings() {
         
         // If we successfully got a model manager, load the models
         let loadedModels: LLM[] = [];
-        if (llmManager) {
+        if (llmManager && typeof llmManager.listModels === 'function') {
           try {
             loadedModels = await llmManager.listModels();
           } catch (modelsError) {
             console.error('[useLLMSettings] Error loading models:', modelsError);
             // Continue with empty models list
+          }
+        } else if (llmManager) {
+          console.warn('[useLLMSettings] LLMManager exists but does not have listModels method. This indicates the manager is not properly initialized.');
+          console.warn('[useLLMSettings] LLMManager type:', typeof llmManager);
+          console.warn('[useLLMSettings] LLMManager constructor:', llmManager.constructor?.name);
+          console.warn('[useLLMSettings] LLMManager available methods:', Object.getOwnPropertyNames(llmManager));
+          if (llmManager.then && typeof llmManager.then === 'function') {
+            console.warn('[useLLMSettings] LLMManager appears to be a Promise - this suggests getInstance() was not awaited');
           }
         }
         

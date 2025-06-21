@@ -8,6 +8,7 @@
 import { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo, DirectUdpSocket } from './UdpModel';
 import { QuicModel, QuicTransportOptions } from './QuicModel';
 import { DeviceDiscoveryModel, DeviceDiscoveryConfig, Device, DeviceCapabilities } from './DeviceDiscoveryModel';
+import { NetworkPlugin, NetworkPluginConfig, ConnectionState } from './NetworkPlugin';
 // Remove circular dependency by not importing from UDPSingleton
 // Instead, export functions that will be implemented in UDPSingleton
 import { initializeQuicTransport } from './setup';
@@ -28,6 +29,9 @@ export { QuicModel, QuicTransportOptions };
 
 // Export DeviceDiscoveryModel and its types
 export { DeviceDiscoveryModel, DeviceDiscoveryConfig, Device, DeviceCapabilities };
+
+// Export NetworkPlugin and its types
+export { NetworkPlugin, NetworkPluginConfig, ConnectionState };
 
 // Export UDPSingleton helpers for backward compatibility
 // These will be implemented in UDPSingleton.ts

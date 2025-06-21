@@ -7,14 +7,12 @@
 
 import { Model } from '@refinio/one.models/lib/models/Model';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import type { UdpRemoteInfo, UdpSocketOptions, UdpSocket } from './UdpModel'; // For service handler type and socket creation
-import { UdpModel } from './UdpModel'; // Import UdpModel explicitly
+import type { UdpRemoteInfo, UdpSocketOptions, UdpSocket } from './UdpModel';
+import { UdpModel } from './UdpModel';
+import type { IQuicTransport, QuicTransportOptions, TransportStats } from './interfaces';
+import { QuicTransport } from './transport/QuicTransport';
 import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 import Debug from 'debug';
-
-// Import the new refactored transport and interfaces
-import { QuicTransport } from './transport/QuicTransport';
-import type { IQuicTransport, QuicTransportOptions, TransportStats } from './interfaces';
 
 const debug = Debug('one:quic:model');
 
@@ -111,7 +109,7 @@ export class QuicModel extends Model {
   
   private constructor(options?: QuicTransportOptions) {
     super();
-    this._transport = new QuicTransport(options); // Instantiate the new transport
+    this._transport = new QuicTransport(options); // Use local implementation
     debug('Created QuicModel with new QuicTransport instance');
 
     // Relay events from the transport
@@ -122,9 +120,10 @@ export class QuicModel extends Model {
     });
     this._transport.on('error', (error: Error) => {
       this.onQuicError.emit(error);
-      // Also emit on general onError if this model has one
-      if ((this as any).onError && typeof (this as any).onError.emit === 'function') {
-        (this as any).onError.emit(error);
+      // Also emit on general onError if this model has one (duck typing)
+      const modelWithError = this as unknown as { onError?: { emit: (error: Error) => void } };
+      if (modelWithError.onError && typeof modelWithError.onError.emit === 'function') {
+        modelWithError.onError.emit(error);
       }
       debug('[QuicModel] Underlying transport error:', error);
     });
@@ -194,8 +193,18 @@ export class QuicModel extends Model {
           console.log('[QuicModel] UdpModel already initialized');
         }
         
-        // Initialize the transport
-        await this._transport.init(options);
+        // Initialize the transport (ExpoQuicTransport uses listen instead of init)
+        if (options) {
+          await this._transport.listen({
+            port: options.port || 49497,
+            host: options.host || '0.0.0.0'
+          });
+        } else {
+          await this._transport.listen({
+            port: 49497,
+            host: '0.0.0.0'
+          });
+        }
         
         this._initialized = true;
         console.log('[QuicModel] Underlying transport init() successfully called. Waiting for ready event from transport.');
@@ -221,8 +230,9 @@ export class QuicModel extends Model {
         
         // Emit error events
         this.onQuicError.emit(err);
-        if ((this as any).onError && typeof (this as any).onError.emit === 'function') {
-          (this as any).onError.emit(err);
+        const modelWithError = this as unknown as { onError?: { emit: (error: Error) => void } };
+        if (modelWithError.onError && typeof modelWithError.onError.emit === 'function') {
+          modelWithError.onError.emit(err);
         }
         
         return false;
@@ -282,8 +292,9 @@ export class QuicModel extends Model {
     
     this._transport.on('error', (error: Error) => {
       this.onQuicError.emit(error);
-      if ((this as any).onError && typeof (this as any).onError.emit === 'function') {
-        (this as any).onError.emit(error);
+      const modelWithError = this as unknown as { onError?: { emit: (error: Error) => void } };
+      if (modelWithError.onError && typeof modelWithError.onError.emit === 'function') {
+        modelWithError.onError.emit(error);
       }
       debug('[QuicModel] Underlying transport error:', error);
     });

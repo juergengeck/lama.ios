@@ -819,7 +819,8 @@ export class UdpModel {
       
     // Add port reuse method if supported on the platform
     if (Platform.OS === 'ios' && typeof this.nativeModule.setReusePort === 'function') {
-      (socket as any).setReusePort = async (flag: boolean): Promise<void> => {
+      const extendedSocket = socket as UdpSocket & { setReusePort?: (flag: boolean) => Promise<void> };
+      extendedSocket.setReusePort = async (flag: boolean): Promise<void> => {
         debug(`Setting port reuse flag to ${flag} for socket ${socketId}`);
         
         try {
@@ -834,7 +835,8 @@ export class UdpModel {
     
     // Add multicast support if available in the native module
     if (typeof this.nativeModule.addMembership === 'function') {
-      (socket as any).addMembership = async (multicastAddress: string, interfaceAddress: string = '0.0.0.0'): Promise<void> => {
+      const extendedSocket = socket as UdpSocket & { addMembership?: (multicastAddress: string, interfaceAddress?: string) => Promise<void> };
+      extendedSocket.addMembership = async (multicastAddress: string, interfaceAddress: string = '0.0.0.0'): Promise<void> => {
         debug(`Adding socket ${socketId} to multicast group ${multicastAddress}`);
         
         try {
@@ -848,7 +850,8 @@ export class UdpModel {
     }
 
     if (typeof this.nativeModule.dropMembership === 'function') {
-      (socket as any).dropMembership = async (multicastAddress: string, interfaceAddress: string = '0.0.0.0'): Promise<void> => {
+      const extendedSocket = socket as UdpSocket & { dropMembership?: (multicastAddress: string, interfaceAddress?: string) => Promise<void> };
+      extendedSocket.dropMembership = async (multicastAddress: string, interfaceAddress: string = '0.0.0.0'): Promise<void> => {
         debug(`Removing socket ${socketId} from multicast group ${multicastAddress}`);
         
         try {
@@ -862,7 +865,8 @@ export class UdpModel {
     }
     
     if (typeof this.nativeModule.setMulticastTTL === 'function') {
-      (socket as any).setMulticastTTL = async (ttl: number): Promise<void> => {
+      const extendedSocket = socket as UdpSocket & { setMulticastTTL?: (ttl: number) => Promise<void> };
+      extendedSocket.setMulticastTTL = async (ttl: number): Promise<void> => {
         debug(`Setting multicast TTL to ${ttl} for socket ${socketId}`);
         
         try {
@@ -876,7 +880,8 @@ export class UdpModel {
     }
     
     if (typeof this.nativeModule.setMulticastLoopback === 'function') {
-      (socket as any).setMulticastLoopback = async (flag: boolean): Promise<void> => {
+      const extendedSocket = socket as UdpSocket & { setMulticastLoopback?: (flag: boolean) => Promise<void> };
+      extendedSocket.setMulticastLoopback = async (flag: boolean): Promise<void> => {
         debug(`Setting multicast loopback to ${flag} for socket ${socketId}`);
         
         try {

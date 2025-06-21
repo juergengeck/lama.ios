@@ -7,7 +7,7 @@
 
 import { IQuicTransport, NetworkServiceType } from '../interfaces';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
+import { fromBinary } from '@refinio/one.core/lib/system/expo/buffer.js';
 import Debug from 'debug';
 
 // Expo and TweetNaCl for crypto operations
@@ -20,6 +20,57 @@ import { fromString } from '@refinio/one.core/lib/system/expo/buffer.js';
 
 // Initialize debug but don't enable it - controlled by message bus
 const debug = Debug('one:credentials:verifier');
+
+// Simple Buffer implementation for React Native
+const Buffer = {
+  from: (data: string | Uint8Array, encoding: string = 'utf8'): Uint8Array => {
+    if (typeof data === 'string') {
+      if (encoding === 'utf8') {
+        const encoder = new TextEncoder();
+        return encoder.encode(data);
+      } else if (encoding === 'hex') {
+        const bytes = new Uint8Array(data.length / 2);
+        for (let i = 0; i < data.length; i += 2) {
+          bytes[i / 2] = parseInt(data.substr(i, 2), 16);
+        }
+        return bytes;
+      }
+      throw new Error(`Unsupported encoding: ${encoding}`);
+    } else {
+      // data is Uint8Array, return as-is
+      return data;
+    }
+  },
+  concat: (arrays: Uint8Array[]): Uint8Array => {
+    const totalLength = arrays.reduce((sum, arr) => sum + arr.length, 0);
+    const result = new Uint8Array(totalLength);
+    let offset = 0;
+    for (const arr of arrays) {
+      result.set(arr, offset);
+      offset += arr.length;
+    }
+    return result;
+  }
+};
+
+// Extend Uint8Array prototype with toString method for hex conversion
+declare global {
+  interface Uint8Array {
+    toString(encoding?: string): string;
+  }
+}
+
+if (!Uint8Array.prototype.toString) {
+  Uint8Array.prototype.toString = function(encoding: string = 'utf8'): string {
+    if (encoding === 'hex') {
+      return Array.from(this).map(b => b.toString(16).padStart(2, '0')).join('');
+    } else if (encoding === 'utf8') {
+      const decoder = new TextDecoder();
+      return decoder.decode(this);
+    }
+    throw new Error(`Unsupported encoding: ${encoding}`);
+  };
+}
 
 // --- Helper functions for Uint8Array and Hex conversion ---
 function hexToUint8Array(hexString: string): Uint8Array {
@@ -34,7 +85,7 @@ function hexToUint8Array(hexString: string): Uint8Array {
 }
 
 function uint8ArrayToHex(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString('hex'); // Using Buffer for robust conversion
+  return Array.from(bytes).map(b => b.toString(16).padStart(2, '0')).join(''); // Simple hex conversion
 }
 // --- End Helper functions ---
 
@@ -134,10 +185,10 @@ export class CredentialVerifier {
     
     this.transport = transport;
     
-    // Validate key lengths using enhanced Buffer (now properly TypedArray compatible)
+    // Validate key lengths using helper function for hex conversion
     try {
-      const secretKeyBytes = Buffer.from(this.config.secretKey, 'hex');
-      const publicKeyBytes = Buffer.from(this.config.publicKey, 'hex');
+      const secretKeyBytes = hexToUint8Array(this.config.secretKey); // hex string to bytes
+      const publicKeyBytes = hexToUint8Array(this.config.publicKey); // hex string to bytes
       
       if (secretKeyBytes.length !== tweetnacl.sign.secretKeyLength) {
         throw new Error(`Secret key must be ${tweetnacl.sign.secretKeyLength} bytes`);
@@ -241,8 +292,8 @@ export class CredentialVerifier {
       
       // Serialize message
       const packet = Buffer.concat([
-        Buffer.from([NetworkServiceType.CREDENTIAL_SERVICE]), // Use NetworkServiceType
-        Buffer.from(JSON.stringify(request))    // JSON payload
+        new Uint8Array([NetworkServiceType.CREDENTIAL_SERVICE]), // Use NetworkServiceType
+        Buffer.from(JSON.stringify(request), 'utf8')    // JSON payload
       ]);
       
       console.log(`[CredentialVerifier] Sending challenge request to ${address}:${port}`);
@@ -361,8 +412,8 @@ export class CredentialVerifier {
       
       // Serialize message
       const packet = Buffer.concat([
-        Buffer.from([NetworkServiceType.CREDENTIAL_SERVICE]), // Use NetworkServiceType
-        Buffer.from(JSON.stringify(response))   // JSON payload
+        new Uint8Array([NetworkServiceType.CREDENTIAL_SERVICE]), // Use NetworkServiceType
+        Buffer.from(JSON.stringify(response), 'utf8')   // JSON payload
       ]);
       
       // Send response
@@ -370,181 +421,133 @@ export class CredentialVerifier {
       console.log(`[CredentialVerifier] Challenge response sent to ${request.deviceId} at ${rinfo.address}:${rinfo.port}`);
       debug(`Challenge response sent to ${request.deviceId}`);
     } catch (error) {
-      console.error(`[CredentialVerifier] Error handling challenge request:`, error);
+      console.error(`[CredentialVerifier] Error handling challenge request from ${request.deviceId}:`, error);
       debug('Error handling challenge request:', error);
-      this.onError.emit(error instanceof Error ? error : new Error(String(error)));
     }
   }
-  
+
   /**
    * Handle challenge response from another device
    */
   private async handleChallengeResponse(response: any, rinfo: any): Promise<void> {
-    debug(`Handling challenge response from ${response.deviceId} (${rinfo.address}:${rinfo.port})`);
-    console.log(`[CredentialVerifier] Handling challenge response from ${response.deviceId} (${rinfo.address}:${rinfo.port})`);
+    debug(`Handling challenge response from ${response.deviceId}`);
+    console.log(`[CredentialVerifier] Handling challenge response from ${response.deviceId}`);
     
     try {
-      // Find the pending challenge
+      // Verify the challenge exists and is still valid
       const pending = this.pendingChallenges.get(response.challenge);
-      
-      if (!pending || pending.deviceId !== response.deviceId) {
-        console.warn(`[CredentialVerifier] No valid pending challenge found for ${response.deviceId} with challenge ${response.challenge.substring(0, 16)}...`);
-        debug(`No valid pending challenge found for ${response.deviceId} with challenge ${response.challenge}`);
+      if (!pending) {
+        console.warn(`[CredentialVerifier] No pending challenge found for ${response.challenge.substring(0, 16)}...`);
+        debug(`No pending challenge found for ${response.challenge}`);
         return;
       }
       
-      console.log(`[CredentialVerifier] Found matching pending challenge for ${response.deviceId}`);
-      console.log(`[CredentialVerifier] Verifying signature: ${response.signature.substring(0, 16)}... (length: ${response.signature.length})`);
-      console.log(`[CredentialVerifier] Using publicKey: ${response.publicKey.substring(0, 16)}... (length: ${response.publicKey.length})`);
+      // Check timeout
+      if (Date.now() - pending.timestamp > this.config.challengeTimeout) {
+        console.warn(`[CredentialVerifier] Challenge timeout for ${response.deviceId}`);
+        this.pendingChallenges.delete(response.challenge);
+        return;
+      }
       
       // Verify the signature
-      const isValid = this.verifySignature(
-        response.deviceId,
-        response.challenge,
-        response.signature,
-        response.publicKey
-      );
+      const isValid = this.verifySignature(response.challenge, response.signature, response.publicKey);
       
-      console.log(`[CredentialVerifier] Signature verification result: ${isValid ? 'VALID ✓' : 'INVALID ✗'}`);
-      
-      // Create result message
-      const resultMessage = {
-        type: isValid ? CredentialType.VERIFICATION_SUCCESS : CredentialType.VERIFICATION_FAILURE,
-        deviceId: this.config.deviceId,
-        targetDeviceId: response.deviceId,
-        timestamp: Date.now()
-      };
-      
-      // Serialize message
-      const packet = Buffer.concat([
-        Buffer.from([NetworkServiceType.CREDENTIAL_SERVICE]), // Use NetworkServiceType
-        Buffer.from(JSON.stringify(resultMessage)) // JSON payload
-      ]);
-      
-      // Send result
-      await this.transport.send(packet, rinfo.address, rinfo.port);
-      console.log(`[CredentialVerifier] Sent verification ${isValid ? 'SUCCESS' : 'FAILURE'} to ${response.deviceId}`);
-      
-      // Update credential status
       if (isValid) {
+        // Create credential
         const credential: Credential = {
           deviceId: response.deviceId,
           publicKey: response.publicKey,
-          issuedAt: Date.now(),
-          expiresAt: Date.now() + this.config.credentialTtl,
+          issuedAt: response.timestamp,
+          expiresAt: response.timestamp + this.config.credentialTtl,
           signature: response.signature
         };
         
-        this.setCredentialStatus(response.deviceId, CredentialStatus.VERIFIED, credential);
-        console.log(`[CredentialVerifier] Credential VERIFIED for ${response.deviceId}`);
+        // Store verified credential
+        this.verifiedCredentials.set(response.deviceId, {
+          credential,
+          status: CredentialStatus.VERIFIED,
+          lastVerified: Date.now()
+        });
+        
+        console.log(`[CredentialVerifier] Credential verified for ${response.deviceId}`);
         debug(`Credential verified for ${response.deviceId}`);
+        
+        // Clean up pending challenge
+        this.pendingChallenges.delete(response.challenge);
+        
+        // Emit verification event
+        this.onCredentialVerified.emit(response.deviceId, credential);
       } else {
-        this.setCredentialStatus(response.deviceId, CredentialStatus.REJECTED, 'Invalid signature');
-        console.log(`[CredentialVerifier] Credential REJECTED for ${response.deviceId}: Invalid signature`);
-        debug(`Credential rejected for ${response.deviceId}: Invalid signature`);
+        console.warn(`[CredentialVerifier] Invalid signature from ${response.deviceId}`);
+        debug(`Invalid signature from ${response.deviceId}`);
+        
+        // Store rejected credential
+        this.verifiedCredentials.set(response.deviceId, {
+          credential: {
+            deviceId: response.deviceId,
+            publicKey: response.publicKey,
+            issuedAt: response.timestamp,
+            expiresAt: 0,
+            signature: response.signature
+          },
+          status: CredentialStatus.REJECTED,
+          lastVerified: Date.now()
+        });
+        
+        // Clean up pending challenge
+        this.pendingChallenges.delete(response.challenge);
+        
+        // Emit rejection event
+        this.onCredentialRejected.emit(response.deviceId, 'Invalid signature');
       }
-      
-      // Remove from pending challenges
-      this.pendingChallenges.delete(response.challenge);
     } catch (error) {
-      console.error(`[CredentialVerifier] Error handling challenge response:`, error);
+      console.error(`[CredentialVerifier] Error handling challenge response from ${response.deviceId}:`, error);
       debug('Error handling challenge response:', error);
-      this.onError.emit(error instanceof Error ? error : new Error(String(error)));
     }
   }
-  
+
   /**
-   * Sign a challenge with our private key
+   * Sign a challenge using our private key
    */
-  private signChallenge(challengeHex: string): string {
+  private signChallenge(challenge: string): string {
     try {
-      // Use enhanced Buffer.from() which should now be TypedArray compatible
-      const messageBytes = Buffer.from(challengeHex, 'hex');
-      const secretKeyBytes = Buffer.from(this.config.secretKey, 'hex');
+      const challengeBytes = hexToUint8Array(challenge);
+      const secretKeyBytes = hexToUint8Array(this.config.secretKey);
       
-      if (secretKeyBytes.length !== tweetnacl.sign.secretKeyLength) {
-          const errorMsg = `Invalid secretKey length. Expected ${tweetnacl.sign.secretKeyLength}, got ${secretKeyBytes.length}`;
-          console.error(`[CredentialVerifier] ${errorMsg}`);
-          throw new Error(errorMsg);
-      }
-
-      const signatureBytes = tweetnacl.sign(messageBytes, secretKeyBytes);
-      // Use Buffer.toString('hex') since it should now work properly
-      const signatureHex = Buffer.from(signatureBytes).toString('hex');
-      console.log(`[CredentialVerifier] Generated signature: ${signatureHex.substring(0, 16)}... (length: ${signatureHex.length})`);
-      return signatureHex;
-    } catch (e:any) {
-        console.error(`[CredentialVerifier] Error during signChallenge:`, e);
-        debug('Error during signChallenge:', e);
-        throw new Error(`Signing challenge failed: ${e.message}`);
+      const signature = tweetnacl.sign.detached(challengeBytes, secretKeyBytes);
+      return uint8ArrayToHex(signature);
+    } catch (error) {
+      debug('Error signing challenge:', error);
+      throw new Error(`Failed to sign challenge: ${error}`);
     }
   }
-  
-  /**
-   * Verify a signature from another device
-   */
-  private verifySignature(deviceId: string, challengeHex: string, signatureHex: string, publicKeyHex: string): boolean {
-    try {
-      // Use enhanced Buffer.from() which should now be TypedArray compatible
-      const messageBytes = Buffer.from(challengeHex, 'hex');
-      const signatureBytes = Buffer.from(signatureHex, 'hex');
-      const publicKeyBytes = Buffer.from(publicKeyHex, 'hex');
 
-      if (publicKeyBytes.length !== tweetnacl.sign.publicKeyLength) {
-        debug(`Invalid public key length for device ${deviceId}: ${publicKeyBytes.length} bytes`);
-        return false;
-      }
-      if (signatureBytes.length !== tweetnacl.sign.signatureLength) {
-        debug(`Invalid signature length for device ${deviceId}: ${signatureBytes.length} bytes`);
-        return false;
-      }
-      return tweetnacl.sign.detached.verify(messageBytes, signatureBytes, publicKeyBytes);
+  /**
+   * Verify a signature against a challenge and public key
+   */
+  private verifySignature(challenge: string, signature: string, publicKey: string): boolean {
+    try {
+      const challengeBytes = hexToUint8Array(challenge);
+      const signatureBytes = hexToUint8Array(signature);
+      const publicKeyBytes = hexToUint8Array(publicKey);
+      
+      return tweetnacl.sign.detached.verify(challengeBytes, signatureBytes, publicKeyBytes);
     } catch (error) {
-      debug(`Error verifying signature for ${deviceId}:`, error);
+      debug('Error verifying signature:', error);
       return false;
     }
   }
-  
+
   /**
-   * Update credential status
-   */
-  private setCredentialStatus(deviceId: string, status: CredentialStatus, credentialOrReason: Credential | string): void {
-    if (typeof credentialOrReason === 'string') {
-      // This is a rejection reason
-      this.verifiedCredentials.set(deviceId, {
-        credential: null as any,
-        status,
-        lastVerified: Date.now()
-      });
-      
-      this.onCredentialRejected.emit(deviceId, credentialOrReason);
-    } else {
-      // This is a verified credential
-      this.verifiedCredentials.set(deviceId, {
-        credential: credentialOrReason,
-        status,
-        lastVerified: Date.now()
-      });
-      
-      this.onCredentialVerified.emit(deviceId, credentialOrReason);
-    }
-  }
-  
-  /**
-   * Cleanup expired credentials and challenges
+   * Clean up expired credentials and challenges
    */
   private cleanupExpiredCredentials(): void {
     const now = Date.now();
     
     // Clean up expired credentials
     for (const [deviceId, entry] of this.verifiedCredentials.entries()) {
-      if (entry.status === CredentialStatus.VERIFIED) {
-        if (entry.credential.expiresAt < now) {
-          debug(`Credential expired for ${deviceId}`);
-          this.verifiedCredentials.delete(deviceId);
-        }
-      } else if (now - entry.lastVerified > this.config.credentialTtl) {
-        // Clean up old rejected entries
+      if (entry.credential.expiresAt > 0 && now > entry.credential.expiresAt) {
+        debug(`Removing expired credential for ${deviceId}`);
         this.verifiedCredentials.delete(deviceId);
       }
     }
@@ -552,12 +555,12 @@ export class CredentialVerifier {
     // Clean up expired challenges
     for (const [challenge, entry] of this.pendingChallenges.entries()) {
       if (now - entry.timestamp > this.config.challengeTimeout) {
-        debug(`Challenge expired for ${entry.deviceId}`);
+        debug(`Removing expired challenge for ${entry.deviceId}`);
         this.pendingChallenges.delete(challenge);
       }
     }
   }
-  
+
   /**
    * Get credential status for a device
    */
@@ -565,20 +568,27 @@ export class CredentialVerifier {
     const entry = this.verifiedCredentials.get(deviceId);
     return entry ? entry.status : CredentialStatus.UNKNOWN;
   }
-  
-  /**
-   * Check if a device has verified credentials
-   */
-  public isDeviceVerified(deviceId: string): boolean {
-    const entry = this.verifiedCredentials.get(deviceId);
-    return !!(entry && entry.status === CredentialStatus.VERIFIED);
-  }
-  
+
   /**
    * Get verified credential for a device
    */
-  public getVerifiedCredential(deviceId: string): Credential | null {
+  public getCredential(deviceId: string): Credential | null {
     const entry = this.verifiedCredentials.get(deviceId);
-    return (entry && entry.status === CredentialStatus.VERIFIED) ? entry.credential : null;
+    return entry && entry.status === CredentialStatus.VERIFIED ? entry.credential : null;
   }
-} 
+
+  /**
+   * Shutdown the credential verifier
+   */
+  public async shutdown(): Promise<void> {
+    debug('Shutting down credential verifier');
+    
+    // Clear all pending challenges
+    this.pendingChallenges.clear();
+    
+    // Clear verified credentials
+    this.verifiedCredentials.clear();
+    
+    this.initialized = false;
+  }
+}

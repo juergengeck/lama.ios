@@ -14,6 +14,7 @@ import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversione
 import Constants from 'expo-constants';
 import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
+import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 
 // Add an interface for the person description types
@@ -75,12 +76,6 @@ export default function AddContactScreen() {
   const [isLoading, setIsLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  
-  // Create invite manager if needed for QR scanning
-  const appId = Constants.expoConfig?.slug || 'lama';
-  const inviteManager = instance 
-    ? new InviteManager(instance as any, appId) 
-    : null;
 
   const handleAddContact = async () => {
     // Reset error
@@ -204,37 +199,57 @@ export default function AddContactScreen() {
       console.log(`[Contact Creation] Adding contact by hash: ${hash}`);
       
       try {
-        // Add the hash to contacts - this could be either a Someone or Person ID
-        // The LeuteModel.addSomeoneElse expects a Someone ID
-        await instance.leuteModel.addSomeoneElse(hash as SHA256IdHash<Someone>);
-        console.log(`[Contact Creation] Added Someone to contacts`);
+        // TODO: Task #165 - Clean up type ambiguity in contact creation API calls
+        // This hash casting is dangerous and needs proper type validation
+        // The hash could be:
+        // 1. A Person ID hash (SHA256IdHash<Person>) - most common case
+        // 2. A Someone ID hash (SHA256IdHash<Someone>) - if someone already created a Someone
+        // 3. An object hash - less likely for contact creation
         
-        // Get the contacts and find the one we just added
-        const contacts = await instance.leuteModel.others();
-        const someone = contacts.find(c => c.idHash === hash);
+        let someone: InstanceType<typeof SomeoneModel> | null = null;
+        
+        // First, try as Person ID hash - this is the most common case
+        // If a Person exists, we can create the object relationship chain
+        // WARNING: This cast is unsafe and should be replaced with proper validation (Task #165)
+        const personIdHash = hash as SHA256IdHash<Person>;
+        
+        try {
+          // Check if we already have a Someone for this Person
+          someone = await instance.leuteModel.getSomeone(personIdHash);
+          if (someone) {
+            console.log(`[Contact Creation] Found existing Someone for Person ID: ${personIdHash}`);
+          }
+        } catch (error) {
+          console.log(`[Contact Creation] No existing Someone for Person ID: ${personIdHash}`);
+        }
+        
+        // If no Someone exists yet, create the object relationship chain
+        if (!someone) {
+          console.log(`[Contact Creation] Creating object relationship chain for Person ID: ${personIdHash}`);
+          
+          // Follow the natural object relationship flow: Person → Profile → Someone
+          // Let one.core handle object existence and deduplication automatically
+          
+          // Step 1: Create Profile for the Person (one.core handles deduplication)
+          const profile = await ProfileModel.constructWithNewProfile(personIdHash);
+          console.log(`[Contact Creation] Created/retrieved Profile for Person ${personIdHash}`);
+          
+          // Step 2: Create Someone object (one.core handles deduplication)
+          someone = await SomeoneModel.constructWithNewSomeone(personIdHash);
+          console.log(`[Contact Creation] Created/retrieved Someone for Person ${personIdHash}`);
+        }
         
         if (!someone) {
-          // If we can't find by Someone ID, try to get it by Person ID
-          console.log(`[Contact Creation] Couldn't find Someone with ID ${hash}, trying Person ID lookup`);
-          const someoneByPerson = await instance.leuteModel.getSomeone(hash as SHA256IdHash<Person>);
-          
-          if (!someoneByPerson) {
-            throw new Error(`Could not retrieve contact with ID ${hash}`);
-          }
-          
-          console.log(`[Contact Creation] Retrieved Someone by Person ID: ${hash}`);
-          
-          // Update the name if provided
-          if (name.trim() && someoneByPerson) {
-            await updateContactName(someoneByPerson);
-          }
-        } else {
-          console.log(`[Contact Creation] Retrieved Someone directly by ID: ${hash}`);
-          
-          // Update the name if provided
-          if (name.trim()) {
-            await updateContactName(someone);
-          }
+          throw new Error(`Could not create or retrieve Someone object for Person ID ${personIdHash}`);
+        }
+        
+        // Step 3: Add the Someone to contacts (addSomeoneElse expects a Someone ID)
+        await instance.leuteModel.addSomeoneElse(someone.idHash);
+        console.log(`[Contact Creation] Added Someone ${someone.idHash} to contacts`);
+        
+        // Update the name if provided
+        if (name.trim()) {
+          await updateContactName(someone);
         }
         
         // Success - navigate to contacts list
@@ -260,7 +275,7 @@ export default function AddContactScreen() {
   };
   
   // Helper function to update a contact's name
-  const updateContactName = async (someone: SomeoneModel) => {
+  const updateContactName = async (someone: InstanceType<typeof SomeoneModel>) => {
     try {
       // Get the main profile
       const mainProfile = await someone.mainProfile();
@@ -315,7 +330,7 @@ export default function AddContactScreen() {
         const contacts = await instance?.leuteModel.others() || [];
         console.log(`[Contact Creation] Retrieved ${contacts.length} contacts for lookup`);
         
-        let foundContact = null;
+        let foundContact: InstanceType<typeof SomeoneModel> | null = null;
         
         if (hash) {
           // For hash-based contact, we can directly navigate using the hash
@@ -367,7 +382,7 @@ export default function AddContactScreen() {
   };
   
   const handleScanResult = async (data: string) => {
-    if (!inviteManager) {
+    if (!instance?.leuteModel) {
       setScanning(false);
       return;
     }
@@ -375,7 +390,7 @@ export default function AddContactScreen() {
     setIsLoading(true);
     try {
       // Process the scanned invite
-      const success = await inviteManager.processInvite(data);
+      const success = await instance.leuteModel.processInvite(data);
       
       if (success) {
         // If successful, navigate to contacts list

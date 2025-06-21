@@ -12,8 +12,8 @@ import { QuicModel } from '../models/network/QuicModel';
 import { DeviceDiscoveryModel } from '../models/network/DeviceDiscoveryModel';
 import { UdpRemoteInfo } from '../models/network';
 import { ESP32DiscoveryListener } from './discovery';
-import { createSocket } from '@refinio/one.core/lib/system/UDPModule';
-import { UDPSocket } from '@refinio/one.core/lib/system/UDPModule';
+// Use local UDP implementation instead of one.core
+import type { UdpSocket } from '../models/network/UdpModel';
 
 // Configuration
 const TEST_PORT = 49499;
@@ -27,16 +27,19 @@ const LOCAL_PORT = 49498;
 async function testUdpSocket(): Promise<boolean> {
   console.log('🔍 [UDP Diagnostic] Testing UDP socket functionality');
   
-  let socket: UDPSocket | null = null;
-  let listener: UDPSocket | null = null;
+  let socket: UdpSocket | null = null;
+  let listener: UdpSocket | null = null;
   let messageReceived = false;
   
   try {
-    // Create a listener socket
+    // Create a listener socket using local UdpModel
     console.log('📡 Creating UDP listener socket');
-    listener = createSocket({
+    const udpModel = UdpModel.getInstance();
+    await udpModel.init();
+    listener = await udpModel.createSocket({
       type: 'udp4',
-      debug: true
+      debug: true,
+      debugLabel: 'DiagnosticListener'
     });
     
     // Bind the listener socket
@@ -71,18 +74,19 @@ async function testUdpSocket(): Promise<boolean> {
       setTimeout(resolve, 500);
     });
     
-    // Create a sender socket
+    // Create a sender socket using local UdpModel
     console.log('📡 Creating UDP sender socket');
-    socket = createSocket({
+    socket = await udpModel.createSocket({
       type: 'udp4',
-      debug: true
+      debug: true,
+      debugLabel: 'DiagnosticSender'
     });
     
     // Send a test message
     const testMessage = 'UDP test message';
     console.log(`📤 Sending test message: ${testMessage}`);
     if (socket) {
-      await socket.send(testMessage, TEST_PORT, '127.0.0.1');
+      await socket.send(new TextEncoder().encode(testMessage), TEST_PORT, '127.0.0.1');
     }
     
     // Wait for the message to be received

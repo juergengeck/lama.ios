@@ -16,7 +16,7 @@ import type { Person, Recipe } from '@refinio/one.core/lib/recipes.js';
 import type { LLM } from '../types/llm';
 import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 import type { PersonDescriptionTypes, PersonStatus } from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions.js';
-import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
+import objectEvents from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
 import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import type { Profile } from '@refinio/one.models/lib/recipes/Leute/Profile.js';
 import { AppModel } from '../models/AppModel';
@@ -25,8 +25,7 @@ import TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 import { LLMManager } from '../models/ai/LLMManager';
 import type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { ChatMessage } from '@refinio/one.models/lib/recipes/ChatRecipes.js';
-import { objectEvents as oldObjectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
-import * as messageBusModule from '@refinio/one.core/lib/message-bus.js';
+import oldObjectEvents from '@refinio/one.models/lib/misc/ObjectEventDispatcher.js';
 import messageBusUtils, { debugLog } from '../utils/message-bus';
 import { StorageStreams } from '@refinio/one.core/lib/system/expo/storage-streams-impl';
 
@@ -382,97 +381,47 @@ async function createProfileAndSomeoneForPerson(
   console.log(`[createProfileAndSomeoneForPerson] Starting for Person ${personId}`);
 
   try {
-    // Check if the person exists by trying to get it directly
-    try {
-      await getObjectByIdHash(personId);
-    } catch (error) {
-      console.error(`[createProfileAndSomeoneForPerson] Person ${personId} does not exist`);
-      throw new Error(`Person ${personId} not found or not accessible`);
+    // CRITICAL FIX: During pairing, the remote Person object might not exist locally
+    // Instead of failing if Person doesn't exist, use LeuteModel.createSomeoneWithShallowIdentity
+    // which handles Person creation automatically
+    console.log(`[createProfileAndSomeoneForPerson] Using LeuteModel.createSomeoneWithShallowIdentity for Person ${personId}`);
+    
+    // Use the proper one.models method that handles missing Person objects
+    const someoneIdHash = await leuteModel.createSomeoneWithShallowIdentity(personId);
+    
+    if (!someoneIdHash) {
+      throw new Error(`Failed to create Someone for Person ${personId} using createSomeoneWithShallowIdentity`);
     }
     
-    // 1. Import required modules
-    // Need to use dynamic imports to avoid circular dependencies
-    const { default: ProfileModel } = await import('@refinio/one.models/lib/models/Leute/ProfileModel.js');
-    const { default: SomeoneModel } = await import('@refinio/one.models/lib/models/Leute/SomeoneModel.js');
+    console.log(`[createProfileAndSomeoneForPerson] ✅ Someone created with ID: ${someoneIdHash.toString().slice(0, 16)}...`);
     
-    // 2. Create Profile using ProfileModel.constructWithNewProfile
-    // ProfileModel.constructWithNewProfile requires personId, owner, profileId
-    console.log(`[createProfileAndSomeoneForPerson] Creating profile for Person ${personId} using ProfileModel.constructWithNewProfile`);
-    const profileModel = await ProfileModel.constructWithNewProfile(
-      personId,           // personId
-      personId,           // owner - set the person as the owner of their own profile
-      'default',          // profileId - use 'default' as the standard profile ID
-      [],                 // communicationEndpoints
-      profileOptions.descriptors || [] // personDescriptions
-    );
-    
-    if (!profileModel || !profileModel.idHash) {
-      throw new Error(`Failed to create Profile for Person ${personId}`);
+    // Get the Someone object
+    const someone = await leuteModel.getSomeone(personId);
+    if (!someone || !someone.idHash) {
+      throw new Error(`Failed to retrieve Someone after creation for Person ${personId}`);
     }
     
-    const profileIdHash = profileModel.idHash;
-    console.log(`[createProfileAndSomeoneForPerson] Profile ${profileIdHash} created successfully`);
+    console.log(`[createProfileAndSomeoneForPerson] ✅ Retrieved Someone object with ID: ${someone.idHash.toString().slice(0, 16)}...`);
     
-    // 3. Update profile display name if provided
+    // Update display name if provided using the Profile
     if (profileOptions.displayName) {
       try {
-        // Create a PersonName descriptor and add it to the profile
-        const personNameDesc: PersonDescriptionTypes = {
-          $type$: 'PersonName' as const,
-          name: profileOptions.displayName
-        };
-        
-        // Add to profile's personDescriptions
-        profileModel.personDescriptions.push(personNameDesc);
-        
-        // Save changes
-        await profileModel.saveAndLoad();
-        console.log(`[createProfileAndSomeoneForPerson] Updated profile with name "${profileOptions.displayName}"`);
+        const profile = await someone.mainProfile();
+        if (profile && profile.personDescriptions) {
+          // Add PersonName descriptor
+          const personNameDesc: PersonDescriptionTypes = {
+            $type$: 'PersonName' as const,
+            name: profileOptions.displayName
+          };
+          
+          profile.personDescriptions.push(personNameDesc);
+          await profile.saveAndLoad();
+          console.log(`[createProfileAndSomeoneForPerson] Updated profile with name "${profileOptions.displayName}"`);
+        }
       } catch (nameError) {
         console.warn(`[createProfileAndSomeoneForPerson] Could not set profile name: ${nameError}. Continuing.`);
       }
     }
-    
-    // 4. Create Someone object using SomeoneModel.constructWithNewSomeone
-    // CRITICAL FIX: Use a deterministic someoneId based on the Person ID
-    // Using the Person ID directly as someoneId causes duplicate objects because
-    // Someone is a versioned object type and needs its own unique ID field.
-    // We create a deterministic someoneId that ensures content addressing works correctly.
-    const deterministicSomeoneId = `someone-${personId}`;
-    console.log(`[createProfileAndSomeoneForPerson] Creating Someone with deterministic ID "${deterministicSomeoneId}" for Person ${personId} using SomeoneModel.constructWithNewSomeone`);
-    const someone = await SomeoneModel.constructWithNewSomeone(
-      deterministicSomeoneId, // Use deterministic someoneId for content addressing
-      profileIdHash           // mainProfile - use the profile we just created
-    );
-    
-    if (!someone || !someone.idHash) {
-      throw new Error(`Failed to create Someone for Person ${personId} after creating Profile`);
-    }
-    
-    console.log(`[createProfileAndSomeoneForPerson] Successfully created Someone ${someone.idHash}`);
-    
-    // Now we need to add the Person identity to the Someone object
-    if (someone && typeof someone.addIdentity === 'function') {
-      await someone.addIdentity(personId);
-      await someone.saveAndLoad();
-      console.log(`[createProfileAndSomeoneForPerson] Added Person identity ${personId} to Someone ${someone.idHash}`);
-    } else {
-      console.warn(`[createProfileAndSomeoneForPerson] Someone object does not have addIdentity method, using alternative approach`);
-      // Alternative approach: ensure the Someone has the correct person relationship
-      if (someone && someone.identities && typeof someone.identities === 'function') {
-        const identities = await someone.identities();
-        if (!identities.has(personId)) {
-          // Manually add the identity if needed
-          identities.set(personId, new Set([profileIdHash]));
-          await someone.saveAndLoad();
-        }
-      }
-    }
-    
-    // 5. Add the Someone to contacts
-    console.log(`[createProfileAndSomeoneForPerson] Adding Someone ${someone.idHash} to contacts`);
-    await leuteModel.addSomeoneElse(someone.idHash);
-    console.log(`[createProfileAndSomeoneForPerson] Successfully added Someone ${someone.idHash} to contacts`);
     
     console.log(`[createProfileAndSomeoneForPerson] Profile and Someone created successfully for Person ${personId}`);
     return someone;

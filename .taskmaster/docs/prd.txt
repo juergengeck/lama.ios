@@ -312,4 +312,199 @@ interface LLM {
 - **mDNS/Bonjour**: Local network device discovery
 - **Bluetooth LE**: Offline mesh networking (planned)
 - **WebRTC Data Channels**: Fallback for NAT traversal (future consideration)
-</PRD> 
+</PRD>
+
+# EncryptionPlugin Protocol Implementation PRD
+
+## Project Overview
+Fix the symmetric decryption error in the lama React Native/Expo app by implementing the correct one.models EncryptionPlugin-based peer-to-peer communication protocol.
+
+## Problem Statement
+The app currently fails during peer-to-peer encrypted communication with the error: `[Error: CYENC-SYMDEC: Decryption with symmetric key failed]`. This is caused by a fundamental protocol mismatch between our manual encryption approach and the one.models expected EncryptionPlugin approach.
+
+## Current State
+- ✅ CommServer connection and authentication working
+- ✅ Challenge-response phase (asymmetric crypto) working  
+- ❌ Encrypted JSON message phase failing due to protocol mismatch
+- ❌ Manual encryption/decryption approach incompatible with one.models
+
+## Target State
+- ✅ Peer-to-peer connections using EncryptionPlugin for automatic encryption/decryption
+- ✅ JSON messages sent normally with transparent encryption
+- ✅ Compatible with one.models protocol and one.leute reference implementation
+- ✅ Successful pairing and communication with edda.one
+
+## Technical Requirements
+
+### Core Architecture Changes
+1. **Remove Manual Encryption**: Eliminate manual encryption/decryption methods
+2. **Implement EncryptionPlugin**: Add EncryptionPlugin to connections during handshake
+3. **JSON Message Protocol**: Use normal JSON message sending with automatic encryption
+4. **Follow one.models Pattern**: Match the EncryptedConnectionHandshake.js implementation
+
+### Key Components to Modify
+- `src/models/network/PeerToPeerPairingHandler.ts` - Main pairing logic
+- Connection establishment flow in NetworkPlugin
+- Message handling for encrypted JSON communication
+
+### Protocol Flow (Following one.models)
+1. **Phase 1**: Unencrypted handshake (communication_request/communication_ready)
+2. **Phase 2**: Exchange temporary keypairs with asymmetric encryption
+3. **Phase 3**: Derive shared key and add EncryptionPlugin to connection
+4. **Phase 4**: Normal JSON communication (auto-encrypted by plugin)
+
+### Dependencies
+- `@refinio/one.models` EncryptionPlugin
+- `@refinio/one.models` Connection plugins (PromisePlugin, KeepAlivePlugin, FragmentationPlugin)
+- `tweetnacl` for key derivation
+
+### Success Criteria
+- Peer-to-peer connections establish successfully
+- JSON messages send/receive without manual encryption
+- Compatible with edda.one pairing protocol
+- No CYENC-SYMDEC decryption errors
+- Follows one.models security patterns
+
+### Reference Implementation
+- `node_modules/@refinio/one.models/lib/misc/ConnectionEstablishment/protocols/EncryptedConnectionHandshake.js`
+- `one.leute/src/model/ConnectionsHelper.ts` usage patterns
+- `node_modules/@refinio/one.models/lib/misc/ConnectionEstablishment/protocols/CommunicationInitiationProtocolMessages.js`
+
+### Testing Strategy
+- Test with edda.one invitation flow
+- Verify JSON message encryption/decryption
+- Confirm compatibility with one.models protocol
+- Validate security and key handling
+
+## Timeline
+High priority fix - should be completed as soon as possible to enable peer-to-peer communication functionality.
+
+## Constraints
+- Must maintain security best practices (no raw secret key exposure)
+- Must be compatible with existing one.models architecture
+- Must work with React Native/Expo environment
+- Must follow the established one.leute reference patterns
+
+# Connection Phase Management PRD
+
+## Overview
+The lama application's connection system needs dedicated subtasks for each phase of the connection process to improve debugging, monitoring, and reliability. Currently, connection establishment goes through multiple distinct phases that should be tracked and managed separately.
+
+## Problem Statement
+The current connection system has multiple phases that are intermingled, making it difficult to:
+- Debug connection failures at specific phases
+- Monitor connection progress
+- Implement proper error handling per phase
+- Track performance metrics per phase
+
+## Solution Requirements
+
+### Phase 1: NetworkPlugin Connection Establishment
+- Create WebSocket connection to CommServer
+- Load one.models classes (Connection, PromisePlugin, FragmentationPlugin)
+- Add basic plugins (PromisePlugin, FragmentationPlugin)
+- Wait for connection to open
+- Validate plugin ordering
+- Update connection state to 'connected'
+
+### Phase 2: CommServer Registration Protocol
+- Send registration message with listening: true
+- Handle authentication challenge from CommServer
+- Complete challenge-response authentication
+- Receive registration confirmation
+- Update connection state to 'authenticated'
+
+### Phase 3: Pairing Request Handling
+- Listen for incoming pairing requests
+- Validate pairing request format
+- Extract source and target public keys
+- Forward pairing request to PeerToPeerPairingHandler
+- Emit pairing request events
+
+### Phase 4: P2P Connection Handover
+- Receive connection handover from CommServer
+- Initialize PairingConnection state
+- Set up challenge-response handling
+- Prepare for key exchange protocol
+- Update connection state to 'handover_complete'
+
+### Phase 5: Encryption Setup
+- Handle key exchange messages (124-byte messages)
+- Create temporary keypair for key exchange
+- Derive shared key for EncryptionPlugin
+- Set up EncryptionPlugin on connection
+- Validate encryption is working
+
+### Phase 6: Pairing Completion
+- Send/receive final pairing confirmation
+- Update connection state to 'pairing_complete'
+- Add peer to contacts
+- Emit pairing success events
+- Clean up temporary pairing state
+
+## Technical Requirements
+- Each phase should be a separate subtask with clear entry/exit criteria
+- Each phase should have dedicated error handling
+- Each phase should emit specific events for monitoring
+- Each phase should have timeout handling
+- Each phase should have retry logic where appropriate
+
+## Success Criteria
+- Connection establishment can be debugged at the phase level
+- Connection failures can be isolated to specific phases
+- Connection progress can be monitored in real-time
+- Each phase has clear success/failure states
+- Performance metrics are available per phase
+
+## Implementation Notes
+- Use existing CommServerManager, CommServerProtocolHandler, and PeerToPeerPairingHandler
+- Add phase-specific event emitters
+- Add phase-specific timeout handling
+- Add phase-specific error types
+- Maintain backward compatibility with existing connection events
+
+# CommServer Authentication Fix PRD
+
+## Problem Statement
+The lama app is unable to authenticate with the CommServer. Through testing, we discovered that the CommServer rejects registration attempts with the error "Expected string to be an even number of characters", indicating that the public key being sent is not properly formatted as a valid hex string.
+
+## Root Cause Analysis
+1. **CommServer Validation**: The CommServer expects public keys to be valid hex strings with even character count
+2. **Public Key Format**: Our app extracts the public key from the one.core keychain but doesn't validate or convert the format
+3. **Type Mismatch**: The keychain might return Uint8Array or other formats that need conversion to hex string
+
+## Technical Requirements
+
+### Core Fix
+- Extract public key from one.core keychain using proper APIs
+- Convert public key to valid hex string format if needed
+- Validate hex string format (even character count, valid hex characters)
+- Ensure CommServer registration succeeds with properly formatted key
+
+### Validation Requirements
+- Public key must be valid hex string (only 0-9, a-f, A-F characters)
+- Public key must have even number of characters
+- Add comprehensive logging for debugging public key extraction and formatting
+
+### Testing Requirements
+- Create test script to verify CommServer accepts our registration
+- Test with actual app initialization to confirm authentication works
+- Verify pairing and messaging functionality after authentication fix
+
+## Success Criteria
+1. CommServer responds with `authentication_request` instead of closing connection
+2. App logs show properly formatted public key (hex string, even character count)
+3. No "Expected string to be an even number of characters" errors
+4. Full CommServer authentication flow completes successfully
+
+## Implementation Notes
+- Use `@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string` for conversion
+- Follow one.leute reference implementation for public key handling
+- Maintain compatibility with existing transport architecture
+- Don't break other functionality while fixing authentication
+
+## Technical Context
+- CommServer URL: `wss://comm10.dev.refinio.one`
+- Public key extraction: `getDefaultKeys()` → `getObject()` → `keys.publicKey`
+- Conversion utility: `uint8arrayToHexString()` from one.core
+- Validation: regex `/^[0-9a-fA-F]+$/` and even character count

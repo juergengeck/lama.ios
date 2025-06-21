@@ -25,6 +25,8 @@ import { enableInvitationDebugging, disableInvitationDebugging } from '../../ini
 import { Model } from '@refinio/one.models/lib/models/Model';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine';
+// import { applyWebSocketPingPatch, removeWebSocketPingPatch } from '../../utils/ws-patch';
+
 // Use dynamic imports to avoid TypeScript module resolution issues
 // import PairingManager from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 // import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
@@ -60,6 +62,8 @@ const INVITE_CONFIG = {
   INVITE_PATH: '/invites/invitePartner/',
   INVITE_PARAMS: '?invited=true'  // CRITICAL: Match edda.one's exact format
 };
+
+// Alternative configs removed - only using edda.one format
 
 /**
  * Invitation Manager for creating and processing invitations
@@ -107,6 +111,7 @@ export class InviteManager implements Model {
 
   /**
    * Accepts an invitation by URL and creates necessary connections
+   * Uses our CommServerManager for direct protocol handling
    * 
    * @param inviteUrl The invitation URL from QR code or link
    * @returns Promise that resolves when invitation is accepted
@@ -115,24 +120,111 @@ export class InviteManager implements Model {
     try {
       console.log('Accepting invitation from URL:', inviteUrl);
       
-      // Import NetworkSettingsService and delegate to its acceptInvitationFromUrl method
-      const { getNetworkSettingsService } = await import('../../services/NetworkSettingsService');
-      const networkService = getNetworkSettingsService();
-
-      // Use NetworkSettingsService to handle the invitation
-      console.log('Delegating to NetworkSettingsService.acceptInvitationFromUrl...');
-      const success = await networkService.acceptInvitationFromUrl(inviteUrl);
-      
-      if (!success) {
-        throw new Error('Failed to accept invitation via NetworkSettingsService');
+      if (!this.appModel?.commServerManager) {
+        throw new Error('CommServerManager not available');
       }
 
-      console.log('✅ Invitation connection established successfully');
+      // Extract invitation data from URL
+      const invitationData = InviteManager.extractInvitationFromHash(inviteUrl);
+      if (!invitationData?.token || !invitationData?.publicKey || !invitationData?.url) {
+        throw new Error('Invalid invitation data in URL');
+      }
+      
+      console.log('[InviteManager] ✅ Invitation data extracted, initiating connection...');
+      
+      // Actually connect to the remote peer using the invitation
+      const success = await this.connectUsingInvitation(invitationData);
+      if (!success) {
+        throw new Error('Failed to initiate connection to remote peer');
+      }
+      
+      console.log('[InviteManager] ✅ Invitation accepted and connection initiated successfully');
 
     } catch (error) {
       console.error('❌ Failed to accept invitation:', error);
       throw error;
     }
+  }
+
+  /**
+   * Creates an invitation using our CommServerManager approach
+   * This generates the connection parameters that edda.one needs to connect to us
+   */
+  private async createCommServerInvitation(personId: any): Promise<ConnectionInvite> {
+    // Import the correct CommServer URL from our configuration
+    const { COMMSERVER_URL } = await import('../../config/server');
+    
+    // Generate a proper base64-like token similar to edda.one format
+    // Create 48 random bytes and encode as base64url (64 chars like edda.one)
+    const tokenBytes = new Uint8Array(48);
+    crypto.getRandomValues(tokenBytes);
+    const token = btoa(String.fromCharCode(...tokenBytes))
+      .replace(/\+/g, '-')
+      .replace(/\//g, '_')
+      .replace(/=/g, '');
+    
+    // ✅ CRITICAL FIX: Use the SAME identity as CommServer registration
+    // AppModel uses: getLocalInstanceOfPerson(personId) → getDefaultKeys(instanceId)
+    // We must use the same instanceId, not the personId
+    const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain');
+    const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects');
+    const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance');
+    const { uint8arrayToHexString } = require('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
+    
+    // ✅ CRITICAL FIX: Use the SAME instance ID that was used for CommServer registration
+    // AppModel uses: getLocalInstanceOfPerson(personId) → getDefaultKeys(instanceId)
+    // We must use the same instanceId, not the personId
+    const instanceId = await getLocalInstanceOfPerson(personId);
+    console.log('[InviteManager] 🔍   - Instance ID for invitation:', instanceId?.slice(0, 16) + '...');
+    
+    const defaultKeys = await getDefaultKeys(instanceId);
+    const keysObject = await getObject(defaultKeys);
+    
+    console.log('[InviteManager] 🔑 INVITATION KEY DEBUG:');
+    console.log('[InviteManager] 🔑   - Keys object type:', typeof keysObject);
+    console.log('[InviteManager] 🔑   - Keys object keys:', Object.keys(keysObject));
+    console.log('[InviteManager] 🔑   - publicKey FULL:', keysObject.publicKey);
+    console.log('[InviteManager] 🔑   - publicKey type:', typeof keysObject.publicKey);
+    console.log('[InviteManager] 🔑   - publicKey length:', keysObject.publicKey?.length);
+    console.log('[InviteManager] 🔑   - publicSignKey FULL:', keysObject.publicSignKey);
+    console.log('[InviteManager] 🔑   - publicSignKey type:', typeof keysObject.publicSignKey);
+    console.log('[InviteManager] 🔑   - publicSignKey length:', keysObject.publicSignKey?.length);
+    
+    // ✅ CRITICAL FIX: Use only the encryption public key (not concatenated)
+    // keysObject.publicKey contains the encryption key (32 bytes = 64 hex characters)
+    // keysObject.publicSignKey contains the signing key (32 bytes = 64 hex characters)
+    // CommServer expects only the encryption public key for both registration AND invitations
+    const publicKeyHex = keysObject.publicKey;
+    
+    console.log('[InviteManager] 🔑 FINAL INVITATION KEY:');
+    console.log('[InviteManager] 🔑   - Selected key (publicKey):', publicKeyHex);
+    console.log('[InviteManager] 🔑   - Selected key length:', publicKeyHex.length);
+    console.log('[InviteManager] 🔑   - Is hex format?:', /^[0-9a-fA-F]+$/.test(publicKeyHex));
+    console.log('[InviteManager] 🔑   - First 32 chars:', publicKeyHex.slice(0, 32));
+    console.log('[InviteManager] 🔑   - Last 32 chars:', publicKeyHex.slice(-32));
+    
+    // Create invitation structure with correct CommServer URL and proper token
+    const invitation: ConnectionInvite = {
+      token: token,
+      publicKey: publicKeyHex, // Use the SAME full public key as CommServer registration
+      url: COMMSERVER_URL // Use the correct CommServer URL from configuration
+    };
+    
+    console.log('[InviteManager] Created CommServer invitation:', {
+      tokenLength: invitation.token.length,
+      publicKeyLength: invitation.publicKey.length,
+      url: invitation.url
+    });
+    
+    // Store the invitation token in CommServerManager for validation
+    if (this.appModel?.commServerManager) {
+      this.appModel.commServerManager.storeInvitationToken(token, publicKeyHex);
+      console.log('[InviteManager] ✅ Stored invitation token in CommServerManager');
+    } else {
+      console.warn('[InviteManager] ⚠️ CommServerManager not available - token not stored');
+    }
+    
+    return invitation;
   }
 
   /**
@@ -200,133 +292,39 @@ export class InviteManager implements Model {
   }
 
   /**
-   * Connect to someone using an invitation
-   * This uses the PairingManager to establish a connection
-   * 
-   * @param invitation Invitation object containing connection parameters
-   * @returns Promise<boolean> - True if connection was initiated successfully
+   * Connect using invitation - initiate connection to remote peer
+   * This is the missing piece that actually connects to the remote peer
    */
   async connectUsingInvitation(invitation: any): Promise<boolean> {
+    if (!this.appModel?.connections?.pairing?.connectUsingInvitation) {
+      console.error('[InviteManager] ConnectionsModel pairing not available');
+      return false;
+    }
+
     try {
-      enableInvitationDebugging();
-      console.log('[🚀 WEBSOCKET] Enabling connection debugging for invitation acceptance...');
-      console.log('[InviteManager] Connecting using invitation:', {
+      console.log('[InviteManager] 🤝 Initiating connection to remote peer using invitation...');
+      console.log('[InviteManager] 🤝 Invitation details:', {
         hasToken: !!invitation.token,
         hasPublicKey: !!invitation.publicKey,
-        hasUrl: !!invitation.url
+        hasUrl: !!invitation.url,
+        url: invitation.url
       });
+
+      // CRITICAL FIX: Use ConnectionsModel.pairing.connectUsingInvitation instead of non-existent initiateConnectionToPeer
+      // This ensures the pairing goes through our TransportManager intercept
+      console.log('[InviteManager] 🔗 Calling ConnectionsModel.pairing.connectUsingInvitation()...');
+      const success = await this.appModel.connections.pairing.connectUsingInvitation(invitation);
       
-      if (!this.leuteModel) {
-        throw new Error('LeuteModel not available');
+      if (success) {
+        console.log('[InviteManager] ✅ Connection initiated successfully, pairing protocol completed');
+      } else {
+        console.warn('[InviteManager] ⚠️ Connection initiation returned false - pairing may have failed');
       }
       
-      // Get the app model to access PairingManager
-      const { ModelService } = await import('../../services/ModelService');
-      const appModel = ModelService.getModel();
-      
-      if (!appModel?.connections?.pairing) {
-        throw new Error('PairingManager not available - app may not be fully initialized');
-      }
-      
-      console.log('[InviteManager] Using PairingManager.connectUsingInvitation...');
-      
-      // CRITICAL: Log all keys during ACCEPTANCE (working direction: edda→lama)
-      console.log('[InviteManager] 🔑 INVITATION ACCEPTANCE KEY ANALYSIS:');
-      try {
-        // Get our identity/instance ID  
-        const me = await this.leuteModel.me();
-        const identities = me.identities();
-        console.log('  - Number of identities:', identities.length);
-        
-        if (identities.length > 0) {
-          const identity = identities[0];
-          const { uint8arrayToHexString } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
-          const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
-          
-          console.log('  - 🔑 OUR IDENTITY ID:', identity.toString().substring(0, 16) + '...');
-          
-          // Get our crypto API
-          const cryptoApi = await createCryptoApiFromDefaultKeys(identity);
-          console.log('  - ✅ Crypto API created successfully');
-          
-          // Log our keys (the ones we'll use for discovery)
-          let ourPublicKeyHex = '';
-          if (cryptoApi.publicEncryptionKey) {
-            ourPublicKeyHex = uint8arrayToHexString(cryptoApi.publicEncryptionKey);
-            console.log('  - 🔑 OUR PUBLIC ENCRYPTION KEY (for discovery):');
-            console.log('    - Hex:', ourPublicKeyHex);
-            console.log('    - First 32 chars:', ourPublicKeyHex.substring(0, 32) + '...');
-          }
-          
-          // Log the invitation's public key (from edda.one)
-          if (invitation.publicKey) {
-            console.log('  - 🔑 INVITATION PUBLIC KEY (from edda.one):');
-            console.log('    - Hex:', invitation.publicKey);
-            console.log('    - First 32 chars:', invitation.publicKey.substring(0, 32) + '...');
-            
-            // CRITICAL: Check if the invitation's key matches any of our keys
-            const invitationMatchesOurKey = invitation.publicKey === ourPublicKeyHex;
-            console.log('  - 🎯 KEY MATCH CHECK:');
-            console.log('    - Invitation key matches our key:', invitationMatchesOurKey ? '✅ YES' : '❌ NO');
-            console.log('    - This tells us if edda.one is advertising the same key we use');
-          }
-          
-          // Check if we have access to CommServer module
-          try {
-            const commModule = (appModel.connections as any)?.communicationModule;
-            if (commModule && commModule.cryptoApi && commModule.cryptoApi.publicEncryptionKey) {
-              const commPublicKeyHex = uint8arrayToHexString(commModule.cryptoApi.publicEncryptionKey);
-              console.log('  - 🔑 OUR COMMSERVER MODULE PUBLIC KEY:');
-              console.log('    - Hex:', commPublicKeyHex);
-              console.log('    - First 32 chars:', commPublicKeyHex.substring(0, 32) + '...');
-              
-              // CRITICAL: Compare our keys
-              const ourKeysMatch = ourPublicKeyHex === commPublicKeyHex;
-              console.log('  - 🎯 OUR KEY CONSISTENCY CHECK:');
-              console.log('    - Identity key matches CommServer key:', ourKeysMatch ? '✅ YES' : '❌ NO');
-              
-              // Check if invitation key matches our CommServer key
-              if (invitation.publicKey) {
-                const invitationMatchesCommKey = invitation.publicKey === commPublicKeyHex;
-                console.log('    - Invitation key matches our CommServer key:', invitationMatchesCommKey ? '✅ YES' : '❌ NO');
-              }
-            } else {
-              console.log('  - ⚠️  No CommServer module crypto API available');
-            }
-          } catch (commError) {
-            console.log('  - ⚠️  Could not access CommServer module:', commError);
-          }
-          
-          console.log('  - 🔑 INVITATION TOKEN:', invitation.token ? 'Present' : 'Missing');
-          console.log('  - 🔑 INVITATION URL:', invitation.url);
-          
-        } else {
-          console.log('  - ❌ No identities found');
-        }
-      } catch (keyError) {
-        console.log('  - ❌ Error analyzing keys:', keyError);
-      }
-      
-      try {
-        // Attempt the connection - AppModel already handles pairing success events
-        console.log('[InviteManager] Starting connection attempt...');
-        const result = await appModel.connections.pairing.connectUsingInvitation(invitation);
-        console.log('[InviteManager] PairingManager connection result:', result);
-        
-        // If no error was thrown, the pairing succeeded regardless of return value
-        // AppModel handles the pairing success event and contact creation
-        console.log('[InviteManager] ✅ Connection completed without errors - pairing succeeded');
-        return true;
-        
-      } catch (connectionError) {
-        // Only treat actual errors as failures
-        console.error('[InviteManager] Connection attempt failed:', connectionError);
-        throw connectionError;
-      }
-      
+      return success;
     } catch (error) {
-      console.error('[InviteManager] Failed to connect using invitation:', error);
-      throw new Error(`Failed to connect using invitation: ${error instanceof Error ? error.message : String(error)}`);
+      console.error('[InviteManager] ❌ Failed to initiate connection:', error);
+      return false;
     }
   }
   
@@ -358,130 +356,342 @@ export class InviteManager implements Model {
    * Wait for ConnectionsModel to be ready with catch-all connections
    * This ensures invitations can be generated with proper CommServer registration
    */
-  private async waitForConnectionsReady(timeoutMs: number = 10000): Promise<boolean> {
-    console.log('[InviteManager] 🕐 Checking if ConnectionsModel is ready for invitation generation...');
-    
-    const { ModelService } = await import('../../services/ModelService');
-    const appModel = ModelService.getModel();
-    
-    if (!appModel?.connections) {
-      console.log('[InviteManager] ❌ ConnectionsModel not available');
-      return false;
+
+  // ✅ ADD SYNCHRONIZATION TO PREVENT RACE CONDITIONS
+  private _inviteCreationInProgress = false;
+  private _inviteCreationQueue: Array<{
+    resolve: (url: string) => void;
+    reject: (error: Error) => void;
+  }> = [];
+
+  /**
+   * Generate invitation URL with enhanced error handling and race condition protection
+   * This is the main entry point for invitation creation with proper synchronization
+   */
+  async generateInvitationUrl(): Promise<string> {
+    const callId = `INV-${Date.now()}-${Math.random().toString(36).substr(2, 9)}`;
+    console.log(`[InviteManager] 🚀 CALL ${callId}: generateInvitationUrl() starting...`);
+
+    // ✅ CRITICAL FIX: Prevent race conditions with invitation creation
+    if (this._inviteCreationInProgress) {
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Invite creation already in progress, queuing request...`);
+      
+      return new Promise<string>((resolve, reject) => {
+        this._inviteCreationQueue.push({ resolve, reject });
+        console.log(`[InviteManager] 🚀 CALL ${callId}: Queued request, queue length: ${this._inviteCreationQueue.length}`);
+      });
     }
-    
-    // If AppModel has a waitForConnectionsModelReady method, use it
-    if (typeof (appModel as any).waitForConnectionsModelReady === 'function') {
-      console.log('[InviteManager] 🚀 Using AppModel.waitForConnectionsModelReady()...');
-      return await (appModel as any).waitForConnectionsModelReady(timeoutMs);
-    }
-    
-    // Fallback: Simple check if already ready
+
+    // Mark creation as in progress
+    this._inviteCreationInProgress = true;
+    console.log(`[InviteManager] 🚀 CALL ${callId}: Marked invite creation as in progress`);
+
     try {
-      if (!appModel.connections.onlineState) {
-        console.log('[InviteManager] ❌ ConnectionsModel not online');
-        return false;
-      }
+      const invitationUrl = await this._generateInvitationUrlInternal(callId);
       
-      const connectionsInfo = appModel.connections.connectionsInfo();
-      const catchAllConnections = connectionsInfo.filter((info: any) => info.isCatchAll);
+      // ✅ CRITICAL: Process queued requests with the same result
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Processing ${this._inviteCreationQueue.length} queued requests with same result`);
+      const queuedRequests = [...this._inviteCreationQueue];
+      this._inviteCreationQueue.length = 0; // Clear queue
       
-      if (catchAllConnections.length === 0) {
-        console.log('[InviteManager] ❌ No catch-all connections available');
-        return false;
-      }
-      
-      console.log('[InviteManager] ✅ ConnectionsModel appears ready');
-      return true;
-      
+      // Fulfill all queued requests with the same invitation URL
+      queuedRequests.forEach(({ resolve }) => {
+        resolve(invitationUrl);
+      });
+
+      return invitationUrl;
+
     } catch (error) {
-      console.log('[InviteManager] ❌ Error checking ConnectionsModel state:', error);
-      return false;
+      console.error(`[InviteManager] 🚀 CALL ${callId}: Invite creation failed:`, error);
+      
+      // ✅ CRITICAL: Reject all queued requests with the same error
+      const queuedRequests = [...this._inviteCreationQueue];
+      this._inviteCreationQueue.length = 0; // Clear queue
+      
+      const errorToReject = error instanceof Error ? error : new Error(String(error));
+      queuedRequests.forEach(({ reject }) => {
+        reject(errorToReject);
+      });
+
+      throw errorToReject;
+
+    } finally {
+      // ✅ CRITICAL: Always clear the in-progress flag
+      this._inviteCreationInProgress = false;
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Cleared invite creation in progress flag`);
     }
   }
 
   /**
-   * Generate a secure invitation URL using one.core's secure crypto operations
-   * 
-   * This method follows the security principle of never exposing private keys to JavaScript.
-   * Instead, it uses one.core's CryptoApi which provides secure operations while keeping
-   * private keys protected in the secure keychain.
+   * Internal invitation generation method with comprehensive error handling
+   * This contains the actual invitation creation logic
    */
-  async generateInvitationUrl(): Promise<string> {
+  private async _generateInvitationUrlInternal(callId: string): Promise<string> {
+    const startTime = Date.now();
+    console.log(`[InviteManager] 🚀 CALL ${callId}: LeuteModel available, getting identity...`);
+
     try {
-      console.log('[InviteManager] Generating invitation via PairingManager...');
-      console.log('[InviteManager] 🎯 Creating invitation using one.leute pattern...');
-      
-      // Verify LeuteModel is available
       if (!this.leuteModel) {
-        throw new Error('LeuteModel not available - InviteManager may not be properly initialized');
+        throw new Error('LeuteModel not available');
       }
       
-      console.log('[InviteManager] ✅ LeuteModel available, proceeding with invitation creation');
-
-      // Get our identity using the secure pattern from one.leute
-      console.log('[InviteManager] 🔑 Getting main identity from LeuteModel...');
-      const myPersonIdForInvitation = await this.leuteModel.myMainIdentity();
-      console.log('[InviteManager] 🔑 Our person ID:', myPersonIdForInvitation.toString().substring(0, 16) + '...');
-
-      // Verify we have secure crypto operations available (without exposing private keys)
-      console.log('[InviteManager] 🔐 Verifying secure crypto operations...');
+      // Add version detection for debugging asymmetric pairing issues
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Core library version detection:`);
       try {
-        const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
-        const cryptoApi = await createCryptoApiFromDefaultKeys(myPersonIdForInvitation);
+        // Detect one.core version if possible
+        const oneCore = await import('@refinio/one.core/lib/recipes.js');
+        console.log(`[InviteManager] 🚀 CALL ${callId}: one.core imported successfully`);
         
-        if (!cryptoApi) {
-          throw new Error('Failed to create secure crypto API - keychain may be locked');
-        }
-
-        // Verify crypto operations work (this proves private keys are accessible securely)
-        if (!cryptoApi.publicEncryptionKey || !cryptoApi.publicSignKey) {
-          throw new Error('Crypto API missing required public keys');
-        }
-
-        console.log('[InviteManager] ✅ Secure crypto operations verified');
-        console.log('[InviteManager] 🔑 Public encryption key available:', !!cryptoApi.publicEncryptionKey);
-        console.log('[InviteManager] 🔑 Public sign key available:', !!cryptoApi.publicSignKey);
-
-        // Test that we can perform crypto operations (without exposing private keys)
+        // Check if we can access package.json or version info
         try {
-          const testData = new Uint8Array([1, 2, 3, 4]);
-          const signature = cryptoApi.sign(testData);
-          console.log('[InviteManager] ✅ Crypto operations test successful, signature length:', signature.length);
-        } catch (cryptoTestError) {
-          console.warn('[InviteManager] ⚠️ Crypto operations test failed:', cryptoTestError);
-          throw new Error('Crypto operations not working properly');
+          const packageInfo = require('@refinio/one.core/package.json');
+          console.log(`[InviteManager] 🚀 CALL ${callId}: one.core version: ${packageInfo.version}`);
+        } catch (versionError) {
+          console.log(`[InviteManager] 🚀 CALL ${callId}: Cannot detect one.core version: ${versionError instanceof Error ? versionError.message : String(versionError)}`);
         }
+      } catch (importError) {
+        console.log(`[InviteManager] 🚀 CALL ${callId}: Error importing one.core: ${importError instanceof Error ? importError.message : String(importError)}`);
+      }
+      
+      console.log(`[InviteManager] 🚀 CALL ${callId}: LeuteModel available, getting identity...`);
 
-      } catch (cryptoError) {
-        console.error('[InviteManager] ❌ Secure crypto operations verification failed:', cryptoError);
-        throw new Error(`Crypto verification failed: ${cryptoError instanceof Error ? cryptoError.message : String(cryptoError)}`);
+      // Get our identity with proper validation
+      let myIdentity;
+      try {
+        myIdentity = await this.leuteModel.myMainIdentity();
+        console.log(`[InviteManager] 🚀 CALL ${callId}: myMainIdentity() result:`, myIdentity ? 'found' : 'null/undefined');
+      } catch (identityError) {
+        console.error(`[InviteManager] 🚀 CALL ${callId}: Error calling myMainIdentity():`, identityError);
+        throw new Error(`Failed to get user identity: ${identityError instanceof Error ? identityError.message : 'Unknown error'}`);
+      }
+      
+      if (!myIdentity) {
+        // Try alternative method to get identity
+        console.log(`[InviteManager] 🚀 CALL ${callId}: myMainIdentity() returned null, trying me()...`);
+        try {
+          const me = await this.leuteModel.me();
+          console.log(`[InviteManager] 🚀 CALL ${callId}: me() result:`, me ? 'found' : 'null/undefined');
+          if (me) {
+            myIdentity = await me.mainIdentity();
+            console.log(`[InviteManager] 🚀 CALL ${callId}: me.mainIdentity() result:`, myIdentity ? 'found' : 'null/undefined');
+          }
+        } catch (meError) {
+          console.error(`[InviteManager] 🚀 CALL ${callId}: Error with me() method:`, meError);
+        }
+      }
+      
+      if (!myIdentity) {
+        throw new Error('User identity not available - LeuteModel may not be fully initialized. Please ensure you are logged in and the app is fully loaded.');
       }
 
-      // Pre-invitation checks
-      console.log('[InviteManager] 🔍 Pre-invitation checks:');
-      console.log('  - ConnectionsModel online:', this.appModel.connections?.onlineState || false);
-      console.log('  - Total connections:', this.appModel.connections?.connectionsInfo().length || 0);
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Identity confirmed, getting person ID...`);
+      const myPersonIdForInvitation = myIdentity;
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Person ID for invitation:`, myPersonIdForInvitation.toString().slice(0, 16) + '...');
 
-      // Create invitation using the secure pattern (private keys stay in keychain)
-      console.log('[InviteManager] 🎯 Creating invitation with explicit person ID...');
-      const invitation = await this.appModel.connections.pairing.createInvitation(myPersonIdForInvitation);
+      // CRITICAL: Use our new CommServerManager for invitation creation
+      if (!this.appModel.commServerManager) {
+        throw new Error('CommServerManager not available - AppModel may not be fully initialized');
+      }
+      console.log(`[InviteManager] 🚀 CALL ${callId}: ✅ CommServerManager available, creating invitation...`);
+
+      // Check CommServerManager state
+      const commServerStats = this.appModel.commServerManager.getStats();
+      console.log(`[InviteManager] 🚀 CALL ${callId}: CommServerManager state:`, {
+        commServerConnections: commServerStats.commServerConnections,
+        authenticatedConnections: commServerStats.authenticatedConnections,
+        totalConnections: commServerStats.totalConnections,
+        pairingConnections: commServerStats.pairingConnections,
+        establishedConnections: commServerStats.establishedConnections
+      });
+
+      // Create invitation using our CommServerManager approach
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Creating invitation with CommServerManager...`);
+      
+      // Generate invitation data for CommServer protocol
+      // This creates the connection parameters that edda.one needs to connect to us
+      const invitation = await this.createCommServerInvitation(myPersonIdForInvitation);
 
       if (!invitation) {
         throw new Error('PairingManager.createInvitation returned null/undefined');
       }
 
-      console.log('[InviteManager] ✅ Invitation created successfully');
-      console.log('[InviteManager] 📋 Invitation type:', typeof invitation);
-      console.log('[InviteManager] 📋 Invitation keys:', Object.keys(invitation));
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Invitation created successfully`);
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Invitation type:`, typeof invitation);
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Invitation keys:`, Object.keys(invitation));
 
-      // Convert invitation to URL format using the correct edda.one format
-      const invitationUrl = `${INVITE_CONFIG.BASE_URL}${INVITE_CONFIG.INVITE_PATH}${INVITE_CONFIG.INVITE_PARAMS}#${encodeURIComponent(JSON.stringify(invitation))}`;
-      console.log('[InviteManager] 🔗 Generated invitation URL length:', invitationUrl.length);
+      // Debug ConnectionsModel state after creation
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Post-creation ConnectionsModel state:`);
+      console.log(`  - Invitation creation completed successfully`);
+      console.log(`  - Token from invitation:`, invitation.token?.slice(0, 16) + '...' || 'none');
+      console.log(`  - URL from invitation:`, invitation.url || 'none');
+      console.log(`  - PublicKey from invitation:`, invitation.publicKey?.slice(0, 16) + '...' || 'none');
+      
+      // CommServerManager handles connections directly - no need to monitor routes
+      console.log(`[InviteManager] 🚀 CALL ${callId}: CommServerManager will handle incoming connections`);
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Current CommServer stats:`, commServerStats);
+
+      // Enhanced URL generation with compatibility improvements
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Generating invitation URL with enhanced compatibility...`);
+      
+      // CRITICAL FIX: Use ONLY the core connection fields that edda.one expects
+      // Identity exchange happens during the pairing protocol, not in the invitation URL
+      const invitationData = {
+        // Connection information (for establishing the connection) - ONLY these fields
+        token: invitation.token,
+        publicKey: invitation.publicKey,
+        url: invitation.url
+        // REMOVED: identity, displayName, appId - these were confusing edda.one's invitation processing
+        // Identity exchange happens during the pairing protocol after connection is established
+      };
+      
+      // ✅ CRITICAL: Validate invitation data before serialization
+      if (!invitationData.token || !invitationData.publicKey || !invitationData.url) {
+        throw new Error(`Invalid invitation data: missing required fields. Token: ${!!invitationData.token}, PublicKey: ${!!invitationData.publicKey}, URL: ${!!invitationData.url}`);
+      }
+
+      // ✅ CRITICAL: Validate URL format to prevent file:// or malformed URLs
+      if (!invitationData.url.startsWith('wss://') && !invitationData.url.startsWith('ws://')) {
+        throw new Error(`Invalid CommServer URL format: ${invitationData.url}. Must start with ws:// or wss://`);
+      }
+
+      // ✅ CRITICAL: Validate token format (should be base64url-like)
+      if (!/^[A-Za-z0-9_-]+$/.test(invitationData.token)) {
+        throw new Error(`Invalid token format: ${invitationData.token}. Must be base64url format`);
+      }
+
+      // ✅ CRITICAL: Validate public key format (should be hex)
+      if (!/^[a-fA-F0-9]+$/.test(invitationData.publicKey)) {
+        throw new Error(`Invalid public key format: ${invitationData.publicKey}. Must be hex format`);
+      }
+      
+      // Log the exact data being serialized
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Serializing invitation data:`, {
+        tokenLength: invitationData.token?.length || 0,
+        publicKeyLength: invitationData.publicKey?.length || 0,
+        url: invitationData.url,
+        tokenValid: !!invitationData.token,
+        publicKeyValid: !!invitationData.publicKey,
+        urlValid: !!invitationData.url
+      });
+      
+      // Serialize and encode the data with extra care for special characters
+      let serializedData;
+      try {
+        serializedData = JSON.stringify(invitationData);
+        console.log(`[InviteManager] 🚀 CALL ${callId}: JSON serialization successful, length: ${serializedData.length}`);
+        
+        // ✅ CRITICAL: Validate serialized JSON is not empty or malformed
+        if (!serializedData || serializedData.length < 10) {
+          throw new Error(`Serialized data too short: ${serializedData}`);
+        }
+
+        // ✅ CRITICAL: Test that the JSON can be parsed back
+        const testParse = JSON.parse(serializedData);
+        if (!testParse.token || !testParse.publicKey || !testParse.url) {
+          throw new Error(`Serialized JSON is missing required fields after parsing`);
+        }
+
+      } catch (serializeError) {
+        console.error(`[InviteManager] 🚀 CALL ${callId}: JSON serialization failed:`, serializeError);
+        throw new Error(`Failed to serialize invitation data: ${serializeError instanceof Error ? serializeError.message : String(serializeError)}`);
+      }
+      
+      // Use URI encoding that's maximally compatible with browsers
+      let encodedData;
+      try {
+        encodedData = encodeURIComponent(serializedData);
+        console.log(`[InviteManager] 🚀 CALL ${callId}: URI encoding successful, length: ${encodedData.length}`);
+        
+        // ✅ CRITICAL: Validate encoded data is not empty
+        if (!encodedData || encodedData.length < 10) {
+          throw new Error(`Encoded data too short: ${encodedData}`);
+        }
+
+        // ✅ CRITICAL: Test that the encoded data can be decoded back
+        const testDecode = decodeURIComponent(encodedData);
+        if (testDecode !== serializedData) {
+          throw new Error(`Encoding/decoding roundtrip failed`);
+        }
+
+      } catch (encodeError) {
+        console.error(`[InviteManager] 🚀 CALL ${callId}: URI encoding failed:`, encodeError);
+        throw new Error(`Failed to encode invitation data: ${encodeError instanceof Error ? encodeError.message : String(encodeError)}`);
+      }
+
+      // ✅ CRITICAL: Validate INVITE_CONFIG before using it
+      if (!INVITE_CONFIG.BASE_URL || !INVITE_CONFIG.INVITE_PATH || !INVITE_CONFIG.INVITE_PARAMS) {
+        throw new Error(`Invalid INVITE_CONFIG: BASE_URL=${INVITE_CONFIG.BASE_URL}, INVITE_PATH=${INVITE_CONFIG.INVITE_PATH}, INVITE_PARAMS=${INVITE_CONFIG.INVITE_PARAMS}`);
+      }
+
+      // ✅ CRITICAL: Ensure BASE_URL doesn't have protocol issues
+      if (!INVITE_CONFIG.BASE_URL.startsWith('https://') && !INVITE_CONFIG.BASE_URL.startsWith('http://')) {
+        throw new Error(`Invalid BASE_URL format: ${INVITE_CONFIG.BASE_URL}. Must start with http:// or https://`);
+      }
+
+      // CRITICAL FIX: edda.one's getPairingInformation() expects URI-encoded JSON in hash
+      // It calls decodeURIComponent(url.split('#')[1]) so we need to encode the JSON
+      const invitationUrl = `${INVITE_CONFIG.BASE_URL}${INVITE_CONFIG.INVITE_PATH}${INVITE_CONFIG.INVITE_PARAMS}#${encodedData}`;
+      
+      // ✅ CRITICAL: Validate final URL format
+      if (!invitationUrl.includes('edda.one')) {
+        throw new Error(`Generated URL does not contain edda.one: ${invitationUrl}`);
+      }
+
+      if (!invitationUrl.includes('#')) {
+        throw new Error(`Generated URL does not contain hash fragment: ${invitationUrl}`);
+      }
+
+      if (invitationUrl.includes('file://')) {
+        throw new Error(`Generated URL contains file:// protocol: ${invitationUrl}`);
+      }
+
+      // ✅ CRITICAL: Validate URL length is reasonable
+      if (invitationUrl.length < 50) {
+        throw new Error(`Generated URL too short: ${invitationUrl}`);
+      }
+
+      if (invitationUrl.length > 10000) {
+        throw new Error(`Generated URL too long: ${invitationUrl.length} characters`);
+      }
+      
+      const duration = Date.now() - startTime;
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Generated invitation URL successfully in ${duration}ms`);
+      console.log(`[InviteManager] 🚀 CALL ${callId}: URL length:`, invitationUrl.length);
+      console.log(`[InviteManager] 🚀 CALL ${callId}: URL starts with:`, invitationUrl.substring(0, 50));
+      console.log(`[InviteManager] 🚀 CALL ${callId}: URL ends with:`, invitationUrl.substring(invitationUrl.length - 50));
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Contains edda.one:`, invitationUrl.includes('edda.one') ? '✅ YES' : '❌ NO');
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Contains hash:`, invitationUrl.includes('#') ? '✅ YES' : '❌ NO');
+      console.log(`[InviteManager] 🚀 CALL ${callId}: No file protocol:`, !invitationUrl.includes('file://') ? '✅ YES' : '❌ NO');
+      
+      // Debug logging for invitation compatibility between lama and edda
+      console.log(`[InviteManager] 🚀 CALL ${callId}: 🔍 INVITATION COMPATIBILITY DEBUG:`);
+      console.log(`  - Full invitation URL: ${invitationUrl}`);
+      console.log(`  - Hash fragment (raw JSON): ${serializedData.substring(0, 100)}...`);
+      console.log(`  - JSON data length: ${serializedData.length}`);
+      console.log(`  - Token starts with: ${invitation.token?.substring(0, 8)}...`);
+      console.log(`  - PublicKey starts with: ${invitation.publicKey?.substring(0, 8)}...`);
+      console.log(`  - CommServer URL: ${invitation.url}`);
+      
+      // Test URL parsing to ensure it would work in reverse
+      try {
+        const testExtraction = InviteManager.extractInvitationFromUrl(invitationUrl);
+        if (testExtraction) {
+          console.log(`[InviteManager] 🚀 CALL ${callId}: ✅ URL parsing test successful`);
+          console.log(`  - Extracted token matches: ${testExtraction.token === invitation.token ? '✅' : '❌'}`);
+          console.log(`  - Extracted publicKey matches: ${testExtraction.publicKey === invitation.publicKey ? '✅' : '❌'}`);
+          console.log(`  - Extracted url matches: ${testExtraction.url === invitation.url ? '✅' : '❌'}`);
+        } else {
+          console.log(`[InviteManager] 🚀 CALL ${callId}: ❌ URL parsing test failed - invitation may not work with edda.one`);
+        }
+      } catch (testError) {
+        console.log(`[InviteManager] 🚀 CALL ${callId}: ❌ URL parsing test error:`, testError instanceof Error ? testError.message : String(testError));
+      }
 
       return invitationUrl;
 
     } catch (error) {
-      console.error('[InviteManager] Failed to generate invitation URL:', error);
+      const duration = Date.now() - startTime;
+      console.error(`[InviteManager] 🚀 CALL ${callId}: Failed to generate invitation URL after ${duration}ms:`, error);
       throw new Error(`Failed to create invitation: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
@@ -496,73 +706,17 @@ export class InviteManager implements Model {
     try {
       console.log('[InviteManager] Generating QR code data...');
       
-      if (!this.leuteModel) {
-        throw new Error('LeuteModel not available');
+      // UNIFIED: Use the same complete invitation data as URL generation
+      // This ensures QR codes and URLs have the same format with both connection and identity info
+      const invitationUrl = await this.generateInvitationUrl();
+      const completeInvitationData = InviteManager.extractInvitationFromUrl(invitationUrl);
+      
+      if (!completeInvitationData) {
+        throw new Error('Failed to extract invitation data from generated URL');
       }
       
-      console.log('[InviteManager] LeuteModel available, checking identity...');
-      
-      // Get our identity with proper validation and debugging
-      let myIdentity;
-      try {
-        myIdentity = await this.leuteModel.myMainIdentity();
-        console.log('[InviteManager] myMainIdentity() result:', myIdentity ? 'found' : 'null/undefined');
-      } catch (identityError) {
-        console.error('[InviteManager] Error calling myMainIdentity():', identityError);
-        throw new Error(`Failed to get user identity: ${identityError instanceof Error ? identityError.message : 'Unknown error'}`);
-      }
-      
-      if (!myIdentity) {
-        // Try alternative method to get identity
-        console.log('[InviteManager] myMainIdentity() returned null, trying me()...');
-        try {
-          const me = await this.leuteModel.me();
-          console.log('[InviteManager] me() result:', me ? 'found' : 'null/undefined');
-          if (me) {
-            myIdentity = await me.mainIdentity();
-            console.log('[InviteManager] me.mainIdentity() result:', myIdentity ? 'found' : 'null/undefined');
-          }
-        } catch (meError) {
-          console.error('[InviteManager] Error with me() method:', meError);
-        }
-      }
-      
-      if (!myIdentity) {
-        throw new Error('User identity not available - LeuteModel may not be fully initialized. Please ensure you are logged in and the app is fully loaded.');
-      }
-      
-      console.log('[InviteManager] Identity confirmed, getting profile...');
-      const me = await this.leuteModel.me();
-      const myProfile = await me.mainProfile();
-      
-      // Create the QR code invitation data
-      const qrData: ContactInviteData = {
-        $type$: 'ContactInvite',
-        identity: myIdentity,
-        displayName: (() => {
-          try {
-            // Runtime-safe access to profile properties
-            if (myProfile && typeof (myProfile as any).descriptionsOfType === 'function') {
-              const names = (myProfile as any).descriptionsOfType('PersonName');
-              if (names && Array.isArray(names) && names.length > 0 && names[0] && names[0].name) {
-                return names[0].name;
-              }
-            }
-            // Fallback to description property if available
-            if (myProfile && (myProfile as any).description) {
-              return (myProfile as any).description;
-            }
-          } catch (error) {
-            console.warn('[InviteManager] Error accessing profile name:', error);
-          }
-          return 'Unknown User';
-        })(),
-        appId: 'lama.one'
-      };
-      
-      const jsonData = JSON.stringify(qrData);
-      console.log('[InviteManager] Generated QR code data successfully');
-      return jsonData;
+      console.log('[InviteManager] Generated unified QR code data successfully');
+      return JSON.stringify(completeInvitationData);
       
     } catch (error) {
       console.error('[InviteManager] Failed to generate QR code data:', error);
@@ -654,6 +808,48 @@ export class InviteManager implements Model {
     } catch (error) {
       console.error('[InviteManager] Failed to generate person object:', error);
       throw new Error(`Failed to create person object: ${error instanceof Error ? error.message : 'Unknown error'}`);
+    }
+  }
+
+  // generateAlternativeInvitationUrls() method removed - only using edda.one format
+
+  /**
+   * Get complete connections info from CommServerManager
+   * Returns connection information for our new architecture
+   */
+  private getCompleteConnectionsInfo(): any[] {
+    try {
+      if (!this.appModel.commServerManager) {
+        console.warn('[InviteManager] CommServerManager not available');
+        return [];
+      }
+      
+      // Get connections from our CommServerManager
+      const connections = this.appModel.commServerManager.getAllConnections();
+      const stats = this.appModel.commServerManager.getStats();
+      
+      console.log(`[InviteManager] CommServerManager connections: ${connections.length}, stats:`, stats);
+      
+      // Convert CommServer connections to connection info format
+      const connectionInfos = connections.map((conn: any, index: number) => ({
+        id: `commserver-${index}`,
+        protocolName: 'CommServer',
+        isConnected: conn.isConnected || false,
+        isCatchAll: true, // CommServer handles all incoming connections
+        enabled: true,
+        connectionType: conn.connectionType || 'pairing',
+        routes: [{
+          name: `commserver-route-${index}`,
+          active: true,
+          enabled: true
+        }]
+      }));
+      
+      return connectionInfos;
+      
+    } catch (error) {
+      console.error('[InviteManager] Error getting CommServer connections info:', error);
+      return [];
     }
   }
 } 

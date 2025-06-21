@@ -9,7 +9,7 @@ import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 import { getModel } from '@src/initialization';
 import type { AppModel as Model } from '@src/models/AppModel';
-import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
+import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator';
 import { StyleSheet, ActivityIndicator, View, Text } from 'react-native';
 
 /**
@@ -17,6 +17,7 @@ import { StyleSheet, ActivityIndicator, View, Text } from 'react-native';
  */
 export interface OneContext {
   model: Model;
+  initialized: boolean;
 }
 
 export const OneContext = createContext<OneContext | null>(null);
@@ -37,6 +38,7 @@ interface OneProviderProps extends PropsWithChildren {
 export function OneProvider({ authenticator, children }: OneProviderProps) {
   // Initialize model state to undefined
   const [model, setModel] = useState<Model | undefined>(undefined);
+  const [initialized, setInitialized] = useState(false);
   
   // Log authentication state for debugging - only changes, not every check
   useEffect(() => {
@@ -46,6 +48,7 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
     console.log(`[OneProvider] Initial auth state: ${authenticator.authState.currentState}`);
     
     // Listen for auth state changes - this will only log actual changes
+    // onStateChange should always exist after MultiUser construction
     const unsubscribe = authenticator.authState.onStateChange.listen((_, newState) => {
       console.log(`[OneProvider] Auth state changed to: ${newState}`);
     });
@@ -83,6 +86,40 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
     }
   }, [authenticator, authenticator?.authState?.currentState, model]);
   
+  // Listen for the model's onReady event to know when it's fully initialized
+  useEffect(() => {
+    if (!model) return;
+
+    // Check initial state
+    if (model.isInitialized) {
+      setInitialized(true);
+      return;
+    }
+    
+    // Debug the onReady property
+    console.log('[OneProvider] 🔍 Debugging model.onReady:', {
+      hasOnReady: !!model.onReady,
+      onReadyType: typeof model.onReady,
+      hasListen: !!model.onReady?.listen,
+      listenType: typeof model.onReady?.listen,
+      modelConstructor: model.constructor.name
+    });
+    
+    // Check if onReady exists and has listen method
+    if (!model.onReady || typeof model.onReady.listen !== 'function') {
+      console.error('[OneProvider] ❌ model.onReady is not properly initialized:', model.onReady);
+      return;
+    }
+    
+    // Listen for the onReady event
+    const unsubscribe = model.onReady.listen(() => {
+      console.log('[OneProvider] ✅ AppModel reported it is initialized.');
+      setInitialized(true);
+    });
+
+    return () => unsubscribe();
+  }, [model]);
+  
   // If not logged in, render children without context to allow login flow
   if (authenticator.authState?.currentState !== 'logged_in') {
     // Reduce logging noise - only log when state changes, not on every render
@@ -103,7 +140,7 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
   // Render children with model context when everything is ready
   // Reduce logging noise - only log meaningful state changes
   return (
-    <OneContext.Provider value={{ model }}>
+    <OneContext.Provider value={{ model, initialized }}>
       {children}
     </OneContext.Provider>
   );
