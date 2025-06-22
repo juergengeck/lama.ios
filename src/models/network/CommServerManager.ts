@@ -10,7 +10,9 @@ import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 // Removed NetworkPlugin import to avoid circular dependency
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
-import { CommServerProtocolHandler, type PairingRequest } from './CommServerProtocolHandler';
+import { ProtocolFlowManager } from './ProtocolFlowManager';
+import type { PhaseContext } from './phases/types';
+import type { PairingRequest } from './phases/PairingPhase';
 
 // Legacy compatibility types
 export interface Connection {
@@ -25,7 +27,6 @@ export interface Connection {
 export interface CommServerConnection {
   id: string;
   url: string;
-  protocol: CommServerProtocolHandler;
   isAuthenticated: boolean;
   createdAt: Date;
 }
@@ -35,15 +36,53 @@ export class CommServerManager {
   public readonly onPairingRequest = new OEvent<(request: PairingRequest) => void>();
   public readonly onCommServerConnected = new OEvent<(connectionId: string) => void>();
   public readonly onError = new OEvent<(error: Error) => void>();
+  public readonly onPairingAccepted = new OEvent<(request: PairingRequest) => void>();
 
   // State
   private commServerConnections = new Map<string, CommServerConnection>();
   private myPublicKey?: string;
   private myPersonId?: SHA256IdHash<Person>;
+  private myInstanceId?: SHA256IdHash<any>;
   private leuteModel: LeuteModel;
+  private protocolFlowManager = new ProtocolFlowManager();
+  private networkPlugin?: any; // Reference to NetworkPlugin
+  private appModel?: any; // Reference to AppModel
 
   constructor(leuteModel: LeuteModel) {
     this.leuteModel = leuteModel;
+    this.protocolFlowManager = new ProtocolFlowManager();
+    
+    // Set reference for event emission
+    this.protocolFlowManager.setCommServerManager(this);
+    
+    // Set up event handling
+    this.setupEventHandlers();
+  }
+
+  private setupEventHandlers(): void {
+    // Listen to pairing requests from the protocol flow manager
+    this.protocolFlowManager.onPairingRequest.listen((request) => {
+      console.log('[CommServerManager] 📞 Pairing request received from protocol:', request);
+      this.onPairingRequest.emit(request);
+    });
+
+    // Listen to flow completion
+    this.protocolFlowManager.onFlowComplete.listen((connectionId, success) => {
+      console.log('[CommServerManager] 🎉 Protocol flow complete:', connectionId, 'success:', success);
+      if (success) {
+        const connection = this.commServerConnections.get(connectionId);
+        if (connection) {
+          connection.isAuthenticated = true;
+          this.onCommServerConnected.emit(connectionId);
+        }
+      }
+    });
+
+    // Listen to phase errors
+    this.protocolFlowManager.onPhaseError.listen((phase, error) => {
+      console.error('[CommServerManager] ❌ Protocol phase error:', phase, error);
+      this.onError.emit(new Error(`Phase ${phase} failed: ${error.message}`));
+    });
   }
   
   public adoptConnection(connectionId: string, rawConnection: any, url: string): void {
@@ -54,48 +93,42 @@ export class CommServerManager {
     console.log('[CommServerManager] 🔍   - myPublicKey available:', !!this.myPublicKey);
     
     try {
-      console.log('[CommServerManager] 📋 Creating CommServerProtocolHandler...');
-      const protocol = new CommServerProtocolHandler(rawConnection);
-      console.log('[CommServerManager] ✅ CommServerProtocolHandler created');
-      
-      if (this.myPublicKey) {
-        console.log('[CommServerManager] 🔑 Setting identity on protocol handler...');
-        protocol.setIdentity(this.myPublicKey, this.myPersonId);
-        console.log('[CommServerManager] ✅ Identity set on protocol handler');
-      } else {
+      if (!this.myPublicKey || !this.myPersonId) {
         const error = new Error("Cannot adopt connection, identity not set!");
         console.error('[CommServerManager] ❌ Identity not set:', error.message);
         this.onError.emit(error);
         return;
       }
       
-      protocol.onRegistrationComplete.listen(() => {
-        console.log('[CommServerManager] 🎉 Registration complete for connection:', connectionId);
-        const connection = this.commServerConnections.get(connectionId);
-        if (connection) {
-          connection.isAuthenticated = true;
-          this.onCommServerConnected.emit(connectionId);
-        }
-      });
-      
-      protocol.onPairingRequest.listen((request) => {
-        console.log('[CommServerManager] 📞 Pairing request received:', request);
-        this.onPairingRequest.emit(request);
-      });
-
+      // Create connection record
       const newConnection: CommServerConnection = {
         id: connectionId,
         url: url,
-        protocol: protocol,
         isAuthenticated: false,
         createdAt: new Date()
       };
       
-      console.log('[CommServerManager] 📋 Storing connection and initiating protocol...');
+      console.log('[CommServerManager] 📋 Storing connection...');
       this.commServerConnections.set(connectionId, newConnection);
-      console.log('[CommServerManager] 🚀 About to call protocol.initiateProtocol()...');
-      protocol.initiateProtocol();
-      console.log('[CommServerManager] ✅ Protocol initiation called');
+
+      // Create phase context for the protocol flow
+      const context: PhaseContext = {
+        connectionId: connectionId,
+        commServerUrl: url,
+        myPublicKey: this.myPublicKey,
+        myPersonId: this.myPersonId,
+        myInstanceId: this.myInstanceId, // Add instance ID to context
+        rawConnection: rawConnection,
+        startTime: new Date(),
+        timeoutMs: 30000, // 30 seconds default
+        retryCount: 0,
+        maxRetries: 2,
+        networkPlugin: this.networkPlugin
+      };
+
+      console.log('[CommServerManager] 🚀 Starting protocol flow...');
+      this.protocolFlowManager.startFlow(context);
+      console.log('[CommServerManager] ✅ Connection adopted with protocol flow manager');
       
     } catch (error) {
       console.error('[CommServerManager] ❌ Error in adoptConnection:', error);
@@ -103,19 +136,24 @@ export class CommServerManager {
     }
   }
 
-  public setIdentity(publicKey: string, personId?: SHA256IdHash<Person>): void {
+  public setIdentity(publicKey: string, personId?: SHA256IdHash<Person>, instanceId?: SHA256IdHash<any>): void {
     this.myPublicKey = publicKey;
     this.myPersonId = personId;
-    // Use Array.from to avoid downlevelIteration issues
-    Array.from(this.commServerConnections.values()).forEach(conn => {
-      conn.protocol.setIdentity(publicKey, personId);
+    this.myInstanceId = instanceId;
+    console.log('[CommServerManager] 🔑 Identity set:', {
+      hasPublicKey: !!publicKey,
+      hasPersonId: !!personId,
+      hasInstanceId: !!instanceId
     });
   }
 
-  public handleMessage(connectionId: string, message: any): void {
+  public async handleMessage(connectionId: string, message: any, rawConnection: any): Promise<void> {
     const conn = this.commServerConnections.get(connectionId);
     if (conn) {
-      conn.protocol.handleMessage(message);
+      // Route message to protocol flow manager
+      await this.protocolFlowManager.handleMessage(connectionId, message);
+    } else {
+      console.warn('[CommServerManager] ⚠️ No connection found for message:', connectionId);
     }
   }
 
@@ -124,7 +162,7 @@ export class CommServerManager {
   }
   
   public setNetworkPlugin(networkPlugin: any): void {
-    // Store reference to NetworkPlugin for potential future use
+    this.networkPlugin = networkPlugin;
     console.log('[CommServerManager] NetworkPlugin reference set');
   }
 
@@ -171,11 +209,112 @@ export class CommServerManager {
       .some(conn => conn.isAuthenticated);
   }
 
-  public shutdown(): void {
-    // Use Array.from to avoid downlevelIteration issues
-    Array.from(this.commServerConnections.values()).forEach(conn => {
-      conn.protocol.shutdown();
-    });
+  /**
+   * Respond to a pairing request - now handled automatically by the protocol
+   */
+  public respondToPairingRequest(sourcePublicKey: string, accepted: boolean = true): void {
+    console.log('[CommServerManager] 📤 Pairing request response is now handled automatically by the protocol');
+    console.log('[CommServerManager] 🔍   - The one.models protocol handles communication_ready responses automatically');
+    console.log('[CommServerManager] 🔍   - Source public key:', sourcePublicKey.slice(0, 16) + '...');
+    console.log('[CommServerManager] 🔍   - Accepted:', accepted);
+  }
+
+  public async shutdown(): Promise<void> {
+    console.log('[CommServerManager] 🛑 Shutting down...');
+    
+    // Shutdown protocol flow manager
+    await this.protocolFlowManager.shutdown();
     this.commServerConnections.clear();
+    console.log('[CommServerManager] ✅ Shutdown complete');
+  }
+
+  /**
+   * Initialize the manager
+   */
+  public async init(appModel: any): Promise<void> {
+    console.log('[CommServerManager] Initializing...');
+    
+    // Store app model reference for protocol flow manager
+    this.appModel = appModel;
+    this.protocolFlowManager.setAppModel(appModel);
+    
+    // Set up pairing routing to ConnectionsModel.pairing
+    this.setupPairingRouting();
+    
+    console.log('[CommServerManager] ✅ Pairing routing to ConnectionsModel.pairing set up');
+  }
+
+  /**
+   * Route pairing request to ConnectionsModel.pairing for proper one.models compatibility
+   */
+  public async routePairingToConnectionsModel(pairingRequest: PairingRequest): Promise<void> {
+    try {
+      console.log('[CommServerManager] 🔄 Routing pairing to ConnectionsModel.pairing...');
+      
+      // Get ConnectionsModel from AppModel (it's stored there)
+      const { getAppModelInstance } = await import('../AppModel');
+      const appModel = getAppModelInstance();
+      if (!appModel) {
+        throw new Error('AppModel not available');
+      }
+      
+      // CRITICAL FIX: AppModel.connections is null in our implementation
+      // We use CommServerManager instead of ConnectionsModel for custom transport
+      // According to connections.md, we should use pure delegation approach
+      
+      if (!appModel.connections || !appModel.connections.pairing) {
+        console.log('[CommServerManager] ⚠️ ConnectionsModel.pairing not available - using pure delegation approach');
+        console.log('[CommServerManager] 🔍 AppModel.connections exists:', !!appModel.connections);
+        
+        // PURE DELEGATION: Since we don't have ConnectionsModel.pairing, 
+        // we simply complete the handshake and let the browser handle the protocol
+        console.log('[CommServerManager] ✅ Communication handshake complete - browser peer will handle protocol');
+        console.log('[CommServerManager] 🔍 Connection ID:', pairingRequest.connectionId);
+        console.log('[CommServerManager] 🔍 Browser will send 72-byte binary message next');
+        
+        // Emit the pairing accepted event for the app layer
+        this.onPairingAccepted.emit(pairingRequest);
+        return;
+      }
+      
+      console.log('[CommServerManager] ✅ ConnectionsModel.pairing available, processing pairing request');
+      
+      // CRITICAL FIX: For incoming pairing requests, we should NOT call connectUsingInvitation()
+      // That method creates a NEW outgoing connection, but the browser peer is expecting us to
+      // handle the 72-byte binary message on the EXISTING connection (pairingRequest.connectionId)
+      
+      console.log('[CommServerManager] 🔍 Incoming pairing request - browser peer expects us to handle binary protocol');
+      console.log('[CommServerManager] 🔍 Connection ID:', pairingRequest.connectionId);
+      console.log('[CommServerManager] 🔍 Browser will send 72-byte binary message next');
+      
+      // The communication handshake is complete, browser will now send binary protocol data
+      // We need to let the existing NetworkPlugin/ProtocolFlowManager handle this
+      // NOT create a new connection with connectUsingInvitation()
+      
+      console.log('[CommServerManager] ✅ Pairing handshake complete - browser will send binary protocol next');
+      
+      // Emit the pairing accepted event for the app layer
+      this.onPairingAccepted.emit(pairingRequest);
+      
+    } catch (error) {
+      console.error('[CommServerManager] ❌ Failed to route pairing to ConnectionsModel:', error);
+      this.onError.emit(error instanceof Error ? error : new Error(String(error)));
+    }
+  }
+
+  /**
+   * Set up pairing routing to ConnectionsModel.pairing
+   */
+  private setupPairingRouting(): void {
+    // Set up pairing request handling to route to ConnectionsModel.pairing
+    this.onPairingRequest.listen((pairingRequest) => {
+      console.log('[CommServerManager] 📥 Pairing request received - routing to ConnectionsModel.pairing');
+      console.log('[CommServerManager] 🔍   - Source:', pairingRequest.sourcePublicKey.slice(0, 16) + '...');
+      console.log('[CommServerManager] 🔍   - Target:', pairingRequest.targetPublicKey.slice(0, 16) + '...');
+      
+      // CRITICAL: Route to ConnectionsModel.pairing instead of custom protocol
+      // This ensures compatibility with browser peer (edda.one) using one.models
+      this.routePairingToConnectionsModel(pairingRequest);
+    });
   }
 } 

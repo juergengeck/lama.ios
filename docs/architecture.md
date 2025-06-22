@@ -21,6 +21,8 @@ Lama implements a sophisticated **multi-transport communication architecture** t
 - Timeout issues resolved (25s → 60s keepalive prevents premature disconnects)
 - Rate limiting compliance (5s → 30s reconnection intervals)
 - Transport abstraction layer ready for additional transports
+- **Phase-based protocol implementation**: Systematic step-by-step CommServer authentication
+- **CommServer protocol fixed**: Proper challenge processing without decryption errors
 
 ### 🚧 **Phase 2: Additional Transports** (PLANNED)
 - P2PTransport for local network discovery
@@ -137,7 +139,7 @@ getStats(): TransportStats
 - Expo-compatible WebSocket implementation
 - Proper one.models plugin chain integration
 - Optimized timeout and reconnection handling
-- CommServer protocol authentication
+- **Phase-based CommServer protocol implementation**
 
 ### **4. NetworkPlugin** (WebSocket implementation)
 **Location**: `src/models/network/NetworkPlugin.ts`
@@ -160,6 +162,125 @@ const FRAGMENTATION_CHUNKSIZE = 65536;  // 64KB chunks
 - **60s keepalive timeout**: Prevents premature disconnections (was 25s)
 - **30s reconnection interval**: Avoids rate limiting (was 5s)
 - **Controlled connection creation**: No more connection spam
+
+## Phase-Based Protocol Architecture
+
+### **5. ProtocolFlowManager** (Step-by-step protocol execution)
+**Location**: `src/models/network/ProtocolFlowManager.ts`
+**Role**: Coordinates systematic protocol execution through defined phases
+**Status**: ✅ Production ready
+
+**Architecture Philosophy**:
+Instead of ad-hoc protocol handling, the system uses a **step-by-step phase-based approach** that ensures proper protocol execution and easy debugging.
+
+**Phase Sequence**:
+```
+Connection Established
+    │
+    ▼
+Phase 1: RegistrationPhase ✅
+  • Send register command with public key
+  • Wait for authentication_request
+    │
+    ▼
+Phase 2: AuthenticationPhase ✅
+  • Receive challenge (plain text hex)
+  • Apply bit negation (XOR with 0xFF)
+  • Encrypt processed challenge
+  • Send authentication_response
+  • Wait for authentication_success
+    │
+    ▼
+Phase 3: EncryptionPhase ✅
+  • Establish secure communication layer
+  • Verify encryption capabilities
+    │
+    ▼
+Phase 4: PairingPhase (if needed)
+  • Handle device pairing requests
+  • Coordinate with ConnectionsModel
+    │
+    ▼
+Protocol Complete → Connection Ready
+```
+
+### **CommServer Authentication Protocol** (Fixed Implementation)
+
+**Critical Discovery**: The CommServer authentication protocol was initially misunderstood, leading to "symmetric key decryption failed" errors.
+
+**Correct Protocol Steps**:
+
+1. **Registration** ✅
+   ```json
+   → {"command": "register", "publicKey": "5a20...", "listening": true}
+   ← {"command": "authentication_request", "challenge": "b21c75dc...", "publicKey": "3db0e045..."}
+   ```
+
+2. **Authentication Challenge Processing** ✅
+   ```typescript
+   // ✅ CORRECT: Challenge is already plain text hex
+   const challengeBytes = hexToUint8ArrayWithCheck(challenge);
+   
+   // ✅ CORRECT: Apply bit negation (CommServer requirement)
+   const processedChallenge = new Uint8Array(challengeBytes.length);
+   for (let i = 0; i < challengeBytes.length; i++) {
+     processedChallenge[i] = challengeBytes[i] ^ 0xFF;
+   }
+   
+   // ✅ CORRECT: Encrypt with our own public key
+   const response = await cryptoApi.encryptAndEmbedNonce(processedChallenge, myPublicKey);
+   ```
+
+3. **Authentication Response** ✅
+   ```json
+   → {"command": "authentication_response", "response": "encrypted_hex..."}
+   ← {"command": "authentication_success"}
+   ```
+
+**Previous Issues Fixed**:
+- ❌ **Wrong**: Trying to decrypt plain text challenge → "CYENC-SYMDEC: Decryption failed"
+- ❌ **Wrong**: Using CommServer's public key for encryption
+- ❌ **Wrong**: Sending signature instead of encrypted response
+- ✅ **Fixed**: Challenge is plain text hex, no decryption needed
+- ✅ **Fixed**: Use our own public key for encryption
+- ✅ **Fixed**: Send encrypted response, not signature
+
+### **Phase Implementation Details**
+
+**Base Phase Class**:
+```typescript
+abstract class ConnectionPhase {
+  protected abstract readonly phaseType: string;
+  protected abstract readonly defaultTimeoutMs: number;
+  protected abstract readonly maxRetries: number;
+  
+  protected abstract executePhase(context: PhaseContext): Promise<PhaseResult>;
+  
+  // Automatic retry logic, timeout handling, error wrapping
+}
+```
+
+**Phase Context**:
+```typescript
+interface PhaseContext {
+  connectionId: string;
+  rawConnection: any;
+  myPersonId?: SHA256IdHash<Person>;
+  myInstanceId?: SHA256IdHash<any>;
+  myPublicKey?: string;
+  timeout?: number;
+  maxRetries?: number;
+  retryCount?: number;
+}
+```
+
+**Benefits of Phase-Based Approach**:
+- **Systematic Execution**: Each protocol step is clearly defined and traceable
+- **Easy Debugging**: Clear logging shows exactly which phase fails and why
+- **Robust Error Handling**: Each phase has proper timeout and retry logic
+- **Maintainable Code**: Protocol changes are isolated to specific phases
+- **Testable**: Each phase can be unit tested independently
+- **Phase-based protocol**: Step-by-step CommServer authentication
 
 ## Timeout Analysis & Optimization
 
@@ -205,7 +326,11 @@ WebSocket Connection
 Plugin Chain Processing
     │
     ▼
-CommServer Authentication
+Phase-Based Protocol Flow:
+  1. RegistrationPhase ✅
+  2. AuthenticationPhase ✅
+  3. EncryptionPhase ✅
+  4. PairingPhase (if needed)
     │
     ▼
 Connection Ready
@@ -338,6 +463,8 @@ interface P2PTransportConfig {
 - [x] Connection spam prevention
 - [x] Timeout optimization
 - [x] Integration with AppModel
+- [x] **Phase-based protocol implementation**
+- [x] **CommServer authentication protocol fixed**
 - [x] Documentation and testing
 
 ### **Phase 2: P2P/UDP Transport** 🚧 PLANNED
@@ -411,6 +538,8 @@ interface P2PTransportConfig {
 2. ✅ **Timeout Optimization**: Updated keepalive and reconnection settings
 3. ✅ **Transport Abstraction**: Implemented unified transport interface
 4. ✅ **Spam Prevention**: Eliminated rapid connection attempts
+5. ✅ **Protocol Systematization**: Replaced ad-hoc CommServerProtocolHandler with phase-based approach
+6. ✅ **Authentication Fix**: Corrected CommServer challenge processing protocol
 
 ### **To Future Architecture**
 1. 🚧 **P2P Integration**: Add P2PTransport alongside CommServerTransport

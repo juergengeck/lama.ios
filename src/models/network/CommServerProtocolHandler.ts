@@ -17,167 +17,237 @@ import { getLocalInstanceOfPerson } from '@refinio/one.models/lib/misc/instance'
 export interface PairingRequest {
   sourcePublicKey: string;
   targetPublicKey: string;
+  connectionId: string;
 }
 
+/**
+ * CommServerProtocolHandler - Implements the one.models Connection protocol correctly
+ * 
+ * CRITICAL: This implements the standard one.models protocol:
+ * 1. Client sends: communication_request with sourcePublicKey + targetPublicKey
+ * 2. Server responds: communication_ready (NOT communication_response)
+ * 3. Connection is established with EncryptionPlugin
+ * 4. Pairing protocol begins with authentication_token exchange
+ */
 export class CommServerProtocolHandler {
-  public readonly onRegistrationComplete = new OEvent<() => void>();
+  // Events
   public readonly onPairingRequest = new OEvent<(request: PairingRequest) => void>();
+  public readonly onConnectionEstablished = new OEvent<(connectionId: string) => void>();
+  public readonly onConnectionClosed = new OEvent<(connectionId: string, reason?: string) => void>();
   public readonly onError = new OEvent<(error: Error) => void>();
 
-  private state: 'uninitialized' | 'registering' | 'authenticating' | 'registered' = 'uninitialized';
-  private myPublicKey?: string;
-  private myPersonId?: SHA256IdHash<Person>;
-  private rawConnection: any;
+  // State
+  private connections = new Map<string, any>();
+  private isShuttingDown = false;
 
-  constructor(rawConnection: any) {
-    this.rawConnection = rawConnection;
-  }
-  
-  public setIdentity(publicKey: string, personId?: SHA256IdHash<Person>): void {
-    this.myPublicKey = publicKey;
-    this.myPersonId = personId;
-  }
+  constructor(
+    private instanceId: SHA256IdHash<any>,
+    private personId: SHA256IdHash<Person>
+  ) {}
 
-  public initiateProtocol(): void {
-    console.log('[CommServerProtocolHandler] 🚀 initiateProtocol() called');
-    console.log('[CommServerProtocolHandler] 🔍 Current state:', this.state);
-    console.log('[CommServerProtocolHandler] 🔍 Public key available:', !!this.myPublicKey);
-    console.log('[CommServerProtocolHandler] 🔍 Raw connection available:', !!this.rawConnection);
-    
-    if (this.state !== 'uninitialized' || !this.myPublicKey) {
-      const error = new Error("Cannot initiate protocol: invalid state or missing public key.");
-      console.error('[CommServerProtocolHandler] ❌ Protocol initiation failed:', error.message);
-      this.onError.emit(error);
-      return;
+  /**
+   * Handle incoming message from NetworkPlugin
+   * Implements the correct one.models Connection protocol
+   */
+  async handleMessage(connectionId: string, message: any, rawConnection: any): Promise<void> {
+    try {
+      console.log('[CommServerProtocolHandler] 📥 Handling message:', {
+        connectionId,
+        command: message.command,
+        type: typeof message
+      });
+
+      // Handle CommServer authentication protocol first, then one.models protocol
+      if (message.command === 'authentication_request') {
+        await this.handleAuthenticationRequest(connectionId, message, rawConnection);
+      } else if (message.command === 'communication_request') {
+        await this.handleCommunicationRequest(connectionId, message, rawConnection);
+      } else if (message.command === 'authentication_token') {
+        await this.handleAuthenticationToken(connectionId, message, rawConnection);
+      } else if (message.command === 'identity') {
+        await this.handleIdentityExchange(connectionId, message, rawConnection);
+      } else {
+        console.warn('[CommServerProtocolHandler] ⚠️ Unknown message command:', message.command);
+      }
+
+    } catch (error) {
+      console.error('[CommServerProtocolHandler] ❌ Error handling message:', error);
+      this.onError.emit(error instanceof Error ? error : new Error(String(error)));
     }
-    
-    this.state = 'registering';
-    console.log('[CommServerProtocolHandler] 📝 State changed to: registering');
-    
-    // CRITICAL: Register as listening connection so CommServer knows we can receive connections
-    const registrationMessage = { 
-      command: 'register', 
-      publicKey: this.myPublicKey, 
-      listening: true 
-    };
-    console.log('[CommServerProtocolHandler] 📤 Sending registration message:', registrationMessage);
-    this.sendMessage(registrationMessage);
   }
 
-  public handleMessage(message: any): void {
-    switch (message.command) {
-      case 'authentication_request':
-        this.handleAuthRequest(message);
-        break;
-      case 'authentication_success':
-        this.state = 'registered';
-        this.onRegistrationComplete.emit();
-        break;
-      case 'communication_request':
-        this.onPairingRequest.emit({
+  /**
+   * Handle authentication_request - CommServer challenge/response authentication
+   * This happens BEFORE the one.models pairing protocol
+   */
+  private async handleAuthenticationRequest(connectionId: string, message: any, rawConnection: any): Promise<void> {
+    console.log('[CommServerProtocolHandler] 🔐 Handling authentication_request:', {
+      connectionId,
+      publicKey: message.publicKey?.slice(0, 16) + '...',
+      hasChallenge: !!message.challenge
+    });
+
+    // Get our crypto API for encrypting the challenge
+    const cryptoApi = await createCryptoApiFromDefaultKeys(this.instanceId);
+    
+    // Convert CommServer's public key from hex to PublicKey type
+    const { ensurePublicKey } = await import('@refinio/one.core/lib/crypto/encryption.js');
+    const commServerPublicKeyBytes = ensurePublicKey(hexToUint8ArrayWithCheck(message.publicKey));
+    
+    // Decrypt and process the challenge (CommServer sends encrypted challenge)
+    const challengeBytes = hexToUint8ArrayWithCheck(message.challenge);
+    const encryptedResponse = await cryptoApi.encryptAndEmbedNonce(challengeBytes, commServerPublicKeyBytes);
+    const responseHex = uint8arrayToHexString(encryptedResponse);
+
+    // Send authentication response (with encrypted challenge, not signature)
+    const authResponse = {
+      command: 'authentication_response',
+      response: responseHex
+    };
+
+    console.log('[CommServerProtocolHandler] 📤 Sending authentication_response with encrypted challenge');
+    rawConnection.send(JSON.stringify(authResponse));
+
+    // Update connection state
+    this.connections.set(connectionId, {
+      ...this.connections.get(connectionId),
+      state: 'authenticated',
+      remotePublicKey: message.publicKey
+    });
+
+    console.log('[CommServerProtocolHandler] ✅ CommServer authentication completed');
+  }
+
+  /**
+   * Handle communication_request - the initial protocol message
+   * CRITICAL: Must respond with communication_ready, not communication_response
+   */
+  private async handleCommunicationRequest(connectionId: string, message: any, rawConnection: any): Promise<void> {
+    console.log('[CommServerProtocolHandler] 🤝 Handling communication_request:', {
+      connectionId,
+      sourcePublicKey: message.sourcePublicKey?.slice(0, 16) + '...',
+      targetPublicKey: message.targetPublicKey?.slice(0, 16) + '...'
+    });
+
+    // Validate the communication_request format
+    if (!message.sourcePublicKey || !message.targetPublicKey) {
+      throw new Error('Invalid communication_request: missing public keys');
+    }
+
+    // Store connection info
+    this.connections.set(connectionId, {
+      sourcePublicKey: message.sourcePublicKey,
+      targetPublicKey: message.targetPublicKey,
+      rawConnection,
+      state: 'communication_ready_sent'
+    });
+
+    // CRITICAL: Send communication_ready (one.models protocol), not communication_response
+    const readyMessage = {
+      command: 'communication_ready'
+    };
+
+    console.log('[CommServerProtocolHandler] 📤 Sending communication_ready to establish connection');
+    rawConnection.send(JSON.stringify(readyMessage));
+
+    // Emit pairing request for higher-level handling
+    const pairingRequest: PairingRequest = {
           sourcePublicKey: message.sourcePublicKey,
           targetPublicKey: message.targetPublicKey,
-        });
-        break;
-      default:
-        // Ignore other messages like pings for now
-        break;
-    }
+      connectionId
+    };
+
+    console.log('[CommServerProtocolHandler] 🔗 Emitting pairing request event');
+    this.onPairingRequest.emit(pairingRequest);
   }
 
-  private async handleAuthRequest(message: any): Promise<void> {
-    try {
-      if (this.state !== 'registering' || !this.myPersonId || !this.myPublicKey) {
-        throw new Error("Cannot handle auth request in current state or with missing identity.");
-      }
-      this.state = 'authenticating';
-      
-      console.log('[CommServerProtocolHandler] 🔐 Processing authentication challenge...');
-      console.log('[CommServerProtocolHandler] 🔍 Challenge length:', message.challenge?.length);
-      console.log('[CommServerProtocolHandler] 🔍 CommServer public key:', message.publicKey?.slice(0, 16) + '...');
-      
-      // Get the local instance for crypto API
-      const instanceId = await getLocalInstanceOfPerson(this.myPersonId);
-      if (!instanceId) {
-        throw new Error("Cannot find local instance for person");
+  /**
+   * Handle authentication_token - part of the pairing protocol
+   */
+  private async handleAuthenticationToken(connectionId: string, message: any, rawConnection: any): Promise<void> {
+    console.log('[CommServerProtocolHandler] 🔐 Handling authentication_token:', {
+      connectionId,
+      hasToken: !!message.token
+    });
+
+    const connectionInfo = this.connections.get(connectionId);
+    if (!connectionInfo) {
+      throw new Error(`No connection info found for ${connectionId}`);
       }
       
-      // Get crypto API for challenge decryption
-      const cryptoApi = await createCryptoApiFromDefaultKeys(instanceId);
-      console.log('[CommServerProtocolHandler] 🔑 Crypto API created successfully');
-      
-      // Import hex conversion and crypto functions
-      const { hexToUint8Array } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
-      const { ensurePublicKey } = await import('@refinio/one.core/lib/crypto/encryption.js');
-      
-      // Decrypt the challenge using our private key
-      const challengeBytes = hexToUint8Array(message.challenge);
-      console.log('[CommServerProtocolHandler] 🔍 Challenge bytes length:', challengeBytes.length);
-      
-      // Get CommServer's public key for decryption
-      const commServerPublicKeyBytes = ensurePublicKey(hexToUint8Array(message.publicKey));
-      
-      const decryptedChallenge = await cryptoApi.decryptWithEmbeddedNonce(challengeBytes, commServerPublicKeyBytes);
-      console.log('[CommServerProtocolHandler] 🔓 Challenge decrypted successfully');
-      console.log('[CommServerProtocolHandler] 🔍 Decrypted challenge length:', decryptedChallenge.length);
-      
-      // CRITICAL: Apply bit negation (XOR with 0xFF) - CommServer security requirement
-      const processedChallenge = new Uint8Array(decryptedChallenge.length);
-      for (let i = 0; i < decryptedChallenge.length; i++) {
-        processedChallenge[i] = decryptedChallenge[i] ^ 0xFF;
-      }
-      console.log('[CommServerProtocolHandler] 🔄 Applied bit negation to challenge (CommServer security requirement)');
-      console.log('[CommServerProtocolHandler] 🔍 Processed challenge length:', processedChallenge.length);
-      
-      // CRITICAL FIX: ENCRYPT the processed challenge with CommServer's public key
-      console.log('[CommServerProtocolHandler] 🔐 ENCRYPTING processed challenge with CommServer public key...');
-      const encryptedResponse = await cryptoApi.encryptAndEmbedNonce(processedChallenge, commServerPublicKeyBytes);
-      console.log('[CommServerProtocolHandler] ✅ Challenge encrypted successfully');
-      console.log('[CommServerProtocolHandler] 🔍 Encrypted response length:', encryptedResponse.length);
-      
-      // Convert encrypted response to hex for transmission
-      const responseHex = uint8arrayToHexString(encryptedResponse);
-      console.log('[CommServerProtocolHandler] 🔄 Sending encrypted authentication response...');
-      
-      // CRITICAL FIX: Send as 'response' field, not 'challenge'
-      this.sendMessage({ 
-        command: 'authentication_response', 
-        response: responseHex 
-      });
-      
-      console.log('[CommServerProtocolHandler] ✅ Authentication response sent successfully');
-    } catch (error) {
-      console.error('[CommServerProtocolHandler] ❌ Authentication failed:', error);
-      this.onError.emit(error instanceof Error ? error : new Error(String(error)));
-    }
+    // Store the authentication token
+    connectionInfo.authenticationToken = message.token;
+    connectionInfo.state = 'authentication_received';
+
+    console.log('[CommServerProtocolHandler] ✅ Authentication token received and stored');
   }
 
-  private sendMessage(message: any): void {
-    console.log('[CommServerProtocolHandler] 📤 sendMessage() called');
-    console.log('[CommServerProtocolHandler] 🔍 Raw connection available:', !!this.rawConnection);
-    console.log('[CommServerProtocolHandler] 🔍 Message:', message);
+  /**
+   * Handle identity exchange - part of the pairing protocol
+   */
+  private async handleIdentityExchange(connectionId: string, message: any, rawConnection: any): Promise<void> {
+    console.log('[CommServerProtocolHandler] 👤 Handling identity exchange:', {
+      connectionId,
+      hasIdentity: !!message.obj
+    });
+
+    const connectionInfo = this.connections.get(connectionId);
+    if (!connectionInfo) {
+      throw new Error(`No connection info found for ${connectionId}`);
+    }
+
+    // Store the remote identity
+    connectionInfo.remoteIdentity = message.obj;
+    connectionInfo.state = 'identity_received';
+
+    console.log('[CommServerProtocolHandler] ✅ Remote identity received and stored');
+      
+    // Connection is now fully established
+    this.onConnectionEstablished.emit(connectionId);
+  }
+
+  /**
+   * Close a connection
+   */
+  async closeConnection(connectionId: string, reason?: string): Promise<void> {
+    console.log('[CommServerProtocolHandler] 🔌 Closing connection:', { connectionId, reason });
     
-    if (!this.rawConnection) {
-      const error = new Error("CommServer connection is not available.");
-      console.error('[CommServerProtocolHandler] ❌ Cannot send message:', error.message);
-      this.onError.emit(error);
-      return;
+    const connectionInfo = this.connections.get(connectionId);
+    if (connectionInfo?.rawConnection) {
+      connectionInfo.rawConnection.close(reason);
     }
     
-    try {
-      const messageStr = JSON.stringify(message);
-      console.log('[CommServerProtocolHandler] ✅ Sending message via rawConnection:', messageStr);
-      this.rawConnection.send(messageStr);
-      console.log('[CommServerProtocolHandler] ✅ Message sent successfully');
-    } catch (error) {
-      console.error('[CommServerProtocolHandler] ❌ Failed to send message:', error);
-      this.onError.emit(error instanceof Error ? error : new Error(String(error)));
+    this.connections.delete(connectionId);
+    this.onConnectionClosed.emit(connectionId, reason);
     }
+    
+  /**
+   * Get connection information
+   */
+  getConnection(connectionId: string): any {
+    return this.connections.get(connectionId);
   }
 
-  public shutdown(): void {
-    if (this.rawConnection && this.rawConnection.readyState === WebSocket.OPEN) {
-      this.rawConnection.close();
+  /**
+   * Get all active connections
+   */
+  getAllConnections(): Map<string, any> {
+    return new Map(this.connections);
+  }
+
+  /**
+   * Shutdown the protocol handler
+   */
+  async shutdown(): Promise<void> {
+    console.log('[CommServerProtocolHandler] 🛑 Shutting down...');
+    this.isShuttingDown = true;
+    
+    // Close all connections
+    for (const [connectionId] of this.connections) {
+      await this.closeConnection(connectionId, 'Shutdown');
     }
+    
+    this.connections.clear();
+    console.log('[CommServerProtocolHandler] ✅ Shutdown complete');
   }
 } 

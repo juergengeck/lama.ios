@@ -148,7 +148,9 @@ import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/cry
 // import { diagnoseUDPModule } from '@src/UDPDirectModule';
 // Only import as a type
 import type { Model } from '@refinio/one.models/lib/models/Model';
-import { AppModel } from '../models/AppModel';
+// Dynamic import AppModel to prevent early platform checks
+// import { AppModel } from '../models/AppModel';
+import type { AppModel } from '../models/AppModel';
 import { LLMManager } from '@src/models/ai/LLMManager';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
@@ -156,7 +158,7 @@ import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
 import { createError } from '@refinio/one.core/lib/errors.js';
 import { APP_CONFIG } from '@src/config/app';
-import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser.js';
+import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
 // Only import as a type
 import type { OEvent } from '@refinio/one.models/lib/misc/OEvent';
 import { onUnversionedObj } from '@refinio/one.core/lib/storage-unversioned-objects';
@@ -432,8 +434,9 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
             console.log('[Initialization] 🔍 CommServerManager state:');
             console.log('[Initialization] 🔍   - CommServerManager initialized:', !!commServerManager);
             const stats = commServerManager.getStats();
-            console.log('[Initialization] 🔍   - CommServer connections:', stats.commServerConnections);
-            console.log('[Initialization] 🔍   - Total connections:', stats.totalConnections);
+            console.log('[Initialization] 🔍   - CommServer connections:', stats.connections);
+            console.log('[Initialization] 🔍   - Total connections:', stats.connections);
+            console.log('[Initialization] 🔍   - Authenticated connections:', stats.authenticated);
             console.log('[Initialization] ✅ CommServerManager is ready');
             console.log('[Initialization] ✅ lama should be able to receive CommServer connections');
             
@@ -559,6 +562,17 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
     throw new Error('Authenticator instance is required');
   }
   
+  // Ensure one.core platform is loaded before using any one.core functionality
+  console.log('[initModel] Ensuring one.core platform is loaded...');
+  try {
+    const { ensurePlatformLoaded } = await import('@refinio/one.core/lib/system/platform.js');
+    await ensurePlatformLoaded();
+    console.log('[initModel] ✅ one.core platform loaded successfully');
+  } catch (error) {
+    console.error('[initModel] ❌ Failed to ensure one.core platform is loaded:', error);
+    throw error; // This is critical for one.core functionality
+  }
+  
   console.log('[initModel] Creating LeuteModel...');
   const leuteModel = new LeuteModel(COMMSERVER_URL, true);
   
@@ -569,13 +583,16 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
   const channelManager = createChannelManager(leuteModel);
 
   console.log('[initModel] Creating AppModel...');
+  // Dynamic import AppModel to prevent early platform checks
+  const { AppModel } = await import('../models/AppModel');
   const model = new AppModel(COMMSERVER_URL, leuteModel, channelManager); 
   model.setAuth(auth);
 
-  console.log('[initModel] Registering model...');
-  ModelService.setModel(model);
+  console.log('[initModel] Initializing AppModel...');
+  await model.init();
 
-  console.log('[initModel] AppModel created and registered - initialization will happen after login completes');
+  console.log('[initModel] Registering AppModel with ModelService...');
+  ModelService.setModel(model);
 
   console.log('[initModel] Registering services...');
   registerServices(model);
@@ -584,7 +601,7 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
   console.log('[initModel] Setting up network state synchronization...');
   model.setupNetworkStateSynchronization();
 
-  console.log('[initModel] Complete.');
+  console.log('[initModel] ✅ Model initialization complete');
   return model;
 }
 
@@ -660,16 +677,8 @@ export async function initializePlatform(): Promise<void> {
       throw error; // This is critical - WebSocket won't work without this
     }
 
-    // NOW it's safe to call ensurePlatformLoaded after Expo is ready
-    console.log('[Initialization] Ensuring one.core platform is loaded...');
-    try {
-      const { ensurePlatformLoaded } = await import('@refinio/one.core/lib/system/platform.js');
-      await ensurePlatformLoaded();
-      console.log('[Initialization] ✅ one.core platform loaded successfully');
-    } catch (error) {
-      console.error('[Initialization] ❌ Failed to load one.core platform:', error);
-      throw error; // This is critical for one.core functionality
-    }
+    // DON'T call ensurePlatformLoaded() here - it should only be called when we need one.core functionality
+    // The platform modules are loaded but one.core functions should be called later when needed
 
     // Initialize one.core logging after platform is loaded
     console.log('[Initialization] Initializing one.core logging...');

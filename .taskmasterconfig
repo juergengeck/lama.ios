@@ -1,21 +1,21 @@
 {
   "models": {
     "main": {
-      "provider": "anthropic",
-      "modelId": "claude-3-7-sonnet-20250219",
-      "maxTokens": 64000,
+      "provider": "ollama",
+      "modelId": "deepseek-r1:7b",
+      "maxTokens": 8000,
       "temperature": 0.2
     },
     "research": {
-      "provider": "perplexity",
-      "modelId": "sonar-pro",
-      "maxTokens": 8700,
+      "provider": "ollama",
+      "modelId": "qwen2.5:3b",
+      "maxTokens": 4000,
       "temperature": 0.1
     },
     "fallback": {
-      "provider": "anthropic",
-      "modelId": "claude-3-5-sonnet",
-      "maxTokens": 64000,
+      "provider": "ollama",
+      "modelId": "phi4:latest",
+      "maxTokens": 8000,
       "temperature": 0.2
     }
   },
@@ -24,7 +24,7 @@
     "debug": false,
     "defaultSubtasks": 5,
     "defaultPriority": "medium",
-    "projectName": "Task Master",
+    "projectName": "Lama Connection Architecture Cleanup",
     "ollamaBaseUrl": "http://localhost:11434/api",
     "userId": "1234567890"
   }

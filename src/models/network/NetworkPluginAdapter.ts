@@ -33,6 +33,19 @@ export class NetworkPluginAdapter extends ConnectionPlugin {
         this.networkPlugin.onConnectionClosed();
         break;
       case 'message':
+        // Handle ping messages before they reach JSON-parsing plugins
+        if (typeof event.data === 'string' && event.data === 'ping') {
+          console.log(`[NetworkPluginAdapter] 📥 RECV ping - intercepting before JSON plugins`);
+          
+          // Let our NetworkPlugin handle the ping (it will send pong)
+          this.networkPlugin.onMessage(event.data);
+          
+          // Return null to stop the ping message from propagating to other plugins
+          // This prevents JSON-parsing plugins from trying to parse "ping" as JSON
+          return null;
+        }
+        
+        // For all other messages, let our NetworkPlugin handle them
         this.networkPlugin.onMessage(event.data);
         break;
     }
