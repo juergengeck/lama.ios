@@ -165,6 +165,12 @@ export class NetworkPlugin {
     // For now, NetworkPlugin doesn't need to store identity since CommServerManager handles it
   }
 
+  setMessageHandler(handler: (message: any, connectionId: string) => void): void {
+    console.log(`[NetworkPlugin] 📨 Message handler set: ${typeof handler}`);
+    // Store message handler for routing incoming messages
+    // For now, NetworkPlugin doesn't need to store the handler since CommServerManager handles message routing
+  }
+
   sendMessage(message: any): void {
     this.sendMessageInternal(message);
   }
