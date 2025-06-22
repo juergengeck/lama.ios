@@ -28,26 +28,32 @@ const includeIfExists = (dirPath) => {
 // Get the default Expo configuration
 const config = getDefaultConfig(projectRoot);
 
-// Configure resolver for workspace packages
+// Configure resolver for workspace packages and Node.js compatibility
+config.resolver.extraNodeModules = {
+  ...config.resolver.extraNodeModules,
+  '@app': path.resolve(projectRoot, 'app'),
+  '@src': path.resolve(projectRoot, 'src'),
+  '@': path.resolve(projectRoot, 'src'),
+  // Prevent Node.js packages from being bundled - use platform abstractions instead
+  'ws': false, // Use one.core WebSocket platform abstraction
+  'url': false, // Use React Native URL implementation
+  'fs': false, // Not available in React Native
+  'path': false, // Use React Native path implementation
+  'crypto': false, // Use one.core crypto platform abstraction
+};
+
+// Only add workspace packages if they exist
+if (hasWorkspaceOneCore) {
+  config.resolver.extraNodeModules['@refinio/one.core'] = path.resolve(workspaceRoot, 'one.core');
+}
+if (hasWorkspaceOneModels) {
+  config.resolver.extraNodeModules['@refinio/one.models'] = path.resolve(workspaceRoot, 'one.models');
+}
+if (hasWorkspaceIsomorphicGecko) {
+  config.resolver.extraNodeModules['isomorphic-gecko'] = path.resolve(workspaceRoot, 'isomorphic-gecko');
+}
+
 if (hasWorkspaceOneCore || hasWorkspaceOneModels || hasWorkspaceIsomorphicGecko) {
-  config.resolver.extraNodeModules = {
-    ...config.resolver.extraNodeModules,
-    '@app': path.resolve(projectRoot, 'app'),
-    '@src': path.resolve(projectRoot, 'src'),
-    '@': path.resolve(projectRoot, 'src'),
-  };
-
-  // Only add workspace packages if they exist
-  if (hasWorkspaceOneCore) {
-    config.resolver.extraNodeModules['@refinio/one.core'] = path.resolve(workspaceRoot, 'one.core');
-  }
-  if (hasWorkspaceOneModels) {
-    config.resolver.extraNodeModules['@refinio/one.models'] = path.resolve(workspaceRoot, 'one.models');
-  }
-  if (hasWorkspaceIsomorphicGecko) {
-    config.resolver.extraNodeModules['isomorphic-gecko'] = path.resolve(workspaceRoot, 'isomorphic-gecko');
-  }
-
   // Add workspace folders to watch list
   config.watchFolders = [
     ...config.watchFolders || [],

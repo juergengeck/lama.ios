@@ -155,6 +155,16 @@ export class NetworkPlugin {
     this.adoptConnectionWhenReady();
   }
 
+  setIdentity(identity: { personId: string; publicKey: string; instanceId?: string }): void {
+    console.log(`[NetworkPlugin] 🔑 Identity set: ${JSON.stringify({
+      hasPersonId: !!identity.personId,
+      hasPublicKey: !!identity.publicKey,
+      hasInstanceId: !!identity.instanceId
+    })}`);
+    // Store identity for potential future use
+    // For now, NetworkPlugin doesn't need to store identity since CommServerManager handles it
+  }
+
   sendMessage(message: any): void {
     this.sendMessageInternal(message);
   }
