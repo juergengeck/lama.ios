@@ -2615,6 +2615,11 @@ export class AppModel implements Model {
         await this.transportManager.registerTransport(this.commServerTransport);
         console.log('[AppModel] ✅ CommServerTransport registered with TransportManager');
         
+        // CRITICAL FIX: Initialize all transports AFTER registering them
+        console.log('[AppModel] Initializing all registered transports...');
+        await this.transportManager.initializeAllTransports();
+        console.log('[AppModel] ✅ All transports initialized and connected');
+        
         // Set identity on NetworkPlugin
         console.log('[AppModel] Setting identity on NetworkPlugin...');
         this.networkPlugin.setIdentity(publicKey!, personId);

@@ -60,7 +60,7 @@ export class TransportManager implements ITransportManager {
    */
   async init(): Promise<void> {
     console.log('[TransportManager] Initializing TransportManager');
-    await this.initializeAllTransports();
+    // NOTE: initializeAllTransports() is now called manually by AppModel after registering transports
     this.setupPairingSupport();
     console.log('[TransportManager] ✅ TransportManager initialized successfully');
   }
