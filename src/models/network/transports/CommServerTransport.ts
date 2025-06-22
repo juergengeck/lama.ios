@@ -70,10 +70,23 @@ export class CommServerTransport implements ITransport {
 
       console.log('[CommServerTransport] CommServerManager verification complete');
       
-      this.isInitialized = true;
-      this.updateStatus(TransportStatus.READY);
+      // CRITICAL FIX: Actually establish the NetworkPlugin connection to CommServer
+      console.log('[CommServerTransport] Establishing NetworkPlugin connection to CommServer...');
       
-      console.log('[CommServerTransport] ✅ CommServer transport initialized successfully');
+      // Get the NetworkPlugin from CommServerManager and connect it
+      const networkPlugin = (this.commServerManager as any).networkPlugin;
+      if (!networkPlugin) {
+        throw new Error('NetworkPlugin not available on CommServerManager');
+      }
+      
+      // Call connect() to establish the WebSocket connection
+      await networkPlugin.connect();
+      console.log('[CommServerTransport] ✅ NetworkPlugin connected to CommServer');
+      
+      this.isInitialized = true;
+      this.updateStatus(TransportStatus.CONNECTED); // Changed from READY to CONNECTED since we're now connected
+      
+      console.log('[CommServerTransport] ✅ CommServer transport initialized and connected successfully');
       
     } catch (error) {
       console.error('[CommServerTransport] ❌ Failed to initialize CommServer transport:', error);
