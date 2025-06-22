@@ -200,36 +200,74 @@ export class ProtocolFlowManager {
 
     // Special handling for communication_request - this is an incoming pairing request
     if (message.command === 'communication_request') {
-      console.log('[ProtocolFlowManager] 🤝 Received communication_request - routing to ConnectionsModel.pairing');
-      console.log(`[ProtocolFlowManager] 🔍   - Source: ${message.sourcePublicKey?.slice(0, 16)}...`);
-      console.log(`[ProtocolFlowManager] 🔍   - Target: ${message.targetPublicKey?.slice(0, 16)}...`);
+      console.log('[ProtocolFlowManager] 🤝 Received communication_request - routing entire connection to ConnectionsModel');
+      console.log('[ProtocolFlowManager] 🔍   - Source:', message.sourcePublicKey.slice(0, 16) + '...');
+      console.log('[ProtocolFlowManager] 🔍   - Target:', message.targetPublicKey.slice(0, 16) + '...');
       
-      // Validate the communication_request
-      if (!message.sourcePublicKey || !message.targetPublicKey) {
-        console.error('[ProtocolFlowManager] ❌ Invalid communication_request: missing public keys');
-        return;
+      // Store peer public key for message routing
+      connectionState.context.peerPublicKey = message.sourcePublicKey;
+      
+      // Send communication_ready response
+      console.log('[ProtocolFlowManager] 📤 SEND MESSAGE DEBUG:');
+      console.log('[ProtocolFlowManager] 📤   - connectionId:', connectionId);
+      console.log('[ProtocolFlowManager] 📤   - message.command: communication_ready');
+      const networkPlugin = this.getAppModel().networkPlugin;
+      const rawConnection = connectionState.context.rawConnection;
+      console.log('[ProtocolFlowManager] 📤   - networkPlugin available:', !!networkPlugin);
+      console.log('[ProtocolFlowManager] 📤   - rawConnection available:', !!rawConnection);
+      
+      console.log('[ProtocolFlowManager] 📤 Sending via NetworkPlugin: communication_ready');
+      // CRITICAL: Send communication_ready as PLAIN JSON, not encrypted
+      // We're still in handshake phase, encryption comes after pairing
+      const readyMessage = { 
+        command: 'communication_ready',
+        sourcePublicKey: message.targetPublicKey, // We become the source
+        targetPublicKey: message.sourcePublicKey  // They become the target
+      };
+      
+      // Send via raw socket to avoid encryption
+      if (rawConnection && rawConnection.readyState === WebSocket.OPEN) {
+        rawConnection.send(JSON.stringify(readyMessage));
+        console.log('[ProtocolFlowManager] ✅ Sent communication_ready as plain JSON');
+      } else {
+        throw new Error('Raw connection not available for communication_ready');
       }
       
-      // Check if the target public key matches ours
-      if (message.targetPublicKey !== connectionState.context.myPublicKey) {
-        console.error('[ProtocolFlowManager] ❌ Invalid communication_request: target public key mismatch');
-        console.error('[ProtocolFlowManager] Expected:', connectionState.context.myPublicKey?.slice(0, 16) + '...');
-        console.error('[ProtocolFlowManager] Received:', message.targetPublicKey?.slice(0, 16) + '...');
-        return;
+      // Set protocol exchange complete flag to prevent further custom handling
+      connectionState.context.protocolExchangeComplete = true;
+      
+      // Route the connection to ConnectionsModel.pairing for standard one.models protocol
+      console.log('[ProtocolFlowManager] 🔄 Routing connection to ConnectionsModel.pairing...');
+      
+      try {
+        // Get the invitation token from CommServerManager
+        const invitationToken = this.commServerManager.getStoredInvitationToken();
+        if (!invitationToken) {
+          throw new Error('No invitation token available for pairing');
+        }
+        
+        console.log('[ProtocolFlowManager] 🔑 Using invitation token for pairing:', invitationToken.slice(0, 16) + '...');
+        
+        // Use ConnectionsModel.pairing.connectUsingInvitation() with the token
+        // This will handle the entire one.models pairing protocol
+        setTimeout(async () => {
+          try {
+            console.log('[ProtocolFlowManager] 🔄 Starting ConnectionsModel.pairing.connectUsingInvitation...');
+            const result = await this.getAppModel().connections.pairing.connectUsingInvitation(invitationToken);
+            console.log('[ProtocolFlowManager] ✅ ConnectionsModel.pairing completed successfully:', result);
+          } catch (pairingError) {
+            console.error('[ProtocolFlowManager] ❌ ConnectionsModel.pairing failed:', pairingError);
+          }
+        }, 100); // Small delay to ensure communication_ready is sent first
+        
+        console.log('[ProtocolFlowManager] ✅ Delegated to ConnectionsModel.pairing');
+        
+      } catch (error) {
+        console.error('[ProtocolFlowManager] ❌ Error routing to ConnectionsModel.pairing:', error);
+        console.error('[ProtocolFlowManager] ❌ Error details:', (error as Error).message);
+        console.error('[ProtocolFlowManager] ❌ Error stack:', (error as Error).stack);
       }
       
-      // Store pairing context
-      connectionState.context.remotePublicKey = message.sourcePublicKey;
-      connectionState.context.targetPublicKey = message.targetPublicKey;
-      
-      // Transition to pairing phase if we're not already there
-      if (connectionState.currentPhase !== 'pairing') {
-        console.log('[ProtocolFlowManager] 🔄 Transitioning from', connectionState.currentPhase, 'to pairing phase');
-        connectionState.currentPhase = 'pairing';
-      }
-
-      // Handle the communication request with proper protocol exchange
-      await this.handleCommunicationRequest(connectionId, message.sourcePublicKey, message.targetPublicKey);
       return;
     }
 
@@ -525,248 +563,6 @@ export class ProtocolFlowManager {
     console.log('[ProtocolFlowManager] ❌ Custom key challenge removed');
     console.log('[ProtocolFlowManager] 🔄 Use ConnectionsModel.pairing instead');
     throw new Error('Custom key challenge removed - use ConnectionsModel.pairing');
-  }
-
-  /**
-   * Handle communication_request and route entire connection to ConnectionsModel
-   */
-  private async handleCommunicationRequest(
-    connectionId: string,
-    sourcePublicKey: string,
-    targetPublicKey: string
-  ): Promise<void> {
-    console.log(`[ProtocolFlowManager] 🤝 Received communication_request - routing entire connection to ConnectionsModel`);
-    console.log(`[ProtocolFlowManager] 🔍   - Source: ${sourcePublicKey.slice(0, 16)}...`);
-    console.log(`[ProtocolFlowManager] 🔍   - Target: ${targetPublicKey.slice(0, 16)}...`);
-    
-    // Send communication_ready response
-    const readyMessage = {
-      command: 'communication_ready',
-      sourcePublicKey: targetPublicKey, // We are the target, so our key becomes source
-      targetPublicKey: sourcePublicKey  // Their key becomes target
-    };
-    
-    // FIXED: Use sendMessage method instead of commServerManager.sendMessage
-    this.sendMessage(connectionId, readyMessage);
-    console.log(`[ProtocolFlowManager] ✅ Sent communication_ready response`);
-    
-    // CRITICAL FIX: Immediately hand off the entire connection to ConnectionsModel
-    // This allows ConnectionsModel to handle the subsequent 72-byte binary message
-    const appModel = this.getAppModel();
-    
-    console.log('[ProtocolFlowManager] 🔍 DEBUGGING ConnectionsModel structure:');
-    console.log('[ProtocolFlowManager] 🔍   - appModel.connections exists:', !!appModel?.connections);
-    console.log('[ProtocolFlowManager] 🔍   - appModel.connections type:', typeof appModel?.connections);
-    if (appModel?.connections) {
-      console.log('[ProtocolFlowManager] 🔍   - connections properties:', Object.keys(appModel.connections));
-      console.log('[ProtocolFlowManager] 🔍   - onUnknownConnection exists:', !!appModel.connections.onUnknownConnection);
-      console.log('[ProtocolFlowManager] 🔍   - onUnknownConnection type:', typeof appModel.connections.onUnknownConnection);
-      console.log('[ProtocolFlowManager] 🔍   - leuteConnectionsModule exists:', !!appModel.connections.leuteConnectionsModule);
-      if (appModel.connections.leuteConnectionsModule) {
-        console.log('[ProtocolFlowManager] 🔍   - leuteConnectionsModule properties:', Object.keys(appModel.connections.leuteConnectionsModule));
-      }
-    }
-    
-    if (appModel?.connections?.onUnknownConnection) {
-      console.log('[ProtocolFlowManager] 🔄 Handing off entire connection to ConnectionsModel...');
-      
-      const connectionState = this.activeConnections.get(connectionId);
-      if (connectionState?.context.rawConnection) {
-        try {
-          // Create a connection wrapper that matches one.models expectations
-          // This needs to implement the interface expected by PairingManager.acceptInvitation()
-          const messageQueue: any[] = [];
-          const messageListeners = new Map<string, Function[]>();
-          
-          const connectionWrapper = {
-            id: connectionId,
-            send: (data: any) => {
-              console.log(`[ConnectionWrapper] Sending data: ${typeof data === 'string' ? 'JSON' : 'Binary'}`);
-              if (connectionState.context.networkPlugin) {
-                // Use NetworkPlugin for proper encryption handling
-                if (typeof data === 'string') {
-                  connectionState.context.networkPlugin.sendMessage(JSON.parse(data));
-                } else {
-                  connectionState.context.networkPlugin.sendBinaryMessage(connectionId, data);
-                }
-              } else {
-                // Fallback to raw connection
-                connectionState.context.rawConnection.send(data);
-              }
-            },
-            close: (reason?: string) => {
-              console.log(`[ConnectionWrapper] Closing connection ${connectionId}${reason ? ': ' + reason : ''}`);
-              connectionState.context.rawConnection.close();
-            },
-            remoteAddress: connectionState.context.remoteAddress || 'unknown',
-            isConnected: true,
-            
-            // CRITICAL: Implement promisePlugin() interface required by one.models
-            promisePlugin: () => ({
-              waitForJSONMessageWithType: async (command: string, typeField: string = 'command') => {
-                console.log(`[ConnectionWrapper] Waiting for JSON message with ${typeField}=${command}`);
-                
-                // Check if we already have a matching message in the queue
-                const existingIndex = messageQueue.findIndex(msg => msg && msg[typeField] === command);
-                if (existingIndex !== -1) {
-                  const message = messageQueue.splice(existingIndex, 1)[0];
-                  console.log(`[ConnectionWrapper] Found queued message for ${command}:`, message);
-                  return message;
-                }
-                
-                // Wait for a new message
-                return new Promise((resolve, reject) => {
-                  const timeout = setTimeout(() => {
-                    reject(new Error(`Timeout waiting for message with ${typeField}=${command}`));
-                  }, 30000); // 30 second timeout
-                  
-                  const listener = (message: any) => {
-                    if (message && message[typeField] === command) {
-                      clearTimeout(timeout);
-                      const listeners = messageListeners.get(command) || [];
-                      const index = listeners.indexOf(listener);
-                      if (index > -1) {
-                        listeners.splice(index, 1);
-                      }
-                      console.log(`[ConnectionWrapper] Received expected message for ${command}:`, message);
-                      resolve(message);
-                    }
-                  };
-                  
-                  if (!messageListeners.has(command)) {
-                    messageListeners.set(command, []);
-                  }
-                  messageListeners.get(command)!.push(listener);
-                });
-              }
-            }),
-            
-            // Method to inject messages from NetworkPlugin
-            _injectMessage: (message: any) => {
-              console.log(`[ConnectionWrapper] Injecting message:`, message);
-              
-              // Check if any listeners are waiting for this message
-              let handled = false;
-              if (message && message.command) {
-                const listeners = messageListeners.get(message.command);
-                if (listeners && listeners.length > 0) {
-                  const listener = listeners.shift(); // Take the first listener
-                  listener!(message);
-                  handled = true;
-                }
-              }
-              
-              // If no listener handled it, queue it for later
-              if (!handled) {
-                messageQueue.push(message);
-                console.log(`[ConnectionWrapper] Queued message for later processing:`, message);
-              }
-            },
-            
-            // Add additional methods that ConnectionsModel might expect
-            on: (event: string, callback: Function) => {
-              console.log(`[ConnectionWrapper] Event listener added: ${event}`);
-              // Forward events from the raw connection if needed
-              if (connectionState.context.rawConnection.on) {
-                connectionState.context.rawConnection.on(event, callback);
-              }
-            },
-            off: (event: string, callback: Function) => {
-              console.log(`[ConnectionWrapper] Event listener removed: ${event}`);
-              if (connectionState.context.rawConnection.off) {
-                connectionState.context.rawConnection.off(event, callback);
-              }
-            }
-          };
-          
-          // Get identity information for the handoff
-          const myPersonId = connectionState.context.myPersonId;
-          const myInstanceId = connectionState.context.myInstanceId;
-          
-          console.log('[ProtocolFlowManager] 🔄 Calling leuteConnectionsModule.onUnknownConnection for connection handoff...');
-          console.log('[ProtocolFlowManager] 🔍   - myPersonId:', myPersonId?.slice(0, 16) + '...');
-          console.log('[ProtocolFlowManager] 🔍   - myInstanceId:', myInstanceId?.slice(0, 16) + '...');
-          console.log('[ProtocolFlowManager] 🔍   - connectionWrapper id:', connectionWrapper.id);
-          console.log('[ProtocolFlowManager] 🔍   - About to perform person/instance exchange (like LeuteConnectionsModule.acceptConnectionViaCatchAll)');
-          
-          try {
-            // CRITICAL: Before calling ConnectionsModel.onUnknownConnection, we must perform
-            // the person/instance exchange protocol that handles the 72-byte binary message.
-            // This replicates LeuteConnectionsModule.acceptConnectionViaCatchAll() behavior.
-            
-            console.log('[ProtocolFlowManager] 🔄 Step 1: Person ID verification and exchange');
-            // @ts-ignore - JavaScript import from one.models
-            const { verifyAndExchangePersonId } = await import('@refinio/one.models/lib/misc/ConnectionEstablishment/protocols/ExchangePersonIds.js');
-            const personInfo = await verifyAndExchangePersonId(
-              appModel.leuteModel, 
-              connectionWrapper, 
-              myPersonId, 
-              true, // initiatedLocally = true (browser expects us to respond to challenge first)
-              null   // matchRemotePersonId = null (unknown person)
-            );
-            
-            console.log('[ProtocolFlowManager] ✅ Person ID exchange complete:', {
-              isNew: personInfo.isNew,
-              personId: personInfo.personId?.slice(0, 16) + '...'
-            });
-            
-            console.log('[ProtocolFlowManager] 🔄 Step 2: Instance ID exchange');
-            // @ts-ignore - JavaScript import from one.models
-            const { exchangeInstanceIdObjects } = await import('@refinio/one.models/lib/misc/ConnectionEstablishment/protocols/ExchangeInstanceIds.js');
-            const instanceInfo = await exchangeInstanceIdObjects(connectionWrapper, myInstanceId);
-            
-            console.log('[ProtocolFlowManager] ✅ Instance ID exchange complete:', {
-              remoteInstanceId: instanceInfo.remoteInstanceId?.slice(0, 16) + '...'
-            });
-            
-            console.log('[ProtocolFlowManager] 🔄 Step 3: Calling ConnectionsModel.onUnknownConnection with resolved IDs');
-            
-            // Now call ConnectionsModel.onUnknownConnection with the resolved person/instance IDs
-            const result = await appModel.connections.onUnknownConnection(
-              connectionWrapper,
-              myPersonId,
-              myInstanceId,
-              personInfo.personId,     // Now we know the remote person ID
-              instanceInfo.remoteInstanceId, // Now we know the remote instance ID
-              false, // isOutgoing = false (this is an incoming connection)
-              'pairing' // connectionRoutesGroupName
-            );
-            
-            console.log('[ProtocolFlowManager] ✅ ConnectionsModel.onUnknownConnection completed, result:', result);
-            console.log('[ProtocolFlowManager] ✅ Full person/instance exchange and pairing handoff complete');
-          } catch (handoffError) {
-            console.error('[ProtocolFlowManager] ❌ onUnknownConnection call failed:', handoffError);
-            console.error('[ProtocolFlowManager] ❌ Error details:', (handoffError as Error).message);
-            console.error('[ProtocolFlowManager] ❌ Error stack:', (handoffError as Error).stack);
-            throw handoffError;
-          }
-          
-          // Store the connection wrapper for message routing
-          const context = this.activeConnections.get(connectionId)?.context;
-          if (context) {
-            context.protocolExchangeComplete = true;
-            context.connectionWrapper = connectionWrapper; // Store for message injection
-          }
-          
-        } catch (error) {
-          console.error('[ProtocolFlowManager] ❌ Error handing off connection to ConnectionsModel:', error);
-        }
-      } else {
-        console.error('[ProtocolFlowManager] ❌ No raw connection available for handoff to ConnectionsModel');
-      }
-    } else {
-      console.error('[ProtocolFlowManager] ❌ ConnectionsModel.onUnknownConnection not available');
-      console.log('[ProtocolFlowManager] 🔍 Available connections methods:', Object.keys(appModel?.connections || {}));
-      
-      // Fallback: Route through CommServerManager (old approach)
-      if (this.commServerManager) {
-        this.commServerManager.routePairingToConnectionsModel({
-          connectionId,
-          sourcePublicKey,
-          targetPublicKey
-        });
-      }
-    }
   }
 
   /**
