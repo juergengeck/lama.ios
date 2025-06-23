@@ -5,6 +5,7 @@
 
 #import <Foundation/Foundation.h>
 #import <React/RCTBridgeModule.h>
+#import <React/RCTEventEmitter.h>
 #import <ReactCommon/RCTTurboModule.h>
 
 // Forward declaration for C++ implementation
@@ -17,7 +18,7 @@ NS_ASSUME_NONNULL_BEGIN
 /**
  * TurboModule provider for UDPDirectModule C++ implementation with EventEmitter support
  */
-@interface UDPDirectModuleTurboProvider : NSObject <RCTBridgeModule, RCTTurboModule>
+@interface UDPDirectModuleTurboProvider : RCTEventEmitter <RCTTurboModule>
 
 // Store reference to the C++ implementation for delegation
 @property (nonatomic) std::shared_ptr<facebook::react::UDPDirectModuleCxxImpl> cppDelegate;

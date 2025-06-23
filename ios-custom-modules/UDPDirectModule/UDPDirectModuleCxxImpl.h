@@ -54,10 +54,20 @@ public:
     
     // Test method for debugging
     jsi::Value testMethod(jsi::Runtime &rt);
+    
+    // Event emission method for TurboModule events  
+    void emitDeviceEvent(const std::string& eventName, const std::function<void(jsi::Runtime& rt, jsi::Object& eventData)>& eventDataBuilder);
+    
+    // Simplified event emission for testing - just logs events
+    void logEvent(const std::string& eventName, const std::string& data);
 
 private:
     void* socketManager_; // Opaque pointer to UDPSocketManager to avoid Objective-C++ mixing
     bool isBeingDestroyed_; // Flag to prevent callbacks during destruction
+    std::shared_ptr<CallInvoker> jsInvoker_; // JSI invoker for thread-safe JavaScript calls
+    
+    // Event listener registry
+    std::map<std::string, int> eventListenerCounts_;
     
     // Helper methods
 #ifdef __OBJC__

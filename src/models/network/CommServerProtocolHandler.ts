@@ -61,11 +61,20 @@ export class CommServerProtocolHandler {
       if (message.command === 'authentication_request') {
         await this.handleAuthenticationRequest(connectionId, message, rawConnection);
       } else if (message.command === 'communication_request') {
-        await this.handleCommunicationRequest(connectionId, message, rawConnection);
+        console.log('[CommServerProtocolHandler] 🚫 PAIRING PROTOCOL DETECTED - Should be handled by ConnectionsModel');
+        console.log('[CommServerProtocolHandler] ✅ Letting ConnectionsModel handle pure one.models pairing protocol');
+        // Do NOT handle communication_request - let ConnectionsModel handle it
+        return;
       } else if (message.command === 'authentication_token') {
-        await this.handleAuthenticationToken(connectionId, message, rawConnection);
+        console.log('[CommServerProtocolHandler] 🚫 PAIRING MESSAGE - Should be handled by ConnectionsModel');
+        console.log('[CommServerProtocolHandler] ✅ Letting ConnectionsModel handle authentication_token');
+        // Do NOT handle authentication_token - let ConnectionsModel handle it
+        return;
       } else if (message.command === 'identity') {
-        await this.handleIdentityExchange(connectionId, message, rawConnection);
+        console.log('[CommServerProtocolHandler] 🚫 PAIRING MESSAGE - Should be handled by ConnectionsModel');
+        console.log('[CommServerProtocolHandler] ✅ Letting ConnectionsModel handle identity exchange');
+        // Do NOT handle identity - let ConnectionsModel handle it
+        return;
       } else {
         console.warn('[CommServerProtocolHandler] ⚠️ Unknown message command:', message.command);
       }

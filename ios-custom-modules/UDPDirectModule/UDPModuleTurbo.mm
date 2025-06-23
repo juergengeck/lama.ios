@@ -14,122 +14,83 @@ using namespace facebook::jsi;
 using namespace facebook::react;
 
 @implementation UDPDirectModuleTurboProvider
+{
+  NSInteger _listenerCount;
+}
+
+// Inherit from RCTEventEmitter to leverage built-in event infrastructure
+// NOTE: RCTEventEmitter already conforms to RCTBridgeModule
 
 RCT_EXPORT_MODULE(UDPDirectModule);
 
-// Required by RCTBridgeModule protocol
+// RCTEventEmitter subclasses usually require main-queue setup for safe observer registration
 + (BOOL)requiresMainQueueSetup {
     return NO;
 }
 
+#pragma mark - Lifecycle / Observing
+
 - (instancetype)init {
     self = [super init];
     if (self) {
-        // Note: C++ implementation will be created in getTurboModule with proper jsInvoker
+        NSLog(@"[UDPDirectModuleTurboProvider] Initialised and listening for UDP events");
         // Listen for NSNotificationCenter events from UDPDirectModuleCxxImpl
         [[NSNotificationCenter defaultCenter] addObserver:self
                                                  selector:@selector(handleUDPEvent:)
                                                      name:@"RNUDPModuleEvent"
                                                    object:nil];
-        NSLog(@"[UDPDirectModuleTurboProvider] Initialized and listening for UDP events");
     }
     return self;
 }
 
 - (void)dealloc {
+    NSLog(@"[UDPDirectModuleTurboProvider] Deallocating and removing observer");
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 
-- (void)handleUDPEvent:(NSNotification *)notification {
-    NSDictionary *userInfo = notification.userInfo;
-    if (userInfo && userInfo[@"eventName"]) {
-        NSString *eventName = userInfo[@"eventName"];
-        NSLog(@"[UDPDirectModuleTurboProvider] Emitting %@ event to React Native: %@", eventName, userInfo);
-        
-        // Use the EventEmitter callback for proper event emission
-        [self emitEvent:eventName withData:userInfo];
-    }
-}
+#pragma mark - RCTEventEmitter
 
-#pragma mark - Event Emission Helper
-
-/**
- * Helper method to emit events using the EventEmitterCallback
- */
-- (void)emitEvent:(NSString *)eventName withData:(NSDictionary *)data {
-    NSLog(@"[UDPDirectModule] Emitting event: %@ with data: %@", eventName, data);
-    
-    // For TurboModules, we need to emit events via the DeviceEventEmitter
-    // Get the bridge instance from the module registry
-    dispatch_async(dispatch_get_main_queue(), ^{
-        // Use RCTDeviceEventEmitter to send events to JavaScript
-        [[NSNotificationCenter defaultCenter] postNotificationName:@"RCTDeviceEventEmitterEmitEvent"
-                                                            object:nil
-                                                          userInfo:@{
-                                                              @"name": eventName,
-                                                              @"body": data
-                                                          }];
-        
-        NSLog(@"[UDPDirectModule] Event %@ posted to RCTDeviceEventEmitter", eventName);
-    });
-}
-
-/**
- * Legacy bridge event emission support (for bridge compatibility)
- */
-- (void)sendEventWithName:(NSString *)eventName body:(id)body {
-    if (body) {
-        [self emitEvent:eventName withData:body];
-    }
-}
-
-/**
- * Required EventEmitter support method
- */
 - (NSArray<NSString *> *)supportedEvents {
     return @[@"message", @"error", @"close"];
 }
 
-#pragma mark - TurboModule Protocol Implementation
+- (void)startObserving {
+    _listenerCount++;
+    NSLog(@"[UDPDirectModuleTurboProvider] startObserving, listeners: %ld", (long)_listenerCount);
+}
 
-// NOTE: The actual TurboModule methods are implemented in the C++ layer (UDPDirectModuleCxxImpl)
-// The generated JSI bridge (NativeUdpModuleSpecJSI) automatically forwards calls from JavaScript
-// directly to the C++ implementation. These stub methods should not be called.
+- (void)stopObserving {
+    _listenerCount--;
+    if (_listenerCount < 0) {
+      _listenerCount = 0;
+    }
+    NSLog(@"[UDPDirectModuleTurboProvider] stopObserving, listeners: %ld", (long)_listenerCount);
+}
 
-// All UDP method implementations are in the C++ layer (UDPDirectModuleCxxImpl.mm)
-// The TurboModule system automatically bridges JavaScript calls to C++ via the generated JSI layer
+#pragma mark - Event Handling
 
-// Event listener methods are also implemented in the C++ layer
+- (void)handleUDPEvent:(NSNotification *)notification {
+    if (_listenerCount == 0) {
+        NSLog(@"[UDPDirectModuleTurboProvider] No listeners, dropping event: %@", notification.userInfo[@"eventName"]);
+        return;
+    }
 
-#pragma mark - TurboModule Registration
+    NSDictionary *userInfo = notification.userInfo;
+    NSString *eventName = userInfo[@"eventName"];
+    id eventData = userInfo[@"eventData"];
+
+    if (eventName) {
+        [self sendEventWithName:eventName body:eventData];
+    }
+}
+
+#pragma mark - RCTTurboModule
 
 - (std::shared_ptr<facebook::react::TurboModule>)getTurboModule:(const facebook::react::ObjCTurboModule::InitParams &)params {
-    RCTLogInfo(@"UDPDirectModuleTurboProvider: getTurboModule called for module: %s", params.moduleName.c_str());
-
-    if (strcmp(params.moduleName.c_str(), "UDPDirectModule") != 0) {
-        RCTLogError(@"UDPDirectModuleTurboProvider: Requested module name '%s' does not match expected 'UDPDirectModule'.", params.moduleName.c_str());
-        return nullptr;
-    }
-
-    @try {
-        RCTLogInfo(@"UDPDirectModuleTurboProvider: Creating C++ TurboModule directly (no Objective-C delegate).");
-        // Return the C++ TurboModule directly - this will handle all JSI bridging
-        // JavaScript → JSI → C++ implementation directly
-        auto cxxModule = std::shared_ptr<facebook::react::UDPDirectModuleCxxImpl>(
-            new facebook::react::UDPDirectModuleCxxImpl(params.jsInvoker)
-        );
-        _cppDelegate = cxxModule;
-        
-        RCTLogInfo(@"UDPDirectModuleTurboProvider: C++ TurboModule created successfully.");
-        return cxxModule;
-    } @catch (NSException *exception) {
-        RCTLogError(@"UDPDirectModuleTurboProvider: Exception creating C++ TurboModule: %@ - %@", 
-                    exception.name, exception.reason);
-        return nullptr;
-    } @catch (...) {
-        RCTLogError(@"UDPDirectModuleTurboProvider: Unknown C++ exception creating C++ TurboModule.");
-        return nullptr;
-    }
+    NSLog(@"[UDPDirectModuleCxxImpl] Lightweight TurboModule initialization - deferring resource allocation");
+    auto cxxModule = std::make_shared<facebook::react::UDPDirectModuleCxxImpl>(params.jsInvoker);
+    self.cppDelegate = cxxModule;
+    return cxxModule;
 }
 
 #pragma mark - Test Method (temporary)
@@ -144,7 +105,7 @@ RCT_EXPORT_MODULE(UDPDirectModule);
             @"port": @8080,
             @"family": @"IPv4"
         };
-        [self emitEvent:@"message" withData:testMessage];
+        [self sendEventWithName:@"message" body:testMessage];
     });
 }
 

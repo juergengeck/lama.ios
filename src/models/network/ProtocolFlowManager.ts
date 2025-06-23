@@ -25,6 +25,8 @@ import {
   CompletionPhase
 } from './phases';
 
+
+
 export class ProtocolFlowManager {
   // Event emitters for external monitoring
   public readonly onPhaseStart = new OEvent<(phase: ConnectionPhaseType) => void>();
@@ -111,6 +113,19 @@ export class ProtocolFlowManager {
     if (connectionState.context.protocolExchangeComplete) {
       console.log('[ProtocolFlowManager] 🔄 Protocol exchange complete - routing message to ConnectionsModel');
       
+      // Handle binary messages (ArrayBuffer, Uint8Array, or empty arrays)
+      if (message instanceof ArrayBuffer || ArrayBuffer.isView(message) || 
+          (Array.isArray(message) && message.length === 0)) {
+        console.log('[ProtocolFlowManager] 📦 Binary protocol data received after communication handshake');
+        console.log('[ProtocolFlowManager] 🔍 This indicates browser peer completed the pairing protocol');
+        console.log('[ProtocolFlowManager] ✅ Connection successfully established via one.models protocol');
+        
+        // Mark the connection as fully established
+        connectionState.context.connectionEstablished = true;
+        this.completeFlow(connectionId, true);
+        return;
+      }
+      
       // Route JSON messages to the connection wrapper for PairingManager to handle
       if (typeof message === 'string' || (typeof message === 'object' && !ArrayBuffer.isView(message) && !(message instanceof ArrayBuffer))) {
         let parsedMessage = message;
@@ -127,10 +142,10 @@ export class ProtocolFlowManager {
           console.log('[ProtocolFlowManager] 🔄 Injecting message into ConnectionsModel connection wrapper');
           connectionState.context.connectionWrapper._injectMessage(parsedMessage);
         } else {
-          console.warn('[ProtocolFlowManager] ⚠️ No connection wrapper available for message injection');
+          console.log('[ProtocolFlowManager] ⚠️ No connection wrapper available - browser peer handles protocol directly');
+          console.log('[ProtocolFlowManager] 🔍 Message type:', typeof parsedMessage);
+          console.log('[ProtocolFlowManager] 🔍 Message command:', parsedMessage?.command || 'N/A');
         }
-      } else {
-        console.log('[ProtocolFlowManager] 🔄 Binary message - ConnectionsModel should handle via its own transport');
       }
       
       return;
@@ -188,8 +203,8 @@ export class ProtocolFlowManager {
     if (message.command === 'binary_data' || message.command === 'binary_protocol_data') {
       console.log('[ProtocolFlowManager] 📦 Received binary data - connection already handed off to ConnectionsModel');
       console.log('[ProtocolFlowManager] 🔍 ConnectionsModel should handle this binary protocol automatically');
-      return;
-    }
+        return;
+      }
 
     // Skip routing messages to connection wrapper - using ConnectionsModel.pairing instead
     const context = this.activeConnections.get(connectionId)?.context;
@@ -200,74 +215,28 @@ export class ProtocolFlowManager {
 
     // Special handling for communication_request - this is an incoming pairing request
     if (message.command === 'communication_request') {
-      console.log('[ProtocolFlowManager] 🤝 Received communication_request - routing entire connection to ConnectionsModel');
-      console.log('[ProtocolFlowManager] 🔍   - Source:', message.sourcePublicKey.slice(0, 16) + '...');
-      console.log('[ProtocolFlowManager] 🔍   - Target:', message.targetPublicKey.slice(0, 16) + '...');
+      console.log('[ProtocolFlowManager] 🚫 PAIRING PROTOCOL DETECTED - Custom NetworkPlugin should NOT handle this');
+      console.log('[ProtocolFlowManager] 🔍 Pairing request details:');
+      console.log('[ProtocolFlowManager] 🔍   - Source:', message.sourcePublicKey?.slice(0, 16) + '...');
+      console.log('[ProtocolFlowManager] 🔍   - Target:', message.targetPublicKey?.slice(0, 16) + '...');
       
-      // Store peer public key for message routing
-      connectionState.context.peerPublicKey = message.sourcePublicKey;
+      console.log('[ProtocolFlowManager] ✅ ConnectionsModel will handle the complete pairing protocol');
+      console.log('[ProtocolFlowManager] ✅ No custom interference - pure one.models protocol flow');
       
-      // Send communication_ready response
-      console.log('[ProtocolFlowManager] 📤 SEND MESSAGE DEBUG:');
-      console.log('[ProtocolFlowManager] 📤   - connectionId:', connectionId);
-      console.log('[ProtocolFlowManager] 📤   - message.command: communication_ready');
-      const networkPlugin = this.getAppModel().networkPlugin;
-      const rawConnection = connectionState.context.rawConnection;
-      console.log('[ProtocolFlowManager] 📤   - networkPlugin available:', !!networkPlugin);
-      console.log('[ProtocolFlowManager] 📤   - rawConnection available:', !!rawConnection);
-      
-      console.log('[ProtocolFlowManager] 📤 Sending via NetworkPlugin: communication_ready');
-      // CRITICAL: Send communication_ready as PLAIN JSON, not encrypted
-      // We're still in handshake phase, encryption comes after pairing
-      const readyMessage = { 
-        command: 'communication_ready',
-        sourcePublicKey: message.targetPublicKey, // We become the source
-        targetPublicKey: message.sourcePublicKey  // They become the target
-      };
-      
-      // Send via raw socket to avoid encryption
-      if (rawConnection && rawConnection.readyState === WebSocket.OPEN) {
-        rawConnection.send(JSON.stringify(readyMessage));
-        console.log('[ProtocolFlowManager] ✅ Sent communication_ready as plain JSON');
-      } else {
-        throw new Error('Raw connection not available for communication_ready');
+      // CRITICAL: Immediately stop all custom message handling
+      const appModel = this.getAppModel();
+      const customNetworkPlugin = appModel?.networkPlugin;
+      if (customNetworkPlugin) {
+        console.log('[ProtocolFlowManager] 🔇 Disabling custom NetworkPlugin message handling immediately');
+        customNetworkPlugin.disableMessageHandling(); // Stop processing messages immediately
+        console.log('[ProtocolFlowManager] ✅ Custom NetworkPlugin disabled - ConnectionsModel takes over');
       }
       
-      // Set protocol exchange complete flag to prevent further custom handling
+      // Mark connection as handed off to prevent further custom handling
       connectionState.context.protocolExchangeComplete = true;
+      connectionState.context.handedOffToConnectionsModel = true;
       
-      // Route the connection to ConnectionsModel.pairing for standard one.models protocol
-      console.log('[ProtocolFlowManager] 🔄 Routing connection to ConnectionsModel.pairing...');
-      
-      try {
-        // Get the invitation token from CommServerManager
-        const invitationToken = this.commServerManager.getStoredInvitationToken();
-        if (!invitationToken) {
-          throw new Error('No invitation token available for pairing');
-        }
-        
-        console.log('[ProtocolFlowManager] 🔑 Using invitation token for pairing:', invitationToken.slice(0, 16) + '...');
-        
-        // Use ConnectionsModel.pairing.connectUsingInvitation() with the token
-        // This will handle the entire one.models pairing protocol
-        setTimeout(async () => {
-          try {
-            console.log('[ProtocolFlowManager] 🔄 Starting ConnectionsModel.pairing.connectUsingInvitation...');
-            const result = await this.getAppModel().connections.pairing.connectUsingInvitation(invitationToken);
-            console.log('[ProtocolFlowManager] ✅ ConnectionsModel.pairing completed successfully:', result);
-          } catch (pairingError) {
-            console.error('[ProtocolFlowManager] ❌ ConnectionsModel.pairing failed:', pairingError);
-          }
-        }, 100); // Small delay to ensure communication_ready is sent first
-        
-        console.log('[ProtocolFlowManager] ✅ Delegated to ConnectionsModel.pairing');
-        
-      } catch (error) {
-        console.error('[ProtocolFlowManager] ❌ Error routing to ConnectionsModel.pairing:', error);
-        console.error('[ProtocolFlowManager] ❌ Error details:', (error as Error).message);
-        console.error('[ProtocolFlowManager] ❌ Error stack:', (error as Error).stack);
-      }
-      
+      console.log('[ProtocolFlowManager] ✅ Connection handed off to ConnectionsModel for pure one.models pairing');
       return;
     }
 
@@ -539,7 +508,7 @@ export class ProtocolFlowManager {
     } else {
       // Fallback to raw connection for early phases (registration/authentication)
       console.log(`[ProtocolFlowManager] 📤 Sending via raw connection: ${message.command}`);
-      connectionState.context.rawConnection.send(JSON.stringify(message));
+    connectionState.context.rawConnection.send(JSON.stringify(message));
     }
   }
 

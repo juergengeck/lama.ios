@@ -733,16 +733,9 @@ export class AppModel implements Model {
             // Create CommServerManager (keep for compatibility alongside ConnectionsModel)
             console.log('[AppModel] Creating CommServerManager...');
             this.commServerManager = new CommServerManager(this.leuteModel);
-            console.log('[AppModel] CommServerManager created successfully');
-            
-            // Create the NetworkPlugin but don't connect yet
-            console.log('[AppModel] Creating NetworkPlugin...');
-            this.networkPlugin = new NetworkPlugin({
-              commServerUrl: this.getCommServerUrl(),
-              reconnectInterval: 30000,  // 30 seconds - less aggressive to avoid rate limiting
-              maxReconnectAttempts: 5    // Reduce attempts to be less aggressive
-            });
-            console.log('[AppModel] NetworkPlugin created successfully');
+            console.log(`[AppModel] CommServerManager created successfully`);
+
+                    console.log(`[AppModel] NetworkPlugin will be created later during connection management setup...`);
             
             // NOTE: CommServerManager will be set on NetworkPlugin later in initializeCommServerManager()
             // This ensures proper initialization sequence
@@ -2404,15 +2397,15 @@ export class AppModel implements Model {
         const { default: ConnectionsModel } = await import('@refinio/one.models/lib/models/ConnectionsModel.js');
         this.connections = new ConnectionsModel(this.leuteModel, {
             commServerUrl,
-            acceptIncomingConnections: false,  // Disabled - we handle via custom stack to avoid duplicate connections
+            acceptIncomingConnections: true,   // ✅ ENABLED - needed for pairing protocol
             acceptUnknownInstances: true,
-            acceptUnknownPersons: true,        // ENABLED - needed for pairing with unknown peers  
-            allowPairing: true,                // ENABLED - needed for PairingManager
+            acceptUnknownPersons: false,       // Like one.leute - only accept known persons after pairing
+            allowPairing: true,                // ✅ ENABLED - needed for PairingManager
             allowDebugRequests: true,
             pairingTokenExpirationDuration: 60000 * 15, // qr-code (invitation) timeout
-            establishOutgoingConnections: false // Disabled - we handle via custom stack
+            establishOutgoingConnections: false // ❌ DISABLED - we only accept incoming connections
         });
-        console.log('[AppModel] ✅ ConnectionsModel created with pairing enabled, networking disabled');
+        console.log('[AppModel] ✅ ConnectionsModel created with networking enabled for pairing');
 
         // Create LeuteAccessRightsManager with ConnectionsModel (for pairing events)
         // Initialize BlacklistModel with proper GroupModel objects (like one.leute does)
@@ -2459,17 +2452,10 @@ export class AppModel implements Model {
         await this.leuteAccessRightsManager.init(groups);
         console.log('[AppModel] ✅ LeuteAccessRightsManager initialized with ConnectionsModel');
         
-        // 2. Initialize ConnectionsModel SECOND (this creates PairingManager)
-        console.log('[AppModel] ✅ Initializing ConnectionsModel second (creates PairingManager)...');
+        // 2. Initialize ConnectionsModel immediately for pairing support
+        console.log('[AppModel] ✅ Initializing ConnectionsModel immediately for pairing support...');
         await this.connections.init(this.blacklistModel.blacklistGroupModel);
-        console.log('[AppModel] ✅ ConnectionsModel initialized - PairingManager should now be available');
-        
-        // Verify PairingManager is available
-        if (this.connections?.pairing) {
-            console.log('[AppModel] ✅ PairingManager available at connections.pairing');
-        } else {
-            console.warn('[AppModel] ⚠️ PairingManager not available - this will break pairing');
-        }
+        console.log('[AppModel] ✅ ConnectionsModel initialized - PairingManager ready for pairing protocol');
 
         // Initialize proven custom transport stack (for actual networking)
         console.log('[AppModel] Initializing proven TransportManager + CommServerTransport stack...');
@@ -2576,16 +2562,16 @@ export class AppModel implements Model {
             // This is where app business logic goes, not protocol handling
         });
 
-        // FINAL VERIFICATION: Confirm ConnectionsModel and PairingManager are properly initialized
+        // FINAL VERIFICATION: Confirm ConnectionsModel is created (but not yet initialized)
         console.log('[AppModel] 🔍 FINAL VERIFICATION - ConnectionsModel state:');
         console.log('[AppModel] 🔍   - this.connections exists:', !!this.connections);
-        console.log('[AppModel] 🔍   - this.connections.pairing exists:', !!this.connections?.pairing);
         console.log('[AppModel] 🔍   - ConnectionsModel type:', this.connections?.constructor?.name);
+        console.log('[AppModel] 🔍   - ConnectionsModel will be initialized during pairing to prevent competing connections');
         
-        if (this.connections?.pairing) {
-            console.log('[AppModel] ✅ ConnectionsModel.pairing is ready for use!');
+        if (this.connections) {
+            console.log('[AppModel] ✅ ConnectionsModel is ready for pairing initialization!');
         } else {
-            console.error('[AppModel] ❌ CRITICAL: ConnectionsModel.pairing is not available - pairing will fail!');
+            console.error('[AppModel] ❌ CRITICAL: ConnectionsModel not created - pairing will fail!');
         }
         
         console.log('[AppModel] ✅ initializeConnectionManagement() completed successfully');
@@ -2593,7 +2579,7 @@ export class AppModel implements Model {
         // Create NetworkPlugin (required for actual connections)
         console.log('[AppModel] Creating NetworkPlugin...');
         this.networkPlugin = new NetworkPlugin({
-            commServerUrl,
+            serverUrl: commServerUrl, // Fix: use serverUrl, not commServerUrl
             reconnectInterval: 30000, // 30s to comply with rate limits
             maxReconnectAttempts: 5
         });
@@ -2606,7 +2592,7 @@ export class AppModel implements Model {
                 type: TransportType.COMM_SERVER,
                 options: {
                     commServerUrl,
-               maxReconnectAttempts: 5,
+                    maxReconnectAttempts: 5,
                     reconnectInterval: 30000 // 30s to comply with rate limits
                 }
             }

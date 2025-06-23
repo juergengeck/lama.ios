@@ -30,6 +30,8 @@ export class NetworkPlugin {
   private encryptionEnabled: boolean = false;
   private symmetricKey: Uint8Array | null = null;
   private pingTimer: NodeJS.Timeout | null = null;
+  private handoffComplete: boolean = false; // Disable reconnection after handoff to ConnectionsModel
+  private messageHandlingDisabled: boolean = false; // Disable message handling for ConnectionsModel handoff
 
   constructor(private config: NetworkPluginConfig, private appModel: any) {
     this.connectionId = `conn-${NetworkPlugin.connectionCounter++}`;
@@ -70,6 +72,25 @@ export class NetworkPlugin {
         let message;
 
         if (typeof data === 'string') {
+          // Handle raw ping/pong messages first (common with CommServer)
+          if (data.trim() === 'ping') {
+            console.log('[NetworkPlugin] 💓 Received raw ping from server - replying immediately');
+            try {
+              if (this.rawSocket && this.rawSocket.readyState === 1) { // OPEN state
+                this.rawSocket.send('pong');
+                console.log('[NetworkPlugin] 💓 Sent raw pong response');
+              }
+            } catch (error) {
+              console.error('[NetworkPlugin] ❌ Failed to send pong:', error);
+            }
+            return; // Don't forward ping messages to protocol layer
+          }
+          
+          if (data.trim() === 'pong') {
+            console.log('[NetworkPlugin] 💓 Received pong from server');
+            return; // Don't forward pong messages to protocol layer
+          }
+          
           try {
             message = JSON.parse(data);
           } catch (e) {
@@ -112,9 +133,11 @@ export class NetworkPlugin {
           this.startKeepAlive(pingInterval);
         }
 
-        // Forward message to protocol flow manager
-        if (this.commServerManager) {
+        // Forward message to protocol flow manager (unless disabled for ConnectionsModel handoff)
+        if (this.commServerManager && !this.messageHandlingDisabled) {
           this.commServerManager.handleMessage(this.connectionId, message, this.rawSocket);
+        } else if (this.messageHandlingDisabled) {
+          console.log(`[NetworkPlugin] 🔇 Message handling disabled - ConnectionsModel should handle this message`);
         }
       };
 
@@ -240,6 +263,12 @@ export class NetworkPlugin {
     this.connectionAdopted = false;
     this.stopKeepAlive();
     
+    // Don't reconnect if handoff to ConnectionsModel is complete
+    if (this.handoffComplete) {
+      console.log(`[NetworkPlugin] ✅ Handoff complete - no reconnection needed, ConnectionsModel handles all networking`);
+      return;
+    }
+    
     if (this.reconnectAttempts < this.maxReconnectAttempts) {
       this.reconnectAttempts++;
       console.log(`[NetworkPlugin] Scheduling reconnect attempt ${this.reconnectAttempts} in ${this.reconnectInterval}ms`);
@@ -278,6 +307,16 @@ export class NetworkPlugin {
 
   isConnectionReady(): boolean {
     return this.isConnected && this.connectionAdopted;
+  }
+
+  markHandoffComplete(): void {
+    console.log(`[NetworkPlugin] 🎯 Marking handoff complete - disabling reconnection`);
+    this.handoffComplete = true;
+  }
+
+  disableMessageHandling(): void {
+    console.log(`[NetworkPlugin] 🔇 Disabling message handling for ConnectionsModel handoff`);
+    this.messageHandlingDisabled = true;
   }
 }
 
