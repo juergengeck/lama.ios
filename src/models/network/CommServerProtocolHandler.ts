@@ -46,7 +46,7 @@ export class CommServerProtocolHandler {
   ) {}
 
   /**
-   * Handle incoming message from NetworkPlugin
+   * Handle incoming message from ConnectionsModel
    * Implements the correct one.models Connection protocol
    */
   async handleMessage(connectionId: string, message: any, rawConnection: any): Promise<void> {

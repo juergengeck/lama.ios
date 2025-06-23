@@ -66,160 +66,30 @@ export class TransportManager implements ITransportManager {
   }
 
   /**
-   * Set up pairing support to handle ConnectionsModel pairing requests
+   * Set up transport coordination (but NOT pairing interception)
+   * 
+   * TransportManager coordinates multiple transport types but lets ConnectionsModel handle pairing directly.
+   * This avoids competing networking systems during the pairing process.
    */
   private setupPairingSupport(): void {
-    console.log('[TransportManager] Setting up pairing support...');
+    console.log('[TransportManager] Setting up transport coordination...');
     
     // Debug ConnectionsModel state
     console.log('[TransportManager] 🔍 ConnectionsModel debug info:');
     console.log('[TransportManager] 🔍   - ConnectionsModel exists:', !!this.connectionsModel);
     console.log('[TransportManager] 🔍   - ConnectionsModel type:', this.connectionsModel?.constructor?.name);
-    console.log('[TransportManager] 🔍   - ConnectionsModel properties:', Object.keys(this.connectionsModel || {}));
     console.log('[TransportManager] 🔍   - pairing property exists:', !!this.connectionsModel?.pairing);
-    console.log('[TransportManager] 🔍   - pairing property type:', typeof this.connectionsModel?.pairing);
     
-    if (this.connectionsModel?.pairing) {
-      console.log('[TransportManager] 🔍   - pairing.connectUsingInvitation exists:', !!this.connectionsModel.pairing.connectUsingInvitation);
-      console.log('[TransportManager] 🔍   - pairing.connectUsingInvitation type:', typeof this.connectionsModel.pairing.connectUsingInvitation);
-    }
-    
-    // Hook into ConnectionsModel pairing events
-    if (this.connectionsModel && this.connectionsModel.pairing) {
-      console.log('[TransportManager] ✅ ConnectionsModel pairing available, setting up hooks');
-      
-      // Override the connectUsingInvitation method to use TransportManager
-      const originalConnectUsingInvitation = this.connectionsModel.pairing.connectUsingInvitation?.bind(this.connectionsModel.pairing);
-      
-      if (originalConnectUsingInvitation) {
-        this.connectionsModel.pairing.connectUsingInvitation = async (invitation: any) => {
-          console.log('[TransportManager] 🔗 Intercepting connectUsingInvitation for TransportManager handling');
-          return this.handlePairingConnection(invitation, originalConnectUsingInvitation);
-        };
-        console.log('[TransportManager] ✅ Pairing support enabled');
-      } else {
-        console.warn('[TransportManager] ⚠️ ConnectionsModel pairing.connectUsingInvitation not available');
-      }
-    } else {
-      console.warn('[TransportManager] ⚠️ ConnectionsModel pairing not available');
-      
-      // Try to set up pairing support later when ConnectionsModel is fully initialized
-      console.log('[TransportManager] 🔄 Will retry pairing setup after ConnectionsModel initialization');
-      this.retryPairingSetup();
-    }
+    // CRITICAL FIX: Do NOT intercept pairing - let ConnectionsModel handle it directly
+    // TransportManager only coordinates additional transport types (P2P, BLE, etc.)
+    console.log('[TransportManager] ✅ Transport coordination ready - ConnectionsModel handles pairing directly');
+    console.log('[TransportManager] 📝 TransportManager will coordinate future transport types: P2P UDP, BLE, etc.');
   }
 
-  /**
-   * Retry pairing setup after a delay to allow ConnectionsModel to fully initialize
-   */
-  private retryPairingSetup(): void {
-    setTimeout(() => {
-      console.log('[TransportManager] 🔄 Retrying pairing setup...');
-      
-      if (this.connectionsModel?.pairing?.connectUsingInvitation) {
-        console.log('[TransportManager] 🔄 ✅ ConnectionsModel pairing now available, setting up...');
-        
-        const originalConnectUsingInvitation = this.connectionsModel.pairing.connectUsingInvitation.bind(this.connectionsModel.pairing);
-        this.connectionsModel.pairing.connectUsingInvitation = async (invitation: any) => {
-          console.log('[TransportManager] 🔗 Intercepting connectUsingInvitation for TransportManager handling');
-          return this.handlePairingConnection(invitation, originalConnectUsingInvitation);
-        };
-        console.log('[TransportManager] ✅ Pairing support enabled (retry successful)');
-      } else {
-        console.warn('[TransportManager] 🔄 ⚠️ ConnectionsModel pairing still not available after retry');
-      }
-    }, 1000); // Wait 1 second for ConnectionsModel to fully initialize
-  }
+  // NOTE: Pairing retry method removed - ConnectionsModel handles pairing directly
 
-  /**
-   * Handle pairing connections through TransportManager
-   */
-  private async handlePairingConnection(invitation: any, originalMethod: Function): Promise<boolean> {
-    console.log('[TransportManager] 🔗 handlePairingConnection() called');
-    console.log('[TransportManager] 🔍 Invitation:', invitation);
-    
-    // Declare variables outside try block for proper scope
-    const commServerTransport = this.transports.get(TransportType.COMM_SERVER);
-    let wasTransportConnected = false;
-    const originalAcceptIncoming = (this.connectionsModel as any).config?.acceptIncomingConnections;
-    const originalEstablishOutgoing = (this.connectionsModel as any).config?.establishOutgoingConnections;
-    
-    try {
-      // CRITICAL FIX: Disable custom transports during pairing to avoid competing registrations
-      console.log('[TransportManager] 🔗 DISABLING custom transports to avoid publicKey registration conflicts...');
-      
-      // Get CommServerTransport and temporarily disconnect it
-      if (commServerTransport) {
-        wasTransportConnected = commServerTransport.status === TransportStatus.CONNECTED || 
-                               commServerTransport.status === TransportStatus.READY;
-        
-        if (wasTransportConnected) {
-          console.log('[TransportManager] 🔗 Temporarily shutting down CommServerTransport to avoid conflicts...');
-          await commServerTransport.shutdown();
-          console.log('[TransportManager] 🔗 ✅ CommServerTransport shut down for pairing');
-        }
-      }
-      
-      // CRITICAL FIX: Temporarily enable ConnectionsModel networking for pairing
-      // The ping conflict issue is now resolved by our NetworkPlugin shutdown logic
-      console.log('[TransportManager] 🔗 Temporarily enabling ConnectionsModel networking for pairing...');
-      console.log('[TransportManager] 🔗 Ping conflicts resolved - NetworkPlugin shuts down before ConnectionsModel takes over');
-      
-      // Temporarily enable ConnectionsModel networking for pairing
-      if ((this.connectionsModel as any).config) {
-        (this.connectionsModel as any).config.acceptIncomingConnections = true;
-        (this.connectionsModel as any).config.establishOutgoingConnections = true;
-        console.log('[TransportManager] 🔗 ✅ ConnectionsModel networking enabled for pairing');
-      }
-
-      // Call the original pairing method (now with exclusive ConnectionsModel control)
-      console.log('[TransportManager] 🔗 Calling original pairing method with exclusive ConnectionsModel control...');
-      const result = await originalMethod(invitation);
-      console.log('[TransportManager] 🔗 Original pairing method completed with result:', result);
-      
-      // CRITICAL FIX: Restore ConnectionsModel networking to disabled state to prevent future ping conflicts
-      if ((this.connectionsModel as any).config) {
-        (this.connectionsModel as any).config.acceptIncomingConnections = false;
-        (this.connectionsModel as any).config.establishOutgoingConnections = false;
-        console.log('[TransportManager] 🔒 ✅ ConnectionsModel networking disabled again to prevent ping conflicts');
-      }
-      console.log('[TransportManager] 🔒 Settings restored to prevent future ping conflicts:', { 
-        acceptIncomingConnections: false, 
-        establishOutgoingConnections: false 
-      });
-      
-      // Re-initialize custom transport if it was connected before
-      if (commServerTransport && wasTransportConnected) {
-        console.log('[TransportManager] 🔗 Re-initializing CommServerTransport after pairing...');
-        try {
-          await commServerTransport.initialize();
-          console.log('[TransportManager] 🔗 ✅ CommServerTransport re-initialized successfully');
-                 } catch (error) {
-           console.warn('[TransportManager] 🔗 ⚠️ Failed to re-initialize CommServerTransport:', error instanceof Error ? error.message : String(error));
-          // Continue anyway - pairing succeeded
-        }
-      }
-
-      console.log('[TransportManager] 🔗 ✅ Pairing connection completed successfully:', result);
-      return result;
-      
-    } catch (error) {
-      console.error('[TransportManager] 🔗 ❌ Pairing connection failed:', error);
-      
-      // CRITICAL FIX: Ensure ConnectionsModel networking is disabled even after failure
-      if ((this.connectionsModel as any).config) {
-        (this.connectionsModel as any).config.acceptIncomingConnections = false;
-        (this.connectionsModel as any).config.establishOutgoingConnections = false;
-        console.log('[TransportManager] 🔒 ✅ ConnectionsModel networking disabled after pairing failure');
-      }
-      console.log('[TransportManager] 🔒 Settings restored to prevent ping conflicts after failure:', { 
-        acceptIncomingConnections: false, 
-        establishOutgoingConnections: false 
-      });
-      
-      return false;
-    }
-  }
+  // NOTE: Pairing connection handling removed - ConnectionsModel handles pairing directly
+  // TransportManager focuses on coordinating additional transport types (P2P UDP, BLE, etc.)
 
   /**
    * Register a transport implementation

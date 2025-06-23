@@ -8,7 +8,8 @@
 import { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo, DirectUdpSocket } from './UdpModel';
 import { QuicModel, QuicTransportOptions } from './QuicModel';
 import { DeviceDiscoveryModel, DeviceDiscoveryConfig, Device, DeviceCapabilities } from './DeviceDiscoveryModel';
-import { NetworkPlugin, NetworkPluginConfig, ConnectionState } from './NetworkPlugin';
+// NetworkPlugin removed - using ConnectionsModel directly
+// CommServerManager and ProtocolFlowManager removed - using ConnectionsModel directly
 // Remove circular dependency by not importing from UDPSingleton
 // Instead, export functions that will be implemented in UDPSingleton
 import { initializeQuicTransport } from './setup';
@@ -30,8 +31,7 @@ export { QuicModel, QuicTransportOptions };
 // Export DeviceDiscoveryModel and its types
 export { DeviceDiscoveryModel, DeviceDiscoveryConfig, Device, DeviceCapabilities };
 
-// NetworkPlugin is internal - don't export to avoid conflicts with one.models
-// export { NetworkPlugin, NetworkPluginConfig, ConnectionState };
+// NetworkPlugin removed - using ConnectionsModel directly
 
 // Export UDPSingleton helpers for backward compatibility
 // These will be implemented in UDPSingleton.ts
@@ -117,4 +117,8 @@ export { createError } from '@refinio/one.core/lib/errors.js';
 export type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 
 // Re-export debug factory
-export { default as Debug } from 'debug'; 
+export { default as Debug } from 'debug';
+
+// Network infrastructure exports
+export { TransportManager } from './TransportManager';
+export { ConnectionsModelTransport } from './transports/ConnectionsModelTransport'; 

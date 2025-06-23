@@ -23,6 +23,10 @@ import type { Model } from '@refinio/one.models/lib/models/Model.js';
 import type { QueryOptions } from '@refinio/one.models/lib/models/ChannelManager';
 import type { AuthEvent, AuthState } from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
 import type Authenticator from '@refinio/one.models/lib/models/Authenticator/Authenticator.js';
+
+// Define missing types
+type AppModelState = "Uninitialised" | "Initialised";
+type AppModelEvent = "shutdown" | "init";
 // Import implementation classes normally
 import { Model as ModelBase } from '@refinio/one.models/lib/models/Model.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects';
@@ -76,11 +80,11 @@ import BlacklistModel from './BlacklistModel';
 
 // Import InviteManager
 import { InviteManager } from './contacts/InviteManager';
-import { CommServerManager } from './network/CommServerManager';
-import { NetworkPlugin } from './network/NetworkPlugin';
+// NetworkPlugin removed - using ConnectionsModel directly
 
 // Import CommServer diagnostics utility
-import { runCommServerDiagnostics } from '../utils/CommServerDiagnostics.js';
+// CommServerManager is being removed, so this is no longer needed.
+// import { runCommServerDiagnostics } from '../utils/CommServerDiagnostics.js';
 
 // Import our singleton implementation with renamed functions and the create function
 import { 
@@ -94,9 +98,9 @@ import {
 import LeuteAccessRightsManager from './LeuteAccessRightsManager';
 
 // Import transport system
-import { TransportManager } from './network/TransportManager';
-import { CommServerTransport } from './network/transports/CommServerTransport';
-import { TransportType, type CommServerTransportConfig } from '../types/transport';
+// TransportManager removed - using ConnectionsModel directly
+// CommServerTransport removed - using ConnectionsModel directly
+import { TransportType } from '../types/transport';
 
 // Import ConnectionsModel
 import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
@@ -190,7 +194,7 @@ export function getAppModelInstance(): AppModel | null {
 /**
  * AppModel - Main application model
  */
-export class AppModel implements Model {
+export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     // Static flag to prevent duplicate instantiation during login race conditions
     private static isInstantiating = false;
     
@@ -199,7 +203,7 @@ export class AppModel implements Model {
     
     // Core models
     public leuteModel: LeuteModel;
-    public profileModel: typeof ProfileModel;
+    public profileModel: ProfileModel;
     public everyoneGroup!: GroupModel;
     public blacklistModel: BlacklistModel;  // Create in constructor, init later like one.leute
     public leuteAccessRightsManager!: LeuteAccessRightsManager; // Add access rights manager like one.leute
@@ -214,10 +218,10 @@ export class AppModel implements Model {
     public readonly journalModel!: JournalModel;
     public readonly questionnaireModel!: QuestionnaireModel;
     // Keep CommServerManager for compatibility, but add proper ConnectionsModel
-    public commServerManager!: CommServerManager;
-    public networkPlugin!: NetworkPlugin;
-    public transportManager!: TransportManager;
-    public commServerTransport!: CommServerTransport;
+    // CommServerManager removed - ConnectionsModel handles all networking
+    // networkPlugin removed - using ConnectionsModel directly
+    // transportManager removed - using ConnectionsModel directly
+    // commServerTransport removed - using ConnectionsModel directly
     public aiAssistantModel?: AIAssistantModel;
     public llmManager!: LLMManager;
     public inviteManager!: InviteManager;
@@ -226,10 +230,12 @@ export class AppModel implements Model {
     public everyoneTopic: any = undefined;
     public glueTopic: any = undefined;
     
-    // State tracking
-    public state: StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">;
+    // State tracking - using inherited StateMachine properties
     public services: Map<string, any> = new Map();
     public auth: any;
+    
+    // Transport management
+    public transportManager: any; // TransportManager instance
     // Initialize authState to undefined until explicitly set in setAuth
     public authState!: StateMachine<AuthState, AuthEvent>;
     
@@ -263,6 +269,9 @@ export class AppModel implements Model {
     private commServerUrl: string;
     
     constructor(commServerUrl: string, leuteModel: LeuteModel, channelManager: ChannelManager) {
+        // Initialize the StateMachine first
+        super();
+        
         console.log('[AppModel] Constructor called');
         
         // Prevent duplicate instantiation during race conditions
@@ -270,20 +279,18 @@ export class AppModel implements Model {
             throw new Error('AppModel is already being instantiated - duplicate login detected');
         }
         AppModel.isInstantiating = true;
-        // Create the StateMachine correctly according to its declaration
-        this.state = new StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init">();
         
-        // Set up states and transitions
-        this.state.addState('Uninitialised');
-        this.state.addState('Initialised');
-        this.state.setInitialState('Uninitialised');
-        this.state.addEvent('init');
-        this.state.addEvent('shutdown');
-        this.state.addTransition('init', 'Uninitialised', 'Initialised');
-        this.state.addTransition('shutdown', 'Initialised', 'Uninitialised');
+        // Set up states and transitions on the StateMachine base class
+        this.addState('Uninitialised');
+        this.addState('Initialised');
+        this.setInitialState('Uninitialised');
+        this.addEvent('init');
+        this.addEvent('shutdown');
+        this.addTransition('init', 'Uninitialised', 'Initialised');
+        this.addTransition('shutdown', 'Initialised', 'Uninitialised');
         
         // Add state change listener
-        const disconnectStateListener = this.state.onStateChange.listen(
+        const disconnectStateListener = this.onStateChange.listen(
             (newState: string, oldState: string) => {
                 console.log(`[AppModel] State changed from ${oldState} to ${newState}`);
             }
@@ -297,20 +304,17 @@ export class AppModel implements Model {
         
         // Use the provided LeuteModel instead of creating one
         console.log('[AppModel] Using provided LeuteModel');
-        this.leuteModel = leuteModel;
+        this.leuteModel = leuteModel || new LeuteModel();
         
         console.log('[AppModel] Setting up Profile model');
-        this.profileModel = ProfileModel; 
+        this.profileModel = new ProfileModel(this.leuteModel.instance);
         console.log('[AppModel] Successfully loaded profile model');
 
         // Use the provided ChannelManager
         console.log('[AppModel] Using provided ChannelManager');
-        this._channelManager = channelManager;
+        this._channelManager = channelManager || ChannelManagerSingleton.getInstance();
         
-        // Use CommServerManager instead of ConnectionsModel
-        console.log('[AppModel] Using CommServerManager for connection management');
-        
-        // Store CommServer URL FIRST so getCommServerUrl() works
+        // Store CommServer URL for ConnectionsModel
         this.commServerUrl = commServerUrl;
         
         console.log('[AppModel] Constructor: Basic setup complete. User-dependent models will be created during init().');
@@ -379,7 +383,7 @@ export class AppModel implements Model {
         console.log('[AppModel] Setting up event handlers');
         this.setupEventHandlers(); 
 
-        console.log('[AppModel] Constructor completed, state machine state:', this.state.currentState);
+        console.log('[AppModel] Constructor completed, state machine state:', this.currentState);
 
         // Create BlacklistModel in constructor like one.leute (but don't init yet)
         this.blacklistModel = new BlacklistModel();
@@ -430,7 +434,7 @@ export class AppModel implements Model {
     private _initPromise: Promise<boolean> | null = null;
     
     private async _doInit(): Promise<boolean> {
-        console.log('[AppModel] Starting initialization, current state:', this.state.currentState);
+        console.log('[AppModel] Starting initialization, current state:', this.currentState);
         
         // Simple check: if already initialized, return immediately
         if (this.isInitialized) {
@@ -439,7 +443,7 @@ export class AppModel implements Model {
         }
         
         // Simple assertion: state should be Uninitialised when we start
-        this.state.assertCurrentState('Uninitialised');
+        this.assertCurrentState('Uninitialised');
         
         // objectEvents is already configured in initialization phase - no need to do it again
         
@@ -536,16 +540,15 @@ export class AppModel implements Model {
         };
         console.log('[AppModel] Groups prepared for access rights manager');
         
-        // Initialize CommServerManager for connection handling (SINGLE INITIALIZATION)
-        console.log('[AppModel] Initializing CommServerManager...');
+        // Initialize connection management with ConnectionsModel only
         try {
             // Initialize blacklistModel first 
             const binGroup = await this.leuteModel.createGroup('bin');
             this.blacklistModel.init(binGroup, this.everyoneGroup);
             console.log('[AppModel] BlacklistModel initialized');
             
-            // Use the refactored connection management architecture
-            console.log('[AppModel] Initializing refactored connection management (TransportManager + CommServerTransport + NetworkPlugin)...');
+            // Use ConnectionsModel directly (like one.leute)
+            console.log('[AppModel] Initializing connection management with ConnectionsModel...');
             await this.initializeConnectionManagement();
             
         } catch (error) {
@@ -588,9 +591,9 @@ export class AppModel implements Model {
         
         // 17. Complete initialization
         console.log('[AppModel] Completing initialization');
-        this.state.triggerEvent('init');
+        this.triggerEvent('init');
         this.isInitialized = true;
-        console.log('[AppModel] Initialization completed, state:', this.state.currentState);
+        console.log('[AppModel] Initialization completed, state:', this.currentState);
         
         // 18. Initialize device components
         this._deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
@@ -730,14 +733,8 @@ export class AppModel implements Model {
             (this as any).questionnaireModel = new QuestionnaireModel();
             console.log('[AppModel] QuestionnaireModel created successfully');
             
-            // Create CommServerManager (keep for compatibility alongside ConnectionsModel)
-            console.log('[AppModel] Creating CommServerManager...');
-            this.commServerManager = new CommServerManager(this.leuteModel);
-            console.log(`[AppModel] CommServerManager created successfully`);
-
-                    console.log(`[AppModel] NetworkPlugin will be created later during connection management setup...`);
-            
-            // NOTE: CommServerManager will be set on NetworkPlugin later in initializeCommServerManager()
+            // ConnectionsModel handles all networking directly (like one.leute)
+            console.log(`[AppModel] ConnectionsModel will handle all networking directly...`);
             // This ensures proper initialization sequence
             
             // NOTE: ConnectionsModel is already initialized in _doInit() following one.leute pattern
@@ -1338,7 +1335,7 @@ export class AppModel implements Model {
      * Helper method for opening the topic with error handling
      */
     public async openTopicRoom(topicId: string): Promise<TopicRoom> {
-        this.state.assertCurrentState('Initialised');
+        this.assertCurrentState('Initialised');
         try {
             return await this.topicModel.enterTopicRoom(topicId);
         } catch (e: unknown) {
@@ -1840,257 +1837,47 @@ export class AppModel implements Model {
 
 
     /**
-     * Initialize CommServerManager with NetworkPlugin and establish connection
+     * Initialize connection management via TransportManager
      */
-    private async initializeCommServerManager(commServerUrl: string): Promise<void> {
-        console.log('[AppModel] Initializing CommServerManager with NetworkPlugin...');
+    private async initializeConnectionManagement(): Promise<void> {
+        console.log('[AppModel] Initializing connection management via TransportManager...');
         
-        try {
-            // Get saved CommServer URL from settings or use default
-            const savedUrl = await this._propertyTree.getValue('commServerUrl');
-            const finalUrl = savedUrl || commServerUrl || 'wss://comm10.dev.refinio.one';
-            console.log('[AppModel] Using CommServer URL:', finalUrl);
-            
-            // Use the existing NetworkPlugin instance instead of creating a new one
-            // Update its URL if needed
-            this.networkPlugin.config.commServerUrl = finalUrl;
-            
-            // Set NetworkPlugin on CommServerManager
-            this.commServerManager.setNetworkPlugin(this.networkPlugin);
-            console.log('[AppModel] NetworkPlugin set on CommServerManager');
-            
-            // Get our identity for CommServer registration
-            // Use the correct method to get instanceOwner (like other parts of AppModel do)
-            const instanceOwner = await getInstanceOwnerIdHash();
-            if (!instanceOwner) {
-                throw new Error('Instance owner ID is not available');
-            }
-            
-            let publicKey: string | undefined;
-            let personId: SHA256IdHash<Person> = instanceOwner;
-            
-            // ✅ CRITICAL FIX: Get the actual encryption public key from the keychain
-            // The CommServer protocol expects the encryption key, not the Person ID
-            try {
-                console.log('[AppModel] Getting encryption public key from keychain...');
-                
-                // Get the default keys for this instance (like LeuteConnectionsModule does)
-                const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
-                const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-                const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance.js');
-                
-                // Get the local instance for this person
-                const instanceId = await getLocalInstanceOfPerson(personId);
-                console.log('[AppModel] Local instance ID:', instanceId?.slice(0, 16) + '...');
-                
-                // Get the default keys hash for this instance
-                const keysHash = await getDefaultKeys(instanceId);
-                console.log('[AppModel] Keys hash:', keysHash?.slice(0, 16) + '...');
-                
-                // Load the actual Keys object
-                const keys = await getObject(keysHash);
-                console.log('[AppModel] Keys object loaded, publicKey available:', !!keys.publicKey);
-                
-                // 🔍 CRITICAL DEBUG: Compare with LeuteModel's identity
-                console.log('[AppModel] 🔍 IDENTITY COMPARISON DEBUG:');
-                try {
-                    const me = await this.leuteModel.me();
-                    const identities = me.identities();
-                    console.log('[AppModel] 🔍   - LeuteModel identities count:', identities.length);
-                    
-                    if (identities.length > 0) {
-                        const leuteIdentity = identities[0];
-                        console.log('[AppModel] 🔍   - LeuteModel primary identity:', leuteIdentity.slice(0, 16) + '...');
-                        console.log('[AppModel] 🔍   - CommServerManager person ID:', personId.slice(0, 16) + '...');
-                        console.log('[AppModel] 🔍   - Identities match:', leuteIdentity === personId);
-                        
-                        // Get LeuteModel's encryption key for comparison
-                        const leuteInstanceId = await getLocalInstanceOfPerson(leuteIdentity);
-                        const leuteKeysHash = await getDefaultKeys(leuteInstanceId);
-                        const leuteKeys = await getObject(leuteKeysHash);
-                        
-                        let leutePublicKey = leuteKeys.publicKey;
-                        if (leutePublicKey instanceof Uint8Array) {
-                            const { uint8arrayToHexString } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string');
-                            leutePublicKey = uint8arrayToHexString(leutePublicKey);
-                        }
-                        
-                        console.log('[AppModel] 🔍   - LeuteModel public key:', leutePublicKey?.slice(0, 16) + '...');
-                        console.log('[AppModel] 🔍   - CommServerManager public key:', keys.publicKey?.slice(0, 16) + '...');
-                        console.log('[AppModel] 🔍   - Public keys match:', leutePublicKey === keys.publicKey);
-                        
-                        // ✅ CRITICAL FIX: Use LeuteModel's identity instead of instanceOwner
-                        if (leutePublicKey && leutePublicKey !== keys.publicKey) {
-                            console.log('[AppModel] 🔧 USING LEUTEMODEL IDENTITY for consistency with ConnectionsModel');
-                            personId = leuteIdentity;
-                            publicKey = leutePublicKey;
-                        }
-                    }
-                } catch (debugError) {
-                    console.warn('[AppModel] 🔍 Identity comparison debug failed:', debugError);
-                }
-                
-                // Use the encryption public key (this is what CommServer expects)
-                let rawPublicKey = keys.publicKey;
-                console.log('[AppModel] Raw public key type:', typeof rawPublicKey);
-                console.log('[AppModel] Raw public key length:', rawPublicKey?.length);
-                console.log('[AppModel] Raw public key constructor:', rawPublicKey?.constructor?.name);
-                
-                // Convert public key to hex string if needed (only if not already set above)
-                if (!publicKey) {
-                    if (rawPublicKey instanceof Uint8Array) {
-                        // Import conversion utility
-                        const { uint8arrayToHexString } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string');
-                        publicKey = uint8arrayToHexString(rawPublicKey);
-                        console.log('[AppModel] ✅ Converted Uint8Array public key to hex string');
-                    } else if (typeof rawPublicKey === 'string') {
-                        publicKey = rawPublicKey;
-                        console.log('[AppModel] ✅ Using string public key as-is');
-                    } else {
-                        throw new Error(`Unsupported public key type: ${typeof rawPublicKey}`);
-                    }
-                }
-                
-                // Validate hex format
-                if (!/^[0-9a-fA-F]+$/.test(publicKey)) {
-                    throw new Error('Public key is not a valid hex string');
-                }
-                
-                if (publicKey.length % 2 !== 0) {
-                    throw new Error('Public key hex string has odd number of characters');
-                }
-                
-                console.log('[AppModel] ✅ Using encryption public key from keychain');
-                console.log('[AppModel] ✅ Person ID (identity):', personId.slice(0, 16) + '...');
-                console.log('[AppModel] ✅ Public Key (for CommServer):', publicKey.slice(0, 16) + '...');
-                console.log('[AppModel] ✅ Public Key length:', publicKey.length, 'characters');
-                console.log('[AppModel] ✅ Public Key validation: PASSED');
-                
-                // ✅ CRITICAL REGISTRATION KEY TRACING
-                console.log('[AppModel] 🔑 === REGISTRATION KEY TRACING START ===');
-                console.log('[AppModel] 🔑 FULL Registration public key:', publicKey);
-                console.log('[AppModel] 🔑 FULL Person ID:', personId);
-                console.log('[AppModel] 🔑 Key source: one.core keychain getDefaultKeys()');
-                console.log('[AppModel] 🔑 This key will be used for CommServer registration');
-                console.log('[AppModel] 🔑 === REGISTRATION KEY TRACING END ===');
-                
-            } catch (error) {
-                console.error('[AppModel] ❌ Failed to get encryption key from keychain:', error);
-                throw new Error(`Failed to get encryption key: ${error instanceof Error ? error.message : String(error)}`);
-            }
-            
-            console.log('[AppModel] Setting identity on CommServerManager and NetworkPlugin...');
-            console.log('[AppModel] Public key available:', !!publicKey);
-            console.log('[AppModel] Public key type:', typeof publicKey);
-            console.log('[AppModel] Public key length:', publicKey.length);
-            console.log('[AppModel] Person ID available:', !!personId);
-            console.log('[AppModel] Person ID type:', typeof personId);
-            console.log('[AppModel] NetworkPlugin available:', !!this.networkPlugin);
-            console.log('[AppModel] NetworkPlugin type:', typeof this.networkPlugin);
-            
-            try {
-                console.log('[AppModel] Calling CommServerManager.setIdentity()...');
-                this.commServerManager.setIdentity(publicKey, personId);
-                console.log('[AppModel] ✅ CommServerManager.setIdentity() completed');
-            } catch (error) {
-                console.error('[AppModel] ❌ CommServerManager.setIdentity() failed:', error);
-                throw error;
-            }
-            
-            try {
-                console.log('[AppModel] Calling NetworkPlugin.setIdentity()...');
-                this.networkPlugin.setIdentity(publicKey, personId);
-                console.log('[AppModel] ✅ NetworkPlugin.setIdentity() completed');
-            } catch (error) {
-                console.error('[AppModel] ❌ NetworkPlugin.setIdentity() failed:', error);
-                throw error;
-            }
-            
-            // 🔗 CRITICAL FIX: Bridge CommServerManager pairing events to ConnectionsModel
-            console.log('[AppModel] 🔗 Setting up CommServerManager → ConnectionsModel pairing event bridge...');
-            
-            // Listen for pairing requests from CommServerManager and forward them to ConnectionsModel
-            this.commServerManager.onPairingRequest.listen(async (pairingRequest) => {
-                console.log('[AppModel] 🔗 Received pairing request from CommServerManager:', pairingRequest);
-                
-                try {
-                    // Check if ConnectionsModel and its pairing functionality are available
-                    if (!this.connections) {
-                        console.error('[AppModel] 🔗 ❌ ConnectionsModel not available for pairing');
-                        return;
-                    }
-                    
-                    if (!this.connections.pairing) {
-                        console.error('[AppModel] 🔗 ❌ ConnectionsModel.pairing not available');
-                        return;
-                    }
-                    
-                    console.log('[AppModel] 🔗 Forwarding pairing request to ConnectionsModel...');
-                    
-                    // Create a CommServer invitation format that ConnectionsModel can process
-                    const commServerInvitation = {
-                        token: 'incoming-pairing-request', // Placeholder token for incoming requests
-                        publicKey: pairingRequest.sourcePublicKey,
-                        url: finalUrl, // Use the CommServer URL
-                        targetPublicKey: pairingRequest.targetPublicKey,
-                        sourcePublicKey: pairingRequest.sourcePublicKey
-                    };
-                    
-                    console.log('[AppModel] 🔗 Created invitation format for ConnectionsModel:', {
-                        hasToken: !!commServerInvitation.token,
-                        hasPublicKey: !!commServerInvitation.publicKey,
-                        hasUrl: !!commServerInvitation.url,
-                        sourceKey: commServerInvitation.sourcePublicKey?.slice(0, 16) + '...',
-                        targetKey: commServerInvitation.targetPublicKey?.slice(0, 16) + '...'
-                    });
-                    
-                    // Try to use ConnectionsModel's pairing functionality to create a Connection object
-                    if (this.connections.pairing.connectUsingInvitation) {
-                        console.log('[AppModel] 🔗 Calling ConnectionsModel.pairing.connectUsingInvitation()...');
-                        const result = await this.connections.pairing.connectUsingInvitation(commServerInvitation);
-                        console.log('[AppModel] 🔗 ✅ ConnectionsModel pairing result:', result);
-                    } else {
-                        console.warn('[AppModel] 🔗 ⚠️ ConnectionsModel.pairing.connectUsingInvitation not available');
-                    }
-                    
-                } catch (error) {
-                    console.error('[AppModel] 🔗 ❌ Error bridging pairing request to ConnectionsModel:', error);
-                }
-            });
-            
-            console.log('[AppModel] 🔗 ✅ CommServerManager → ConnectionsModel pairing event bridge established');
-            
-            // Set up message handler to forward messages to CommServerManager
-            // This forwards actual CommServer protocol messages (not connection registration)
-            this.networkPlugin.setMessageHandler(async (connectionId: string, message: any, commServerUrl?: string): Promise<any> => {
-                console.log(`[AppModel] Forwarding message from NetworkPlugin to CommServerManager: ${message.command || message.type}`);
-                
-                // Forward all CommServer protocol messages to CommServerManager
-                // (NetworkPlugin directly calls adoptConnection, so no need to handle connection_registration)
-                try {
-                    const result = await this.commServerManager.handleMessage(connectionId, message);
-                    return result || Promise.resolve();
-                } catch (error) {
-                    console.error('[AppModel] Error in message handler:', error);
-                    return Promise.resolve();
-                }
-            });
-            
-            // Set CommServerManager on NetworkPlugin BEFORE connecting
-            console.log('[AppModel] Setting CommServerManager on NetworkPlugin...');
-            this.networkPlugin.setCommServerManager(this.commServerManager);
-            
-            // NOW connect to CommServer (NetworkPlugin will connect automatically when CommServerManager is set)
-            console.log('[AppModel] NetworkPlugin will connect automatically now that CommServerManager is set');
-            
-            console.log('[AppModel] ✅ CommServerManager initialized and connected successfully');
-            
-        } catch (error) {
-            console.error('[AppModel] ❌ Failed to initialize CommServerManager:', error);
-            console.error('[AppModel] Error details:', error.message);
-            // Don't throw - allow app to continue without CommServer
-            console.log('[AppModel] ⚠️ Continuing without CommServer connection');
+        if (this.connections) {
+            console.log('[AppModel] ConnectionsModel already exists, skipping creation.');
+            return;
         }
+
+        // Create TransportManager as central coordinator
+        console.log('[AppModel] Creating TransportManager...');
+        const { TransportManager } = await import('./network/TransportManager');
+        this.transportManager = new TransportManager();
+        
+        // Initialize TransportManager
+        await this.transportManager.init();
+        console.log('[AppModel] ✅ TransportManager initialized');
+        
+        // Register ConnectionsModel as a transport
+        console.log('[AppModel] Registering ConnectionsModel transport...');
+        const { ConnectionsModelTransport } = await import('./network/transports/ConnectionsModelTransport');
+        
+        const connectionsTransport = new ConnectionsModelTransport(this.leuteModel, {
+            type: 'COMM_SERVER' as any,
+            options: {
+                commServerUrl: this.commServerUrl
+            }
+        });
+        
+        await this.transportManager.registerTransport(connectionsTransport);
+        console.log('[AppModel] ✅ ConnectionsModel transport registered');
+        
+        // Get the ConnectionsModel instance from the transport for compatibility
+        this.connections = connectionsTransport.getConnectionsModel();
+        if (!this.connections) {
+            throw new Error('Failed to get ConnectionsModel from transport');
+        }
+        console.log('[AppModel] ✅ ConnectionsModel reference obtained from transport');
+        
+        console.log('[AppModel] ✅ Connection management initialized via TransportManager');
     }
 
 
@@ -2364,277 +2151,4 @@ export class AppModel implements Model {
         }
     }
 
-    /**
-     * Initialize connection management
-     * Uses proven TransportManager + CommServerTransport architecture
-     */
-    private async initializeConnectionManagement(): Promise<void> {
-        console.log('[AppModel] Initializing connection management with proven custom transport stack...');
-        
-        // Get commServerUrl 
-        let commServerUrl = this.commServerUrl || 'wss://comm10.dev.refinio.one';
-        try {
-            const savedUrl = await this.propertyTree.getValue('commServerUrl');
-            if (savedUrl) {
-                commServerUrl = savedUrl;
-            }
-        } catch (error) {
-            console.warn('[AppModel] Could not get saved CommServer URL, using default');
-        }
-
-        // CRITICAL FIX: Initialize ConnectionsModel to get PairingManager (needed for pairing protocol)
-        console.log('[AppModel] Initializing ConnectionsModel to enable PairingManager...');
-        
-        // CRITICAL FIX: Initialize LeuteModel FIRST.
-        if (this.leuteModel.state.currentState === 'Uninitialised') {
-             console.log("LeuteModel is Uninitialised, calling init()...");
-             await (this.leuteModel as ILeuteModel).init();
-             console.log("LeuteModel initialized.");
-        }
-        
-        // Initialize ConnectionsModel with pairing enabled but networking disabled
-        console.log('[AppModel] Creating ConnectionsModel with pairing enabled...');
-        const { default: ConnectionsModel } = await import('@refinio/one.models/lib/models/ConnectionsModel.js');
-        
-        // CRITICAL FIX: Enable ConnectionsModel networking for pairing but NetworkPlugin handles graceful shutdown
-        // NetworkPlugin will shut down gracefully when pairing is detected to prevent ping conflicts
-        this.connections = new ConnectionsModel(this.leuteModel, {
-            commServerUrl,
-            acceptIncomingConnections: true,   // ✅ ENABLED - needed for pairing connections (NetworkPlugin shuts down gracefully)
-            acceptUnknownInstances: true,
-            acceptUnknownPersons: false,       // Like one.leute - only accept known persons after pairing
-            allowPairing: true,                // ✅ ENABLED - needed for PairingManager
-            allowDebugRequests: true,
-            pairingTokenExpirationDuration: 60000 * 15, // qr-code (invitation) timeout
-            establishOutgoingConnections: false // ❌ DISABLED - we only accept incoming connections (custom NetworkPlugin handles outgoing)
-        });
-        console.log('[AppModel] ✅ ConnectionsModel created with networking ENABLED for pairing (NetworkPlugin will shut down gracefully)');
-
-        // Create LeuteAccessRightsManager with ConnectionsModel (for pairing events)
-        // Initialize BlacklistModel with proper GroupModel objects (like one.leute does)
-        console.log('[AppModel] Creating bin group for BlacklistModel...');
-        const binGroup = await this.leuteModel.createGroup('bin');
-        console.log('[AppModel] Using everyoneGroup for BlacklistModel...');
-        const everyoneGroup = this.everyoneGroup; // Already created in _doInit
-        
-        console.log('[AppModel] Initializing BlacklistModel with proper GroupModel objects...');
-        this.blacklistModel.init(binGroup, everyoneGroup);
-        console.log('[AppModel] ✅ BlacklistModel initialized successfully');
-
-        // CRITICAL FIX: Give our identity the right to handle pairing requests (like one.leute)
-        console.log('[AppModel] Authorizing pairing certificate...');
-        const myMainId = await this.leuteModel.myMainIdentity();
-        await this.leuteModel.trust.certify(
-            'RightToDeclareTrustedKeysForEverybodyCertificate',
-            {
-                beneficiary: myMainId
-            }
-        );
-        console.log('[AppModel] ✅ Pairing certificate authorized');
-
-        // Get group hashes like one.leute does
-        const leuteGroupHash = await this.getGroupHash('leuteReplicant');
-        const glueGroupHash = await this.getGroupHash('glueReplicant');
-        
-        this.leuteAccessRightsManager = new LeuteAccessRightsManager(
-            this._channelManager!,
-            this.connections,  // Real ConnectionsModel with PairingManager
-            this.leuteModel
-        );
-        
-        // Initialize with groups object like one.leute does
-        const groups = {
-            leuteReplicant: leuteGroupHash,
-            glueReplicant: glueGroupHash,
-            everyone: this.everyoneGroup.groupIdHash
-        };
-        
-        // CRITICAL: Follow EXACT one.leute initialization sequence
-        // 1. Initialize LeuteAccessRightsManager FIRST
-        console.log('[AppModel] ✅ Initializing LeuteAccessRightsManager first (one.leute pattern)...');
-        await this.leuteAccessRightsManager.init(groups);
-        console.log('[AppModel] ✅ LeuteAccessRightsManager initialized with ConnectionsModel');
-        
-        // 2. Initialize ConnectionsModel immediately for pairing support
-        console.log('[AppModel] ✅ Initializing ConnectionsModel immediately for pairing support...');
-        await this.connections.init(this.blacklistModel.blacklistGroupModel);
-        console.log('[AppModel] ✅ ConnectionsModel initialized - PairingManager ready for pairing protocol');
-
-        // Initialize proven custom transport stack (for actual networking)
-        console.log('[AppModel] Initializing proven TransportManager + CommServerTransport stack...');
-        
-        // Create TransportManager with ConnectionsModel (for pairing support)
-        this.transportManager = new TransportManager(this.connections);
-        await this.transportManager.init();
-        console.log('[AppModel] ✅ TransportManager initialized');
-
-        // Initialize CommServerManager
-        this.commServerManager = new CommServerManager(this.leuteModel);
-        await this.commServerManager.init(this); // Initialize pairing handling at connection level
-        console.log('[AppModel] ✅ CommServerManager initialized');
-
-        // Set up identity and start networking (critical missing piece!)
-        console.log('[AppModel] Setting up networking identity and connections...');
-        
-        // Declare variables outside try block
-        let publicKey: string | undefined;
-        let personId: string | undefined;
-        let instanceId: string | undefined;
-        
-        try {
-            // Get our identity for CommServer registration
-            // Use the same approach as initializeCommServerManager
-            const { getInstanceOwnerIdHash } = await import('@refinio/one.core/lib/instance.js');
-            const instanceOwner = await getInstanceOwnerIdHash();
-            if (!instanceOwner) {
-                throw new Error('Instance owner ID is not available');
-            }
-            
-            personId = instanceOwner;
-            
-            // Get the actual encryption public key from the keychain (same as working method)
-            console.log('[AppModel] Getting encryption public key from keychain...');
-            
-            // Get the default keys for this instance (like LeuteConnectionsModule does)
-            const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
-            const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-            const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance.js');
-            
-            // Get the local instance for this person
-            instanceId = await getLocalInstanceOfPerson(personId);
-            console.log('[AppModel] Local instance ID:', instanceId?.slice(0, 16) + '...');
-            
-            // Get the default keys hash for this instance
-            const keysHash = await getDefaultKeys(instanceId);
-            console.log('[AppModel] Keys hash:', keysHash?.slice(0, 16) + '...');
-            
-            // Load the actual Keys object
-            const keys = await getObject(keysHash);
-            console.log('[AppModel] Keys object loaded, publicKey available:', !!keys.publicKey);
-            
-            // Use the encryption public key (this is what CommServer expects)
-            let rawPublicKey = keys.publicKey;
-            console.log('[AppModel] Raw public key type:', typeof rawPublicKey);
-            console.log('[AppModel] Raw public key length:', rawPublicKey?.length);
-            console.log('[AppModel] Raw public key constructor:', rawPublicKey?.constructor?.name);
-            
-            // Convert public key to hex string if needed
-            if (rawPublicKey instanceof Uint8Array) {
-                // Import conversion utility
-                const { uint8arrayToHexString } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string');
-                publicKey = uint8arrayToHexString(rawPublicKey);
-                console.log('[AppModel] ✅ Converted Uint8Array public key to hex string');
-            } else if (typeof rawPublicKey === 'string') {
-                publicKey = rawPublicKey;
-                console.log('[AppModel] ✅ Using string public key as-is');
-            } else {
-                throw new Error(`Unsupported public key type: ${typeof rawPublicKey}`);
-            }
-            
-            // Validate hex format
-            if (!/^[0-9a-fA-F]+$/.test(publicKey)) {
-                throw new Error('Public key is not a valid hex string');
-            }
-            
-            if (publicKey.length % 2 !== 0) {
-                throw new Error('Public key hex string has odd number of characters');
-            }
-            
-            console.log('[AppModel] Got identity for networking:', {
-                personId: personId.slice(0, 16) + '...',
-                publicKey: publicKey.slice(0, 16) + '...'
-            });
-            
-        } catch (error) {
-            console.error('[AppModel] ❌ Failed to set up networking identity:', error);
-            throw error;
-        }
-
-        // Set identity on CommServerManager (moved outside try block)
-        console.log('[AppModel] Setting identity on CommServerManager...');
-        this.commServerManager.setIdentity(publicKey!, personId, instanceId);
-        console.log('[AppModel] ✅ CommServerManager identity set');
-
-        // Listen to higher-level pairing events (not connection protocol events)
-        this.commServerManager.onPairingAccepted.listen((pairingRequest) => {
-            console.log('[AppModel] 📥 Pairing accepted - handling at app level');
-            console.log('[AppModel] 🔍   - Source:', pairingRequest.sourcePublicKey.slice(0, 16) + '...');
-            console.log('[AppModel] 🔍   - Target:', pairingRequest.targetPublicKey.slice(0, 16) + '...');
-            
-            // TODO: App-level pairing logic here (create contact, etc.)
-            // This is where app business logic goes, not protocol handling
-        });
-
-        // FINAL VERIFICATION: Confirm ConnectionsModel is created (but not yet initialized)
-        console.log('[AppModel] 🔍 FINAL VERIFICATION - ConnectionsModel state:');
-        console.log('[AppModel] 🔍   - this.connections exists:', !!this.connections);
-        console.log('[AppModel] 🔍   - ConnectionsModel type:', this.connections?.constructor?.name);
-        console.log('[AppModel] 🔍   - ConnectionsModel will be initialized during pairing to prevent competing connections');
-        
-        if (this.connections) {
-            console.log('[AppModel] ✅ ConnectionsModel is ready for pairing initialization!');
-        } else {
-            console.error('[AppModel] ❌ CRITICAL: ConnectionsModel not created - pairing will fail!');
-        }
-        
-        console.log('[AppModel] ✅ initializeConnectionManagement() completed successfully');
-
-        // Create NetworkPlugin (required for actual connections)
-        console.log('[AppModel] Creating NetworkPlugin...');
-        this.networkPlugin = new NetworkPlugin({
-            serverUrl: commServerUrl, // Fix: use serverUrl, not commServerUrl
-            reconnectInterval: 30000, // 30s to comply with rate limits
-            maxReconnectAttempts: 5
-        });
-        console.log('[AppModel] ✅ NetworkPlugin created');
-
-        // Create and register CommServerTransport
-        this.commServerTransport = new CommServerTransport(
-            this.commServerManager,
-            {
-                type: TransportType.COMM_SERVER,
-                options: {
-                    commServerUrl,
-                    maxReconnectAttempts: 5,
-                    reconnectInterval: 30000 // 30s to comply with rate limits
-                }
-            }
-        );
-        
-        await this.transportManager.registerTransport(this.commServerTransport);
-        console.log('[AppModel] ✅ CommServerTransport registered with TransportManager');
-        
-        // CRITICAL FIX: Set up NetworkPlugin ↔ CommServerManager connection BEFORE initializing transports
-        console.log('[AppModel] Setting identity on NetworkPlugin...');
-        this.networkPlugin.setIdentity(publicKey!, personId);
-        console.log('[AppModel] ✅ NetworkPlugin identity set');
-        
-        // Set CommServerManager reference on NetworkPlugin
-        console.log('[AppModel] Connecting NetworkPlugin to CommServerManager...');
-        this.networkPlugin.setCommServerManager(this.commServerManager);
-        console.log('[AppModel] ✅ NetworkPlugin connected to CommServerManager');
-        
-        // Set NetworkPlugin reference on CommServerManager
-        console.log('[AppModel] Connecting CommServerManager to NetworkPlugin...');
-        this.commServerManager.setNetworkPlugin(this.networkPlugin);
-        console.log('[AppModel] ✅ CommServerManager connected to NetworkPlugin');
-        
-        // Set up message handler for NetworkPlugin
-        this.networkPlugin.setMessageHandler(async (connectionId: string, message: any, rawConnection: any): Promise<any> => {
-            console.log(`[AppModel] Forwarding message from NetworkPlugin to CommServerManager: ${message.command || message.type}`);
-            
-            try {
-                this.commServerManager.handleMessage(connectionId, message, rawConnection);
-                return Promise.resolve();
-            } catch (error) {
-                console.error('[AppModel] Error in message handler:', error);
-                return Promise.resolve();
-            }
-        });
-        
-        // NOW initialize all transports - NetworkPlugin is available on CommServerManager
-        console.log('[AppModel] Initializing all registered transports...');
-        await this.transportManager.initializeAllTransports();
-        console.log('[AppModel] ✅ All transports initialized and connected');
-    }
 }

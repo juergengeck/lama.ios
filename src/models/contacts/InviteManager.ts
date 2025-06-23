@@ -111,7 +111,7 @@ export class InviteManager implements Model {
 
   /**
    * Accepts an invitation by URL and creates necessary connections
-   * Uses our CommServerManager for direct protocol handling
+   * Uses ConnectionsModel.pairing for direct protocol handling (following one.leute pattern)
    * 
    * @param inviteUrl The invitation URL from QR code or link
    * @returns Promise that resolves when invitation is accepted
@@ -120,8 +120,8 @@ export class InviteManager implements Model {
     try {
       console.log('Accepting invitation from URL:', inviteUrl);
       
-      if (!this.appModel?.commServerManager) {
-        throw new Error('CommServerManager not available');
+      if (!this.appModel?.connections?.pairing) {
+        throw new Error('ConnectionsModel pairing not available');
       }
 
       // Extract invitation data from URL
@@ -216,13 +216,8 @@ export class InviteManager implements Model {
       url: invitation.url
     });
     
-    // Store the invitation token in CommServerManager for validation
-    if (this.appModel?.commServerManager) {
-      this.appModel.commServerManager.storeInvitationToken(token, publicKeyHex);
-      console.log('[InviteManager] ✅ Stored invitation token in CommServerManager');
-    } else {
-      console.warn('[InviteManager] ⚠️ CommServerManager not available - token not stored');
-    }
+    // Token storage is handled by ConnectionsModel internally - no manual storage needed
+    console.log('[InviteManager] ✅ Invitation token will be handled by ConnectionsModel pairing protocol');
     
     return invitation;
   }
@@ -311,7 +306,7 @@ export class InviteManager implements Model {
       });
 
       // CRITICAL FIX: Use ConnectionsModel.pairing.connectUsingInvitation instead of non-existent initiateConnectionToPeer
-      // This ensures the pairing goes through our TransportManager intercept
+      // This ensures the pairing goes through ConnectionsModel directly
       console.log('[InviteManager] 🔗 Calling ConnectionsModel.pairing.connectUsingInvitation()...');
       const success = await this.appModel.connections.pairing.connectUsingInvitation(invitation);
       
@@ -488,28 +483,18 @@ export class InviteManager implements Model {
       const myPersonIdForInvitation = myIdentity;
       console.log(`[InviteManager] 🚀 CALL ${callId}: Person ID for invitation:`, myPersonIdForInvitation.toString().slice(0, 16) + '...');
 
-      // CRITICAL: Use our new CommServerManager for invitation creation
-      if (!this.appModel.commServerManager) {
-        throw new Error('CommServerManager not available - AppModel may not be fully initialized');
+      // CRITICAL: Use ConnectionsModel.pairing for invitation creation (following one.leute pattern)
+      if (!this.appModel.connections?.pairing) {
+        throw new Error('ConnectionsModel pairing not available - AppModel may not be fully initialized');
       }
-      console.log(`[InviteManager] 🚀 CALL ${callId}: ✅ CommServerManager available, creating invitation...`);
+      console.log(`[InviteManager] 🚀 CALL ${callId}: ✅ ConnectionsModel pairing available, creating invitation...`);
 
-      // Check CommServerManager state
-      const commServerStats = this.appModel.commServerManager.getStats();
-      console.log(`[InviteManager] 🚀 CALL ${callId}: CommServerManager state:`, {
-        commServerConnections: commServerStats.commServerConnections,
-        authenticatedConnections: commServerStats.authenticatedConnections,
-        totalConnections: commServerStats.totalConnections,
-        pairingConnections: commServerStats.pairingConnections,
-        establishedConnections: commServerStats.establishedConnections
-      });
-
-      // Create invitation using our CommServerManager approach
-      console.log(`[InviteManager] 🚀 CALL ${callId}: Creating invitation with CommServerManager...`);
+      // Create invitation using ConnectionsModel.pairing.createInvitation (one.models standard method)
+      console.log(`[InviteManager] 🚀 CALL ${callId}: Creating invitation with ConnectionsModel.pairing...`);
       
-      // Generate invitation data for CommServer protocol
-      // This creates the connection parameters that edda.one needs to connect to us
-      const invitation = await this.createCommServerInvitation(myPersonIdForInvitation);
+      // Generate invitation data using one.models standard pairing protocol
+      // This creates the connection parameters that other one.models instances can use to connect
+      const invitation = await this.appModel.connections.pairing.createInvitation();
 
       if (!invitation) {
         throw new Error('PairingManager.createInvitation returned null/undefined');
@@ -526,9 +511,8 @@ export class InviteManager implements Model {
       console.log(`  - URL from invitation:`, invitation.url || 'none');
       console.log(`  - PublicKey from invitation:`, invitation.publicKey?.slice(0, 16) + '...' || 'none');
       
-      // CommServerManager handles connections directly - no need to monitor routes
-      console.log(`[InviteManager] 🚀 CALL ${callId}: CommServerManager will handle incoming connections`);
-      console.log(`[InviteManager] 🚀 CALL ${callId}: Current CommServer stats:`, commServerStats);
+      // ConnectionsModel handles connections directly - no need to monitor routes
+      console.log(`[InviteManager] 🚀 CALL ${callId}: ConnectionsModel will handle incoming connections`);
 
       // Enhanced URL generation with compatibility improvements
       console.log(`[InviteManager] 🚀 CALL ${callId}: Generating invitation URL with enhanced compatibility...`);
@@ -814,41 +798,38 @@ export class InviteManager implements Model {
   // generateAlternativeInvitationUrls() method removed - only using edda.one format
 
   /**
-   * Get complete connections info from CommServerManager
-   * Returns connection information for our new architecture
+   * Get complete connections info from ConnectionsModel
+   * Returns connection information for the one.models architecture
    */
   private getCompleteConnectionsInfo(): any[] {
     try {
-      if (!this.appModel.commServerManager) {
-        console.warn('[InviteManager] CommServerManager not available');
+      if (!this.appModel.connections) {
+        console.warn('[InviteManager] ConnectionsModel not available');
         return [];
       }
       
-      // Get connections from our CommServerManager
-      const connections = this.appModel.commServerManager.getAllConnections();
-      const stats = this.appModel.commServerManager.getStats();
+      // ConnectionsModel manages connections internally - return simplified info
+      console.log(`[InviteManager] ConnectionsModel available - connections managed internally`);
       
-      console.log(`[InviteManager] CommServerManager connections: ${connections.length}, stats:`, stats);
-      
-      // Convert CommServer connections to connection info format
-      const connectionInfos = connections.map((conn: any, index: number) => ({
-        id: `commserver-${index}`,
-        protocolName: 'CommServer',
-        isConnected: conn.isConnected || false,
-        isCatchAll: true, // CommServer handles all incoming connections
+      // Return simplified connection info for ConnectionsModel
+      const connectionInfos = [{
+        id: 'connections-model',
+        protocolName: 'ConnectionsModel',
+        isConnected: true,
+        isCatchAll: true, // ConnectionsModel handles all incoming connections
         enabled: true,
-        connectionType: conn.connectionType || 'pairing',
+        connectionType: 'pairing',
         routes: [{
-          name: `commserver-route-${index}`,
+          name: 'connections-model-route',
           active: true,
           enabled: true
         }]
-      }));
+      }];
       
       return connectionInfos;
       
     } catch (error) {
-      console.error('[InviteManager] Error getting CommServer connections info:', error);
+      console.error('[InviteManager] Error getting ConnectionsModel connections info:', error);
       return [];
     }
   }
