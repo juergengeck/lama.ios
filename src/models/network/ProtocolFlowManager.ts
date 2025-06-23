@@ -223,13 +223,16 @@ export class ProtocolFlowManager {
       console.log('[ProtocolFlowManager] ✅ ConnectionsModel will handle the complete pairing protocol');
       console.log('[ProtocolFlowManager] ✅ No custom interference - pure one.models protocol flow');
       
-      // CRITICAL: Immediately stop all custom message handling
+      // CRITICAL: Completely shutdown custom NetworkPlugin to prevent ping interference
       const appModel = this.getAppModel();
       const customNetworkPlugin = appModel?.networkPlugin;
       if (customNetworkPlugin) {
-        console.log('[ProtocolFlowManager] 🔇 Disabling custom NetworkPlugin message handling immediately');
+        console.log('[ProtocolFlowManager] 🔇 Completely shutting down custom NetworkPlugin to prevent ping interference');
         customNetworkPlugin.disableMessageHandling(); // Stop processing messages immediately
-        console.log('[ProtocolFlowManager] ✅ Custom NetworkPlugin disabled - ConnectionsModel takes over');
+        customNetworkPlugin.markHandoffComplete(); // Disable reconnection
+        customNetworkPlugin.disconnect(); // CRITICAL: Stop keep-alive pings and close connection completely
+        console.log('[ProtocolFlowManager] ✅ Custom NetworkPlugin completely shut down - no more ping interference');
+        console.log('[ProtocolFlowManager] ✅ Browser peer can now use pure one.models protocol on ConnectionsModel connections');
       }
       
       // Mark connection as handed off to prevent further custom handling
