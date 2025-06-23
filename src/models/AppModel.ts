@@ -2395,17 +2395,21 @@ export class AppModel implements Model {
         // Initialize ConnectionsModel with pairing enabled but networking disabled
         console.log('[AppModel] Creating ConnectionsModel with pairing enabled...');
         const { default: ConnectionsModel } = await import('@refinio/one.models/lib/models/ConnectionsModel.js');
+        
+        // CRITICAL FIX: Disable ConnectionsModel networking to prevent raw ping conflicts
+        // The issue is that ConnectionsModel creates connections that receive raw "ping" strings
+        // but expect only JSON messages, causing JSON parsing errors and connection crashes
         this.connections = new ConnectionsModel(this.leuteModel, {
             commServerUrl,
-            acceptIncomingConnections: true,   // ✅ ENABLED - needed for pairing protocol
+            acceptIncomingConnections: false,  // ❌ DISABLED - prevents ConnectionsModel from creating competing connections
             acceptUnknownInstances: true,
             acceptUnknownPersons: false,       // Like one.leute - only accept known persons after pairing
-            allowPairing: true,                // ✅ ENABLED - needed for PairingManager
+            allowPairing: true,                // ✅ ENABLED - needed for PairingManager (but no actual connections)
             allowDebugRequests: true,
             pairingTokenExpirationDuration: 60000 * 15, // qr-code (invitation) timeout
-            establishOutgoingConnections: false // ❌ DISABLED - we only accept incoming connections
+            establishOutgoingConnections: false // ❌ DISABLED - we only accept incoming connections via custom transport
         });
-        console.log('[AppModel] ✅ ConnectionsModel created with networking enabled for pairing');
+        console.log('[AppModel] ✅ ConnectionsModel created with networking DISABLED to prevent ping conflicts');
 
         // Create LeuteAccessRightsManager with ConnectionsModel (for pairing events)
         // Initialize BlacklistModel with proper GroupModel objects (like one.leute does)
