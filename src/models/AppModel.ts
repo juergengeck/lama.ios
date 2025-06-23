@@ -2396,20 +2396,19 @@ export class AppModel implements Model {
         console.log('[AppModel] Creating ConnectionsModel with pairing enabled...');
         const { default: ConnectionsModel } = await import('@refinio/one.models/lib/models/ConnectionsModel.js');
         
-        // CRITICAL FIX: Disable ConnectionsModel networking to prevent raw ping conflicts
-        // The issue is that ConnectionsModel creates connections that receive raw "ping" strings
-        // but expect only JSON messages, causing JSON parsing errors and connection crashes
+        // CRITICAL FIX: Enable ConnectionsModel networking for pairing but NetworkPlugin handles graceful shutdown
+        // NetworkPlugin will shut down gracefully when pairing is detected to prevent ping conflicts
         this.connections = new ConnectionsModel(this.leuteModel, {
             commServerUrl,
-            acceptIncomingConnections: false,  // ❌ DISABLED - prevents ConnectionsModel from creating competing connections
+            acceptIncomingConnections: true,   // ✅ ENABLED - needed for pairing connections (NetworkPlugin shuts down gracefully)
             acceptUnknownInstances: true,
             acceptUnknownPersons: false,       // Like one.leute - only accept known persons after pairing
-            allowPairing: true,                // ✅ ENABLED - needed for PairingManager (but no actual connections)
+            allowPairing: true,                // ✅ ENABLED - needed for PairingManager
             allowDebugRequests: true,
             pairingTokenExpirationDuration: 60000 * 15, // qr-code (invitation) timeout
-            establishOutgoingConnections: false // ❌ DISABLED - we only accept incoming connections via custom transport
+            establishOutgoingConnections: false // ❌ DISABLED - we only accept incoming connections (custom NetworkPlugin handles outgoing)
         });
-        console.log('[AppModel] ✅ ConnectionsModel created with networking DISABLED to prevent ping conflicts');
+        console.log('[AppModel] ✅ ConnectionsModel created with networking ENABLED for pairing (NetworkPlugin will shut down gracefully)');
 
         // Create LeuteAccessRightsManager with ConnectionsModel (for pairing events)
         // Initialize BlacklistModel with proper GroupModel objects (like one.leute does)
