@@ -308,15 +308,10 @@ export class InviteManager implements Model {
       // CRITICAL FIX: Use ConnectionsModel.pairing.connectUsingInvitation instead of non-existent initiateConnectionToPeer
       // This ensures the pairing goes through ConnectionsModel directly
       console.log('[InviteManager] 🔗 Calling ConnectionsModel.pairing.connectUsingInvitation()...');
-      const success = await this.appModel.connections.pairing.connectUsingInvitation(invitation);
+      await this.appModel.connections.pairing.connectUsingInvitation(invitation);
       
-      if (success) {
-        console.log('[InviteManager] ✅ Connection initiated successfully, pairing protocol completed');
-      } else {
-        console.warn('[InviteManager] ⚠️ Connection initiation returned false - pairing may have failed');
-      }
-      
-      return success;
+      console.log('[InviteManager] ✅ Connection initiated successfully, pairing protocol completed');
+      return true;
     } catch (error) {
       console.error('[InviteManager] ❌ Failed to initiate connection:', error);
       return false;
