@@ -14,8 +14,8 @@ import { ProtocolFlowManager } from './ProtocolFlowManager';
 import type { PhaseContext } from './phases/types';
 import type { PairingRequest } from './phases/PairingPhase';
 
-// Legacy compatibility types
-export interface Connection {
+// Legacy compatibility types - renamed to avoid conflict with one.models Connection
+export interface CommServerConnectionInfo {
   id: string;
   remotePersonId?: SHA256IdHash<Person>;
   remotePublicKey: string;

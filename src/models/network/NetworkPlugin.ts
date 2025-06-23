@@ -16,6 +16,7 @@ import { CommServerManager } from './CommServerManager';
 
 export class NetworkPlugin {
   private static connectionCounter = 0;
+  private static globalPingDisabled = false; // Global flag to disable ping during pairing
   
   public connectionId: string;
   private rawSocket: any | null = null; // Use any for platform abstraction
@@ -317,6 +318,17 @@ export class NetworkPlugin {
   disableMessageHandling(): void {
     console.log(`[NetworkPlugin] 🔇 Disabling message handling for ConnectionsModel handoff`);
     this.messageHandlingDisabled = true;
+  }
+
+  // Global ping control for pairing protocol
+  static disableGlobalPing(): void {
+    console.log('[NetworkPlugin] 🔇 GLOBAL: Disabling ping on ALL NetworkPlugin instances for pairing');
+    NetworkPlugin.globalPingDisabled = true;
+  }
+
+  static enableGlobalPing(): void {
+    console.log('[NetworkPlugin] 💓 GLOBAL: Re-enabling ping on ALL NetworkPlugin instances');
+    NetworkPlugin.globalPingDisabled = false;
   }
 }
 

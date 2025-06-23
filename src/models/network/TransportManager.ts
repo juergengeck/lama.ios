@@ -160,26 +160,29 @@ export class TransportManager implements ITransportManager {
         }
       }
       
-      // Temporarily re-enable ConnectionsModel networking for this pairing operation
+      // CRITICAL FIX: Keep ConnectionsModel networking DISABLED to prevent using our NetworkPlugin
+      // The issue is that ConnectionsModel is somehow using our NetworkPlugin instead of creating its own connections
+      console.log('[TransportManager] 🔒 Keeping ConnectionsModel networking DISABLED to prevent module conflicts');
+      console.log('[TransportManager] 🔒 ConnectionsModel was using our NetworkPlugin IDs (conn-xxx) instead of standard one.models connections');
       
-      // Enable connections for pairing
-      if ((this.connectionsModel as any).config) {
-        (this.connectionsModel as any).config.acceptIncomingConnections = true;
-        (this.connectionsModel as any).config.establishOutgoingConnections = true;
-        console.log('[TransportManager] 🔗 Enabled ConnectionsModel networking for pairing (no competing transports)');
-      }
+      // DO NOT re-enable ConnectionsModel networking - it causes module resolution conflicts
+      // if ((this.connectionsModel as any).config) {
+      //   (this.connectionsModel as any).config.acceptIncomingConnections = true;
+      //   (this.connectionsModel as any).config.establishOutgoingConnections = true;
+      //   console.log('[TransportManager] 🔗 Enabled ConnectionsModel networking for pairing (no competing transports)');
+      // }
 
       // Call the original pairing method (now with exclusive ConnectionsModel control)
       console.log('[TransportManager] 🔗 Calling original pairing method with exclusive ConnectionsModel control...');
       const result = await originalMethod(invitation);
       console.log('[TransportManager] 🔗 Original pairing method completed with result:', result);
       
-      // Restore original ConnectionsModel settings
-      if ((this.connectionsModel as any).config) {
-        (this.connectionsModel as any).config.acceptIncomingConnections = originalAcceptIncoming;
-        (this.connectionsModel as any).config.establishOutgoingConnections = originalEstablishOutgoing;
-        console.log('[TransportManager] 🔗 Restored original ConnectionsModel networking settings');
-      }
+      // CRITICAL FIX: Settings were never changed, so no restoration needed
+      console.log('[TransportManager] 🔒 ConnectionsModel networking was kept disabled - no restoration needed');
+      console.log('[TransportManager] 🔒 Original settings maintained:', { 
+        acceptIncomingConnections: originalAcceptIncoming, 
+        establishOutgoingConnections: originalEstablishOutgoing 
+      });
       
       // Re-initialize custom transport if it was connected before
       if (commServerTransport && wasTransportConnected) {
@@ -199,12 +202,12 @@ export class TransportManager implements ITransportManager {
     } catch (error) {
       console.error('[TransportManager] 🔗 ❌ Pairing connection failed:', error);
       
-      // Ensure we restore settings even if pairing fails
-      if ((this.connectionsModel as any).config) {
-        (this.connectionsModel as any).config.acceptIncomingConnections = originalAcceptIncoming || false;
-        (this.connectionsModel as any).config.establishOutgoingConnections = originalEstablishOutgoing || false;
-        console.log('[TransportManager] 🔗 Restored ConnectionsModel settings after pairing failure');
-      }
+      // CRITICAL FIX: Settings were never changed, so no restoration needed
+      console.log('[TransportManager] 🔒 ConnectionsModel networking was kept disabled - no restoration needed after failure');
+      console.log('[TransportManager] 🔒 Original settings maintained:', { 
+        acceptIncomingConnections: originalAcceptIncoming, 
+        establishOutgoingConnections: originalEstablishOutgoing 
+      });
       
       return false;
     }

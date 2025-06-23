@@ -30,8 +30,8 @@ export { QuicModel, QuicTransportOptions };
 // Export DeviceDiscoveryModel and its types
 export { DeviceDiscoveryModel, DeviceDiscoveryConfig, Device, DeviceCapabilities };
 
-// Export NetworkPlugin and its types
-export { NetworkPlugin, NetworkPluginConfig, ConnectionState };
+// NetworkPlugin is internal - don't export to avoid conflicts with one.models
+// export { NetworkPlugin, NetworkPluginConfig, ConnectionState };
 
 // Export UDPSingleton helpers for backward compatibility
 // These will be implemented in UDPSingleton.ts
