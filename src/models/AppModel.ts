@@ -1867,6 +1867,11 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             }
         });
         
+        // Initialize the transport before registering it
+        console.log('[AppModel] Initializing ConnectionsModel transport...');
+        await connectionsTransport.initialize();
+        console.log('[AppModel] ✅ ConnectionsModel transport initialized');
+        
         await this.transportManager.registerTransport(connectionsTransport);
         console.log('[AppModel] ✅ ConnectionsModel transport registered');
         
