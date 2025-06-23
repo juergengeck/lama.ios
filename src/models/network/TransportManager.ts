@@ -160,28 +160,32 @@ export class TransportManager implements ITransportManager {
         }
       }
       
-      // CRITICAL FIX: Keep ConnectionsModel networking DISABLED to prevent using our NetworkPlugin
-      // The issue is that ConnectionsModel is somehow using our NetworkPlugin instead of creating its own connections
-      console.log('[TransportManager] 🔒 Keeping ConnectionsModel networking DISABLED to prevent module conflicts');
-      console.log('[TransportManager] 🔒 ConnectionsModel was using our NetworkPlugin IDs (conn-xxx) instead of standard one.models connections');
+      // CRITICAL FIX: Temporarily enable ConnectionsModel networking for pairing
+      // The ping conflict issue is now resolved by our NetworkPlugin shutdown logic
+      console.log('[TransportManager] 🔗 Temporarily enabling ConnectionsModel networking for pairing...');
+      console.log('[TransportManager] 🔗 Ping conflicts resolved - NetworkPlugin shuts down before ConnectionsModel takes over');
       
-      // DO NOT re-enable ConnectionsModel networking - it causes module resolution conflicts
-      // if ((this.connectionsModel as any).config) {
-      //   (this.connectionsModel as any).config.acceptIncomingConnections = true;
-      //   (this.connectionsModel as any).config.establishOutgoingConnections = true;
-      //   console.log('[TransportManager] 🔗 Enabled ConnectionsModel networking for pairing (no competing transports)');
-      // }
+      // Temporarily enable ConnectionsModel networking for pairing
+      if ((this.connectionsModel as any).config) {
+        (this.connectionsModel as any).config.acceptIncomingConnections = true;
+        (this.connectionsModel as any).config.establishOutgoingConnections = true;
+        console.log('[TransportManager] 🔗 ✅ ConnectionsModel networking enabled for pairing');
+      }
 
       // Call the original pairing method (now with exclusive ConnectionsModel control)
       console.log('[TransportManager] 🔗 Calling original pairing method with exclusive ConnectionsModel control...');
       const result = await originalMethod(invitation);
       console.log('[TransportManager] 🔗 Original pairing method completed with result:', result);
       
-      // CRITICAL FIX: Settings were never changed, so no restoration needed
-      console.log('[TransportManager] 🔒 ConnectionsModel networking was kept disabled - no restoration needed');
-      console.log('[TransportManager] 🔒 Original settings maintained:', { 
-        acceptIncomingConnections: originalAcceptIncoming, 
-        establishOutgoingConnections: originalEstablishOutgoing 
+      // CRITICAL FIX: Restore ConnectionsModel networking to disabled state to prevent future ping conflicts
+      if ((this.connectionsModel as any).config) {
+        (this.connectionsModel as any).config.acceptIncomingConnections = false;
+        (this.connectionsModel as any).config.establishOutgoingConnections = false;
+        console.log('[TransportManager] 🔒 ✅ ConnectionsModel networking disabled again to prevent ping conflicts');
+      }
+      console.log('[TransportManager] 🔒 Settings restored to prevent future ping conflicts:', { 
+        acceptIncomingConnections: false, 
+        establishOutgoingConnections: false 
       });
       
       // Re-initialize custom transport if it was connected before
@@ -202,11 +206,15 @@ export class TransportManager implements ITransportManager {
     } catch (error) {
       console.error('[TransportManager] 🔗 ❌ Pairing connection failed:', error);
       
-      // CRITICAL FIX: Settings were never changed, so no restoration needed
-      console.log('[TransportManager] 🔒 ConnectionsModel networking was kept disabled - no restoration needed after failure');
-      console.log('[TransportManager] 🔒 Original settings maintained:', { 
-        acceptIncomingConnections: originalAcceptIncoming, 
-        establishOutgoingConnections: originalEstablishOutgoing 
+      // CRITICAL FIX: Ensure ConnectionsModel networking is disabled even after failure
+      if ((this.connectionsModel as any).config) {
+        (this.connectionsModel as any).config.acceptIncomingConnections = false;
+        (this.connectionsModel as any).config.establishOutgoingConnections = false;
+        console.log('[TransportManager] 🔒 ✅ ConnectionsModel networking disabled after pairing failure');
+      }
+      console.log('[TransportManager] 🔒 Settings restored to prevent ping conflicts after failure:', { 
+        acceptIncomingConnections: false, 
+        establishOutgoingConnections: false 
       });
       
       return false;
