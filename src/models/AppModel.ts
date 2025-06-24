@@ -80,6 +80,9 @@ import BlacklistModel from './BlacklistModel';
 
 // Import InviteManager
 import { InviteManager } from './contacts/InviteManager';
+
+// Import test commands
+import '../commands/testInvitationAcceptance';
 // NetworkPlugin removed - using ConnectionsModel directly
 
 // Import CommServer diagnostics utility
