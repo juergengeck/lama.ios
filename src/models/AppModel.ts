@@ -1926,104 +1926,13 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
                 }
             };
             
-            // Set up debug package logger override
-            // CRITICAL: Enable one.core logging system first (required by debug.md)
-            try {
-                // Import and enable one.core logging system
-                import('@refinio/one.core/lib/system/expo/logging-config.js').then(loggingConfig => {
-                    const { setLogLevel, enableLogging } = loggingConfig;
-                    if (setLogLevel && enableLogging) {
-                        setLogLevel('debug');
-                        enableLogging();
-                        console.log('[AppModel] ✅ one.core logging system enabled (debug level)');
-                    }
-                }).catch(e => {
-                    console.warn('[AppModel] Could not enable one.core logging system:', e.message);
-                });
-                
-                // Also try to enable MessageBus logger
-                import('@refinio/one.core/lib/logger.js').then(loggerModule => {
-                    const { startLogger } = loggerModule;
-                    if (startLogger) {
-                        startLogger({
-                            includeInstanceName: true,
-                            includeTimestamp: true,
-                            types: ['debug', 'log', 'alert', 'error']
-                        });
-                        console.log('[AppModel] ✅ one.core MessageBus logger started');
-                    }
-                }).catch(e => {
-                    console.warn('[AppModel] Could not start one.core MessageBus logger:', e.message);
-                });
-            } catch (error) {
-                console.warn('[AppModel] Error enabling one.core logging:', error.message);
-            }
+            // NOTE: Dynamic imports for debug logging removed - were causing module resolution issues
+            // one.core and one.models will handle their own internal logging
+            console.log('[AppModel] Debug logging delegated to one.core and one.models internal systems');
             
-            // Set up debug package logger override for one.models
-            import('debug').then(debugModule => {
-                const debug = debugModule.default || debugModule;
-                if (debug) {
-                    // Enable debug namespaces for one.models
-                    debug.enabled = (namespace) => {
-                        // Enable all one.models related debug namespaces
-                        return /^(one:|ConnectionsModel|LeuteConnectionsModule|CommunicationServer|CommServer|IncomingConnection|WebSocket|chum|NetworkPlugin|connection|pairing|register|communication)/.test(namespace);
-                    };
-                    
-                    const originalDebug = debug.log;
-                    debug.log = (...args) => {
-                        console.log('[ONE_MODELS_DEBUG]', ...args);
-                        if (originalDebug) originalDebug.apply(debug, args);
-                    };
-                    console.log('[AppModel] Debug package logger override configured');
-                    console.log('[AppModel] Debug namespaces enabled for one.models');
-                }
-            }).catch(e => {
-                console.warn('[AppModel] Debug package not available:', e.message);
-            });
-            
-            // Try to enable one.models internal message bus monitoring
-            import('@refinio/one.models/lib/misc/MessageBus.js').then(MessageBusModule => {
-                const MessageBus = MessageBusModule.default || MessageBusModule;
-                if (MessageBus) {
-                    console.log('[AppModel] MessageBus found, setting up monitoring...');
-                    console.log('[AppModel] MessageBus type:', typeof MessageBus);
-                    console.log('[AppModel] MessageBus methods:', Object.getOwnPropertyNames(MessageBus));
-                    
-                    // Try different approaches to access the message bus
-                    let bus = MessageBus;
-                    
-                    // If it's a class, try to get the instance
-                    if (typeof MessageBus === 'function' && MessageBus.getInstance) {
-                        bus = MessageBus.getInstance();
-                        console.log('[AppModel] Got MessageBus instance via getInstance()');
-                    } else if (typeof MessageBus === 'function' && MessageBus.default) {
-                        bus = MessageBus.default;
-                        console.log('[AppModel] Got MessageBus via .default');
-                    }
-                    
-                    console.log('[AppModel] Bus type:', typeof bus);
-                    console.log('[AppModel] Bus methods:', bus ? Object.getOwnPropertyNames(bus) : 'null');
-                    
-                    if (bus && typeof bus.on === 'function') {
-                        // Set up wildcard listener
-                        bus.on('*', (eventName, ...args) => {
-                            console.log('[ONE_MODELS_MESSAGE_BUS]', eventName, ...args);
-                        });
-                        console.log('[AppModel] MessageBus wildcard listener enabled');
-                    } else if (bus && typeof bus.addListener === 'function') {
-                        // Try addListener as alternative
-                        bus.addListener('*', (eventName, ...args) => {
-                            console.log('[ONE_MODELS_MESSAGE_BUS]', eventName, ...args);
-                        });
-                        console.log('[AppModel] MessageBus addListener enabled');
-                    } else {
-                        console.warn('[AppModel] MessageBus found but no compatible event methods available');
-                        console.log('[AppModel] Available methods:', bus ? Object.getOwnPropertyNames(bus) : 'none');
-                    }
-                }
-            }).catch(e => {
-                console.warn('[AppModel] MessageBus module not available or incompatible:', e.message);
-            });
+            // NOTE: MessageBus monitoring removed - was causing module resolution issues
+            // ConnectionsModel will handle all internal message bus communication
+            console.log('[AppModel] MessageBus monitoring delegated to ConnectionsModel');
             
             // Note: one.core logging is handled automatically by the platform initialization
             console.log('[AppModel] one.core logging handled by platform initialization');
