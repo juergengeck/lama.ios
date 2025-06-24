@@ -63,13 +63,13 @@ export class ConnectionsModelTransport implements ITransport {
 
     this.connectionsModel = new ConnectionsModel(this.leuteModel, {
       commServerUrl: this.config.options.commServerUrl,
-      acceptIncomingConnections: true,
+      acceptIncomingConnections: true,    // ✅ ACCEPT pairing requests from edda.one
       acceptUnknownInstances: true,
       acceptUnknownPersons: false,
-      allowPairing: true,
+      allowPairing: true,                 // ✅ ENABLE pairing protocol
       allowDebugRequests: true,
       pairingTokenExpirationDuration: 60000 * 15,
-      establishOutgoingConnections: true
+      establishOutgoingConnections: false // ❌ DISABLE to prevent multiple connections
     });
     connectionLogger.log('ConnectionsModelTransport: ConnectionsModel instance created.');
   }
