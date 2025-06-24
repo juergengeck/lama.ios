@@ -22,7 +22,7 @@ process.env.CHANNEL_MANAGER_DEBUG = 'false';
 process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'true';
 process.env.ONE_NETWORK_DEBUG = 'true';
 process.env.ONE_NETWORK_DEBUG_LEVEL = 'debug';
-process.env.ONE_CHUM_DEBUG = 'false';
+process.env.ONE_CHUM_DEBUG = 'true';
 process.env.ONE_PROTOCOL_DEBUG = 'true';
 process.env.ONE_SYNC_DEBUG = 'false';
 process.env.ONE_HANDSHAKE_DEBUG = 'true';
@@ -33,6 +33,12 @@ process.env.ONE_WEBSOCKET_MESSAGE_DEBUG = 'true';
 process.env.ONE_COMMSERVER_DEBUG = 'true';
 process.env.ONE_COMMSERVER_LISTENER_DEBUG = 'true';
 process.env.ONE_AUTHENTICATION_DEBUG = 'true';
+
+// ✅ ENABLE ADDITIONAL PAIRING/CONNECTION DEBUGGING
+process.env.ONE_PAIRING_DEBUG = 'true';
+process.env.ONE_CONNECTION_DEBUG = 'true';
+process.env.ONE_PLUGIN_DEBUG = 'true';
+process.env.ONE_MESSAGE_ROUTING_DEBUG = 'true';
 
 // MINIMAL filtering for pairing investigation - allow ALL connection debugging
 const originalConsoleLog = console.log;

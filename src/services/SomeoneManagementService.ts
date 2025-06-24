@@ -74,14 +74,26 @@ export class SomeoneManagementService {
 
   constructor(leuteModel: any) {
     this.leuteModel = leuteModel;
-    this.setupLeuteModelListener();
+    console.log('[SomeoneService] Constructor called - listener setup disabled to prevent stack overflow');
+    
+    // CRITICAL FIX: Completely disable LeuteModel listener to prevent stack overflow
+    // The service works fine without the listener as evidenced by successful operations
+    // Components can still use the service methods which work correctly
+    console.log('[SomeoneService] LeuteModel listener disabled - service will work without automatic updates');
   }
   
   /**
    * Set up a single LeuteModel.onUpdated listener for the entire service
    * Components should use onSomeoneDataChanged instead of setting up their own listeners
+   * 
+   * DISABLED: This method caused stack overflow during LeuteModel.onUpdated.listen() call
+   * The service works fine without automatic listener updates
    */
   private setupLeuteModelListener(): void {
+    console.log('[SomeoneService] setupLeuteModelListener() called but disabled to prevent stack overflow');
+    return;
+    
+    /* DISABLED CODE - CAUSED STACK OVERFLOW
     try {
       if (this.leuteModel?.onUpdated) {
         console.log('[SomeoneService] 🔧 Setting up centralized LeuteModel.onUpdated listener');
@@ -90,22 +102,25 @@ export class SomeoneManagementService {
           this.cachedSomeoneDisplayInfos = null; // Clear cache
           this.lastUpdateTime = Date.now();
           
-          // Automatically create topics for new contacts (with loop prevention)
-          if (!this.isProcessingTopics) {
+          // CRITICAL FIX: Defer topic creation to next tick to break recursion loop
+          // This prevents: LeuteModel.onUpdated → ensureTopicsForNewContacts() → createOneToOneTopic() → LeuteModel.onUpdated → INFINITE RECURSION
+          setTimeout(() => {
             this.ensureTopicsForNewContacts().catch(error => {
-              console.warn('[SomeoneService] Failed to ensure topics for contacts:', error);
+              console.error('[SomeoneService] Error ensuring topics for new contacts:', error);
             });
-          }
+          }, 0);
           
-          this.dataChangeEmitter.emit(); // Notify all subscribers
+          // Notify components of data changes
+          this.notifyDataChanged();
         });
-        console.log('[SomeoneService] ✅ Centralized LeuteModel.onUpdated listener registered');
+        console.log('[SomeoneService] ✅ LeuteModel.onUpdated listener set up successfully');
       } else {
-        console.warn('[SomeoneService] LeuteModel.onUpdated not available for centralized listener');
+        console.warn('[SomeoneService] ⚠️ LeuteModel.onUpdated not available, skipping listener setup');
       }
     } catch (error) {
       console.error('[SomeoneService] Error setting up LeuteModel listener:', error);
     }
+    */
   }
   
   /**

@@ -1,3 +1,5 @@
+const path = require('path');
+
 module.exports = function (api) {
   // Use the current node environment instead of forever caching
   api.cache.using(() => process.env.NODE_ENV);

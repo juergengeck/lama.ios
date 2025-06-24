@@ -97,12 +97,7 @@ import {
 // Import access rights manager
 import LeuteAccessRightsManager from './LeuteAccessRightsManager';
 
-// Import transport system
-// TransportManager removed - using ConnectionsModel directly
-// CommServerTransport removed - using ConnectionsModel directly
-import { TransportType } from '../types/transport';
-
-// Import ConnectionsModel
+// Import ConnectionsModel - NO CUSTOM TRANSPORT SYSTEM
 import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 
 // Only uncomment imports that are actually used in the code
@@ -120,7 +115,7 @@ interface Channel {
 // Interfaces to fix type issues with external dependencies
 interface ILeuteModel {
     init(): Promise<void>;
-    me(): Promise<{ mainProfile(): Promise<ProfileModel> }>;
+    me(): Promise<{ mainProfile(): Promise<InstanceType<typeof ProfileModel>> }>;
     shutdown(): Promise<void>;
     state: { currentState: string };
 }
@@ -176,7 +171,7 @@ interface IJournalSourceRetrieveFn {
 }
 
 // Interface for the TopicModel with createGroupTopic method
-interface TopicModelWithCreateGroupTopic extends TopicModel {
+interface TopicModelWithCreateGroupTopic extends InstanceType<typeof TopicModel> {
     createGroupTopic(topicName: string, topicId?: string, channelOwner?: string): Promise<any>;
 }
 
@@ -202,21 +197,20 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     public readonly onModelManagerReady = new OEvent<() => void>();
     
     // Core models
-    public leuteModel: LeuteModel;
-    public profileModel: ProfileModel;
-    public everyoneGroup!: GroupModel;
+    public leuteModel: InstanceType<typeof LeuteModel>;
+    public profileModel: InstanceType<typeof ProfileModel>;
+    public everyoneGroup!: InstanceType<typeof GroupModel>;
     public blacklistModel: BlacklistModel;  // Create in constructor, init later like one.leute
     public leuteAccessRightsManager!: LeuteAccessRightsManager; // Add access rights manager like one.leute
     
-    // CRITICAL: Need BOTH ConnectionsModel (for one.models) AND CommServerManager (for debugging)
-    public connections: any = null; // ConnectionsModel initialized in initializeConnectionManagement()
+    // ConnectionsModel accessed via TransportManager - no direct reference stored
     
     // Channel Manager
-    private _channelManager: ChannelManager | null = null;
-    public readonly topicModel!: TopicModel;
+    private _channelManager: InstanceType<typeof ChannelManager> | null = null;
+    public readonly topicModel!: InstanceType<typeof TopicModel>;
     public readonly notifications!: Notifications;
     public readonly journalModel!: JournalModel;
-    public readonly questionnaireModel!: QuestionnaireModel;
+    public readonly questionnaireModel!: InstanceType<typeof QuestionnaireModel>;
     // Keep CommServerManager for compatibility, but add proper ConnectionsModel
     // CommServerManager removed - ConnectionsModel handles all networking
     // networkPlugin removed - using ConnectionsModel directly
@@ -257,9 +251,6 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     // Flag to indicate if initialization is complete
     private isInitialized: boolean = false;
 
-    // Test mode for Task 162: Direct ConnectionsModel integration
-    private _testDirectConnectionsModel: boolean = false;
-
     // Flag to run diagnostic tests after initialization
     private _runDiagnostics: boolean = false; // Default to false, can be enabled via setter
     
@@ -268,7 +259,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     // Store CommServer URL for later use
     private commServerUrl: string;
     
-    constructor(commServerUrl: string, leuteModel: LeuteModel, channelManager: ChannelManager) {
+    constructor(commServerUrl: string, leuteModel: InstanceType<typeof LeuteModel>, channelManager: InstanceType<typeof ChannelManager>) {
         // Initialize the StateMachine first
         super();
         
@@ -393,7 +384,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         this.inviteManager.setLeuteModel(this.leuteModel);
         this.inviteManager.setAppModel(this);
         
-        // NOTE: TransportManager will be created in init() after ConnectionsModel is available
+        // NOTE: ConnectionsModel will be created in init() using pure one.models approach
         
         // Reset the instantiation flag since constructor completed successfully
         AppModel.isInstantiating = false;
@@ -482,7 +473,17 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             console.log('[AppModel] Everyone group retrieved successfully');
             
             // Initialize BlacklistModel with both groups (like one.leute)
-            this.blacklistModel.init(binGroup, this.everyoneGroup);
+            console.log('[AppModel] 🔍 About to initialize BlacklistModel...');
+            console.log('  - BlacklistModel state before init:', this.blacklistModel?.state?.currentState || 'no state');
+            console.log('  - binGroup:', binGroup ? 'exists' : 'missing');
+            console.log('  - everyoneGroup:', this.everyoneGroup ? 'exists' : 'missing');
+            console.log('  - binGroup type:', typeof binGroup);
+            console.log('  - everyoneGroup type:', typeof this.everyoneGroup);
+            
+            await this.blacklistModel.init(binGroup, this.everyoneGroup);
+            
+            console.log('[AppModel] 🔍 BlacklistModel initialization completed');
+            console.log('  - BlacklistModel state after init:', this.blacklistModel?.state?.currentState || 'no state');
             console.log('[AppModel] BlacklistModel initialized successfully');
         } catch (error) {
             console.error('[AppModel] Error creating groups or initializing BlacklistModel:', error);
@@ -531,45 +532,17 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         await this.initQuicModel();
         console.log('[AppModel] Network stack initialized');
         
-        // 10.5. Get groups for LeuteAccessRightsManager like one.leute
-        console.log('[AppModel] Setting up groups for access rights manager');
-        const groups = {
-            leuteReplicant: await this.getGroupHash('leuteReplicant'),
-            glueReplicant: await this.getGroupHash('glueReplicant'), 
-            everyone: this.everyoneGroup.groupIdHash
-        };
-        console.log('[AppModel] Groups prepared for access rights manager');
+        // 11. Initialize ConnectionsModel and TransportManager (after user identity is established)
+        console.log('[AppModel] Initializing connection management...');
+        await this.initializeConnectionManagement();
+        console.log('[AppModel] ✅ Connection management initialized successfully');
         
-        // Initialize connection management with ConnectionsModel only
-        try {
-            // Initialize blacklistModel first 
-            const binGroup = await this.leuteModel.createGroup('bin');
-            this.blacklistModel.init(binGroup, this.everyoneGroup);
-            console.log('[AppModel] BlacklistModel initialized');
-            
-            // Use ConnectionsModel directly (like one.leute)
-            console.log('[AppModel] Initializing connection management with ConnectionsModel...');
-            await this.initializeConnectionManagement();
-            
-        } catch (error) {
-            console.error('[AppModel] ❌ Connection management initialization failed:', error);
-            throw error; // Don't continue - connection functionality requires this
-        }
-        
-        // 12. NOTE: ConnectionsModel initialization moved to post-login handler
-        // ConnectionsModel requires user identity and authentication to be fully established
-        console.log('[AppModel] ConnectionsModel will be initialized after login completion (requires user identity)');
-        
-        // 13. NOTE: LeuteAccessRightsManager creation moved to onLogin handler (after login completion)
-        // Access rights managers can only be created/initialized after login is complete
-        console.log('[AppModel] LeuteAccessRightsManager will be created after login completion');
-        
-        // 14. Create system topics
+        // 12. Create system topics after all models are ready
         if (!(await this.createSystemTopics())) {
             throw new Error('System topics creation failed - app cannot function without working topics');
         }
         
-        // 15. Initialize InviteManager
+        // 13. Initialize InviteManager
         try {
             console.log('[AppModel] Initializing InviteManager');
             await this.inviteManager.init();
@@ -579,7 +552,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             // Continue despite InviteManager initialization failure
         }
 
-        // 16. Initialize AIAssistantModel
+        // 14. Initialize AIAssistantModel
         try {
             console.log('[AppModel] Initializing AIAssistantModel');
             await this.initializeAIAssistantModel();
@@ -589,13 +562,13 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             // Continue despite AIAssistantModel initialization failure
         }
         
-        // 17. Complete initialization
+        // 15. Complete initialization
         console.log('[AppModel] Completing initialization');
         this.triggerEvent('init');
         this.isInitialized = true;
         console.log('[AppModel] Initialization completed, state:', this.currentState);
         
-        // 18. Initialize device components
+        // 16. Initialize device components
         this._deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
         this._deviceDiscoveryModel.setQuicModel(this.quicModel);
         await this.setDeviceDiscoveryIdentity();
@@ -696,10 +669,9 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             console.log('[AppModel] Public key length:', publicKey.length);
             
             return { secretKey, publicKey };
-        } catch (error) {
-            console.error('[AppModel] Error generating device credentials:', error);
-            console.error('[AppModel] Error stack:', error.stack);
-            throw new Error('Failed to generate device credentials');
+        } catch (error: any) {
+            console.error('Error generating device credentials:', error.message);
+            throw error;
         }
     }
     
@@ -1035,7 +1007,10 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
      * This is a convenience method to access the QuicTransport from the QuicModel.
      */
     public get quicTransport(): QuicTransport {
-        return this.quicModel.getQuicTransport();
+        if (!this._quicModel) {
+            throw new Error('QUIC model is not initialized.');
+        }
+        return this._quicModel.getTransport();
     }
     
     /**
@@ -1519,9 +1494,9 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
      * Get the channel manager instance
      * @returns The ChannelManager instance
      */
-    public get channelManager(): ChannelManager {
+    public get channelManager(): InstanceType<typeof ChannelManager> {
         if (!this._channelManager) {
-            throw new Error('[AppModel] Channel manager accessed before initialization');
+            throw new Error('ChannelManager is not initialized');
         }
         return this._channelManager;
     }
@@ -1837,53 +1812,59 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
 
 
     /**
-     * Initialize connection management via TransportManager
+     * Initialize connection management using pure one.models approach like one.leute
+     * 
+     * NO CUSTOM TRANSPORT SYSTEM - ConnectionsModel handles everything directly
      */
     private async initializeConnectionManagement(): Promise<void> {
-        console.log('[AppModel] Initializing connection management via TransportManager...');
+        console.log('--- [AppModel] Connection Management START ---');
         
-        if (this.connections) {
-            console.log('[AppModel] ConnectionsModel already exists, skipping creation.');
-            return;
-        }
-
-        // Create TransportManager as central coordinator
-        console.log('[AppModel] Creating TransportManager...');
+        // Import TransportManager dynamically where it's used
         const { TransportManager } = await import('./network/TransportManager');
-        this.transportManager = new TransportManager();
-        
-        // Initialize TransportManager
-        await this.transportManager.init();
-        console.log('[AppModel] ✅ TransportManager initialized');
-        
-        // Register ConnectionsModel as a transport
-        console.log('[AppModel] Registering ConnectionsModel transport...');
-        const { ConnectionsModelTransport } = await import('./network/transports/ConnectionsModelTransport');
-        
-        const connectionsTransport = new ConnectionsModelTransport(this.leuteModel, {
-            type: 'COMM_SERVER' as any,
-            options: {
-                commServerUrl: this.commServerUrl
-            }
+
+        // Step 1: Create TransportManager
+        console.log('[AppModel] STEP 1: Creating TransportManager instance...');
+        this.transportManager = new TransportManager({
+            leuteModel: this.leuteModel,
+            channelManager: this.channelManager,
+            blacklistModel: this.blacklistModel,
+            everyoneGroup: this.everyoneGroup,
+            commServerUrl: this.commServerUrl
         });
-        
-        // Initialize the transport before registering it
-        console.log('[AppModel] Initializing ConnectionsModel transport...');
-        await connectionsTransport.initialize();
-        console.log('[AppModel] ✅ ConnectionsModel transport initialized');
-        
-        await this.transportManager.registerTransport(connectionsTransport);
-        console.log('[AppModel] ✅ ConnectionsModel transport registered');
-        
-        // Get the ConnectionsModel instance from the transport for compatibility
-        this.connections = connectionsTransport.getConnectionsModel();
-        if (!this.connections) {
-            throw new Error('Failed to get ConnectionsModel from transport');
+        console.log('[AppModel] ✅ STEP 1: TransportManager created.');
+
+        // Step 2: Verify ConnectionsModel is available from TransportManager
+        console.log('[AppModel] STEP 2: Verifying ConnectionsModel is available from TransportManager...');
+        const connectionsModel = this.transportManager.getConnectionsModel();
+        if (!connectionsModel) {
+            throw new Error("TransportManager failed to create ConnectionsModel instance.");
         }
-        console.log('[AppModel] ✅ ConnectionsModel reference obtained from transport');
+        console.log('[AppModel] ✅ STEP 2: ConnectionsModel is available via TransportManager.');
         
-        console.log('[AppModel] ✅ Connection management initialized via TransportManager');
+        // Step 3: NOW initialize the TransportManager.
+        console.log('[AppModel] STEP 3: Initializing TransportManager (which inits ConnectionsModel)...');
+        await this.transportManager.init();
+        console.log('[AppModel] ✅ STEP 3: TransportManager initialized.');
+        
+        // Step 4: Create and initialize LeuteAccessRightsManager AFTER the transport is ready.
+        console.log('[AppModel] STEP 4: Creating and initializing LeuteAccessRightsManager...');
+        this.leuteAccessRightsManager = new LeuteAccessRightsManager(
+            this.channelManager,
+            this.connections, // Uses getter to access via TransportManager
+            this.leuteModel
+        );
+        const accessRightsGroups = {
+            leuteReplicant: await this.getGroupHash('leuteReplicant'),
+            glueReplicant: await this.getGroupHash('glueReplicant'),
+            everyone: this.everyoneGroup.groupIdHash
+        };
+        await this.leuteAccessRightsManager.init(accessRightsGroups);
+        console.log('[AppModel] ✅ STEP 4: LeuteAccessRightsManager initialized.');
+
+        console.log('--- [AppModel] ✅ Connection Management COMPLETE ---');
     }
+
+
 
 
 
@@ -1905,84 +1886,159 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'true';
             process.env.MESSAGE_BUS_DEBUG = 'true';
             
-            // Enable specific debug namespaces for communication/connections
+            // Enable specific debug namespaces for comprehensive tracing
             const debugNamespaces = [
-                'one:*',
-                'ConnectionsModel*',
-                'LeuteConnectionsModule*',
-                'CommunicationServer*',
-                'CommServer*',
-                'IncomingConnection*',
-                'WebSocket*',
-                'chum*'
-            ];
+                'one:*',                          // All one.core debug messages
+                'ConnectionsModel*',              // ConnectionsModel debug messages  
+                'LeuteConnectionsModule*',        // LeuteConnectionsModule messages
+                'CommunicationServer*',           // CommServer protocol messages
+                'CommServer*',                    // CommServer related messages
+                'IncomingConnection*',            // Incoming connection handling
+                'WebSocket*',                     // WebSocket debug messages
+                'chum*',                          // Chum protocol messages
+                'NetworkPlugin*',                 // NetworkPlugin messages
+                'connection*',                    // General connection messages
+                'pairing*',                       // Pairing protocol messages
+                'register*',                      // Registration messages
+                'communication*'                  // Communication protocol messages
+            ].join(',');
             
-            // Set DEBUG environment variable to enable debug package output
-            process.env.DEBUG = debugNamespaces.join(',');
+            process.env.DEBUG = debugNamespaces;
+            console.log('[AppModel] Current DEBUG env var:', process.env.DEBUG);
             
-            // Set up proper debug package listener to capture one.models debug output
+            // Override console methods to capture one.models internal logging
+            const originalLog = console.log;
+            const originalWarn = console.warn;
+            const originalError = console.error;
+            
+            console.log = (...args) => {
+                const message = args.join(' ');
+                if (message.includes('communication_request') || 
+                    message.includes('communication_ready') ||
+                    message.includes('connection_handover') ||
+                    message.includes('register') ||
+                    message.includes('pairing') ||
+                    message.includes('CommServer') ||
+                    message.includes('ConnectionsModel')) {
+                    originalLog('[ONE_MODELS_PROTOCOL]', ...args);
+                } else {
+                    originalLog(...args);
+                }
+            };
+            
+            // Set up debug package logger override
+            // CRITICAL: Enable one.core logging system first (required by debug.md)
             try {
-                const Debug = require('debug');
-                
-                // Override debug's log function to capture all debug output
-                const originalLog = Debug.log;
-                Debug.log = function(...args: any[]) {
-                    // Check if this is a one.models or one.core debug message
-                    const message = args.join(' ');
-                    if (message.includes('one:') || 
-                        message.includes('ConnectionsModel') || 
-                        message.includes('LeuteConnectionsModule') ||
-                        message.includes('CommunicationServer') ||
-                        message.includes('chum')) {
-                        console.log('[ONE_MODELS_DEBUG]', ...args);
+                // Import and enable one.core logging system
+                import('@refinio/one.core/lib/system/expo/logging-config.js').then(loggingConfig => {
+                    const { setLogLevel, enableLogging } = loggingConfig;
+                    if (setLogLevel && enableLogging) {
+                        setLogLevel('debug');
+                        enableLogging();
+                        console.log('[AppModel] ✅ one.core logging system enabled (debug level)');
                     }
-                    
-                    // Call original log function
-                    return originalLog.apply(this, args);
-                };
-                
-                console.log('[AppModel] Debug package logger override configured');
-            } catch (debugError) {
-                console.warn('[AppModel] Could not set up debug package override:', debugError);
-            }
-            
-            // Use the messageBusModule for MessageBus debugging (FOCUSED MODE)
-            if (messageBusModule && typeof messageBusModule.createMessageBus === 'function') {
-                const debugBus = messageBusModule.createMessageBus('lama-debug');
-                
-                // Only listen for important message types, not the noisy ones
-                const messageTypes = ['error', 'warn']; // Skip 'log', 'debug', 'info', 'trace' - too noisy
-                messageTypes.forEach(type => {
-                    debugBus.on(type, (...args: unknown[]) => {
-                        // Only log connection-related messages
-                        const message = args.join(' ').toLowerCase();
-                        if (message.includes('connection') || 
-                            message.includes('pairing') || 
-                            message.includes('access') ||
-                            message.includes('topic') ||
-                            message.includes('someone')) {
-                            console.log(`[ONE_MODELS_BUS_${type.toUpperCase()}]`, ...args);
-                        }
-                    });
+                }).catch(e => {
+                    console.warn('[AppModel] Could not enable one.core logging system:', e.message);
                 });
                 
-                console.log('[AppModel] MessageBus focused debug listeners configured (errors & warnings only)');
+                // Also try to enable MessageBus logger
+                import('@refinio/one.core/lib/logger.js').then(loggerModule => {
+                    const { startLogger } = loggerModule;
+                    if (startLogger) {
+                        startLogger({
+                            includeInstanceName: true,
+                            includeTimestamp: true,
+                            types: ['debug', 'log', 'alert', 'error']
+                        });
+                        console.log('[AppModel] ✅ one.core MessageBus logger started');
+                    }
+                }).catch(e => {
+                    console.warn('[AppModel] Could not start one.core MessageBus logger:', e.message);
+                });
+            } catch (error) {
+                console.warn('[AppModel] Error enabling one.core logging:', error.message);
             }
             
-            // Import and configure one.core logging if available
-            try {
-                // Try to enable one.core logging system
-                const { initLoggingConfig } = require('@refinio/one.core/lib/system/expo/logging-config.js');
-                initLoggingConfig('debug');
-                console.log('[AppModel] one.core logging enabled');
-            } catch (loggingError) {
-                console.warn('[AppModel] Could not enable one.core logging:', loggingError.message);
-            }
+            // Set up debug package logger override for one.models
+            import('debug').then(debugModule => {
+                const debug = debugModule.default || debugModule;
+                if (debug) {
+                    // Enable debug namespaces for one.models
+                    debug.enabled = (namespace) => {
+                        // Enable all one.models related debug namespaces
+                        return /^(one:|ConnectionsModel|LeuteConnectionsModule|CommunicationServer|CommServer|IncomingConnection|WebSocket|chum|NetworkPlugin|connection|pairing|register|communication)/.test(namespace);
+                    };
+                    
+                    const originalDebug = debug.log;
+                    debug.log = (...args) => {
+                        console.log('[ONE_MODELS_DEBUG]', ...args);
+                        if (originalDebug) originalDebug.apply(debug, args);
+                    };
+                    console.log('[AppModel] Debug package logger override configured');
+                    console.log('[AppModel] Debug namespaces enabled for one.models');
+                }
+            }).catch(e => {
+                console.warn('[AppModel] Debug package not available:', e.message);
+            });
+            
+            // Try to enable one.models internal message bus monitoring
+            import('@refinio/one.models/lib/misc/MessageBus.js').then(MessageBusModule => {
+                const MessageBus = MessageBusModule.default || MessageBusModule;
+                if (MessageBus) {
+                    console.log('[AppModel] MessageBus found, setting up monitoring...');
+                    console.log('[AppModel] MessageBus type:', typeof MessageBus);
+                    console.log('[AppModel] MessageBus methods:', Object.getOwnPropertyNames(MessageBus));
+                    
+                    // Try different approaches to access the message bus
+                    let bus = MessageBus;
+                    
+                    // If it's a class, try to get the instance
+                    if (typeof MessageBus === 'function' && MessageBus.getInstance) {
+                        bus = MessageBus.getInstance();
+                        console.log('[AppModel] Got MessageBus instance via getInstance()');
+                    } else if (typeof MessageBus === 'function' && MessageBus.default) {
+                        bus = MessageBus.default;
+                        console.log('[AppModel] Got MessageBus via .default');
+                    }
+                    
+                    console.log('[AppModel] Bus type:', typeof bus);
+                    console.log('[AppModel] Bus methods:', bus ? Object.getOwnPropertyNames(bus) : 'null');
+                    
+                    if (bus && typeof bus.on === 'function') {
+                        // Set up wildcard listener
+                        bus.on('*', (eventName, ...args) => {
+                            console.log('[ONE_MODELS_MESSAGE_BUS]', eventName, ...args);
+                        });
+                        console.log('[AppModel] MessageBus wildcard listener enabled');
+                    } else if (bus && typeof bus.addListener === 'function') {
+                        // Try addListener as alternative
+                        bus.addListener('*', (eventName, ...args) => {
+                            console.log('[ONE_MODELS_MESSAGE_BUS]', eventName, ...args);
+                        });
+                        console.log('[AppModel] MessageBus addListener enabled');
+                    } else {
+                        console.warn('[AppModel] MessageBus found but no compatible event methods available');
+                        console.log('[AppModel] Available methods:', bus ? Object.getOwnPropertyNames(bus) : 'none');
+                    }
+                }
+            }).catch(e => {
+                console.warn('[AppModel] MessageBus module not available or incompatible:', e.message);
+            });
+            
+            // Note: one.core logging is handled automatically by the platform initialization
+            console.log('[AppModel] one.core logging handled by platform initialization');
+            
+            // Set up CommServer protocol message monitoring
+            console.log('[AppModel] Setting up CommServer protocol message monitoring...');
+            
+            // NOTE: WebSocket monitoring removed - ConnectionsModel handles all WebSocket communication
+            // Hijacking the global WebSocket constructor interferes with ConnectionsModel's internal WebSocket usage
+            console.log('[AppModel] WebSocket monitoring delegated to ConnectionsModel - no global hijacking');
             
             console.log('[AppModel] Debug logging configuration completed');
-            console.log('[AppModel] Current DEBUG env var:', process.env.DEBUG);
+            
         } catch (error) {
-            console.warn('[AppModel] Failed to set up debug logging:', error);
+            console.error('[AppModel] Error setting up debug logging:', error);
         }
 
         const networkService = this.services.get('NetworkConnectivityService');
@@ -2019,18 +2075,8 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         console.log(`[AppModel] Getting group hash for: ${groupName}`);
         
         try {
-            // Try to find existing group first
-            const existingGroup = await GroupModel.constructFromLatestProfileVersionByGroupName(groupName);
-            if (existingGroup && existingGroup.groupIdHash) {
-                console.log(`[AppModel] Found existing ${groupName} group:`, existingGroup.groupIdHash.substring(0, 8) + '...');
-                return existingGroup.groupIdHash;
-            }
-        } catch (error) {
-            console.log(`[AppModel] No existing ${groupName} group found, creating new one`);
-        }
-        
-        try {
-            // Create new group using LeuteModel like one.leute does
+            // Use LeuteModel to create/get group directly instead of GroupModel static method
+            // This avoids Metro bundler module resolution issues
             const newGroup = await this.leuteModel.createGroup(groupName);
             console.log(`[AppModel] Created new ${groupName} group:`, newGroup.groupIdHash.substring(0, 8) + '...');
             return newGroup.groupIdHash;
@@ -2045,115 +2091,26 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     }
 
     /**
-     * Enable/disable direct ConnectionsModel test mode (Task 162)
-     * When enabled, skips custom transport stack and uses standard one.models ConnectionsModel
+     * Get ConnectionsModel instance via TransportManager (single source of truth)
      */
-    public setTestDirectConnectionsModel(enabled: boolean): void {
-        this._testDirectConnectionsModel = enabled;
-        console.log('[AppModel] Direct ConnectionsModel test mode:', enabled ? 'ENABLED' : 'DISABLED');
-    }
-
-    /**
-     * Test: Direct ConnectionsModel Integration (Task 162)
-     * Tests if one.models ConnectionsModel can work directly without our custom transport stack
-     */
-    private async testDirectConnectionsModel(): Promise<boolean> {
-        console.log('[AppModel] 🧪 TESTING: Direct ConnectionsModel Integration (no custom transport)');
-        
-        try {
-            // Get commServerUrl 
-            let commServerUrl = this.commServerUrl || 'wss://comm10.dev.refinio.one';
-            try {
-                const savedUrl = await this.propertyTree.getValue('commServerUrl');
-                if (savedUrl) {
-                    commServerUrl = savedUrl;
-                }
-            } catch (error) {
-                console.warn('[AppModel] Could not get saved CommServer URL, using default');
-            }
-
-            // CRITICAL FIX: Initialize LeuteModel FIRST.
-            if (this.leuteModel.state.currentState === 'Uninitialised') {
-                 console.log("LeuteModel is Uninitialised, calling init()...");
-                 await (this.leuteModel as ILeuteModel).init();
-                 console.log("LeuteModel initialized.");
-            }
-            
-            // Initialize ConnectionsModel with standard one.leute configuration
-            console.log('[AppModel] Creating ConnectionsModel with standard one.leute settings...');
-            const { default: ConnectionsModel } = await import('@refinio/one.models/lib/models/ConnectionsModel.js');
-            this.connections = new ConnectionsModel(this.leuteModel, {
-                commServerUrl,
-                acceptIncomingConnections: true,
-                acceptUnknownInstances: true,
-                acceptUnknownPersons: false,
-                allowPairing: true,
-                allowDebugRequests: true,
-                pairingTokenExpirationDuration: 60000 * 15, // qr-code (invitation) timeout
-                establishOutgoingConnections: true
-            });
-            console.log('[AppModel] ✅ ConnectionsModel created with ENABLED networking (standard one.leute settings)');
-            
-            // Create LeuteAccessRightsManager with standard ConnectionsModel
-            // Initialize BlacklistModel with proper GroupModel objects (like one.leute does)
-            console.log('[AppModel] Creating bin group for BlacklistModel...');
-            const binGroup = await this.leuteModel.createGroup('bin');
-            console.log('[AppModel] Using everyoneGroup for BlacklistModel...');
-            const everyoneGroup = this.everyoneGroup; // Already created in _doInit
-            
-            console.log('[AppModel] Initializing BlacklistModel with proper GroupModel objects...');
-            this.blacklistModel.init(binGroup, everyoneGroup);
-            console.log('[AppModel] ✅ BlacklistModel initialized successfully');
-
-            // CRITICAL FIX: Give our identity the right to handle pairing requests (like one.leute)
-            console.log('[AppModel]  authorizing pairing certificate...');
-            const myMainId = await this.leuteModel.myMainIdentity();
-            await this.leuteModel.trust.certify(
-                'RightToDeclareTrustedKeysForEverybodyCertificate',
-                {
-                    beneficiary: myMainId
-                }
-            );
-            console.log('[AppModel] ✅ Pairing certificate authorized');
-
-            // Get group hashes like one.leute does
-            const leuteGroupHash = await this.getGroupHash('leuteReplicant');
-            const glueGroupHash = await this.getGroupHash('glueReplicant');
-            
-            this.leuteAccessRightsManager = new LeuteAccessRightsManager(
-                this._channelManager!,
-                this.connections,  // Standard ConnectionsModel with enabled networking
-                this.leuteModel
-            );
-            
-            // Initialize with groups object like one.leute does
-            const groups = {
-                leuteReplicant: leuteGroupHash,
-                glueReplicant: glueGroupHash,
-                everyone: this.everyoneGroup.groupIdHash
-            };
-            
-            // CRITICAL: Follow EXACT one.leute initialization sequence
-            // 1. Initialize LeuteAccessRightsManager FIRST
-            console.log('[AppModel] ✅ Initializing LeuteAccessRightsManager first (one.leute pattern)...');
-            await this.leuteAccessRightsManager.init(groups);
-            console.log('[AppModel] ✅ LeuteAccessRightsManager initialized with standard ConnectionsModel');
-            
-            // 2. Initialize ConnectionsModel SECOND (this enables catch-all routes)
-            console.log('[AppModel] ✅ Initializing ConnectionsModel second (one.leute pattern)...');
-            await this.connections.init(this.blacklistModel.blacklistGroupModel);
-            console.log('[AppModel] ✅ ConnectionsModel initialized - testing direct one.models integration');
-            
-            console.log('[AppModel] 🎉 SUCCESS: one.models ConnectionsModel works directly in Expo!');
-            
-            return true;
-            
-        } catch (error) {
-            console.error('[AppModel] ❌ FAILED: Direct ConnectionsModel integration test failed:', error);
-            console.error('[AppModel] Error details:', error.message);
-            console.error('[AppModel] Stack trace:', error.stack);
-            return false;
+    public get connections(): any {
+        if (!this.transportManager) {
+            throw new Error('TransportManager not initialized - call init() first');
         }
+        return this.transportManager.getConnectionsModel();
     }
+
+    // Methods removed - TransportManager now handles ConnectionsModel creation and management
+
+        /**
+     * Add debug logging to a connection to trace ping/pong message flow
+     */
+    private addConnectionDebugLogging(conn: any): void {
+        const pluginNames = (conn.plugins ?? []).map((p: any) => p.name || p.constructor?.name);
+        console.log(`[AppModel] 🔍 Connection ${conn.id} plugins order:`, pluginNames);
+    }
+
+    // Methods removed - TransportManager now handles ConnectionsModel creation and management
+
 
 }

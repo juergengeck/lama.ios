@@ -258,11 +258,9 @@ export class NetworkSettingsService {
     try {
       // Use InviteManager which works with CommServerManager
       if (appModel?.inviteManager && typeof appModel.inviteManager.connectUsingInvitation === 'function') {
-        const success = await appModel.inviteManager.connectUsingInvitation(invitation);
-        if (success) {
-          this.onConnectionsChanged.emit();
-        }
-        return success;
+        await appModel.inviteManager.connectUsingInvitation(invitation);
+        this.onConnectionsChanged.emit();
+        return true;
       }
       return false;
     } catch (error) {
@@ -300,11 +298,8 @@ export class NetworkSettingsService {
       
       const myPersonId = await appModel.leuteModel.myMainIdentity();
       
-      // Use our Expo-compatible InviteManager instead of browser one.models
-      const success = await appModel.inviteManager.connectUsingInvitation(invitationData);
-      if (!success) {
-        throw new Error('Failed to connect using invitation');
-      }
+      // Use InviteManager - follows one.leute pattern (Promise<void>, throws on failure)
+      await appModel.inviteManager.connectUsingInvitation(invitationData);
       console.log('[NetworkSettingsService] ✅ connectUsingInvitation completed successfully');
       this.onConnectionsChanged.emit();
       return true;

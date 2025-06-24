@@ -110,33 +110,24 @@ export class InviteManager implements Model {
   }
 
   /**
-   * Accepts an invitation by URL and creates necessary connections
-   * Uses ConnectionsModel.pairing for direct protocol handling (following one.leute pattern)
-   * 
-   * @param inviteUrl The invitation URL from QR code or link
-   * @returns Promise that resolves when invitation is accepted
+   * Accept invitation from URL - extract invitation data and connect
+   * This method extracts invitation data from a URL and connects to the remote peer
    */
   async acceptInvitationFromUrl(inviteUrl: string): Promise<void> {
     try {
-      console.log('Accepting invitation from URL:', inviteUrl);
+      console.log('[InviteManager] Accepting invitation from URL:', inviteUrl);
       
-      if (!this.appModel?.connections?.pairing) {
-        throw new Error('ConnectionsModel pairing not available');
-      }
-
       // Extract invitation data from URL
       const invitationData = InviteManager.extractInvitationFromHash(inviteUrl);
-      if (!invitationData?.token || !invitationData?.publicKey || !invitationData?.url) {
+      if (!invitationData) {
         throw new Error('Invalid invitation data in URL');
       }
       
       console.log('[InviteManager] ✅ Invitation data extracted, initiating connection...');
       
       // Actually connect to the remote peer using the invitation
-      const success = await this.connectUsingInvitation(invitationData);
-      if (!success) {
-        throw new Error('Failed to initiate connection to remote peer');
-      }
+      // This follows one.leute pattern: Promise<void> that throws on failure
+      await this.connectUsingInvitation(invitationData);
       
       console.log('[InviteManager] ✅ Invitation accepted and connection initiated successfully');
 
@@ -288,34 +279,52 @@ export class InviteManager implements Model {
 
   /**
    * Connect using invitation - initiate connection to remote peer
-   * This is the missing piece that actually connects to the remote peer
+   * This follows the one.leute pattern: Promise<void> that throws on failure, with retry logic
    */
-  async connectUsingInvitation(invitation: any): Promise<boolean> {
+  async connectUsingInvitation(invitation: any): Promise<void> {
     if (!this.appModel?.connections?.pairing?.connectUsingInvitation) {
-      console.error('[InviteManager] ConnectionsModel pairing not available');
-      return false;
+      throw new Error('ConnectionsModel pairing not available');
     }
 
-    try {
-      console.log('[InviteManager] 🤝 Initiating connection to remote peer using invitation...');
-      console.log('[InviteManager] 🤝 Invitation details:', {
-        hasToken: !!invitation.token,
-        hasPublicKey: !!invitation.publicKey,
-        hasUrl: !!invitation.url,
-        url: invitation.url
-      });
+    console.log('[InviteManager] 🤝 Initiating connection to remote peer using invitation...');
+    console.log('[InviteManager] 🤝 Invitation details:', {
+      hasToken: !!invitation.token,
+      hasPublicKey: !!invitation.publicKey,
+      hasUrl: !!invitation.url,
+      url: invitation.url
+    });
 
-      // CRITICAL FIX: Use ConnectionsModel.pairing.connectUsingInvitation instead of non-existent initiateConnectionToPeer
-      // This ensures the pairing goes through ConnectionsModel directly
-      console.log('[InviteManager] 🔗 Calling ConnectionsModel.pairing.connectUsingInvitation()...');
-      await this.appModel.connections.pairing.connectUsingInvitation(invitation);
-      
-      console.log('[InviteManager] ✅ Connection initiated successfully, pairing protocol completed');
-      return true;
-    } catch (error) {
-      console.error('[InviteManager] ❌ Failed to initiate connection:', error);
-      return false;
+    // Implement one.leute retry pattern - connectUsingInvitation commonly throws exceptions
+    // even when pairing protocol completes successfully due to timing/cleanup issues
+    const maxTries = 4;
+    let lastError: Error | undefined = undefined;
+
+    for (let attempt = 0; attempt <= maxTries; attempt++) {
+      try {
+        console.log(`[InviteManager] 🔗 Calling ConnectionsModel.pairing.connectUsingInvitation() (attempt ${attempt + 1}/${maxTries + 1})...`);
+        await this.appModel.connections.pairing.connectUsingInvitation(invitation);
+        
+        console.log(`[InviteManager] ✅ Connection initiated successfully on attempt ${attempt + 1}, pairing protocol completed`);
+        return; // Success - exit retry loop
+        
+      } catch (error) {
+        lastError = error instanceof Error ? error : new Error(String(error));
+        console.warn(`[InviteManager] ⚠️ Attempt ${attempt + 1} failed:`, lastError.message);
+        
+        // If this is the final attempt, don't wait
+        if (attempt === maxTries) {
+          break;
+        }
+        
+        // Wait 2 seconds before retry (following one.leute pattern)
+        console.log(`[InviteManager] 🔄 Waiting 2 seconds before retry...`);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+      }
     }
+
+    // All retries failed
+    console.error('[InviteManager] ❌ All retry attempts failed, throwing final error');
+    throw new Error(`Failed to initiate connection after ${maxTries + 1} attempts: ${lastError?.message || 'Unknown error'}`);
   }
   
   /**

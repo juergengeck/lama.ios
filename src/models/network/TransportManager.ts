@@ -4,11 +4,16 @@
  * This class implements the transport abstraction layer that allows
  * ConnectionsModel to work with multiple transport types (CommServer, P2P, BLE)
  * while maintaining a unified interface.
+ * 
+ * ARCHITECTURE: TransportManager coordinates transports but doesn't own ConnectionsModel.
+ * The ConnectionsModelTransport owns and manages the ConnectionsModel instance.
  */
 
-import type Connection from '@refinio/one.models/lib/misc/Connection/Connection';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
+
+// Import dependencies for creating ConnectionsModel
+import BlacklistModel from '../BlacklistModel.js';
 
 import {
   TransportType,
@@ -21,24 +26,38 @@ import {
   type TransportError,
   type ConnectionQuality,
   type ConnectionState,
-  type TransportStats
+  type TransportStats,
+  type CommServerTransportConfig
 } from '../../types/transport';
 
+// Import the transport implementation
+import { ConnectionsModelTransport } from './transports/ConnectionsModelTransport';
+
+// Dependencies interface for TransportManager
+interface TransportManagerDependencies {
+  leuteModel: any; // LeuteModel
+  channelManager: any; // ChannelManager  
+  blacklistModel: BlacklistModel;
+  everyoneGroup: any; // GroupModel
+  commServerUrl: string;
+}
+
 export class TransportManager implements ITransportManager {
-  private transports = new Map<TransportType, ITransport>();
+  private transports: Map<TransportType, ITransport> = new Map();
   private connections = new Map<string, ConnectionState>();
   private preferences: TransportPreferences;
-  private connectionsModel: ConnectionsModel;
+  private dependencies: TransportManagerDependencies;
+  private connectionsModelTransport: ConnectionsModelTransport;
 
   // Events
   public readonly onTransportRegistered = new OEvent<(transport: ITransport) => void>();
   public readonly onTransportUnregistered = new OEvent<(type: TransportType) => void>();
-  public readonly onConnectionEstablished = new OEvent<(connection: Connection, transport: TransportType) => void>();
+  public readonly onConnectionEstablished = new OEvent<(connection: any, transport: TransportType) => void>();
   public readonly onConnectionClosed = new OEvent<(connectionId: string, transport: TransportType, reason?: string) => void>();
   public readonly onTransportSelected = new OEvent<(type: TransportType, target: ConnectionTarget) => void>();
 
-  constructor(connectionsModel: ConnectionsModel) {
-    this.connectionsModel = connectionsModel;
+  constructor(dependencies: TransportManagerDependencies) {
+    this.dependencies = dependencies;
     
     // Default preferences - prefer CommServer for now during transition
     this.preferences = {
@@ -52,47 +71,35 @@ export class TransportManager implements ITransportManager {
       }
     };
 
-    console.log('[TransportManager] Created with default preferences:', this.preferences);
+    // Create the transport in the constructor so it's available immediately
+    this.connectionsModelTransport = new ConnectionsModelTransport(
+      this.dependencies.leuteModel,
+      this.dependencies.blacklistModel,
+      {
+        type: TransportType.COMM_SERVER,
+        options: {
+          commServerUrl: this.dependencies.commServerUrl
+        }
+      }
+    );
+    console.log('[TransportManager] ✅ ConnectionsModelTransport created in constructor');
   }
 
   /**
-   * Initialize the TransportManager
+   * Initialize the TransportManager and all its registered transports.
    */
   async init(): Promise<void> {
-    console.log('[TransportManager] Initializing TransportManager');
-    // NOTE: initializeAllTransports() is now called manually by AppModel after registering transports
-    this.setupPairingSupport();
-    console.log('[TransportManager] ✅ TransportManager initialized successfully');
+    console.log('[TransportManager] Initializing...');
+    
+    // The transport is already created, so we just need to initialize and register it.
+    await this.connectionsModelTransport.initialize();
+    this.registerTransport(this.connectionsModelTransport);
+    
+    console.log('[TransportManager] ✅ Initialized successfully with ConnectionsModelTransport');
   }
 
   /**
-   * Set up transport coordination (but NOT pairing interception)
-   * 
-   * TransportManager coordinates multiple transport types but lets ConnectionsModel handle pairing directly.
-   * This avoids competing networking systems during the pairing process.
-   */
-  private setupPairingSupport(): void {
-    console.log('[TransportManager] Setting up transport coordination...');
-    
-    // Debug ConnectionsModel state
-    console.log('[TransportManager] 🔍 ConnectionsModel debug info:');
-    console.log('[TransportManager] 🔍   - ConnectionsModel exists:', !!this.connectionsModel);
-    console.log('[TransportManager] 🔍   - ConnectionsModel type:', this.connectionsModel?.constructor?.name);
-    console.log('[TransportManager] 🔍   - pairing property exists:', !!this.connectionsModel?.pairing);
-    
-    // CRITICAL FIX: Do NOT intercept pairing - let ConnectionsModel handle it directly
-    // TransportManager only coordinates additional transport types (P2P, BLE, etc.)
-    console.log('[TransportManager] ✅ Transport coordination ready - ConnectionsModel handles pairing directly');
-    console.log('[TransportManager] 📝 TransportManager will coordinate future transport types: P2P UDP, BLE, etc.');
-  }
-
-  // NOTE: Pairing retry method removed - ConnectionsModel handles pairing directly
-
-  // NOTE: Pairing connection handling removed - ConnectionsModel handles pairing directly
-  // TransportManager focuses on coordinating additional transport types (P2P UDP, BLE, etc.)
-
-  /**
-   * Register a transport implementation
+   * Register a transport implementation with the manager.
    */
   registerTransport(transport: ITransport): void {
     console.log(`[TransportManager] Registering transport: ${transport.type}`);
@@ -194,7 +201,7 @@ export class TransportManager implements ITransportManager {
   /**
    * Connect to a target using optimal transport selection
    */
-  async connectToDevice(target: ConnectionTarget, preferences?: TransportPreferences): Promise<Connection> {
+  async connectToDevice(target: ConnectionTarget, preferences?: TransportPreferences): Promise<any> {
     const effectivePreferences = preferences || this.preferences;
     console.log('[TransportManager] Connecting to device with preferences:', effectivePreferences);
 
@@ -213,7 +220,7 @@ export class TransportManager implements ITransportManager {
   /**
    * Connect using a specific transport
    */
-  async connectViaTransport(type: TransportType, target: ConnectionTarget): Promise<Connection> {
+  async connectViaTransport(type: TransportType, target: ConnectionTarget): Promise<any> {
     console.log(`[TransportManager] Connecting via specific transport: ${type}`);
     
     const transport = this.transports.get(type);
@@ -273,7 +280,7 @@ export class TransportManager implements ITransportManager {
   async getConnectionQualities(): Promise<Map<string, ConnectionQuality>> {
     const qualities = new Map<string, ConnectionQuality>();
     
-    for (const [connectionId, state] of this.connections) {
+    for (const [connectionId, state] of Array.from(this.connections.entries())) {
       const transport = this.transports.get(state.transport);
       if (transport?.getConnectionQuality) {
         try {
@@ -294,7 +301,7 @@ export class TransportManager implements ITransportManager {
   getTransportStats(): Map<TransportType, TransportStats> {
     const stats = new Map<TransportType, TransportStats>();
     
-    for (const [type, transport] of this.transports) {
+    for (const [type, transport] of Array.from(this.transports.entries())) {
       const connectionCount = Array.from(this.connections.values())
         .filter(state => state.transport === type).length;
       
@@ -490,5 +497,15 @@ export class TransportManager implements ITransportManager {
     ];
 
     return pairingCommands.includes(message.command);
+  }
+
+  /**
+   * Get the ConnectionsModel instance from the ConnectionsModelTransport
+   */
+  getConnectionsModel(): ConnectionsModel {
+    if (!this.connectionsModelTransport) {
+      throw new Error('ConnectionsModelTransport not available - check constructor');
+    }
+    return this.connectionsModelTransport.getConnectionsModel();
   }
 } 

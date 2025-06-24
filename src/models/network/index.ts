@@ -15,6 +15,8 @@ import { DeviceDiscoveryModel, DeviceDiscoveryConfig, Device, DeviceCapabilities
 import { initializeQuicTransport } from './setup';
 import { DirectBuffer, DirectBufferPool, getDirectBufferPool as _getDirectBufferPool, isDirectBufferSupported } from './DirectBuffer';
 import { UdpSocketEventType } from './UdpTypes';
+import { TransportManager } from './TransportManager';
+import { ConnectionsModelTransport } from './transports/ConnectionsModelTransport';
 
 // Export UdpModel and its types
 export { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo, DirectUdpSocket };
@@ -119,6 +121,5 @@ export type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 // Re-export debug factory
 export { default as Debug } from 'debug';
 
-// Network infrastructure exports
-export { TransportManager } from './TransportManager';
-export { ConnectionsModelTransport } from './transports/ConnectionsModelTransport'; 
+// Network infrastructure exports  
+export { TransportManager, ConnectionsModelTransport }; 

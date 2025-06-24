@@ -4,12 +4,17 @@
  * This transport implementation provides a unified interface for the existing
  * one.models ConnectionsModel, allowing it to be managed by TransportManager
  * alongside other transport types (P2P UDP, BLE, etc.).
+ * 
+ * ARCHITECTURE: This transport OWNS the ConnectionsModel instance and provides
+ * initialization methods for TransportManager to call. This prevents duplicate
+ * ConnectionsModel instances and competing registrations.
  */
 
-import type Connection from '@refinio/one.models/lib/misc/Connection/Connection';
+import type { default as Connection } from '@refinio/one.models/lib/misc/Connection/Connection';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
-import { LeuteModel } from '@refinio/one.models/lib/models/LeuteModel.js';
+import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import BlacklistModel from '../../BlacklistModel';
 
 import {
   TransportType,
@@ -22,10 +27,12 @@ import {
   type CommServerTransportConfig
 } from '../../../types/transport';
 
+import { connectionLogger } from '../DebugConnectionLogs';
+
 export class ConnectionsModelTransport implements ITransport {
   public readonly type = TransportType.COMM_SERVER;
   public status: TransportStatus = TransportStatus.UNINITIALIZED;
-  public readonly config: CommServerTransportConfig;
+  public config: CommServerTransportConfig;
 
   // Events
   public readonly onConnectionEstablished = new OEvent<(connection: Connection) => void>();
@@ -34,82 +41,55 @@ export class ConnectionsModelTransport implements ITransport {
   public readonly onError = new OEvent<(error: TransportError) => void>();
   public readonly onStatusChanged = new OEvent<(status: TransportStatus) => void>();
 
-  private connectionsModel: ConnectionsModel | null = null;
-  private leuteModel: LeuteModel;
+  private connectionsModel: ConnectionsModel;
+  private leuteModel: InstanceType<typeof LeuteModel>;
+  private blacklistModel: BlacklistModel;
   private isShuttingDown = false;
 
-  constructor(leuteModel: LeuteModel, config: CommServerTransportConfig) {
+  constructor(
+    leuteModel: InstanceType<typeof LeuteModel>, 
+    blacklistModel: BlacklistModel,
+    config: CommServerTransportConfig
+  ) {
+    connectionLogger.log('ConnectionsModelTransport: constructor called');
     this.leuteModel = leuteModel;
+    this.blacklistModel = blacklistModel;
     this.config = config;
     
-    console.log('[ConnectionsModelTransport] Created with config:', {
-      commServerUrl: config.options.commServerUrl,
-      type: config.type
+    console.log('[ConnectionsModelTransport] Creating ConnectionsModel instance in constructor...');
+    // Statically import to allow synchronous creation in constructor
+    const ConnectionsModelModule = require('@refinio/one.models/lib/models/ConnectionsModel.js');
+    const ConnectionsModel = ConnectionsModelModule.default;
+
+    this.connectionsModel = new ConnectionsModel(this.leuteModel, {
+      commServerUrl: this.config.options.commServerUrl,
+      acceptIncomingConnections: true,
+      acceptUnknownInstances: true,
+      acceptUnknownPersons: false,
+      allowPairing: true,
+      allowDebugRequests: true,
+      pairingTokenExpirationDuration: 60000 * 15,
+      establishOutgoingConnections: true
     });
+    connectionLogger.log('ConnectionsModelTransport: ConnectionsModel instance created.');
   }
 
-  /**
-   * Initialize the ConnectionsModel transport
-   */
   async initialize(): Promise<void> {
-    if (this.status !== TransportStatus.UNINITIALIZED) {
-      console.log('[ConnectionsModelTransport] Already initialized, current status:', this.status);
-      return;
-    }
+    connectionLogger.log('ConnectionsModelTransport: Initializing...');
+    
+    // The ConnectionsModel instance already exists, now we initialize it.
+    await this.connectionsModel.init(this.blacklistModel.blacklistGroupModel);
 
-    try {
-      this.status = TransportStatus.INITIALIZING;
-      this.onStatusChanged.emit(this.status);
-      
-      console.log('[ConnectionsModelTransport] Initializing ConnectionsModel...');
-      
-      // Create ConnectionsModel with full networking enabled (like one.leute)
-      this.connectionsModel = new ConnectionsModel(this.leuteModel, {
-        commServerUrl: this.config.options.commServerUrl,
-        acceptIncomingConnections: true,    // ✅ Enable for CommServer communication
-        acceptUnknownInstances: true,
-        acceptUnknownPersons: true,         // ✅ Enable for pairing
-        allowPairing: true,                 // ✅ Enable pairing support
-        allowDebugRequests: true,
-        pairingTokenExpirationDuration: 60000 * 15, // 15 minute timeout
-        establishOutgoingConnections: true  // ✅ Enable for CommServer communication
-      });
-
-      console.log('[ConnectionsModelTransport] ConnectionsModel created, initializing...');
-      
-      // Initialize ConnectionsModel
-      await this.connectionsModel.init();
-      
-      console.log('[ConnectionsModelTransport] ConnectionsModel initialized successfully');
-      
-      // Set up event forwarding from ConnectionsModel to transport events
-      this.setupEventForwarding();
-      
-      this.status = TransportStatus.READY;
-      this.onStatusChanged.emit(this.status);
-      
-      console.log('[ConnectionsModelTransport] ✅ Transport initialized and ready');
-      
-    } catch (error) {
-      console.error('[ConnectionsModelTransport] Failed to initialize:', error);
-      this.status = TransportStatus.ERROR;
-      this.onStatusChanged.emit(this.status);
-      
-      const transportError: TransportError = {
-        type: 'transport',
-        message: `Failed to initialize ConnectionsModel: ${error instanceof Error ? error.message : String(error)}`,
-        originalError: error instanceof Error ? error : new Error(String(error))
-      };
-      this.onError.emit(transportError);
-      
-      throw error;
-    }
+    this.setupEventForwarding();
+    this.updateStatus(TransportStatus.CONNECTED);
+    connectionLogger.log('ConnectionsModelTransport: ✅ Initialized successfully');
   }
 
   /**
    * Connect to a target using ConnectionsModel
    */
   async connect(target: ConnectionTarget): Promise<Connection> {
+    connectionLogger.log('ConnectionsModelTransport: connect called', { target });
     if (!this.connectionsModel) {
       throw new Error('ConnectionsModel not initialized');
     }
@@ -122,52 +102,52 @@ export class ConnectionsModelTransport implements ITransport {
       this.status = TransportStatus.CONNECTING;
       this.onStatusChanged.emit(this.status);
       
-      console.log('[ConnectionsModelTransport] Connecting to target:', target);
+      connectionLogger.log('[ConnectionsModelTransport] Connecting to target:', target);
       
-      // For ConnectionsModel, connections are typically established through pairing
-      // The actual connection logic depends on the target type
+      // ConnectionsModel handles all connection logic internally
+      // We don't need to return a mock Connection object - ConnectionsModel manages everything
       if (target.address) {
         // If we have an invitation URL/address, use pairing
-        const success = await this.connectionsModel.pairing.connectUsingInvitation(target.address);
-        if (!success) {
-          throw new Error('Failed to connect using invitation');
+        try {
+          // connectUsingInvitation returns void, ConnectionsModel handles the connection internally
+          await this.connectionsModel.pairing.connectUsingInvitation(target.address as any);
+          connectionLogger.log('[ConnectionsModelTransport] ✅ Pairing initiated - ConnectionsModel will handle all communication');
+        } catch (error) {
+          throw new Error(`Failed to connect using invitation: ${error instanceof Error ? error.message : String(error)}`);
         }
-        
-        // ConnectionsModel doesn't return a Connection object directly from pairing
-        // We'll need to listen for connection events and return a placeholder
-        // This is a limitation of the ConnectionsModel API
-        console.log('[ConnectionsModelTransport] Pairing initiated successfully');
         
         this.status = TransportStatus.CONNECTED;
         this.onStatusChanged.emit(this.status);
         
-        // Return a mock connection object for now
-        // In practice, the actual connections are managed internally by ConnectionsModel
+        // ConnectionsModel manages connections internally - no need for mock objects
+        // The pairing protocol and message handling is done automatically by ConnectionsModel
+        connectionLogger.log('[ConnectionsModelTransport] ✅ Connection established via ConnectionsModel pairing');
+        
+        // ConnectionsModel handles the connection internally. We return a placeholder.
         return {
-          id: `connections-model-${Date.now()}`,
+          id: `cm-paired-${Date.now()}`,
           send: (message: any) => {
-            console.log('[ConnectionsModelTransport] Sending message via ConnectionsModel:', message);
-            // Messages are sent through ConnectionsModel's internal mechanisms
+            console.warn('[ConnectionsModelTransport] Manual send called on paired connection. This should not happen.', message);
           }
         } as unknown as Connection;
-        
       } else {
         throw new Error('No connection address provided in target');
       }
       
     } catch (error) {
-      console.error('[ConnectionsModelTransport] Connection failed:', error);
+      const err = error instanceof Error ? error : new Error(String(error));
+      connectionLogger.logError('[ConnectionsModelTransport] Connection failed:', {}, err);
       this.status = TransportStatus.ERROR;
       this.onStatusChanged.emit(this.status);
       
       const transportError: TransportError = {
         type: 'connection',
-        message: `Connection failed: ${error instanceof Error ? error.message : String(error)}`,
-        originalError: error instanceof Error ? error : new Error(String(error))
+        message: `Connection failed: ${err.message}`,
+        originalError: err
       };
       this.onError.emit(transportError);
       
-      throw error;
+      throw err;
     }
   }
 
@@ -175,7 +155,7 @@ export class ConnectionsModelTransport implements ITransport {
    * Disconnect a specific connection
    */
   async disconnect(connectionId: string): Promise<void> {
-    console.log('[ConnectionsModelTransport] Disconnecting connection:', connectionId);
+    connectionLogger.log('[ConnectionsModelTransport] Disconnecting connection:', connectionId);
     
     if (!this.connectionsModel) {
       console.warn('[ConnectionsModelTransport] ConnectionsModel not available for disconnect');
@@ -187,7 +167,7 @@ export class ConnectionsModelTransport implements ITransport {
       // We emit the event to notify TransportManager
       this.onConnectionClosed.emit(connectionId, 'Requested disconnect');
       
-      console.log('[ConnectionsModelTransport] ✅ Connection disconnected:', connectionId);
+      connectionLogger.log('[ConnectionsModelTransport] ✅ Connection disconnected:', connectionId);
       
     } catch (error) {
       console.error('[ConnectionsModelTransport] Error disconnecting:', error);
@@ -206,44 +186,14 @@ export class ConnectionsModelTransport implements ITransport {
    * Shutdown the transport
    */
   async shutdown(): Promise<void> {
-    if (this.isShuttingDown) {
-      console.log('[ConnectionsModelTransport] Already shutting down');
-      return;
-    }
-    
+    connectionLogger.log('[ConnectionsModelTransport] Shutting down...');
     this.isShuttingDown = true;
-    
-    try {
-      console.log('[ConnectionsModelTransport] Shutting down...');
-      this.status = TransportStatus.DISCONNECTING;
-      this.onStatusChanged.emit(this.status);
-      
-      if (this.connectionsModel) {
-        console.log('[ConnectionsModelTransport] Shutting down ConnectionsModel...');
-        await this.connectionsModel.shutdown();
-        this.connectionsModel = null;
-        console.log('[ConnectionsModelTransport] ✅ ConnectionsModel shut down');
-      }
-      
-      this.status = TransportStatus.DISCONNECTED;
-      this.onStatusChanged.emit(this.status);
-      
-      console.log('[ConnectionsModelTransport] ✅ Transport shut down successfully');
-      
-    } catch (error) {
-      console.error('[ConnectionsModelTransport] Error during shutdown:', error);
-      this.status = TransportStatus.ERROR;
-      this.onStatusChanged.emit(this.status);
-      
-      const transportError: TransportError = {
-        type: 'transport',
-        message: `Shutdown failed: ${error instanceof Error ? error.message : String(error)}`,
-        originalError: error instanceof Error ? error : new Error(String(error))
-      };
-      this.onError.emit(transportError);
-    } finally {
-      this.isShuttingDown = false;
+    this.updateStatus(TransportStatus.DISCONNECTING);
+    if (this.connectionsModel) {
+      await this.connectionsModel.shutdown();
     }
+    this.updateStatus(TransportStatus.DISCONNECTED);
+    connectionLogger.log('[ConnectionsModelTransport] ✅ Shutdown complete');
   }
 
   /**
@@ -271,10 +221,10 @@ export class ConnectionsModelTransport implements ITransport {
   }
 
   /**
-   * Get the underlying ConnectionsModel instance
-   * This allows access to ConnectionsModel-specific features like pairing
+   * Get the ConnectionsModel instance - for TransportManager compatibility
    */
-  getConnectionsModel(): ConnectionsModel | null {
+  getConnectionsModel(): ConnectionsModel {
+    // No null check needed, it's created in the constructor.
     return this.connectionsModel;
   }
 
@@ -283,23 +233,66 @@ export class ConnectionsModelTransport implements ITransport {
    */
   private setupEventForwarding(): void {
     if (!this.connectionsModel) {
-      console.warn('[ConnectionsModelTransport] No ConnectionsModel to set up event forwarding');
+      connectionLogger.logError('[ConnectionsModelTransport] Cannot setup event forwarding, ConnectionsModel is null', {}, new Error('ConnectionsModel is null'));
       return;
     }
 
-    console.log('[ConnectionsModelTransport] Setting up event forwarding...');
-    
-    // Note: ConnectionsModel's event system may be different from our transport events
-    // This is a simplified implementation - actual event forwarding would depend on
-    // the specific events exposed by ConnectionsModel
-    
-    try {
-      // Forward connection-related events if available
-      // The exact event names and signatures depend on ConnectionsModel's implementation
-      console.log('[ConnectionsModelTransport] ✅ Event forwarding set up');
-      
-    } catch (error) {
-      console.warn('[ConnectionsModelTransport] Could not set up all event forwarding:', error);
+    connectionLogger.log('[ConnectionsModelTransport] 👂 Setting up event forwarding for ConnectionsModel events...');
+
+    if (this.connectionsModel.onOnlineStateChanged) {
+        this.connectionsModel.onOnlineStateChanged.listen((isOnline: boolean) => {
+            connectionLogger.log(`[ConnectionsModelTransport] ⚡️ EVENT: onOnlineStateChanged -> isOnline: ${isOnline}`);
+        });
     }
+
+    if (this.connectionsModel.onConnectionOpened) {
+        this.connectionsModel.onConnectionOpened.listen((connection: Connection) => {
+            connectionLogger.logConnection(
+              '[ConnectionsModelTransport] ⚡️ EVENT: onConnectionOpened',
+              connection,
+              'Connection opened'
+            );
+            this.onConnectionEstablished.emit(connection);
+        });
+    }
+
+    if (this.connectionsModel.onConnectionClosed) {
+        this.connectionsModel.onConnectionClosed.listen((connection: Connection) => {
+            connectionLogger.logConnection(
+              '[ConnectionsModelTransport] ⚡️ EVENT: onConnectionClosed',
+              connection,
+              'Connection closed'
+            );
+            this.onConnectionClosed.emit(connection.id, 'closed by peer');
+        });
+    }
+
+    if (this.connectionsModel.pairing) {
+        connectionLogger.log('[ConnectionsModelTransport] 👂 Pairing system found, attaching pairing event listeners...');
+        if (this.connectionsModel.pairing.onPairingSuccess) {
+            this.connectionsModel.pairing.onPairingSuccess.listen((connection: Connection) => {
+                connectionLogger.logConnection(
+                  '[ConnectionsModelTransport] ✅✅✅ EVENT: onPairingSuccess',
+                   connection,
+                   'Pairing success'
+                );
+            });
+        }
+
+        if (this.connectionsModel.pairing.onPairingFailure) {
+            this.connectionsModel.pairing.onPairingFailure.listen((error: Error) => {
+                connectionLogger.logError('[ConnectionsModelTransport] ❌❌❌ EVENT: onPairingFailure', {}, error);
+            });
+        }
+    } else {
+        console.warn('[ConnectionsModelTransport] ⚠️ Pairing system not found on ConnectionsModel. Pairing events will not be monitored.');
+    }
+
+    connectionLogger.log('[ConnectionsModelTransport] ✅ Event forwarding setup complete.');
+  }
+
+  private updateStatus(newStatus: TransportStatus): void {
+    this.status = newStatus;
+    this.onStatusChanged.emit(this.status);
   }
 } 
