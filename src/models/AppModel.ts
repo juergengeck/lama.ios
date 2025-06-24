@@ -1881,6 +1881,18 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         console.log('[AppModel] Setting up one.models debug logging...');
         
         try {
+            // CRITICAL: Enable one.core logging system first (required by debug.md)
+            import('@refinio/one.core/lib/system/expo/logging-config.js').then(loggingConfig => {
+                const { setLogLevel, enableLogging } = loggingConfig;
+                if (setLogLevel && enableLogging) {
+                    setLogLevel('debug');
+                    enableLogging();
+                    console.log('[AppModel] ✅ one.core logging system enabled (debug level)');
+                }
+            }).catch(e => {
+                console.warn('[AppModel] Could not enable one.core logging system:', e.message);
+            });
+            
             // Enable one.models debug logging through environment variables
             // These are the actual debug systems that one.models uses
             process.env.ONE_MODELS_DEBUG = 'true';

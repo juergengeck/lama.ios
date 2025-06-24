@@ -43,6 +43,17 @@ process.env.PAIRING_MANAGER_DEBUG = 'true';
 process.env.ACCESS_RIGHTS_DEBUG = 'true';
 process.env.TOPIC_CREATION_DEBUG = 'true';
 
+// CRITICAL: Enable pairing and communication protocol debugging
+process.env.ONE_CHUM_DEBUG = 'true';
+process.env.ONE_PAIRING_DEBUG = 'true';
+process.env.ONE_CONNECTION_DEBUG = 'true';
+process.env.ONE_COMMUNICATION_DEBUG = 'true';
+process.env.ONE_WEBSOCKET_DEBUG = 'true';
+process.env.ONE_COMMSERVER_DEBUG = 'true';
+
+// Enable debug namespace for pairing protocol
+process.env.DEBUG = 'one:*,chum:*,pairing:*,communication:*,commserver:*';
+
 // NOTE: Removed aggressive console.log filtering since we fixed the real source
 // The [ONE_MODELS_BUS_DEBUG] noise was coming from AppModel.ts MessageBus listeners
 // which have now been focused to only show errors/warnings for connection-related events
