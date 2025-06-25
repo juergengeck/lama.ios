@@ -65,79 +65,6 @@ let debugState: DebugState = {
 // Message bus for listening to one.core events
 let debugBus: any = null;
 
-interface ConnectionState {
-    id: number;
-    phase: string;
-    timestamp: number;
-}
-
-const connectionTracker = new Map<number, ConnectionState>();
-let connectionCounter = 0;
-
-/**
- * Track connection phases to detect hanging handover sequences
- */
-function trackConnectionPhase(connectionId: number, phase: string): void {
-    connectionTracker.set(connectionId, {
-        id: connectionId,
-        phase,
-        timestamp: Date.now()
-    });
-    
-    // Check for hanging handover pattern
-    setTimeout(() => checkForHangingConnections(), 1000);
-}
-
-/**
- * Detect when Connection 2 is stuck waiting for handover
- */
-function checkForHangingConnections(): void {
-    const now = Date.now();
-    const hangingConnections: ConnectionState[] = [];
-    
-    connectionTracker.forEach((state, id) => {
-        // If connection has been waiting for handover for more than 30 seconds
-        if (state.phase === 'waiting_for_handover' && (now - state.timestamp) > 30000) {
-            hangingConnections.push(state);
-        }
-    });
-    
-    if (hangingConnections.length > 0) {
-        console.log('[DynamicDebug] 🚨 DETECTED HANGING HANDOVER CONNECTIONS:', hangingConnections);
-        console.log('[DynamicDebug] 🚨 This indicates the known Connection 2 handover bug');
-        console.log('[DynamicDebug] 🚨 Recovery suggestion: Restart the pairing process');
-    }
-}
-
-/**
- * Enhanced connection monitoring with handover detection
- */
-function enhanceConnectionMonitoring(): void {
-    // Monitor console.log calls for connection phase tracking
-    const originalLog = console.log;
-    console.log = function(...args: any[]) {
-        const message = args.join(' ');
-        
-        // Track connection lifecycle phases
-        if (message.includes('CommunicationServerListener')) {
-            const match = message.match(/CommunicationServerListener (\d+):/);
-            if (match) {
-                const connectionId = parseInt(match[1]);
-                
-                if (message.includes('Step 5: Wait for connection_handover')) {
-                    trackConnectionPhase(connectionId, 'waiting_for_handover');
-                } else if (message.includes('Received connection_handover')) {
-                    trackConnectionPhase(connectionId, 'received_handover');
-                } else if (message.includes('authentication_success')) {
-                    trackConnectionPhase(connectionId, 'authenticated');
-                }
-            }
-        }
-        
-        return originalLog.apply(this, args);
-    };
-}
-
 /**
  * Enable verbose debugging for connection attempts
  * Should be called before attempting connections
@@ -149,9 +76,6 @@ export function enableConnectionDebug(): void {
     }
 
     console.log('[DynamicDebug] 🔊 Enabling enhanced connection debugging...');
-    
-    // Enable enhanced monitoring
-    enhanceConnectionMonitoring();
     
     // Save current state
     debugState.previousLogLevel = getLogLevel();

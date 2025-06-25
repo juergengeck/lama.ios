@@ -63,7 +63,7 @@ export class ConnectionsModelTransport implements ITransport {
       this.connectionsModel = new ConnectionsModel(this.leuteModel, {
         commServerUrl: this.config.options.commServerUrl,
         acceptIncomingConnections: true,
-        establishOutgoingConnections: true, 
+        establishOutgoingConnections: false,
         allowPairing: true,
         acceptUnknownInstances: true,
         acceptUnknownPersons: false,
