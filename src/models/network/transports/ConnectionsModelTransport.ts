@@ -15,6 +15,8 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import BlacklistModel from '../../BlacklistModel';
+import { connectionLogger } from '../DebugConnectionLogs';
+import type NetworkPlugin from '@refinio/one.models/lib/misc/Connection/NetworkPlugin.js';
 
 import {
   TransportType,
@@ -26,8 +28,6 @@ import {
   type TransportCapabilities,
   type CommServerTransportConfig
 } from '../../../types/transport';
-
-import { connectionLogger } from '../DebugConnectionLogs';
 
 export class ConnectionsModelTransport implements ITransport {
   public readonly type = TransportType.COMM_SERVER;
@@ -44,16 +44,19 @@ export class ConnectionsModelTransport implements ITransport {
   private connectionsModel: ConnectionsModel;
   private leuteModel: InstanceType<typeof LeuteModel>;
   private blacklistModel: BlacklistModel;
+  private networkPlugin: NetworkPlugin;
   private isShuttingDown = false;
 
   constructor(
     leuteModel: InstanceType<typeof LeuteModel>, 
     blacklistModel: BlacklistModel,
+    networkPlugin: NetworkPlugin,
     config: CommServerTransportConfig
   ) {
     connectionLogger.log('ConnectionsModelTransport: constructor called');
     this.leuteModel = leuteModel;
     this.blacklistModel = blacklistModel;
+    this.networkPlugin = networkPlugin;
     this.config = config;
     
     console.log('[ConnectionsModelTransport] Creating ConnectionsModel instance in constructor...');
@@ -63,13 +66,14 @@ export class ConnectionsModelTransport implements ITransport {
 
       this.connectionsModel = new ConnectionsModel(this.leuteModel, {
         commServerUrl: this.config.options.commServerUrl,
-      acceptIncomingConnections: true,    // ✅ ACCEPT pairing requests from edda.one
+        networkPlugin: this.networkPlugin,
+        acceptIncomingConnections: false,
+        establishOutgoingConnections: false,
+        allowPairing: true,
         acceptUnknownInstances: true,
-      acceptUnknownPersons: false,
-      allowPairing: true,                 // ✅ ENABLE pairing protocol
+        acceptUnknownPersons: false,
         allowDebugRequests: true,
-      pairingTokenExpirationDuration: 60000 * 15,
-      establishOutgoingConnections: false // ❌ DISABLE to prevent competing connections during pairing
+        pairingTokenExpirationDuration: 60000 * 15
     });
     connectionLogger.log('ConnectionsModelTransport: ConnectionsModel instance created.');
 
