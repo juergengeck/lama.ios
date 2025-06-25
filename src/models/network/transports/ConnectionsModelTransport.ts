@@ -16,7 +16,6 @@ import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import BlacklistModel from '../../BlacklistModel';
 import { connectionLogger } from '../DebugConnectionLogs';
-import type NetworkPlugin from '@refinio/one.models/lib/misc/Connection/NetworkPlugin.js';
 
 import {
   TransportType,
@@ -44,19 +43,16 @@ export class ConnectionsModelTransport implements ITransport {
   private connectionsModel: ConnectionsModel;
   private leuteModel: InstanceType<typeof LeuteModel>;
   private blacklistModel: BlacklistModel;
-  private networkPlugin: NetworkPlugin;
   private isShuttingDown = false;
 
   constructor(
     leuteModel: InstanceType<typeof LeuteModel>, 
     blacklistModel: BlacklistModel,
-    networkPlugin: NetworkPlugin,
     config: CommServerTransportConfig
   ) {
     connectionLogger.log('ConnectionsModelTransport: constructor called');
     this.leuteModel = leuteModel;
     this.blacklistModel = blacklistModel;
-    this.networkPlugin = networkPlugin;
     this.config = config;
     
     console.log('[ConnectionsModelTransport] Creating ConnectionsModel instance in constructor...');
@@ -66,9 +62,8 @@ export class ConnectionsModelTransport implements ITransport {
 
       this.connectionsModel = new ConnectionsModel(this.leuteModel, {
         commServerUrl: this.config.options.commServerUrl,
-        networkPlugin: this.networkPlugin,
-        acceptIncomingConnections: false,
-        establishOutgoingConnections: false,
+        acceptIncomingConnections: true,
+        establishOutgoingConnections: true, 
         allowPairing: true,
         acceptUnknownInstances: true,
         acceptUnknownPersons: false,
@@ -76,8 +71,6 @@ export class ConnectionsModelTransport implements ITransport {
         pairingTokenExpirationDuration: 60000 * 15
     });
     connectionLogger.log('ConnectionsModelTransport: ConnectionsModel instance created.');
-
-
   }
 
   async initialize(): Promise<void> {

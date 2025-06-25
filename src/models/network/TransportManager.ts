@@ -33,9 +33,6 @@ import {
 // Import the transport implementation
 import { ConnectionsModelTransport } from './transports/ConnectionsModelTransport';
 
-// Use require for NetworkPlugin to bypass module resolution issues
-const NetworkPlugin = require('@refinio/one.models/lib/misc/Connection/NetworkPlugin.js').default;
-
 // Dependencies interface for TransportManager
 interface TransportManagerDependencies {
   leuteModel: any; // LeuteModel
@@ -51,7 +48,6 @@ export class TransportManager implements ITransportManager {
   private dependencies: TransportManagerDependencies;
   private blacklistModel: BlacklistModel;
   private connectionsModelTransport: ConnectionsModelTransport;
-  private networkPlugin: any; // The single, unified NetworkPlugin
 
   // Events
   public readonly onTransportRegistered = new OEvent<(transport: ITransport) => void>();
@@ -66,17 +62,10 @@ export class TransportManager implements ITransportManager {
     // Create and initialize BlacklistModel (TransportManager owns this)
     this.blacklistModel = new BlacklistModel();
     
-    // Create the single NetworkPlugin for the CommServer
-    this.networkPlugin = new NetworkPlugin({
-        maxMessageSize: 1024 * 1024 * 10,
-        useBabelForWebsockets: false
-    });
-    
-    // Create ConnectionsModelTransport, passing the unified NetworkPlugin
+    // Create ConnectionsModelTransport (which owns ConnectionsModel)
     this.connectionsModelTransport = new ConnectionsModelTransport(
       this.dependencies.leuteModel,
       this.blacklistModel,
-      this.networkPlugin, // Pass the plugin
       {
         type: TransportType.COMM_SERVER,
         options: {
@@ -105,9 +94,6 @@ export class TransportManager implements ITransportManager {
     // Initialize BlacklistModel first (required by ConnectionsModel)
     const binGroup = await this.dependencies.leuteModel.createGroup('bin');
     this.blacklistModel.init(binGroup, this.dependencies.everyoneGroup);
-    
-    // Initialize the unified NetworkPlugin
-    await this.networkPlugin.init();
     
     // Initialize ConnectionsModelTransport (which will init ConnectionsModel)
     await this.connectionsModelTransport.initialize();
