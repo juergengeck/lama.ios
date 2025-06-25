@@ -61,17 +61,19 @@ export class ConnectionsModelTransport implements ITransport {
     const ConnectionsModelModule = require('@refinio/one.models/lib/models/ConnectionsModel.js');
     const ConnectionsModel = ConnectionsModelModule.default;
 
-    this.connectionsModel = new ConnectionsModel(this.leuteModel, {
-      commServerUrl: this.config.options.commServerUrl,
+      this.connectionsModel = new ConnectionsModel(this.leuteModel, {
+        commServerUrl: this.config.options.commServerUrl,
       acceptIncomingConnections: true,    // ✅ ACCEPT pairing requests from edda.one
-      acceptUnknownInstances: true,
+        acceptUnknownInstances: true,
       acceptUnknownPersons: false,
       allowPairing: true,                 // ✅ ENABLE pairing protocol
-      allowDebugRequests: true,
+        allowDebugRequests: true,
       pairingTokenExpirationDuration: 60000 * 15,
-      establishOutgoingConnections: false // ❌ DISABLE to prevent multiple connections
+      establishOutgoingConnections: false // ❌ DISABLE to prevent competing connections during pairing
     });
     connectionLogger.log('ConnectionsModelTransport: ConnectionsModel instance created.');
+
+
   }
 
   async initialize(): Promise<void> {
@@ -189,8 +191,8 @@ export class ConnectionsModelTransport implements ITransport {
     connectionLogger.log('[ConnectionsModelTransport] Shutting down...');
     this.isShuttingDown = true;
     this.updateStatus(TransportStatus.DISCONNECTING);
-    if (this.connectionsModel) {
-      await this.connectionsModel.shutdown();
+      if (this.connectionsModel) {
+        await this.connectionsModel.shutdown();
     }
     this.updateStatus(TransportStatus.DISCONNECTED);
     connectionLogger.log('[ConnectionsModelTransport] ✅ Shutdown complete');
@@ -267,25 +269,11 @@ export class ConnectionsModelTransport implements ITransport {
         });
     }
 
+    // Note: Pairing events are handled by LeuteAccessRightsManager - no duplicate listeners needed
     if (this.connectionsModel.pairing) {
-        connectionLogger.log('[ConnectionsModelTransport] 👂 Pairing system found, attaching pairing event listeners...');
-        if (this.connectionsModel.pairing.onPairingSuccess) {
-            this.connectionsModel.pairing.onPairingSuccess.listen((connection: Connection) => {
-                connectionLogger.logConnection(
-                  '[ConnectionsModelTransport] ✅✅✅ EVENT: onPairingSuccess',
-                   connection,
-                   'Pairing success'
-                );
-            });
-        }
-
-        if (this.connectionsModel.pairing.onPairingFailure) {
-            this.connectionsModel.pairing.onPairingFailure.listen((error: Error) => {
-                connectionLogger.logError('[ConnectionsModelTransport] ❌❌❌ EVENT: onPairingFailure', {}, error);
-            });
-        }
+        connectionLogger.log('[ConnectionsModelTransport] 👂 Pairing system found - events handled by LeuteAccessRightsManager');
     } else {
-        console.warn('[ConnectionsModelTransport] ⚠️ Pairing system not found on ConnectionsModel. Pairing events will not be monitored.');
+        console.warn('[ConnectionsModelTransport] ⚠️ Pairing system not found on ConnectionsModel.');
     }
 
     connectionLogger.log('[ConnectionsModelTransport] ✅ Event forwarding setup complete.');

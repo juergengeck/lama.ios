@@ -10,10 +10,10 @@
  */
 
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
+import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 
 // Import dependencies for creating ConnectionsModel
-import BlacklistModel from '../BlacklistModel.js';
+import BlacklistModel from '../BlacklistModel';
 
 import {
   TransportType,
@@ -37,7 +37,6 @@ import { ConnectionsModelTransport } from './transports/ConnectionsModelTranspor
 interface TransportManagerDependencies {
   leuteModel: any; // LeuteModel
   channelManager: any; // ChannelManager  
-  blacklistModel: BlacklistModel;
   everyoneGroup: any; // GroupModel
   commServerUrl: string;
 }
@@ -47,6 +46,7 @@ export class TransportManager implements ITransportManager {
   private connections = new Map<string, ConnectionState>();
   private preferences: TransportPreferences;
   private dependencies: TransportManagerDependencies;
+  private blacklistModel: BlacklistModel;
   private connectionsModelTransport: ConnectionsModelTransport;
 
   // Events
@@ -59,6 +59,21 @@ export class TransportManager implements ITransportManager {
   constructor(dependencies: TransportManagerDependencies) {
     this.dependencies = dependencies;
     
+    // Create and initialize BlacklistModel (TransportManager owns this)
+    this.blacklistModel = new BlacklistModel();
+    
+    // Create ConnectionsModelTransport (which owns ConnectionsModel)
+    this.connectionsModelTransport = new ConnectionsModelTransport(
+      this.dependencies.leuteModel,
+      this.blacklistModel,
+      {
+        type: TransportType.COMM_SERVER,
+        options: {
+          commServerUrl: this.dependencies.commServerUrl
+        }
+      }
+    );
+    
     // Default preferences - prefer CommServer for now during transition
     this.preferences = {
       preferred: [TransportType.COMM_SERVER],
@@ -70,32 +85,20 @@ export class TransportManager implements ITransportManager {
         reliability: 'high'
       }
     };
-
-    // Create the transport in the constructor so it's available immediately
-    this.connectionsModelTransport = new ConnectionsModelTransport(
-      this.dependencies.leuteModel,
-      this.dependencies.blacklistModel,
-      {
-        type: TransportType.COMM_SERVER,
-        options: {
-          commServerUrl: this.dependencies.commServerUrl
-        }
-      }
-    );
-    console.log('[TransportManager] ✅ ConnectionsModelTransport created in constructor');
   }
 
   /**
    * Initialize the TransportManager and all its registered transports.
    */
   async init(): Promise<void> {
-    console.log('[TransportManager] Initializing...');
+    // Initialize BlacklistModel first (required by ConnectionsModel)
+    const binGroup = await this.dependencies.leuteModel.createGroup('bin');
+    this.blacklistModel.init(binGroup, this.dependencies.everyoneGroup);
     
-    // The transport is already created, so we just need to initialize and register it.
+    // Initialize ConnectionsModel directly
+    // Initialize ConnectionsModelTransport (which will init ConnectionsModel)
     await this.connectionsModelTransport.initialize();
     this.registerTransport(this.connectionsModelTransport);
-    
-    console.log('[TransportManager] ✅ Initialized successfully with ConnectionsModelTransport');
   }
 
   /**
@@ -503,9 +506,6 @@ export class TransportManager implements ITransportManager {
    * Get the ConnectionsModel instance from the ConnectionsModelTransport
    */
   getConnectionsModel(): ConnectionsModel {
-    if (!this.connectionsModelTransport) {
-      throw new Error('ConnectionsModelTransport not available - check constructor');
-    }
     return this.connectionsModelTransport.getConnectionsModel();
   }
 } 

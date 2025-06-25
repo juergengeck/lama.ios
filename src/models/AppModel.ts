@@ -100,8 +100,9 @@ import {
 // Import access rights manager
 import LeuteAccessRightsManager from './LeuteAccessRightsManager';
 
-// Import ConnectionsModel - NO CUSTOM TRANSPORT SYSTEM
+// Import ConnectionsModel and TransportManager
 import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
+
 
 // Only uncomment imports that are actually used in the code
 // import AuthOidc from '@refinio/one.models/lib/models/Authenticator/AuthOidc.js';
@@ -203,7 +204,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     public leuteModel: InstanceType<typeof LeuteModel>;
     public profileModel: InstanceType<typeof ProfileModel>;
     public everyoneGroup!: InstanceType<typeof GroupModel>;
-    public blacklistModel: BlacklistModel;  // Create in constructor, init later like one.leute
+    // BlacklistModel now managed by TransportManager
     public leuteAccessRightsManager!: LeuteAccessRightsManager; // Add access rights manager like one.leute
     
     // ConnectionsModel accessed via TransportManager - no direct reference stored
@@ -232,7 +233,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     public auth: any;
     
     // Transport management
-    public transportManager: any; // TransportManager instance
+    public transportManager?: any; // TransportManager instance - loaded dynamically after login
     // Initialize authState to undefined until explicitly set in setAuth
     public authState!: StateMachine<AuthState, AuthEvent>;
     
@@ -380,7 +381,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         console.log('[AppModel] Constructor completed, state machine state:', this.currentState);
 
         // Create BlacklistModel in constructor like one.leute (but don't init yet)
-        this.blacklistModel = new BlacklistModel();
+        // BlacklistModel now created and managed by TransportManager
         
         // Create InviteManager after LeuteModel is set up
         this.inviteManager = new InviteManager();
@@ -475,19 +476,8 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             this.everyoneGroup = await LeuteModel.everyoneGroup();
             console.log('[AppModel] Everyone group retrieved successfully');
             
-            // Initialize BlacklistModel with both groups (like one.leute)
-            console.log('[AppModel] 🔍 About to initialize BlacklistModel...');
-            console.log('  - BlacklistModel state before init:', this.blacklistModel?.state?.currentState || 'no state');
-            console.log('  - binGroup:', binGroup ? 'exists' : 'missing');
-            console.log('  - everyoneGroup:', this.everyoneGroup ? 'exists' : 'missing');
-            console.log('  - binGroup type:', typeof binGroup);
-            console.log('  - everyoneGroup type:', typeof this.everyoneGroup);
-            
-            await this.blacklistModel.init(binGroup, this.everyoneGroup);
-            
-            console.log('[AppModel] 🔍 BlacklistModel initialization completed');
-            console.log('  - BlacklistModel state after init:', this.blacklistModel?.state?.currentState || 'no state');
-            console.log('[AppModel] BlacklistModel initialized successfully');
+            // BlacklistModel initialization moved to TransportManager
+            console.log('[AppModel] BlacklistModel will be initialized by TransportManager');
         } catch (error) {
             console.error('[AppModel] Error creating groups or initializing BlacklistModel:', error);
             
@@ -842,11 +832,8 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         console.log('[AppModel] Shutting down');
         
         try {
-            // Shutdown BlacklistModel
-            if (this.blacklistModel) {
-                await this.blacklistModel.shutdown();
-                console.log('[AppModel] BlacklistModel shut down');
-            }
+            // BlacklistModel shutdown now handled by TransportManager
+            console.log('[AppModel] BlacklistModel shutdown handled by TransportManager');
             
             // Shutdown LeuteModel
             if (this.leuteModel) {
@@ -1820,37 +1807,21 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
      * NO CUSTOM TRANSPORT SYSTEM - ConnectionsModel handles everything directly
      */
     private async initializeConnectionManagement(): Promise<void> {
-        console.log('--- [AppModel] Connection Management START ---');
-        
         // Import TransportManager dynamically where it's used
         const { TransportManager } = await import('./network/TransportManager');
 
-        // Step 1: Create TransportManager
-        console.log('[AppModel] STEP 1: Creating TransportManager instance...');
+        // Create TransportManager - it will create and own ConnectionsModel
         this.transportManager = new TransportManager({
             leuteModel: this.leuteModel,
             channelManager: this.channelManager,
-            blacklistModel: this.blacklistModel,
             everyoneGroup: this.everyoneGroup,
             commServerUrl: this.commServerUrl
         });
-        console.log('[AppModel] ✅ STEP 1: TransportManager created.');
 
-        // Step 2: Verify ConnectionsModel is available from TransportManager
-        console.log('[AppModel] STEP 2: Verifying ConnectionsModel is available from TransportManager...');
-        const connectionsModel = this.transportManager.getConnectionsModel();
-        if (!connectionsModel) {
-            throw new Error("TransportManager failed to create ConnectionsModel instance.");
-        }
-        console.log('[AppModel] ✅ STEP 2: ConnectionsModel is available via TransportManager.');
-        
-        // Step 3: NOW initialize the TransportManager.
-        console.log('[AppModel] STEP 3: Initializing TransportManager (which inits ConnectionsModel)...');
+        // Initialize TransportManager (which creates and initializes ConnectionsModel)
         await this.transportManager.init();
-        console.log('[AppModel] ✅ STEP 3: TransportManager initialized.');
         
-        // Step 4: Create and initialize LeuteAccessRightsManager AFTER the transport is ready.
-        console.log('[AppModel] STEP 4: Creating and initializing LeuteAccessRightsManager...');
+        // Create and initialize LeuteAccessRightsManager
         this.leuteAccessRightsManager = new LeuteAccessRightsManager(
             this.channelManager,
             this.connections, // Uses getter to access via TransportManager
@@ -1862,9 +1833,6 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             everyone: this.everyoneGroup.groupIdHash
         };
         await this.leuteAccessRightsManager.init(accessRightsGroups);
-        console.log('[AppModel] ✅ STEP 4: LeuteAccessRightsManager initialized.');
-
-        console.log('--- [AppModel] ✅ Connection Management COMPLETE ---');
     }
 
 

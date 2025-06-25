@@ -147,6 +147,7 @@ import './preload';
 
 // Import debug helpers for console access
 import '../utils/debugHelpers';
+import { addGlobalDebugFunctions } from '../config/debug';
 
 // Remove direct import - will be imported lazily when needed
 // import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
@@ -233,6 +234,7 @@ import type { InitStorageOptions } from '@refinio/one.core/lib/storage-base-comm
 
 import { SettingsStore } from '@refinio/one.core/lib/system/settings-store.js';
 import { fromByteArray } from 'base64-js';
+import { setupDebugLogging } from '../config/debug';
 
 
 
@@ -437,33 +439,8 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
         // Will monitor via pairing success/failure events instead
         console.log('[Initialization] 🔍 Will monitor pairing events to detect routing issues');
 
-        // CRITICAL: Add CommServerManager state monitoring
-        console.log('[Initialization] 🔍 Setting up CommServerManager state monitoring...');
-        try {
-          const commServerManager = model.commServerManager;
-          if (commServerManager) {
-            console.log('[Initialization] 🔍 CommServerManager state:');
-            console.log('[Initialization] 🔍   - CommServerManager initialized:', !!commServerManager);
-            const stats = commServerManager.getStats();
-            console.log('[Initialization] 🔍   - CommServer connections:', stats.connections);
-            console.log('[Initialization] 🔍   - Total connections:', stats.connections);
-            console.log('[Initialization] 🔍   - Authenticated connections:', stats.authenticated);
-            console.log('[Initialization] ✅ CommServerManager is ready');
-            console.log('[Initialization] ✅ lama should be able to receive CommServer connections');
-            
-            // CommServerManager handles CommServer connections automatically
-            console.log('[Initialization] ✅ CommServerManager will handle CommServer connections automatically');
-            
-            // CommServer protocol is now integrated via CommServerManager
-            console.log('[Initialization] ✅ CommServer protocol integrated via CommServerManager');
-            
-          } else {
-            console.log('[Initialization] ❌ CommServerManager not available');
-          }
-        } catch (error) {
-          console.error('[Initialization] Error setting up CommServerManager monitoring:', error);
-        }
-        console.log('[Initialization] ✅ CommServerManager state monitoring set up');
+        // ConnectionsModel handles CommServer connections automatically
+        console.log('[Initialization] ✅ ConnectionsModel will handle CommServer connections automatically');
         
         // Verify secret keys AFTER all initialization is complete
         console.log('[Initialization] Verifying secret keys after initialization...');
@@ -573,6 +550,10 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
     throw new Error('Authenticator instance is required');
   }
   
+  // Set up comprehensive debug logging FIRST
+  console.log('[initModel] Setting up debug logging for pairing token validation...');
+  setupDebugLogging();
+  
   // Ensure one.core platform is loaded before using any one.core functionality
   console.log('[initModel] Ensuring one.core platform is loaded...');
   try {
@@ -611,6 +592,10 @@ export async function initModel(auth?: MultiUser): Promise<AppModel> {
   // Set up network state synchronization
   console.log('[initModel] Setting up network state synchronization...');
   model.setupNetworkStateSynchronization();
+
+  // Add global debug functions for console access
+  console.log('[initModel] Adding global debug functions...');
+  addGlobalDebugFunctions();
 
   console.log('[initModel] ✅ Model initialization complete');
   return model;
@@ -697,6 +682,32 @@ export async function initializePlatform(): Promise<void> {
       const { initOneCoreLogging } = await import('../config/debug');
       await initOneCoreLogging();
       console.log('[Initialization] ✅ one.core logging initialized successfully');
+      
+      // Set up MessageBus subscription for chum debug messages
+      try {
+        const { createMessageBus } = await import('@refinio/one.core/lib/message-bus.js');
+        const AppMessageBus = createMessageBus('lama-debug');
+        
+        // Subscribe to chum debug messages
+        AppMessageBus.on('debug', (source: string, ...messages: any[]) => {
+          if (source.includes('chum') || source.includes('pairing') || source.includes('communication')) {
+            console.log(`[CHUM_DEBUG] ${source}:`, ...messages);
+          }
+        });
+        
+        // Subscribe to all log types from chum components
+        ['log', 'alert', 'error'].forEach(type => {
+          AppMessageBus.on(type, (source: string, ...messages: any[]) => {
+            if (source.includes('chum') || source.includes('pairing') || source.includes('communication') || source.includes('websocket')) {
+              console.log(`[${type.toUpperCase()}] ${source}:`, ...messages);
+            }
+          });
+        });
+        
+        console.log('[Initialization] ✅ MessageBus subscription for chum debug messages set up');
+      } catch (error) {
+        console.warn('[Initialization] Could not set up MessageBus subscription:', error);
+      }
     } catch (error) {
       console.warn('[Initialization] Could not initialize one.core logging:', error);
       // Continue - this is not critical for basic functionality
@@ -725,15 +736,6 @@ export async function initializePlatform(): Promise<void> {
     } catch (error) {
       console.error('[Initialization] Failed to initialize platform features:', error);
       // Continue with initialization - this is not critical for basic functionality
-    }
-    
-    // Disable debug logging from one.core
-    try {
-      const coreLogger = await import('@refinio/one.core/lib/logger.js');
-      coreLogger.stopLogger();
-      console.log('[Initialization] one.core logger disabled');
-    } catch (error) {
-      console.warn('[Initialization] Could not disable one.core logger:', error);
     }
     
     // NOTE: Network initialization moved to post-login flow
@@ -1109,7 +1111,7 @@ export async function logout(): Promise<void> {
   }
 }
 
-
+// Remove the incomplete function - debug logging will be called from initModel instead
 
 export default {
   createInstance,
@@ -1117,4 +1119,44 @@ export default {
   getAuthenticator,
   clearModel,
   initModel
-}; 
+};
+
+/**
+ * Test AppModel initialization to see where it fails
+ */
+export async function testAppModelInit(): Promise<void> {
+  console.log('🧪 [TEST] Testing AppModel initialization...');
+  
+  try {
+    // Get existing AppModel instance (should be created by initModel)
+    const appModel = getModel();
+    if (!appModel) {
+      console.log('🧪 [TEST] ❌ No AppModel instance available - initModel() may not have completed');
+      return;
+    }
+    
+    console.log('🧪 [TEST] AppModel instance obtained, current state:', appModel.currentState);
+    console.log('🧪 [TEST] AppModel isInitialized:', (appModel as any).isInitialized);
+    
+    // Test connections access
+    console.log('🧪 [TEST] Testing connections access...');
+    try {
+      const connections = appModel.connections;
+      console.log('🧪 [TEST] ✅ Connections available:', !!connections);
+      console.log('🧪 [TEST] ✅ Pairing available:', !!connections?.pairing);
+    } catch (connectionsError) {
+      console.log('🧪 [TEST] ❌ Connections access failed:', connectionsError instanceof Error ? connectionsError.message : String(connectionsError));
+    }
+    
+  } catch (error) {
+    console.error('🧪 [TEST] ❌ AppModel initialization test failed:', error);
+  }
+}
+
+// Call the test
+if (typeof global !== 'undefined' && global.process) {
+  // Only run in development/test environment
+  setTimeout(() => {
+    testAppModelInit().catch(console.error);
+  }, 5000); // Wait 5 seconds for other initialization to complete
+} 

@@ -493,6 +493,8 @@ export class InviteManager implements Model {
       }
       console.log(`[InviteManager] 🚀 CALL ${callId}: ✅ ConnectionsModel pairing available, creating invitation...`);
 
+
+
       // Create invitation using ConnectionsModel.pairing.createInvitation (one.models standard method)
       console.log(`[InviteManager] 🚀 CALL ${callId}: Creating invitation with ConnectionsModel.pairing...`);
       
@@ -514,6 +516,50 @@ export class InviteManager implements Model {
       console.log(`  - Token from invitation:`, invitation.token?.slice(0, 16) + '...' || 'none');
       console.log(`  - URL from invitation:`, invitation.url || 'none');
       console.log(`  - PublicKey from invitation:`, invitation.publicKey?.slice(0, 16) + '...' || 'none');
+      
+      // 🔑 CRITICAL TOKEN DEBUGGING: Log the exact token that gets stored in PairingManager
+      console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: INVITATION TOKEN GENERATED:`);
+      console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: - Full token: "${invitation.token}"`);
+      console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: - Token length: ${invitation.token?.length || 0}`);
+      console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: - Token type: ${typeof invitation.token}`);
+      console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: - Token valid: ${!!invitation.token && invitation.token.length > 0}`);
+      
+      // 🔑 CRITICAL: Check if PairingManager has stored this token
+      try {
+        const connectionsModel = this.appModel.connections;
+        if (connectionsModel?.pairing) {
+          // Access the PairingManager's activeInvitations to verify token storage
+          const pairingManager = connectionsModel.pairing;
+          console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: PairingManager available:`, !!pairingManager);
+          
+          // Try to access activeInvitations (this is internal but critical for debugging)
+          if (pairingManager.activeInvitations) {
+            const activeCount = pairingManager.activeInvitations.size;
+            console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: Active invitations count: ${activeCount}`);
+            console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: Token should be stored in activeInvitations Map`);
+            
+            // Check if our token is actually stored
+            const tokenStored = pairingManager.activeInvitations.has(invitation.token);
+            console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: Token stored in activeInvitations: ${tokenStored ? '✅ YES' : '❌ NO'}`);
+            
+            if (tokenStored) {
+              const tokenData = pairingManager.activeInvitations.get(invitation.token);
+              console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: Stored token data:`, {
+                hasToken: !!tokenData?.token,
+                hasLocalPersonId: !!tokenData?.localPersonId,
+                hasExpirationTimeout: !!tokenData?.expirationTimeoutHandle,
+                tokenMatches: tokenData?.token === invitation.token
+              });
+            }
+          } else {
+            console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: ❌ activeInvitations not accessible`);
+          }
+        } else {
+          console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: ❌ PairingManager not available`);
+        }
+      } catch (tokenDebugError) {
+        console.log(`🔑 [PAIRING_TOKEN] CALL ${callId}: Error accessing PairingManager internals:`, tokenDebugError instanceof Error ? tokenDebugError.message : String(tokenDebugError));
+      }
       
       // ConnectionsModel handles connections directly - no need to monitor routes
       console.log(`[InviteManager] 🚀 CALL ${callId}: ConnectionsModel will handle incoming connections`);

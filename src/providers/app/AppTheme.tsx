@@ -188,36 +188,27 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
   }, [updateTheme]);
 
   /**
-   * Loads theme settings from propertyTree (when available)
-   * and ensures it's in sync with direct storage
+   * Sync theme settings to propertyTree after login
    */
-  const loadThemeSettings = useCallback(async () => {
-    if (!instance?.propertyTree) {
-      console.log('[AppTheme] No propertyTree available');
+  const syncThemeToPropertyTree = useCallback(async () => {
+    if (!instance?.propertyTree || !isLoggedIn) {
       return;
     }
     
-    setIsLoading(true);
-    setError(null);
-    
     try {
-      // Simply save the current dark mode to propertyTree
       await instance.propertyTree.setValue('darkMode', String(isDarkMode));
-      console.log(`[AppTheme] Saved darkMode to propertyTree: ${isDarkMode}`);
+      console.log(`[AppTheme] Synced darkMode to propertyTree: ${isDarkMode}`);
     } catch (error) {
-      console.error('[AppTheme] Failed to load theme settings:', error);
-      setError(error instanceof Error ? error.message : 'Failed to load theme settings');
-    } finally {
-      setIsLoading(false);
+      console.error('[AppTheme] Failed to sync theme to propertyTree:', error);
     }
-  }, [instance?.propertyTree, isDarkMode]);
+  }, [instance?.propertyTree, isLoggedIn, isDarkMode]);
 
-  // Load from propertyTree when it becomes available
+  // Sync theme to propertyTree when user logs in
   useEffect(() => {
-    if (instance?.propertyTree) {
-      loadThemeSettings();
+    if (instance?.propertyTree && isLoggedIn) {
+      syncThemeToPropertyTree();
     }
-  }, [instance?.propertyTree, loadThemeSettings]);
+  }, [instance?.propertyTree, isLoggedIn, syncThemeToPropertyTree]);
 
   /**
    * Toggles between light and dark mode
@@ -236,11 +227,9 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
       // Save to direct storage
       await setStoredDarkMode(newDarkMode);
       
-      // Save to propertyTree if available
-      if (instance?.propertyTree) {
-        console.log('[AppTheme] Saving theme setting to propertyTree...');
+      // Save to propertyTree if logged in
+      if (instance?.propertyTree && isLoggedIn) {
         await instance.propertyTree.setValue('darkMode', String(newDarkMode));
-        console.log('[AppTheme] Theme setting saved to propertyTree');
       }
     } catch (error) {
       console.error('[AppTheme] Failed to toggle theme:', error);

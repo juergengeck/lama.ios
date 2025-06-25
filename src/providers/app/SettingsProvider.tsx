@@ -121,7 +121,7 @@ const defaultDeviceSettingsGroup: DeviceSettingsGroup = {
 
 export function SettingsProvider({ children }: SettingsProviderProps) {
   // useInstance is active
-  const { instance } = useInstance() as { instance: Model | undefined }; 
+  const { instance } = useInstance(); 
   console.log(`[SettingsProvider] Received instance defined: ${!!instance}`);
   
   // --- Re-enable loading/error state --- 
@@ -144,15 +144,37 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
 
   // --- Restore loadSettings definition and propertyTree access --- 
   const loadSettings = async () => {
-    if (!instance?.propertyTree) return; // Restore check
+    // TEMPORARY: Disable PropertyTree access to prevent initialization blocking
+    console.warn('[SettingsProvider] PropertyTree access temporarily disabled, using defaults');
+    setDeviceSettings(SettingsManager.getDefaultDeviceSettings());
+    setDeviceConfig({ ...defaultDeviceConfig, discoveryEnabled: false });
+    setProviderConfigs(defaultProviderConfigs);
+    setSummaryConfig(defaultSummaryConfig);
+    setIsLoading(false);
+    return;
     
-    setIsLoading(true); // Restore
-    setError(null); // Restore
+    // TODO: Re-enable PropertyTree access once initialization timing is fixed
+    /* 
+    if (!instance?.propertyTree) {
+      console.warn('[SettingsProvider] PropertyTree not available, using defaults');
+      setDeviceSettings(SettingsManager.getDefaultDeviceSettings());
+      setDeviceConfig({ ...defaultDeviceConfig, discoveryEnabled: false });
+      setProviderConfigs(defaultProviderConfigs);
+      setSummaryConfig(defaultSummaryConfig);
+      setIsLoading(false);
+      return;
+    }
+    
+    setIsLoading(true);
+    setError(null);
     
     try {
-      // Restore propertyTree reads
-      await instance.propertyTree.setValue('language', language); // Save current language on load? Seems odd, but restoring original logic
-      console.log(`[SettingsProvider] Saved language to propertyTree: ${language}`);
+      const savedLanguage = await instance.propertyTree.getValue('language');
+      if (savedLanguage) {
+        setLanguageState(savedLanguage);
+        await i18n.changeLanguage(savedLanguage);
+        console.log(`[SettingsProvider] Loaded language from propertyTree: ${savedLanguage}`);
+      }
       
       const savedDarkMode = await instance.propertyTree.getValue('darkMode');
       if (savedDarkMode) {
@@ -183,10 +205,11 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
       }
     } catch (err) {
       console.error('[Settings] Failed to load settings:', err);
-      setError(err instanceof Error ? err.message : 'Failed to load settings'); // Restore
+      setError(err instanceof Error ? err.message : 'Failed to load settings');
     } finally {
-      setIsLoading(false); // Restore
+      setIsLoading(false);
     }
+    */
   };
   // --- End Restore loadSettings definition --- 
 
@@ -207,36 +230,51 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
 
   // --- Restore Callbacks with propertyTree access --- 
   const setLanguage = useCallback(async (lang: string) => {
-    setIsLoading(true); // Restore
-    setError(null); // Restore
+    // TEMPORARY: Disable PropertyTree access
+    console.log('[SettingsProvider] setLanguage called (PropertyTree disabled):', lang);
+    await setStoredLanguage(lang);
+    setLanguageState(lang);
+    return;
+    
+    /* TODO: Re-enable PropertyTree access
+    setIsLoading(true);
+    setError(null);
     try {
       await setStoredLanguage(lang);
       setLanguageState(lang);
-      if (instance?.propertyTree) { // Restore check
-        await instance.propertyTree.setValue('language', lang); // Restore
+      if (instance?.propertyTree) {
+        await instance.propertyTree.setValue('language', lang);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update language'); // Restore
+      setError(err instanceof Error ? err.message : 'Failed to update language');
       throw err;
     } finally {
-      setIsLoading(false); // Restore
+      setIsLoading(false);
     }
-  }, [instance]); // Add instance dependency
+    */
+  }, [instance]);
 
   const setDarkMode = useCallback(async (enabled: boolean) => {
-    if (!instance?.propertyTree) return; // Restore check
-    setIsLoading(true); // Restore
-    setError(null); // Restore
+    // TEMPORARY: Disable PropertyTree access
+    console.log('[SettingsProvider] setDarkMode called (PropertyTree disabled):', enabled);
+    setDarkModeState(enabled);
+    return;
+    
+    /* TODO: Re-enable PropertyTree access
+    if (!instance?.propertyTree) return;
+    setIsLoading(true);
+    setError(null);
     try {
-      await instance.propertyTree.setValue('darkMode', enabled ? 'true' : 'false'); // Restore
+      await instance.propertyTree.setValue('darkMode', enabled ? 'true' : 'false');
       setDarkModeState(enabled);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update dark mode'); // Restore
+      setError(err instanceof Error ? err.message : 'Failed to update dark mode');
       throw err;
     } finally {
-      setIsLoading(false); // Restore
+      setIsLoading(false);
     }
-  }, [instance]); // Add instance dependency
+    */
+  }, [instance]);
 
   // Keep updateProvider as dummy for now
   /*
@@ -246,73 +284,34 @@ export function SettingsProvider({ children }: SettingsProviderProps) {
   */
   const updateProvider = async () => { console.log('Dummy updateProvider callback'); }; 
 
-  // Restore updateSummary with propertyTree access
+  // TEMPORARY: Disable PropertyTree access for all update functions
   const updateSummary = useCallback(async (config: Partial<AISummaryConfig>) => {
-    if (!instance?.propertyTree) return; // Restore check
-    setIsLoading(true); // Restore
-    setError(null); // Restore
-    try {
-      const newConfig = { ...summaryConfig, ...config };
-      await instance.propertyTree.setValue('aiSummary', JSON.stringify(newConfig)); // Restore
-      setSummaryConfig(newConfig);
-    } catch (err) { 
-      setError(err instanceof Error ? err.message : 'Failed to update summary config'); // Restore
-      throw err; 
-    } 
-    finally { setIsLoading(false); /* Restore */ }
-  }, [instance, summaryConfig]); // Add instance dependency
+    console.log('[SettingsProvider] updateSummary called (PropertyTree disabled):', config);
+    const newConfig = { ...summaryConfig, ...config };
+    setSummaryConfig(newConfig);
+  }, [summaryConfig]);
   
-  // Restore updateDeviceConfig with propertyTree access
   const updateDeviceConfig = useCallback(async (config: Partial<DeviceConfig>) => {
-    if (!instance?.propertyTree) return; // Restore check
-    setIsLoading(true); // Restore
-    setError(null); // Restore
-    try {
-      const newConfig = { ...deviceConfig, ...config, lastUpdated: Date.now() };
-      await instance.propertyTree.setValue('deviceConfig', JSON.stringify(newConfig)); // Restore
-      setDeviceConfig(newConfig);
-    } catch (err) { 
-      setError(err instanceof Error ? err.message : 'Failed to update device config'); // Restore
-      throw err; 
-    } 
-    finally { setIsLoading(false); /* Restore */ }
-  }, [instance, deviceConfig]); // Add instance dependency
+    console.log('[SettingsProvider] updateDeviceConfig called (PropertyTree disabled):', config);
+    const newConfig = { ...deviceConfig, ...config, lastUpdated: Date.now() };
+    setDeviceConfig(newConfig);
+  }, [deviceConfig]);
   
-  // Restore updateDeviceSettings with propertyTree access
   const updateDeviceSettings = useCallback(async (settings: Partial<DeviceSettingsGroup>) => {
-    if (!instance?.propertyTree) return; // Restore check
-    setIsLoading(true); // Restore
-    setError(null); // Restore
-    try {
-      const newSettings = { ...deviceSettings, ...settings };
-      await instance.propertyTree.setValue('deviceSettings', JSON.stringify(newSettings)); // Restore
-      setDeviceSettings(newSettings);
-    } catch (err) { 
-      setError(err instanceof Error ? err.message : 'Failed to update device settings'); // Restore
-      throw err; 
-    } 
-    finally { setIsLoading(false); /* Restore */ }
-  }, [instance, deviceSettings]); // Add instance dependency
+    console.log('[SettingsProvider] updateDeviceSettings called (PropertyTree disabled):', settings);
+    const newSettings = { ...deviceSettings, ...settings };
+    setDeviceSettings(newSettings);
+  }, [deviceSettings]);
 
-  // Restore importSettings with propertyTree access
   const importSettings = useCallback(async (settings: any) => {
-    if (!instance?.propertyTree) return; // Restore check
-    setIsLoading(true); // Restore
-    setError(null); // Restore
-    try {
-      // Restore propertyTree writes
-      if (settings.language) { await instance.propertyTree.setValue('language', settings.language); setLanguageState(settings.language); await i18n.changeLanguage(settings.language); }
-      if (settings.darkMode !== undefined) { await instance.propertyTree.setValue('darkMode', settings.darkMode ? 'true' : 'false'); setDarkModeState(settings.darkMode); }
-      if (settings.providerConfigs) { await instance.propertyTree.setValue('aiProviders', JSON.stringify(settings.providerConfigs)); setProviderConfigs(settings.providerConfigs); }
-      if (settings.summaryConfig) { await instance.propertyTree.setValue('aiSummary', JSON.stringify(settings.summaryConfig)); setSummaryConfig(settings.summaryConfig); }
-      if (settings.deviceConfig) { await instance.propertyTree.setValue('deviceConfig', JSON.stringify(settings.deviceConfig)); setDeviceConfig(settings.deviceConfig); }
-      if (settings.deviceSettings) { await instance.propertyTree.setValue('deviceSettings', JSON.stringify(settings.deviceSettings)); setDeviceSettings(settings.deviceSettings); }
-    } catch (err) { 
-      setError(err instanceof Error ? err.message : 'Failed to import settings'); // Restore
-      throw err; 
-    } 
-    finally { setIsLoading(false); /* Restore */ }
-  }, [instance, setLanguageState, setDarkModeState, setProviderConfigs, setSummaryConfig, setDeviceConfig, setDeviceSettings]); // Add instance dependency
+    console.log('[SettingsProvider] importSettings called (PropertyTree disabled):', Object.keys(settings));
+    if (settings.language) { setLanguageState(settings.language); await i18n.changeLanguage(settings.language); }
+    if (settings.darkMode !== undefined) { setDarkModeState(settings.darkMode); }
+    if (settings.providerConfigs) { setProviderConfigs(settings.providerConfigs); }
+    if (settings.summaryConfig) { setSummaryConfig(settings.summaryConfig); }
+    if (settings.deviceConfig) { setDeviceConfig(settings.deviceConfig); }
+    if (settings.deviceSettings) { setDeviceSettings(settings.deviceSettings); }
+  }, [setLanguageState, setDarkModeState, setProviderConfigs, setSummaryConfig, setDeviceConfig, setDeviceSettings]);
 
   // exportSettings doesn't need instance access
   const exportSettings = useCallback(async () => {
