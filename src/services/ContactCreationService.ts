@@ -77,14 +77,45 @@ export class ContactCreationService {
                 } else {
                     // Only create a new Someone if none exists for this Person ID
                     console.log('[ContactCreationService] No existing Someone found, creating new one...');
-                    someoneIdHash = await this.leuteModel.createSomeoneWithShallowIdentity(remotePersonId);
-                    console.log('[ContactCreationService] ✅ New Someone created:', someoneIdHash.toString().slice(0, 16) + '...');
+                    
+                    try {
+                        someoneIdHash = await this.leuteModel.createSomeoneWithShallowIdentity(remotePersonId);
+                        console.log('[ContactCreationService] ✅ New Someone created:', someoneIdHash.toString().slice(0, 16) + '...');
+                    } catch (createError) {
+                        // Handle "Person already exists" error gracefully
+                        if (createError instanceof Error && createError.message.includes('Person already exists')) {
+                            console.log('[ContactCreationService] Person already exists (from pairing), creating Someone for existing Person...');
+                            
+                            // Create Someone using the manual approach for existing Person
+                            const { createProfileAndSomeoneForPerson } = await import('../utils/contactUtils');
+                            const someone = await createProfileAndSomeoneForPerson(remotePersonId, this.leuteModel);
+                            someoneIdHash = someone.idHash;
+                            console.log('[ContactCreationService] ✅ Someone created for existing Person:', someoneIdHash.toString().slice(0, 16) + '...');
+                        } else {
+                            throw createError; // Re-throw if it's a different error
+                        }
+                    }
                 }
                 
             } catch (getSomeoneError) {
                 console.warn('[ContactCreationService] Error getting existing Someone, falling back to create:', getSomeoneError);
-                someoneIdHash = await this.leuteModel.createSomeoneWithShallowIdentity(remotePersonId);
-                console.log('[ContactCreationService] ✅ Fallback Someone created:', someoneIdHash.toString().slice(0, 16) + '...');
+                
+                try {
+                    someoneIdHash = await this.leuteModel.createSomeoneWithShallowIdentity(remotePersonId);
+                    console.log('[ContactCreationService] ✅ Fallback Someone created:', someoneIdHash.toString().slice(0, 16) + '...');
+                } catch (fallbackError) {
+                    // Handle "Person already exists" error in fallback case too
+                    if (fallbackError instanceof Error && fallbackError.message.includes('Person already exists')) {
+                        console.log('[ContactCreationService] Person already exists in fallback, creating Someone for existing Person...');
+                        
+                        const { createProfileAndSomeoneForPerson } = await import('../utils/contactUtils');
+                        const someone = await createProfileAndSomeoneForPerson(remotePersonId, this.leuteModel);
+                        someoneIdHash = someone.idHash;
+                        console.log('[ContactCreationService] ✅ Fallback Someone created for existing Person:', someoneIdHash.toString().slice(0, 16) + '...');
+                    } else {
+                        throw fallbackError; // Re-throw if it's a different error
+                    }
+                }
             }
             
             if (!someoneIdHash) {

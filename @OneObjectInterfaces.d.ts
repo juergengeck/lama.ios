@@ -214,6 +214,65 @@ declare module '@OneObjectInterfaces' {
          requiresNetwork: boolean;
      }
 
+     // Transport-related type declarations
+     export interface TransportConfig {
+         $type$: 'TransportConfig';
+         name: string;
+         transportType: 'comm_server' | 'p2p_udp' | 'ble_direct';
+         active: boolean;
+         deleted: boolean;
+         creator?: string;
+         created: number;
+         modified: number;
+         createdAt: string;
+         lastUsed: string;
+         
+         // Transport-specific configuration
+         commServerUrl?: string;
+         reconnectInterval?: number;
+         maxReconnectAttempts?: number;
+         connectionTimeout?: number;
+         
+         // Performance and reliability settings
+         priority?: 'high' | 'medium' | 'low';
+         reliability?: 'high' | 'medium' | 'low';
+         capabilities?: string[];
+         
+         // Statistics
+         totalConnections?: number;
+         connectionFailures?: number;
+         averageConnectionTime?: number;
+         bytesSent?: number;
+         bytesReceived?: number;
+         uptime?: number;
+     }
+     
+     export interface ConnectionInstance {
+         $type$: 'ConnectionInstance';
+         connectionId: string;
+         transportConfigId: string;
+         remoteEndpoint: string;
+         status: 'connecting' | 'connected' | 'disconnected' | 'error';
+         targetDeviceId?: string;
+         targetPersonId?: SHA256IdHash;
+         targetInstanceId?: string;
+         targetAddress?: string;
+         established: string;
+         lastActivity: string;
+         created: number;
+         modified: number;
+         bytesSent: number;
+         bytesReceived: number;
+         
+         // Connection quality metrics
+         signalStrength?: number;
+         latency?: number;
+         bandwidth?: number;
+         packetLoss?: number;
+         stability?: number;
+         quality?: 'excellent' | 'good' | 'fair' | 'poor';
+     }
+
          // ONE.core interface declarations for declaration merging
      interface OneUnversionedObjectInterfaces {
          AIProviderConfig: AIProviderConfig;
@@ -235,6 +294,8 @@ declare module '@OneObjectInterfaces' {
          DeviceSettings: Pick<DeviceSettings, '$type$' | 'forDevice'>;
          DeviceCredential: Pick<DeviceCredential, '$type$' | 'id'>;
          AIMetadata: Pick<AIMetadata, '$type$' | 'id'>;
+         TransportConfig: Pick<TransportConfig, '$type$' | 'name'>;
+         ConnectionInstance: Pick<ConnectionInstance, '$type$' | 'connectionId'>;
      }
 
          interface OneVersionedObjectInterfaces {
@@ -244,6 +305,8 @@ declare module '@OneObjectInterfaces' {
          Device: Device;
          DeviceSettings: DeviceSettings;
          AIMetadata: AIMetadata;
+         TransportConfig: TransportConfig;
+         ConnectionInstance: ConnectionInstance;
      }
 }
 

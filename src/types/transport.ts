@@ -160,7 +160,7 @@ export interface ITransport {
   // Lifecycle methods
   
   /** Initialize the transport */
-  initialize(): Promise<void>;
+  init(): Promise<void>;
   
   /** Connect to a target using this transport */
   connect(target: ConnectionTarget): Promise<Connection>;
@@ -290,7 +290,7 @@ export interface ITransportManager {
   getTransport(type: TransportType): ITransport | undefined;
   
   /** Initialize all registered transports */
-  initializeAllTransports(): Promise<void>;
+  initAllTransports(): Promise<void>;
   
   /** Shutdown all registered transports */
   shutdownAllTransports(): Promise<void>;

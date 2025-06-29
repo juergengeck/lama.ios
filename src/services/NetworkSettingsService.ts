@@ -114,7 +114,8 @@ export class NetworkSettingsService {
   }
 
   /**
-   * Get current connections from CommServerManager
+   * Get current connections from ConnectionsModel via TransportManager
+   * Transforms raw connection data into the structure expected by the UI
    */
   public getConnections(): any[] {
     const appModel = ModelService.getModel();
@@ -124,15 +125,37 @@ export class NetworkSettingsService {
     }
     
     try {
-      // Use the new CommServerManager to get connections
-      if (appModel.getActiveConnections) {
-        const connections = appModel.getActiveConnections();
-        console.log('[NetworkSettingsService] CommServerManager connections:', connections.length);
-        return connections;
+      // Check if ConnectionsModel is available and initialized
+      if (!appModel.connections) {
+        console.log('[NetworkSettingsService] ConnectionsModel not available yet, returning empty array');
+        return [];
       }
       
-      console.log('[NetworkSettingsService] CommServerManager not available');
-      return [];
+      if (typeof appModel.connections.connectionsInfo !== 'function') {
+        console.log('[NetworkSettingsService] ConnectionsModel.connectionsInfo not available yet, returning empty array');
+        return [];
+      }
+      
+      const rawConnections = appModel.connections.connectionsInfo();
+      if (!Array.isArray(rawConnections)) {
+        console.warn('[NetworkSettingsService] ConnectionsModel.connectionsInfo() returned non-array:', typeof rawConnections);
+        return [];
+      }
+      
+      // Transform raw connection data into the structure expected by the UI
+      const transformedConnections = rawConnections.map(conn => {
+        // Ensure each connection has the summary structure the UI expects
+        if (!conn.summary) {
+          conn.summary = {
+            activeConnections: conn.isConnected ? 1 : 0,
+            totalConnections: 1
+          };
+        }
+        return conn;
+      });
+      
+      console.log('[NetworkSettingsService] ConnectionsModel connections:', transformedConnections.length);
+      return transformedConnections;
       
     } catch (error) {
       console.warn('[NetworkSettingsService] Could not get connections:', error instanceof Error ? error.message : String(error));
@@ -315,6 +338,7 @@ export class NetworkSettingsService {
 
   /**
    * Parse invitation URL to extract invitation data
+   * Maps edda.one format to ConnectionsModel format
    */
   private parseInvitationUrl(invitationUrl: string): any {
     const urlParts = invitationUrl.split('#');
@@ -322,7 +346,15 @@ export class NetworkSettingsService {
       throw new Error('URL does not contain invitation fragment');
     }
     
-    return JSON.parse(decodeURIComponent(urlParts[1]));
+    const rawData = JSON.parse(decodeURIComponent(urlParts[1]));
+    
+    // Map edda.one format to ConnectionsModel format
+    // edda.one uses 'url', but support 'commServerUrl' as fallback
+    return {
+      token: rawData.token,
+      publicKey: rawData.publicKey,
+      url: rawData.url || rawData.commServerUrl  // Prioritize 'url' over 'commServerUrl'
+    };
   }
 
   /**
@@ -419,6 +451,46 @@ export class NetworkSettingsService {
     } catch (error) {
       console.error('[NetworkSettingsService] Error running network diagnostics:', error);
       return null;
+    }
+  }
+
+  /**
+   * Get edda domain from settings
+   */
+  public getEddaDomain(): string {
+    const appModel = ModelService.getModel();
+    if (appModel?.propertyTree) {
+      try {
+        // Try to get from property tree first
+        const savedDomain = appModel.propertyTree.getValue('eddaDomain');
+        if (savedDomain) {
+          return savedDomain;
+        }
+      } catch (error) {
+        console.warn('[NetworkSettingsService] Could not get edda domain from property tree:', error);
+      }
+    }
+    
+    // Return default domain if not found
+    return 'edda.dev.refinio.one';
+  }
+
+  /**
+   * Set edda domain in settings
+   */
+  public async setEddaDomain(domain: string): Promise<void> {
+    const appModel = ModelService.getModel();
+    if (!appModel?.propertyTree) {
+      throw new Error('PropertyTree not available');
+    }
+    
+    try {
+      // Save to property tree
+      await appModel.propertyTree.setValue('eddaDomain', domain);
+      console.log('[NetworkSettingsService] Edda domain saved:', domain);
+    } catch (error) {
+      console.error('[NetworkSettingsService] Error saving edda domain:', error);
+      throw error;
     }
   }
 

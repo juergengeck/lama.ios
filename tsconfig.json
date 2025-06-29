@@ -42,8 +42,6 @@
     "src/@OneObjectInterfaces.d.ts",
     "src/types/@OneObjectInterfaces.d.ts",
     "one.leute.replicant/**/*",
-    "expo/one.core/test/**/*",
-    "expo/one.core/test-bringup/**/*",
     "examples/**/*"
   ]
 }

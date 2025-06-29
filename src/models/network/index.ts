@@ -16,7 +16,7 @@ import { initializeQuicTransport } from './setup';
 import { DirectBuffer, DirectBufferPool, getDirectBufferPool as _getDirectBufferPool, isDirectBufferSupported } from './DirectBuffer';
 import { UdpSocketEventType } from './UdpTypes';
 import { TransportManager } from './TransportManager';
-import { ConnectionsModelTransport } from './transports/ConnectionsModelTransport';
+import CommServerManager from './transports/CommServerManager';
 
 // Export UdpModel and its types
 export { UdpModel, UdpSocket, UdpSocketOptions, UdpRemoteInfo, DirectUdpSocket };
@@ -122,4 +122,14 @@ export type { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 export { default as Debug } from 'debug';
 
 // Network infrastructure exports  
-export { TransportManager, ConnectionsModelTransport }; 
+export { TransportManager, CommServerManager };
+
+// Connections model exports
+export {
+  ConnectionsModel,
+  LamaConnectionsPresets,
+  LamaConnectionsConfigBuilder,
+  LamaConnectionsUtils,
+  createLamaConnectionsModel,
+  type LamaConnectionsModelInstance
+} from './connections'; 

@@ -405,7 +405,8 @@ export class ChatModel {
           isUser,
           isAI,
           isSystem,
-          msg.creationTime || new Date()
+          msg.creationTime || new Date(),
+          msg.dataHash  // Pass channel entry hash for audit-consistent React keys
         );
         
         newMessages.push(card);

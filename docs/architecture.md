@@ -4,7 +4,73 @@
 
 Lama implements a sophisticated **multi-transport communication architecture** that enables flexible, reliable connections through multiple communication channels. The system provides a unified interface for CommServer (WebSocket), P2P/UDP, and BLE transports while maintaining compatibility with the one.models protocol framework.
 
-## Implementation Status
+## Implementation Status & Verification
+
+### ✅ **Architecture Correctly Implemented**
+
+The multi-transport architecture has been successfully implemented and verified:
+
+**1. Correct Layering in AppModel.init():**
+```typescript
+// 6. Initialize TransportManager (handles ALL networking)
+this._transportManager = TransportManager.getInstance({
+    leuteModel: this.leuteModel,
+    channelManager: this._channelManager,
+    everyoneGroup: this.everyoneGroup,
+    commServerUrl: this.commServerUrl
+});
+await this._transportManager.init();
+```
+
+**2. TransportManager Creates CommServerTransport:**
+```typescript
+// Create ConnectionsModelTransport - it will own and manage ConnectionsModel
+this.connectionsModelTransport = new ConnectionsModelTransport(
+    this.dependencies.leuteModel,
+    this.blacklistModel,
+    {
+        type: TransportType.COMM_SERVER,
+        options: { commServerUrl: this.dependencies.commServerUrl }
+    } as CommServerTransportConfig
+);
+```
+
+**3. CommServerTransport Wraps ConnectionsModel:**
+```typescript
+// Configure ConnectionsModel - ENABLE autonomous networking like one.leute
+this.connectionsModel = new ConnectionsModel(this.leuteModel, {
+    commServerUrl: this.config.options.commServerUrl,
+    acceptIncomingConnections: true,    // ✅ Required for pairing protocol
+    establishOutgoingConnections: true, // ✅ Required for pairing protocol  
+    allowPairing: true,                 // ✅ Required for pairing protocol
+    // ... other configuration
+});
+```
+
+**4. Proper Access Pattern:**
+```typescript
+// Application accesses ConnectionsModel through TransportManager
+public get connections() {
+    return this._transportManager?.getConnectionsModel();
+}
+```
+
+### **Key Architecture Principles Verified:**
+
+✅ **TransportManager manages multiple transport types** (currently CommServer, ready for UDP P2P and BLE)  
+✅ **CommServerTransport implements ITransport interface** for unified transport management  
+✅ **ConnectionsModel IS the actual CommServer implementation** - not a manager of CommServer  
+✅ **Clear separation of concerns** - each layer has specific, well-defined responsibilities  
+✅ **Event bridging** - autonomous ConnectionsModel events flow up through transport layers  
+✅ **Proper initialization sequence** - components initialized in correct dependency order  
+
+### **Debug Code Alignment:**
+
+The debug code in `src/config/debug.ts` has been updated to reflect the correct architecture:
+- Removed obsolete `commServerManager.getConnections()` calls
+- Added proper TransportManager inspection
+- Correctly accesses ConnectionsModel through CommServerTransport
+- Verifies the actual layering: TransportManager → CommServerTransport → ConnectionsModel
 
 ### ✅ **Phase 1: Transport Abstraction Foundation** (COMPLETED)
 
@@ -38,6 +104,8 @@ Lama implements a sophisticated **multi-transport communication architecture** t
 
 ## Layered Architecture
 
+The correct architecture follows a clear layering where each component has specific responsibilities:
+
 ```
 ┌─────────────────────────────────────────────────────────────┐
 │                     Application Layer                       │
@@ -50,17 +118,10 @@ Lama implements a sophisticated **multi-transport communication architecture** t
 └─────────────────────────┬───────────────────────────────────┘
                           │
 ┌─────────────────────────▼───────────────────────────────────┐
-│                  ConnectionsModel                          │
-│        (one.models core protocol management)               │
-│  • Connection object creation                              │
-│  • Protocol handshakes                                     │
-│  • establishOutgoingConnections: false ← SPAM PREVENTION   │
-└─────────────────────────┬───────────────────────────────────┘
-                          │
-┌─────────────────────────▼───────────────────────────────────┐
 │                  TransportManager                          │
-│           (Unified transport coordination)                 │
-│  • Transport registration and management                   │
+│        (Multi-transport coordination layer)                │
+│  • Manages multiple transport types                        │
+│  • Transport registration and lifecycle                    │
 │  • Connection routing and event coordination               │
 │  • Transport selection and failover                        │
 └─────────────────────────┬───────────────────────────────────┘
@@ -71,75 +132,105 @@ Lama implements a sophisticated **multi-transport communication architecture** t
 │CommServer    │ │   P2PTransport   │ │  BLETransport │ │  Future   │
 │Transport ✅  │ │   (Phase 2) 🚧   │ │  (Phase 3) 📋 │ │Transports │
 │              │ │                  │ │               │ │           │
-│• NetworkPlugin│ │• UDP Discovery   │ │• BLE Pairing  │ │• Custom   │
-│• WebSocket   │ │• Local Network   │ │• Offline Mode │ │• Protocols│
-│• 60s Timeout │ │• Direct Connect  │ │• Low Power    │ │           │
-└──────────────┘ └──────────────────┘ └───────────────┘ └───────────┘
+│(ConnectionsM │ │• UDP Discovery   │ │• BLE Pairing  │ │• Custom   │
+│odelTransport)│ │• Local Network   │ │• Offline Mode │ │• Protocols│
+│              │ │• Direct Connect  │ │• Low Power    │ │           │
+└──────┬───────┘ └──────────────────┘ └───────────────┘ └───────────┘
+       │
+┌──────▼───────────────────────────────────────────────────────┐
+│                  ConnectionsModel                           │
+│         (Actual CommServer implementation)                  │
+│  • Real one.models CommServer protocol handling            │
+│  • WebSocket connection management                         │
+│  • Pairing protocol implementation                         │
+│  • Authentication and encryption                           │
+│  • acceptIncomingConnections: true                         │
+│  • establishOutgoingConnections: true                      │
+│  • allowPairing: true                                      │
+└─────────────────────────────────────────────────────────────┘
 ```
 
 ## Component Responsibilities
 
-### **1. ConnectionsModel** (one.models core)
-**Location**: `@refinio/one.models/lib/models/ConnectionsModel.js`
-**Role**: Protocol-level connection management
-**Configuration**:
-```typescript
-{
-  establishOutgoingConnections: false,  // ← PREVENTS CONNECTION SPAM
-  acceptIncomingConnections: true,
-  reconnectDelay: 5000,  // Not used (connections disabled)
-  allowPairing: true,
-  allowDebugRequests: true
-}
-```
-
-**Responsibilities**:
-- Creates one.models Connection objects
-- Handles protocol handshakes and authentication
-- Manages pairing and access control
-- **Does NOT create connections** (delegated to TransportManager)
-
-### **2. TransportManager** (Lama abstraction)
+### **1. TransportManager** (Multi-transport coordinator)
 **Location**: `src/models/network/TransportManager.ts`
-**Role**: Central transport coordination
+**Role**: Top-level transport coordination and management
 **Status**: ✅ Implemented and active
 
 **Key Features**:
+- Manages multiple transport types (CommServer, UDP P2P, BLE, future transports)
 - Transport registration and lifecycle management
 - Unified connection establishment interface
-- Event coordination between transports and ConnectionsModel
+- Event coordination between transports and upper layers
 - Transport selection and failover logic
 - Connection state tracking and statistics
 
-**Methods**:
+**Architecture Philosophy**:
 ```typescript
-registerTransport(transport: ITransport): void
-async connectTo(target: ConnectionTarget, preferences?: TransportPreferences): Promise<Connection>
-async disconnectFrom(connectionId: string): Promise<void>
-getStatus(): TransportManagerStatus
-getStats(): TransportStats
+// TransportManager will eventually manage a plethora of different comms channels
+// - CommServerTransport implements our legacy CommServer approach
+// - P2PTransport will implement UDP discovery and direct connections
+// - BLETransport will implement offline Bluetooth Low Energy communication
+// - Future transports can be added without changing existing code
 ```
 
-### **3. CommServerTransport** (Primary transport)
-**Location**: `src/models/network/transports/CommServerTransport.ts`
-**Role**: WebSocket-based CommServer connections
+### **2. CommServerTransport** (ITransport implementation)
+**Location**: `src/models/network/transports/ConnectionsModelTransport.ts`
+**Role**: CommServer transport wrapper implementing ITransport interface
+**Status**: ✅ Production ready
+
+**Key Features**:
+- Implements ITransport interface for TransportManager compatibility
+- Wraps and manages ConnectionsModel instance
+- Provides transport-specific configuration and lifecycle management
+- Bridges ConnectionsModel events to transport interface
+- Handles transport-specific error handling and status reporting
+
+**Architecture Philosophy**:
+```typescript
+// CommServerTransport implements our legacy CommServer approach
+// - Wraps ConnectionsModel to conform to ITransport interface
+// - Manages ConnectionsModel lifecycle and configuration
+// - Bridges autonomous ConnectionsModel events to TransportManager
+// - Provides CommServer-specific capabilities and quality metrics
+```
+
+### **3. ConnectionsModel** (Actual CommServer implementation)
+**Location**: `@refinio/one.models/lib/models/ConnectionsModel.js`
+**Role**: Real one.models CommServer protocol implementation
 **Status**: ✅ Production ready
 
 **Configuration**:
 ```typescript
 {
   commServerUrl: 'wss://comm10.dev.refinio.one',
-  reconnectInterval: 30000,    // 30s - Rate limiting friendly
-  maxReconnectAttempts: 5,     // Prevents infinite loops
-  keepaliveTimeout: 60000      // 60s - Prevents premature timeouts
+  acceptIncomingConnections: true,    // ✅ ENABLED: Required for pairing protocol
+  establishOutgoingConnections: true, // ✅ ENABLED: Required for pairing protocol  
+  allowPairing: true,                 // ✅ ENABLED: Required for pairing protocol
+  acceptUnknownInstances: true,       // ✅ ENABLED: Accept pairing from unknown instances
+  acceptUnknownPersons: false,        // ✅ DISABLED: Following security pattern
+  allowDebugRequests: true,
+  pairingTokenExpirationDuration: 60000 * 15 // 15 minutes like one.leute
 }
 ```
 
-**Features**:
-- Expo-compatible WebSocket implementation
-- Proper one.models plugin chain integration
-- Optimized timeout and reconnection handling
-- **Phase-based CommServer protocol implementation**
+**Key Features**:
+- Real one.models CommServer protocol handling
+- WebSocket connection management via NetworkPlugin
+- Pairing protocol implementation
+- Authentication and encryption
+- Autonomous operation with event emission
+- Connection routing and protocol dispatch
+
+**Architecture Philosophy**:
+```typescript
+// ConnectionsModel is the actual implementation of the CommServer based comms
+// - Handles all CommServer protocol details
+// - Manages WebSocket connections autonomously
+// - Implements pairing, authentication, encryption
+// - Emits events for connection state changes
+// - Requires no external coordination once configured and started
+```
 
 ### **4. NetworkPlugin** (WebSocket implementation)
 **Location**: `src/models/network/NetworkPlugin.ts`

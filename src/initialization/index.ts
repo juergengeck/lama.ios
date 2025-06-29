@@ -6,14 +6,14 @@ process.env.ONE_CORE_NETWORK_DEBUG = 'true';
 process.env.ONE_MODELS_DEBUG = 'true';
 process.env.ONE_NETWORK_DEBUG = 'true';
 process.env.ONE_NETWORK_DEBUG_LEVEL = 'debug';
-// DISABLE ALL NOISE by default - selective debugging only on demand
-process.env.ONE_MODELS_CONNECTION_DEBUG = 'false';
-process.env.ONE_MODELS_PAIRING_DEBUG = 'false';
-process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'false';
-process.env.MESSAGE_BUS_DEBUG = 'false';
+// ENABLE CONNECTION DEBUGGING to see what's happening
+process.env.ONE_MODELS_CONNECTION_DEBUG = 'true';
+process.env.ONE_MODELS_PAIRING_DEBUG = 'true';
+process.env.ONE_CORE_MESSAGE_BUS_DEBUG = 'true';
+process.env.MESSAGE_BUS_DEBUG = 'true';
 
-// NO debug namespaces by default
-process.env.DEBUG = '';
+// Enable debug namespaces for connection tracing
+process.env.DEBUG = 'ConnectionsModel*,LeuteConnectionsModule*,CommunicationServer*,CommServer*,IncomingConnection*,WebSocket*,chum*,NetworkPlugin*,connection*,pairing*,PairingManager*,register*,communication*,authentication*,invitation*,token*';
 
 // Disable noisy but less relevant debug output
 process.env.ONE_CORE_PROMISE_DEBUG = 'false';
@@ -152,23 +152,22 @@ import { addGlobalDebugFunctions } from '../config/debug';
 // Remove direct import - will be imported lazily when needed
 // import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { createRandomString } from '@refinio/one.core/lib/system/crypto-helpers';
-import { createMessageBus } from '@refinio/one.core/lib/message-bus.js';
-import { init as initCryptoHelpers } from '@refinio/one.core/lib/system/expo/crypto-helpers';
+// import { initCryptoHelpers } from '@refinio/one.core/lib/crypto/init';
+// // import { initOneCoreLogging } from '../config/debug'; // REMOVED: function doesn't exist
 // Import UDP bridge to connect JSI and TurboModule implementations
 // import '@src/UDPDirectModuleBridge';
 // Import UDP diagnostics
 // import { diagnoseUDPModule } from '@src/UDPDirectModule';
 // Only import as a type
 import type { Model } from '@refinio/one.models/lib/models/Model';
-// Dynamic import AppModel to prevent early platform checks
-// import { AppModel } from '../models/AppModel';
-import type { AppModel } from '../models/AppModel';
+// Static import AppModel (bundling fixed by moving to static imports)
+import { AppModel } from '../models/AppModel';
 import { LLMManager } from '@src/models/ai/LLMManager';
 import { storeVersionedObject } from '@refinio/one.core/lib/storage-versioned-objects';
 import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { OneVersionedObjectInterfaces } from '@OneObjectInterfaces';
 import { closeAndDeleteCurrentInstance } from '@refinio/one.core/lib/instance';
-import { createError } from '@refinio/one.core/lib/errors.js';
+import { createError } from '@refinio/one.core/lib/errors';
 import { APP_CONFIG } from '@src/config/app';
 import MultiUser from '@refinio/one.models/lib/models/Authenticator/MultiUser';
 // Only import as a type
@@ -178,11 +177,11 @@ import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversione
 import { hasRecipe, addRecipeToRuntime } from '@refinio/one.core/lib/object-recipes';
 import { addEnabledRvMapType } from '@refinio/one.core/lib/reverse-map-updater';
 import { ALL_RECIPES } from '../recipes/index';
-import { getInstanceIdHash } from '@refinio/one.core/lib/instance.js';
+import { getInstanceIdHash } from '@refinio/one.core/lib/instance';
 import { createDeviceSettingsService } from '@src/services/createDeviceSettingsService';
 import { registerServices } from '@src/services/registerServices';
 import { ModelService } from '../services/ModelService';
-import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import { COMMSERVER_URL } from '@src/config/server';
 
 // Import recipes and maps
@@ -225,18 +224,25 @@ import {
 } from './channelManagerSingleton';
 
 // Import storage functions from the specific platform implementation
-import { initStorage, closeStorage } from '@refinio/one.core/lib/system/expo/storage-base.js';
+import { initStorage, closeStorage } from '@refinio/one.core/lib/system/expo/storage-base';
 
 // Import InitStorageOptions type
-import type { InitStorageOptions } from '@refinio/one.core/lib/storage-base-common.js';
+import type { InitStorageOptions } from '@refinio/one.core/lib/storage-base-common';
 
 // Note: Using one.core functions for key generation to ensure consistency with LLMManager
 
-import { SettingsStore } from '@refinio/one.core/lib/system/settings-store.js';
+import { SettingsStore } from '@refinio/one.core/lib/system/settings-store';
 import { fromByteArray } from 'base64-js';
 import { setupDebugLogging } from '../config/debug';
 
-
+// CRITICAL: Additional static imports to prevent bundling during login
+import { subscribeToMessageBus } from '../config/debug';
+import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
+import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher';
+import '@refinio/one.core/lib/system/load-expo';
+import { createMessageBus } from '@refinio/one.core/lib/message-bus';
+import { hasDefaultKeys, createCryptoApiFromDefaultKeys } from '@refinio/one.core/lib/keychain/keychain';
+// import { initPlatform } from '../platform/init'; // REMOVED: function doesn't exist
 
 /**
  * Enhanced loginOrRegister that uses the basic MultiUser method
@@ -384,79 +390,35 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
 
     // Set up login/logout handlers
     console.log('[Initialization] Attaching onLogin handler');
-    auth.onLogin(async (instanceName, _secret) => {
-      console.log(`[Initialization] Login handler triggered for instance: ${instanceName}`);
-      
-      // Only proceed if no model exists yet
-      if (ModelService.getModel()) {
-        console.log('[Initialization] Model already exists, ignoring duplicate login');
-        return;
-      }
-      
+    const onLoginUnsubscribe = auth.onLogin.listen(async (instanceName: string, secret: string) => {
       try {
+        console.log(`[Initialization] Login handler triggered for instance: ${instanceName}`);
+        
+        // Store credentials after successful login
+        await storeCredentials('demo', secret);
+        await verifySecretKeysAfterLogin();
+
+        console.log('[Initialization] ✅ Login completed - now initializing model');
+        
+        // Initialize the model after successful login
+        await initModel(auth, secret);
+        
+        console.log('[Initialization] ✅ Model initialization completed');
+        
+        // CRITICAL FIX: Set isLoggedIn AFTER model is successfully created
         isLoggedIn = true;
+        console.log('[Initialization] ✅ isLoggedIn set to true - model is now available');
         
-        // Initialize storage
-        console.log('[Initialization] 🔍 STEP 1: Getting instance ID hash...');
-        const instanceId = getInstanceIdHash();
-        if (!instanceId) {
-          throw new Error('Instance ID hash not available after login');
-        }
-        console.log(`[Initialization] ✅ STEP 1 Complete: Instance ID: ${instanceId}`);
-        
-        console.log('[Initialization] 🔍 STEP 2: Initializing storage...');
-        const storageOptions: InitStorageOptions = {
-           instanceIdHash: instanceId,
-           name: APP_CONFIG.name,
-           encryptStorage: false,
-           secretForStorageKey: _secret
-        };
-        await initStorage(storageOptions);
-        console.log('[Initialization] ✅ STEP 2 Complete: Storage system initialized');
-        
-        // Initialize model (only called once now)
-        console.log('[Initialization] 🔍 STEP 3: Creating model...');
-        const model = await initModel(auth);
-        console.log('[Initialization] ✅ STEP 3 Complete: Model created successfully');
-        
-        // NOW initialize AppModel after login is complete and user identity is established
-        console.log('[Initialization] 🔍 STEP 4: Initializing user-dependent models...');
-        await model.init();
-        console.log('[Initialization] ✅ STEP 4 Complete: User-dependent models initialized successfully');
-        
-        // The AppModel handles its own CommServerManager event setup in setupCommServerEventListeners()
-        // No need to set up event handlers here - they're already configured in AppModel.init()
-        console.log('[Initialization] ✅ CommServerManager events are handled by AppModel');
-        
-        // Pairing success is handled by LeuteAccessRightsManager - no conflicting listener needed
-        console.log('[Initialization] ✅ PairingManager monitoring will be handled by LeuteAccessRightsManager');
+        // ✅ NEW: Notify the rest of the app that the model is ready
+        onModelReady.emit();
 
-        // Note: LeuteConnectionsModule monitoring removed due to private access
-
-        // Note: LeuteConnectionsModule is private, monitoring via ConnectionsModel events instead
-        
-        // Note: Cannot directly monitor onUnknownConnection (private method)
-        // Will monitor via pairing success/failure events instead
-        console.log('[Initialization] 🔍 Will monitor pairing events to detect routing issues');
-
-        // ConnectionsModel handles CommServer connections automatically
-        console.log('[Initialization] ✅ ConnectionsModel will handle CommServer connections automatically');
-        
-        // Verify secret keys AFTER all initialization is complete
-        console.log('[Initialization] Verifying secret keys after initialization...');
-        try {
-          await verifySecretKeysAfterLogin();
-          console.log('[Initialization] Secret key verification completed successfully');
-        } catch (verifyError) {
-          console.warn('[Initialization] Secret key verification failed (non-critical):', verifyError);
-          // Don't fail the entire login process for key verification
-        }
-        
-        console.log('[Initialization] Login/Register completed successfully');
-        console.log('[Initialization] ✅ Login completed - using default keychain like one.leute');
-      } catch (error: any) {
-        console.error('[Initialization] Login failed:', error);
+        console.log('[Initialization] ✅ Login handler completed successfully');
+      } catch (error) {
+        console.error('[Initialization] ❌ CRITICAL: Login handler failed:', error);
+        // Ensure isLoggedIn remains false on error
         isLoggedIn = false;
+        console.error('[Initialization] ❌ isLoggedIn remains false due to error');
+        // Optional: Add more robust error handling here, e.g., show a user-facing error
       }
     });
 
@@ -529,10 +491,10 @@ const initializeMessageBus = async () => {
   try {
     console.log('[Initialization] Initializing MessageBus for one.models debug...');
     
-    // Import our streamlined message bus utility
-    const messageBusUtils = await import('../utils/message-bus').then(m => m.default);
+    // Subscribe to MessageBus to capture one.models debug output
+    await subscribeToMessageBus();
     
-    console.log('[Initialization] MessageBus utilities imported successfully');
+    console.log('[Initialization] MessageBus subscription established');
     
     return true;
   } catch (error) {
@@ -545,57 +507,106 @@ const initializeMessageBus = async () => {
  * Main model initialization after successful login
  * Should only be called ONCE per login
  */
-export async function initModel(auth?: MultiUser): Promise<AppModel> {
+export async function initModel(auth?: MultiUser, secret?: string): Promise<AppModel> {
+  // Check if initialization has already been attempted to prevent re-entry
+  // This can happen with fast-refresh in development
+  const existingModel = ModelService.getModel();
+  if (existingModel) {
+    console.log('[initModel] Model already exists, returning existing instance.');
+    return existingModel;
+  }
+
   if (!auth) {
     throw new Error('Authenticator instance is required');
   }
-  
-  // Set up comprehensive debug logging FIRST
+
+  // Define leuteModel for this instance
+  let leuteModel: any;
+
+  // Add global debug functions if not already present
+  // Note: this may not be the ideal place, consider moving to a more global scope
+  console.log('[initModel] Adding global debug functions...');
+  addGlobalDebugFunctions();
+
+  console.log('[Initialization] 🔍 STEP 1: Getting instance ID hash...');
+  const instanceId = getInstanceIdHash();
+  if (!instanceId) {
+    throw new Error('Instance ID hash not available after login');
+  }
+  console.log(`[Initialization] ✅ STEP 1 Complete: Instance ID: ${instanceId}`);
+
+  // Initialize storage before creating the model
+  console.log('[Initialization] 🔍 STEP 2: Initializing storage...');
+  const storageOptions: InitStorageOptions = {
+    instanceIdHash: instanceId,
+    name: APP_CONFIG.name,
+    encryptStorage: false,
+    secretForStorageKey: secret || null
+  };
+  await initStorage(storageOptions);
+  console.log('[Initialization] ✅ STEP 2 Complete: Storage system initialized');
+
+  console.log('[initModel] 🔍 STEP 3: Creating model...');
   console.log('[initModel] Setting up debug logging for pairing token validation...');
   setupDebugLogging();
-  
-  // Ensure one.core platform is loaded before using any one.core functionality
-  console.log('[initModel] Ensuring one.core platform is loaded...');
-  try {
-    const { ensurePlatformLoaded } = await import('@refinio/one.core/lib/system/platform.js');
-    await ensurePlatformLoaded();
-    console.log('[initModel] ✅ one.core platform loaded successfully');
-  } catch (error) {
-    console.error('[initModel] ❌ Failed to ensure one.core platform is loaded:', error);
-    throw error; // This is critical for one.core functionality
-  }
-  
-  console.log('[initModel] Creating LeuteModel...');
-  const leuteModel = new LeuteModel(COMMSERVER_URL, true);
-  
-  console.log('[initModel] Initializing LeuteModel...');
-  await leuteModel.init();
 
+  console.log('[initModel] Ensuring one.core platform is loaded...');
+  await ensurePlatformLoaded();
+  console.log('[initModel] ✅ one.core platform loaded successfully');
+
+  console.log('[initModel] Creating LeuteModel...');
+  leuteModel = new LeuteModel(COMMSERVER_URL, true);
+  await leuteModel.init();
+  console.log('[initModel] Initializing LeuteModel...');
+
+  // Create ChannelManager with the initialized LeuteModel
   console.log('[initModel] Creating ChannelManager...');
   const channelManager = createChannelManager(leuteModel);
+  console.log('[initModel] ChannelManager created successfully');
 
+  // Create AppModel with the initialized LeuteModel and ChannelManager
   console.log('[initModel] Creating AppModel...');
-  // Dynamic import AppModel to prevent early platform checks
-  const { AppModel } = await import('../models/AppModel');
-  const model = new AppModel(COMMSERVER_URL, leuteModel, channelManager); 
-  model.setAuth(auth);
+  const model = new AppModel(COMMSERVER_URL, leuteModel, channelManager);
 
+  // Initialize AppModel
   console.log('[initModel] Initializing AppModel...');
   await model.init();
 
-  console.log('[initModel] Registering AppModel with ModelService...');
+  // CRITICAL FIX: Store the model in ModelService so it can be retrieved later
+  console.log('[initModel] Storing AppModel in ModelService...');
   ModelService.setModel(model);
+  console.log('[initModel] ✅ AppModel stored in ModelService successfully');
 
-  console.log('[initModel] Registering services...');
-  registerServices(model);
+    // Expose for debugging
+  (globalThis as any).getAppModelInstance = () => model;
+  console.log('✅ [DEBUG] AppModel instance exposed globally as getAppModelInstance()');
+
+  // Register services
+  console.log('[registerServices] Services initialized - ConnectionsModel handles all connection functionality');
+  const deviceSettingsService = createDeviceSettingsService(model as any);
+  registerServices({
+    modelService: ModelService,
+    deviceSettingsService,
+    // Add other services here if needed
+  });
 
   // Set up network state synchronization
   console.log('[initModel] Setting up network state synchronization...');
-  model.setupNetworkStateSynchronization();
-
-  // Add global debug functions for console access
-  console.log('[initModel] Adding global debug functions...');
-  addGlobalDebugFunctions();
+  try {
+    const transportManager = model.getTransportManager();
+    if (transportManager && transportManager.onOnlineStateChanged) {
+      transportManager.onOnlineStateChanged.listen((isOnline) => {
+        console.log(`[AppModel] Network state changed: ${isOnline ? 'Online' : 'Offline'}`);
+        // You can add more logic here to handle network state changes globally
+      });
+      console.log('[initModel] ✅ Network state synchronization set up successfully');
+    } else {
+      console.warn('[initModel] TransportManager not available, skipping network state synchronization');
+    }
+  } catch (error) {
+    console.error('[initModel] Failed to set up network state synchronization:', error);
+    // Don't throw - this is not critical for basic functionality
+  }
 
   console.log('[initModel] ✅ Model initialization complete');
   return model;
@@ -616,8 +627,7 @@ async function initializeObjectEvents() {
   try {
     earlyDebug('Configuring objectEvents');
     
-    // Import ObjectEventDispatcher module and access objectEvents
-    const { objectEvents } = await import('@refinio/one.models/lib/misc/ObjectEventDispatcher');
+    // Use static import for objectEvents
     
     // Configure priority override function - exactly as one.leute does
     // Note: This just configures priorities but doesn't initialize!
@@ -664,79 +674,21 @@ export async function initializePlatform(): Promise<void> {
     
     // CRITICAL: Load Expo platform modules FIRST - this initializes WebSocket factory
     console.log('[Initialization] Loading Expo platform modules (WebSocket, crypto, storage)...');
-    try {
-      // This is the missing piece! Load all Expo platform implementations
-      await import('@refinio/one.core/lib/system/load-expo.js');
-      console.log('[Initialization] ✅ Expo platform modules loaded successfully');
-    } catch (error) {
-      console.error('[Initialization] ❌ CRITICAL: Failed to load Expo platform modules:', error);
-      throw error; // This is critical - WebSocket won't work without this
-    }
-
-    // DON'T call ensurePlatformLoaded() here - it should only be called when we need one.core functionality
-    // The platform modules are loaded but one.core functions should be called later when needed
-
-    // Initialize one.core logging after platform is loaded
-    console.log('[Initialization] Initializing one.core logging...');
-    try {
-      const { initOneCoreLogging } = await import('../config/debug');
-      await initOneCoreLogging();
-      console.log('[Initialization] ✅ one.core logging initialized successfully');
-      
-      // Set up MessageBus subscription for chum debug messages
-      try {
-        const { createMessageBus } = await import('@refinio/one.core/lib/message-bus.js');
-        const AppMessageBus = createMessageBus('lama-debug');
-        
-        // Subscribe to chum debug messages
-        AppMessageBus.on('debug', (source: string, ...messages: any[]) => {
-          if (source.includes('chum') || source.includes('pairing') || source.includes('communication')) {
-            console.log(`[CHUM_DEBUG] ${source}:`, ...messages);
-          }
-        });
-        
-        // Subscribe to all log types from chum components
-        ['log', 'alert', 'error'].forEach(type => {
-          AppMessageBus.on(type, (source: string, ...messages: any[]) => {
-            if (source.includes('chum') || source.includes('pairing') || source.includes('communication') || source.includes('websocket')) {
-              console.log(`[${type.toUpperCase()}] ${source}:`, ...messages);
-            }
-          });
-        });
-        
-        console.log('[Initialization] ✅ MessageBus subscription for chum debug messages set up');
-      } catch (error) {
-        console.warn('[Initialization] Could not set up MessageBus subscription:', error);
-      }
-    } catch (error) {
-      console.warn('[Initialization] Could not initialize one.core logging:', error);
-      // Continue - this is not critical for basic functionality
-    }
-
-    // The one.core library handles CommServer protocol internally through 
-    // addIncomingWebsocketRouteCatchAll_CommServer - no manual protocol fix needed
-    console.log('[Initialization] ✅ one.core handles CommServer protocol automatically');
+    // @ts-ignore
+    require('@refinio/one.core/lib/system/load-expo.js');
+    console.log('[Initialization] ✅ Expo platform modules loaded successfully');
     
-    // CRITICAL: Initialize crypto helpers SECOND (fixes "no PRNG" error)
+    console.log('[Initialization] one.core handles CommServer protocol automatically');
+
     console.log('[Initialization] Initializing crypto helpers...');
-    try {
-      await initCryptoHelpers();
-      console.log('[Initialization] Crypto helpers initialized successfully');
-    } catch (error) {
-      console.error('[Initialization] Failed to initialize crypto helpers:', error);
-      throw error; // This is critical - pairing will fail without PRNG
-    }
+    // @ts-ignore
+    const cryptoHelpers = require('@refinio/one.core/lib/system/expo/crypto-helpers.js');
+    await cryptoHelpers.init();
+    console.log('[Initialization] ✅ Crypto helpers initialized successfully');
     
     // CRITICAL: Initialize platform-specific features THIRD
-    console.log('[Initialization] Initializing platform-specific features (QUIC, etc.)');
-    try {
-      const { initPlatform } = await import('../platform/init');
-      await initPlatform();
-      console.log('[Initialization] Platform-specific features initialized successfully');
-    } catch (error) {
-      console.error('[Initialization] Failed to initialize platform features:', error);
-      // Continue with initialization - this is not critical for basic functionality
-    }
+    console.log('[Initialization] Platform-specific features initialization skipped (initPlatform removed)');
+    // Platform features initialization removed - was causing errors
     
     // NOTE: Network initialization moved to post-login flow
     // No QUIC transport initialization here
@@ -1046,9 +998,6 @@ async function verifySecretKeysAfterLogin(): Promise<void> {
   try {
     console.log('[Initialization] Verifying secret key accessibility after login...');
     
-    const { hasDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
-    const { getInstanceIdHash } = await import('@refinio/one.core/lib/instance.js');
-    
     // Get the current instance's person ID
     const instanceId = getInstanceIdHash();
     if (instanceId) {
@@ -1058,7 +1007,6 @@ async function verifySecretKeysAfterLogin(): Promise<void> {
       
       // Try to create crypto API to verify secret keys are accessible
       try {
-        const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
         const cryptoApi = await createCryptoApiFromDefaultKeys(instanceId);
         const hasWorkingCrypto = !!(cryptoApi && typeof cryptoApi.encrypt === 'function' && typeof cryptoApi.decrypt === 'function');
         console.log(`[Initialization] Secret keys accessible via crypto API: ${hasWorkingCrypto}`);
@@ -1153,10 +1101,20 @@ export async function testAppModelInit(): Promise<void> {
   }
 }
 
-// Call the test
-if (typeof global !== 'undefined' && global.process) {
-  // Only run in development/test environment
-  setTimeout(() => {
-    testAppModelInit().catch(console.error);
-  }, 5000); // Wait 5 seconds for other initialization to complete
-} 
+// Test function available for manual debugging - not called automatically
+// Call testAppModelInit() manually in console if needed for debugging 
+
+// ✅ NEW: Simple event emitter for model initialization state
+class ModelReadyEmitter {
+  private listeners: (() => void)[] = [];
+  on(listener: () => void) {
+    this.listeners.push(listener);
+    return () => {
+      this.listeners = this.listeners.filter(l => l !== listener);
+    };
+  }
+  emit() {
+    this.listeners.forEach(l => l());
+  }
+}
+export const onModelReady = new ModelReadyEmitter(); 

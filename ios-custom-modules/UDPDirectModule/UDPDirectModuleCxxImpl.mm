@@ -414,11 +414,55 @@ jsi::Value UDPDirectModuleCxxImpl::sendFromArrayBuffer(jsi::Runtime &rt, jsi::St
 }
 
 jsi::Value UDPDirectModuleCxxImpl::createSharedArrayBuffer(jsi::Runtime &rt, double size) {
-    return jsi::Value::undefined(); // TODO: Implement if needed
+    try {
+        UDPSocketManager *manager = getSocketManager();
+        if (!manager) {
+            throw jsi::JSError(rt, "Socket manager not available for buffer creation");
+        }
+        
+        NSNumber *bufferId = [manager createManagedBufferOfSize:(NSUInteger)size];
+        if (!bufferId) {
+            throw jsi::JSError(rt, "Failed to create managed buffer in UDPSocketManager");
+        }
+        
+        // Create a JSI object to return to JavaScript: { bufferId: ... }
+        jsi::Object result = jsi::Object(rt);
+        result.setProperty(rt, "bufferId", jsi::Value([bufferId doubleValue]));
+        
+        return result;
+        
+    } catch (const jsi::JSError& e) {
+        throw;
+    } catch (NSException *exception) {
+        throw jsi::JSError(rt, [[NSString stringWithFormat:@"Exception creating shared buffer: %@", exception.reason] UTF8String]);
+    } catch (...) {
+        throw jsi::JSError(rt, "Unknown error creating shared buffer");
+    }
 }
 
 jsi::Value UDPDirectModuleCxxImpl::releaseSharedArrayBuffer(jsi::Runtime &rt, double bufferId) {
-    return jsi::Value::undefined(); // TODO: Implement if needed
+    try {
+        UDPSocketManager *manager = getSocketManager();
+        if (!manager) {
+            // It's possible the manager is gone during shutdown, so don't throw, just log.
+            NSLog(@"[UDPDirectModuleCxxImpl] Socket manager not available for buffer release, skipping.");
+            return jsi::Value::undefined();
+        }
+        
+        [manager releaseManagedBuffer:[NSNumber numberWithDouble:bufferId]];
+        
+        return jsi::Value::undefined();
+        
+    } catch (const jsi::JSError& e) {
+        throw;
+    } catch (NSException *exception) {
+        // Log the error but don't crash the app during a release operation
+        NSLog(@"[UDPDirectModuleCxxImpl] Exception releasing shared buffer: %@", exception.reason);
+        return jsi::Value::undefined();
+    } catch (...) {
+        NSLog(@"[UDPDirectModuleCxxImpl] Unknown error releasing shared buffer");
+        return jsi::Value::undefined();
+    }
 }
 
 jsi::Value UDPDirectModuleCxxImpl::getSharedBufferObject(jsi::Runtime &rt, double bufferId) {

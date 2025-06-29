@@ -61,14 +61,16 @@ export default function InviteScreen() {
               style: 'destructive',
               onPress: () => {
                 setIsWaitingForConnection(false);
-                router.back();
+                router.replace('/(tabs)/home');
               }
             }
           ]
         );
         return true; // Prevent default back action
       }
-      return false; // Allow default back action
+      // Navigate to home instead of default back action
+      router.replace('/(tabs)/home');
+      return true; // Prevent default back action
     });
 
     return () => backHandler.remove();
@@ -95,7 +97,7 @@ export default function InviteScreen() {
             text: 'OK',
             onPress: () => {
               setIsWaitingForConnection(false);
-              router.back();
+              router.replace('/(tabs)/home');
             }
           }
         ]
@@ -196,13 +198,13 @@ export default function InviteScreen() {
             style: 'destructive',
             onPress: () => {
               setIsWaitingForConnection(false);
-              router.back();
+              router.replace('/(tabs)/home');
             }
           }
         ]
       );
     } else {
-      router.back();
+      router.replace('/(tabs)/home');
     }
   };
 

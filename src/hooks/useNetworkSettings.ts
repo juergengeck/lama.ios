@@ -1,6 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
 import { getNetworkSettingsService } from '../services/NetworkSettingsService';
-import { SomeoneManagementService } from '../services/SomeoneManagementService';
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
@@ -49,12 +48,34 @@ export const useNetworkSettings = () => {
         console.log('[useNetworkSettings] Loaded raw connections:', connectionsList.length);
         setConnections(connectionsList);
         
-        // Load Someone connection summaries (the proper way to display contacts)
+        // Load Someone connection summaries using LeuteModel directly
         const appModel = ModelService.getModel();
         if (appModel?.leuteModel) {
-          const someoneService = new SomeoneManagementService(appModel.leuteModel);
-          const someoneConnectionSummaries = await someoneService.getSomeoneConnectionSummaries();
-          console.log('[useNetworkSettings] Loaded Someone connections:', someoneConnectionSummaries.length);
+          // Use LeuteModel.others() to get Someone objects directly
+          const someoneObjects = await appModel.leuteModel.others();
+          
+          const someoneConnectionSummaries: SomeoneConnectionSummary[] = someoneObjects.map(someone => {
+            // Get the Someone data safely
+            const someoneData = (someone as any).pSomeone;
+            const someoneId = someoneData?.someoneId || someoneData?.idHash || someone.idHash || 'unknown';
+            
+            return {
+              someone: {
+                personId: someoneData?.personId || 'unknown',
+                someoneId: someoneId,
+                displayName: someone.name || 'Unknown Contact',
+                ...someone // Include all other properties
+              },
+              connections: [], // TODO: Get actual connection data from ConnectionsModel
+              summary: {
+                totalConnections: 0,
+                activeConnections: 0,
+                internetOfMeConnections: 0,
+                internetOfPeopleConnections: 0
+              }
+            };
+          });
+          console.log('[useNetworkSettings] Loaded Someone connections via LeuteModel:', someoneConnectionSummaries.length);
           setSomeoneConnections(someoneConnectionSummaries);
         } else {
           console.warn('[useNetworkSettings] LeuteModel not available for Someone connections');
@@ -78,13 +99,20 @@ export const useNetworkSettings = () => {
       setCommServerUrl(url);
     });
 
-    // NOTE: Removed direct LeuteModel.onUpdated listener to eliminate redundant SomeoneService calls
-    // Components that need Someone data should use SomeoneContactList or similar dedicated components
-    // NetworkSettings should focus on network state, not Someone contact management
+    // Set up LeuteModel.onUpdated listener for Someone changes
+    const appModel = ModelService.getModel();
+    let unsubscribe3: { remove?: () => void } | undefined;
+    if (appModel?.leuteModel) {
+      unsubscribe3 = appModel.leuteModel.onUpdated.listen(() => {
+        console.log('[useNetworkSettings] LeuteModel updated, reloading Someone connections');
+        loadConnections();
+      });
+    }
     
     return () => {
-      unsubscribe1();
-      unsubscribe2();
+      unsubscribe1.remove?.();
+      unsubscribe2.remove?.();
+      unsubscribe3?.remove?.();
     };
   }, []);
   

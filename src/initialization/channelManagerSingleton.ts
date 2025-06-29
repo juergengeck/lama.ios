@@ -6,8 +6,8 @@
  * synchronization issues and inconsistencies.
  */
 
-import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
-import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import ChannelManager from '@refinio/one.models/lib/models/ChannelManager';
+import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import { v4 as uuidv4 } from 'uuid';
 
 // Singleton ChannelManager instance

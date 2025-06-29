@@ -42,27 +42,34 @@ config.resolver.extraNodeModules = {
   'crypto': false, // Use one.core crypto platform abstraction
 };
 
-// Only add workspace packages if they exist
-if (hasWorkspaceOneCore) {
-  config.resolver.extraNodeModules['@refinio/one.core'] = path.resolve(workspaceRoot, 'one.core');
-}
-if (hasWorkspaceOneModels) {
-  config.resolver.extraNodeModules['@refinio/one.models'] = path.resolve(workspaceRoot, 'one.models');
-}
+// Add proper module resolution for @refinio packages
+config.resolver.nodeModulesPaths = [
+  path.resolve(projectRoot, 'node_modules'),
+  path.resolve(workspaceRoot),
+];
+
+// Configure resolverMainFields to prioritize the correct entry points
+config.resolver.resolverMainFields = ['react-native', 'browser', 'main'];
+
+// Add platform extensions
+config.resolver.platforms = ['ios', 'android', 'native', 'web'];
+
+// DO NOT resolve from workspace - this is causing the double-initialization issue
+// if (hasWorkspaceOneModels) {
+//   config.resolver.extraNodeModules['@refinio/one.models'] = path.resolve(workspaceRoot, 'one.models');
+// }
 if (hasWorkspaceIsomorphicGecko) {
   config.resolver.extraNodeModules['isomorphic-gecko'] = path.resolve(workspaceRoot, 'isomorphic-gecko');
 }
 
-if (hasWorkspaceOneCore || hasWorkspaceOneModels || hasWorkspaceIsomorphicGecko) {
-  // Add workspace folders to watch list
-  config.watchFolders = [
-    ...config.watchFolders || [],
-    ...includeIfExists(path.resolve(workspaceRoot, 'one.core')),
-    ...includeIfExists(path.resolve(workspaceRoot, 'one.models')),
-    ...includeIfExists(path.resolve(workspaceRoot, 'one.leute')),
-    ...(hasWorkspaceIsomorphicGecko ? [path.resolve(workspaceRoot, 'isomorphic-gecko')] : []),
-  ];
-}
+// Watch workspace folders for development
+config.watchFolders = [
+  ...config.watchFolders || [],
+  ...includeIfExists(path.resolve(workspaceRoot, 'one.core')),
+  ...includeIfExists(path.resolve(workspaceRoot, 'one.models')),
+  ...includeIfExists(path.resolve(workspaceRoot, 'one.leute')),
+  ...(hasWorkspaceIsomorphicGecko ? [path.resolve(workspaceRoot, 'isomorphic-gecko')] : []),
+];
 
 // Enhanced transformer configuration for better ES module support
 config.transformer.getTransformOptions = async () => ({

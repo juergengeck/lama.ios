@@ -369,7 +369,7 @@ export async function getPersonIdForLLM(modelNameOrLLM: string | LLM): Promise<S
  * @returns A promise resolving to the newly created Someone object.
  * @throws If Profile or Someone creation fails.
  */
-async function createProfileAndSomeoneForPerson(
+export async function createProfileAndSomeoneForPerson(
   personId: SHA256IdHash<Person>,
   leuteModel: LeuteModel,
   profileOptions: {

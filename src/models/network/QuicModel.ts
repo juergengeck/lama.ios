@@ -10,7 +10,7 @@ import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { UdpRemoteInfo, UdpSocketOptions, UdpSocket } from './UdpModel';
 import { UdpModel } from './UdpModel';
 import type { IQuicTransport, QuicTransportOptions, TransportStats } from './interfaces';
-import { QuicTransport } from './transport/QuicTransport';
+import { UdpServiceTransport } from './transport/UdpServiceTransport';
 import { Buffer } from '@refinio/one.core/lib/system/expo/index.js';
 import Debug from 'debug';
 
@@ -109,8 +109,8 @@ export class QuicModel extends Model {
   
   private constructor(options?: QuicTransportOptions) {
     super();
-    this._transport = new QuicTransport(options); // Use local implementation
-    debug('Created QuicModel with new QuicTransport instance');
+    this._transport = new UdpServiceTransport(options); // Use local implementation
+    debug('Created QuicModel with new UdpServiceTransport instance');
 
     // Relay events from the transport
     this._transport.on('ready', () => {
@@ -251,61 +251,13 @@ export class QuicModel extends Model {
    * Useful for recovery after network changes or errors
    */
   public async retryInit(options?: QuicTransportOptions): Promise<boolean> {
-    // If already initialized and ready, no need to retry
-    if (this._initialized && this._ready) {
-      debug('QuicModel already initialized and ready. No need to retry.');
-      return true;
+    if (!this._initializing) {
+      debug('No initialization in progress, calling init() instead of retryInit()');
+      return this.init(options);
     }
     
-    // If currently initializing, wait for that to complete first
-    if (this._initializing && this._initPromise) {
-      console.log('[QuicModel] Initialization already in progress. Waiting for it to complete before retrying.');
-      const result = await this._initPromise;
-      if (result) {
-        return true; // No need to retry if current initialization succeeds
-      }
-    }
-    
-    // Reset initialization state
-    this._initialized = false;
-    this._ready = false;
-    this._initializing = false;
-    this._initPromise = null;
-    
-    // Try to shut down any existing transport resources
-    try {
-      await this._transport.close();
-    } catch (error) {
-      // Ignore errors during cleanup
-      console.warn('[QuicModel] Error during transport cleanup before retry:', error);
-    }
-    
-    // Create a new transport instance
-    this._transport = new QuicTransport(options);
-    
-    // Re-attach event listeners
-    this._transport.on('ready', () => {
-      this._ready = true;
-      this.onQuicReady.emit();
-      debug('[QuicModel] Underlying transport reported ready.');
-    });
-    
-    this._transport.on('error', (error: Error) => {
-      this.onQuicError.emit(error);
-      const modelWithError = this as unknown as { onError?: { emit: (error: Error) => void } };
-      if (modelWithError.onError && typeof modelWithError.onError.emit === 'function') {
-        modelWithError.onError.emit(error);
-      }
-      debug('[QuicModel] Underlying transport error:', error);
-    });
-    
-    this._transport.on('close', () => {
-      this._ready = false;
-      this._initialized = false;
-      debug('[QuicModel] Underlying transport reported close.');
-    });
-    
-    // Retry initialization
+    debug('Retrying QuicModel initialization...');
+    this._transport = new UdpServiceTransport(options);
     return this.init(options);
   }
   

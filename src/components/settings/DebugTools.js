@@ -8,6 +8,9 @@ import { diagnoseContactCreation } from '../../utils/contactUtils';
 import { testESP32Discovery, quickESP32Test, safeESP32NetworkScan } from '../../commands/testESP32Discovery';
 import { ESP32DebugHelper } from '../../debug/ESP32DebugHelper';
 
+// ConnectionsModel testing component
+import { ConnectionsModelTestComponent } from './ConnectionsModelTestComponent';
+
 /**
  * A debug component that provides tools for developers
  */
@@ -202,6 +205,10 @@ export const DebugTools = () => {
           ))}
         </ScrollView>
       )}
+      
+      {/* Custom ConnectionsModel Architecture Tests */}
+      <Text style={styles.sectionTitle}>Custom ConnectionsModel Architecture</Text>
+      <ConnectionsModelTestComponent />
     </View>
   );
 };

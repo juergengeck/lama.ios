@@ -116,7 +116,8 @@ export function createMessageCard(
   isUser: boolean,
   isAI: boolean,
   isSystem: boolean,
-  creationTime: Date
+  creationTime: Date,
+  channelEntryHash?: SHA256Hash
 ): ChatMessageCard {
   // Fail explicitly if we don't have a valid hash
   if (!message.idHash) {
@@ -127,6 +128,7 @@ export function createMessageCard(
   return {
     messageRef: message,
     hash: message.idHash,
+    channelEntryHash,
     isUser,
     isAI,
     isSystem,

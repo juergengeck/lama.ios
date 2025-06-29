@@ -121,10 +121,10 @@ export class CommServerProtocolTest {
       const me = await this.appModel.leuteModel.me();
       const personId = await me.mainIdentity();
       
-      // Import required modules
+      // Import required modules (kept as dynamic imports due to test context)
       const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
       const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-      const { uint8arrayToHexString } = require('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
+      const { uint8arrayToHexString } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
       
       // Follow the exact pattern from AppModel and InviteManager
       const defaultKeys = await getDefaultKeys(personId);

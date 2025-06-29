@@ -53,7 +53,7 @@ class EventEmitter {
   }
 }
 
-export class QuicTransport extends EventEmitter implements IQuicTransport {
+export class UdpServiceTransport extends EventEmitter implements IQuicTransport {
   private udpModel: UdpModel;
   private socket: UdpSocket | null = null;
   private services: Map<number, Function> = new Map();

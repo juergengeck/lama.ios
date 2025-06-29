@@ -19,6 +19,10 @@ import AIRecipes, {
   AIResponseRecipe, 
   LocalAIConfigRecipe
 } from './AIRecipes';
+import { 
+  TransportConfigRecipe,
+  ConnectionInstanceRecipe
+} from './transport';
 
 // Verify the recipe array
 console.log('[RECIPES] LLMSettingsRecipes array:', 
@@ -48,6 +52,10 @@ export const ALL_RECIPES: Recipe[] = [
   MessageRecipe,
   TypingStatusRecipe,
   MessageSignatureRecipe.Recipe,
+  
+  // Transport
+  TransportConfigRecipe,
+  ConnectionInstanceRecipe,
 ];
 
 // Log all registered recipes for diagnostics
@@ -80,5 +88,7 @@ export {
   AIProcessingStatusRecipe,
   AIResponseRecipe,
   LocalAIConfigRecipe,
-  AIRecipes
+  AIRecipes,
+  TransportConfigRecipe,
+  ConnectionInstanceRecipe
 }; 

@@ -36,9 +36,9 @@ export interface Spec extends TurboModule {
   sendFromArrayBuffer(socketId: string, bufferId: number, offset: number, length: number, port: number, address: string, options?: SendOptionsSpec): Promise<void>;
 
   // Buffer Management (for zero-copy)
-  createSharedArrayBuffer(size: number): Promise<number>; // Returns bufferId
+  createSharedArrayBuffer(size: number): Promise<{ bufferId: number }>; // Returns an object with the bufferId
   releaseSharedArrayBuffer(bufferId: number): Promise<void>;
-  getSharedBufferObject?(bufferId: number): Promise<SharedArrayBuffer>; // For receiving data
+  getSharedBufferObject?(bufferId: number): Promise<ArrayBuffer>; // For receiving data - using ArrayBuffer for React Native compatibility
 
   // Network Information
   getLocalIPAddresses(): string[]; // Returns array of local IP addresses

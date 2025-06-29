@@ -12,9 +12,11 @@ import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
 import { useTranslation } from 'react-i18next';
 import { useInstance } from '@src/providers/app';
 import { Namespaces } from '@src/i18n/namespaces';
-import { SomeoneManagementService } from '@src/services/SomeoneManagementService';
 import { SomeoneDisplayInfo } from '@src/types/someone';
 import { useAppModel } from '@src/hooks/useAppModel';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
+import type { Someone } from '@refinio/one.models/lib/recipes/Leute/Someone.js';
 
 interface ContactAction {
   type: 'email' | 'phone' | 'address';
@@ -35,22 +37,12 @@ export default function SomeoneContactDetailsScreen() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [someoneInfo, setSomeoneInfo] = useState<SomeoneDisplayInfo | null>(null);
-  const [someoneService, setSomeoneService] = useState<SomeoneManagementService | null>(null);
   const [actions, setActions] = useState<ContactAction[]>([]);
 
-  // Initialize Someone service
-  useEffect(() => {
-    if (appModel?.leuteModel) {
-      const service = new SomeoneManagementService(appModel.leuteModel);
-      setSomeoneService(service);
-      console.log('[SomeoneContactDetails] Someone service initialized');
-    }
-  }, [appModel?.leuteModel]);
-
-  // Load Someone information
+  // Load Someone information using LeuteModel directly
   const loadSomeoneInfo = useCallback(async () => {
-    if (!someoneService || !id) {
-      console.log('[SomeoneContactDetails] Missing service or ID');
+    if (!appModel?.leuteModel || !id) {
+      console.log('[SomeoneContactDetails] Missing LeuteModel or ID');
       return;
     }
 
@@ -59,21 +51,52 @@ export default function SomeoneContactDetailsScreen() {
       setError(null);
       
       console.log(`[SomeoneContactDetails] Loading Someone info for ID: ${id}`);
-      const info = await someoneService.getSomeoneDisplayInfo(id as any);
       
-      if (!info) {
+      // Get Someone objects using LeuteModel.others()
+      const someoneObjects = await appModel.leuteModel.others();
+      const targetSomeone = someoneObjects.find(someone => someone.personId === id);
+      
+      if (!targetSomeone) {
         setError(t('details.errors.not_found'));
         return;
       }
       
-      setSomeoneInfo(info);
+      // Get the person's profile
+      const personProfile = await appModel.leuteModel.getProfile(targetSomeone.personId as SHA256IdHash<Person>);
+      
+      if (!personProfile) {
+        setError(t('details.errors.profile_not_found'));
+        return;
+      }
+      
+      // Create SomeoneDisplayInfo following the correct interface
+      const displayInfo: SomeoneDisplayInfo = {
+        someoneId: targetSomeone.idHash,
+        personId: targetSomeone.personId,
+        displayName: personProfile.name || 'Unknown',
+        mainProfile: {
+          profileId: personProfile.idHash,
+          personDescriptions: personProfile.personDescriptions || [],
+          communicationEndpoints: personProfile.communicationEndpoints || []
+        },
+        allProfiles: [{
+          profileId: personProfile.idHash,
+          personId: targetSomeone.personId,
+          displayName: personProfile.name,
+          description: personProfile.personDescriptions?.[0]?.description
+        }],
+        isAI: false, // TODO: Check if this is an AI assistant
+        isCurrentUser: false // This is not the current user since it's from others()
+      };
+      
+      setSomeoneInfo(displayInfo);
       
       // Build action items based on available information
       const actionList: ContactAction[] = [];
       
       // Email actions
-      if (info.mainProfile.communicationEndpoints) {
-        for (const endpoint of info.mainProfile.communicationEndpoints) {
+      if (personProfile.communicationEndpoints) {
+        for (const endpoint of personProfile.communicationEndpoints) {
           if (endpoint.$type$ === 'Email' && endpoint.address) {
             actionList.push({
               type: 'email',
@@ -87,8 +110,8 @@ export default function SomeoneContactDetailsScreen() {
       }
       
       // Extract additional info from person descriptions
-      if (info.mainProfile.personDescriptions) {
-        for (const desc of info.mainProfile.personDescriptions) {
+      if (personProfile.personDescriptions) {
+        for (const desc of personProfile.personDescriptions) {
           if (desc.$type$ === 'PhoneNumber' && desc.number) {
             actionList.push({
               type: 'phone',
@@ -113,7 +136,7 @@ export default function SomeoneContactDetailsScreen() {
       }
       
       setActions(actionList);
-      console.log(`[SomeoneContactDetails] Loaded info for ${info.displayName}`);
+      console.log(`[SomeoneContactDetails] Loaded info for ${displayInfo.displayName}`);
       
     } catch (err) {
       console.error('[SomeoneContactDetails] Failed to load Someone info:', err);
@@ -121,7 +144,7 @@ export default function SomeoneContactDetailsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [someoneService, id, t]);
+  }, [appModel?.leuteModel, id, t]);
 
   useEffect(() => {
     loadSomeoneInfo();
@@ -136,12 +159,12 @@ export default function SomeoneContactDetailsScreen() {
 
   // Handle delete action
   const handleDelete = useCallback(async () => {
-    if (!someoneService || !someoneInfo) return;
+    if (!appModel?.leuteModel || !someoneInfo) return;
     
     console.log(`[SomeoneContactDetails] Delete requested for ${someoneInfo.displayName}`);
-    // TODO: Implement delete functionality
+    // TODO: Implement delete functionality using LeuteModel
     router.back();
-  }, [someoneService, someoneInfo, router]);
+  }, [appModel?.leuteModel, someoneInfo, router]);
 
   // Handle connect action
   const handleConnect = useCallback(() => {

@@ -212,33 +212,14 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     }
   }, [isGenerating, dot1Opacity, dot1Scale, dot2Opacity, dot2Scale, dot3Opacity, dot3Scale]);
 
-  // Log message count for debugging
-  React.useEffect(() => {
-    const messageCount = messages?.length || 0;
-    console.log(`[MessageList] Rendering ${messageCount} messages`);
-    
-    // Debug message types
-    if (messages && messages.length > 0) {
-      const aiCount = messages.filter(m => m.isAI).length;
-      const userCount = messages.filter(m => m.isUser).length;
-      const systemCount = messages.filter(m => m.isSystem).length;
-      console.log(`[MessageList] Message types - AI: ${aiCount}, User: ${userCount}, System: ${systemCount}, Total: ${messageCount}`);
+  // Debug logging for messages
+  useEffect(() => {
+    if (messages.length > 0) {
+      console.log(`[MessageList] Loaded ${messages.length} messages`);
       
-      // Log recent messages for debugging with hash info
-      messages.slice(-3).forEach((msg, idx) => {
-        const idx2 = messages.length - 3 + idx;
+      // Log recent messages for debugging
+      messages.slice(-3).forEach((msg, idx2) => {
         console.log(`[MessageList] Recent message #${idx2}: hash=${msg.hash.toString().substring(0, 8)}, isAI=${!!msg.isAI}, isUser=${!!msg.isUser}, text="${msg.messageRef?.text?.substring(0, 20) || ''}..."`);
-      });
-      
-      // Check for duplicates and LOG them as ERRORS since they shouldn't exist
-      const hashCounts = new Map<string, number>();
-      messages.forEach((msg, idx) => {
-        const hashString = msg.hash.toString();
-        const count = hashCounts.get(hashString) || 0;
-        hashCounts.set(hashString, count + 1);
-        if (count > 0) {
-          console.error(`[MessageList] 🚨 DUPLICATE MESSAGE DETECTED: hash=${hashString.substring(0, 8)} at index ${idx} (previously seen)`);
-        }
       });
     }
   }, [messages]);
@@ -345,9 +326,14 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     },
   }), [theme.colors]);
 
-  // Use message hash as the key - duplicates will cause React warnings which helps us debug
-  const keyExtractor = React.useCallback((item: ChatMessageCard) => {
-    return `message-${item.hash.toString()}`;
+  // Create audit-consistent keys using channel entry hash when available
+  const keyExtractor = React.useCallback((item: ChatMessageCard, index: number) => {
+    // Use channelEntryHash for audit-consistent keys when available
+    if (item.channelEntryHash) {
+      return `entry-${item.channelEntryHash.toString()}`;
+    }
+    // Fallback to content hash + index for backwards compatibility
+    return `message-${item.hash.toString()}-${index}`;
   }, []);
 
   // Use memoized render item function with our new optimized component

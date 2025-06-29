@@ -181,6 +181,8 @@ export default function AddContactScreen() {
     }
   };
   
+
+
   const addContactByHash = async () => {
     if (!instance?.leuteModel) {
       setError(t('add_contact.errors.system_unavailable'));
@@ -488,6 +490,8 @@ export default function AddContactScreen() {
           }
           placeholder={t('add_contact.hash_placeholder')}
         />
+        
+
         
         {error && (
           <HelperText type="error" visible={!!error}>

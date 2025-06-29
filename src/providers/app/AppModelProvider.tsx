@@ -7,7 +7,7 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import type { PropsWithChildren } from 'react';
 import { AppModel } from '@src/models/AppModel';
-import { getModel } from '@src/initialization';
+import { getModel, onModelReady } from '@src/initialization';
 import { ActivityIndicator, View } from 'react-native';
 
 export interface AppModelContextState {
@@ -17,6 +17,7 @@ export interface AppModelContextState {
 }
 
 const AppModelContext = createContext<AppModelContextState>({
+  model: undefined,
   initialized: false,
   isLoading: true,
 });
@@ -44,48 +45,37 @@ export function AppModelProvider({ children }: PropsWithChildren) {
   });
 
   useEffect(() => {
-    const appModel = getModel();
+    const handleModelReady = () => {
+      const model = getModel();
+      if (model) {
+        console.log('[AppModelProvider] Model is ready, updating state.');
+        setState({
+          model,
+          initialized: true,
+          isLoading: false,
+        });
+      }
+    };
 
-    if (!appModel) {
-      // This can happen briefly on startup, it's not an error.
-      // The provider will re-run when the model becomes available.
-      return;
+    // Listen for the model ready event
+    const unsubscribe = onModelReady.on(handleModelReady);
+
+    // Initial check in case the model is already ready when the provider mounts
+    const initialModel = getModel();
+    if (initialModel && initialModel.currentState === 'Initialised') {
+      handleModelReady();
     }
 
-    // Set the model instance immediately
-    setState(prevState => ({ ...prevState, model: appModel, isLoading: !appModel.isInitialized }));
-
-    if (appModel.isInitialized) {
-      setState(prevState => ({ ...prevState, initialized: true, isLoading: false }));
-    } else {
-      const onReady = () => {
-        console.log('[AppModelProvider] AppModel.onReady event received, setting initialized to true.');
-        setState(prevState => ({ ...prevState, initialized: true, isLoading: false }));
-      };
-
-      appModel.onReady.listen(onReady);
-
-      return () => {
-        // It's good practice to have a way to remove the listener,
-        // even if AppModel is a singleton.
-        // Assuming OEvent's listen returns a disposer function.
-        // If not, this might need adjustment based on OEvent implementation.
-      };
-    }
+    // Cleanup listener on unmount
+    return () => {
+      unsubscribe();
+    };
   }, []);
-
-  const value = {
-    model: state.model,
-    initialized: state.initialized,
-    isLoading: state.isLoading,
-  };
 
   console.log(`[AppModelProvider] Rendering with model: ${!!state.model}, isLoading: ${state.isLoading}, initialized: ${state.initialized}`);
 
-  // Always render children regardless of model state
-  // The provider will just pass the current state (model or undefined)
   return (
-    <AppModelContext.Provider value={value}>
+    <AppModelContext.Provider value={state}>
       {children}
     </AppModelContext.Provider>
   );

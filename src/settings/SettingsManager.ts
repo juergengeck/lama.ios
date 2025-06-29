@@ -1,5 +1,6 @@
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { DeviceSettingsGroup } from '@src/types/device';
+import type { NetworkSettingsGroup } from './types';
 import type { SettingStoreApi } from '@refinio/one.core/lib/storage-base-common.js';
 
 /**
@@ -195,7 +196,15 @@ export class SettingsManager implements ISettingsManager {
       }
     };
 
+    // Initialize network settings
+    const networkSettings: NetworkSettingsGroup = {
+      $type$: 'Settings.network',
+      eddaDomain: 'https://edda.dev.refinio.one', // Default to dev instance
+      autoConnect: false
+    };
+
     this.settings.device = deviceSettings;
+    this.settings.network = networkSettings;
   }
 
   /**
@@ -250,5 +259,61 @@ export class SettingsManager implements ISettingsManager {
       ...currentSettings,
       ...settings
     });
+  }
+
+  /**
+   * Get default network settings
+   * @returns Default network settings
+   */
+  public static getDefaultNetworkSettings(): NetworkSettingsGroup {
+    return {
+      $type$: 'Settings.network',
+      eddaDomain: 'https://edda.dev.refinio.one', // Default to dev instance
+      autoConnect: false
+    };
+  }
+
+  /**
+   * Get network settings
+   * @returns Network settings or default if not found
+   */
+  public getNetworkSettings(): NetworkSettingsGroup {
+    const settings = this.get<NetworkSettingsGroup>('network');
+    return settings || SettingsManager.getDefaultNetworkSettings();
+  }
+
+  /**
+   * Set network settings
+   * @param settings Network settings to set
+   */
+  public setNetworkSettings(settings: NetworkSettingsGroup): void {
+    this.set('network', settings);
+  }
+
+  /**
+   * Update network settings
+   * @param settings Partial network settings to update
+   */
+  public updateNetworkSettings(settings: Partial<NetworkSettingsGroup>): void {
+    const currentSettings = this.getNetworkSettings();
+    const updatedSettings = { ...currentSettings, ...settings };
+    this.setNetworkSettings(updatedSettings);
+  }
+
+  /**
+   * Get edda domain from settings
+   * @returns Edda domain URL
+   */
+  public getEddaDomain(): string {
+    const networkSettings = this.getNetworkSettings();
+    return networkSettings.eddaDomain;
+  }
+
+  /**
+   * Set edda domain in settings
+   * @param domain Edda domain URL
+   */
+  public setEddaDomain(domain: string): void {
+    this.updateNetworkSettings({ eddaDomain: domain });
   }
 } 

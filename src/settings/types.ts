@@ -1,6 +1,17 @@
 import { DeviceSettingsGroup } from '@OneObjectInterfaces';
 
 /**
+ * Network settings group
+ */
+export interface NetworkSettingsGroup {
+  $type$: 'Settings.network';
+  eddaDomain: string;
+  commServerUrl?: string;
+  autoConnect?: boolean;
+  [key: string]: unknown;
+}
+
+/**
  * Settings types
  */
 export type SettingsKey = 'device' | 'network' | 'security' | 'ui';
@@ -10,6 +21,7 @@ export type SettingsKey = 'device' | 'network' | 'security' | 'ui';
  */
 export type SettingsValue = 
   | DeviceSettingsGroup
+  | NetworkSettingsGroup
   | Record<string, unknown>;
 
 /**

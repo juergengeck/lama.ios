@@ -28,7 +28,7 @@ export default function ChatRoom() {
     console.log(`[ChatRoom] Topic ID: ${String(id)}`);
     
     if (instance) {
-      console.log(`[ChatRoom] Instance state: ${instance.state.currentState}`);
+      console.log(`[ChatRoom] Instance state: ${instance.currentState}`);
       console.log('[ChatRoom] Available instance properties:', Object.keys(instance));
       
       // Check if models are available from the enhanced hook
@@ -94,9 +94,9 @@ export default function ChatRoom() {
         }
         
         // Check if models are ready instead of initializing
-        console.log(`[ChatRoom] Checking instance state: ${instance.state.currentState}`);
-        if (instance.state.currentState !== 'Initialised') {
-          console.error(`[ChatRoom] Instance not initialized: ${instance.state.currentState}`);
+        console.log(`[ChatRoom] Checking instance state: ${instance.currentState}`);
+        if (instance.currentState !== 'Initialised') {
+          console.error(`[ChatRoom] Instance not initialized: ${instance.currentState}`);
           throw new Error('Instance not initialized');
         }
 
@@ -251,8 +251,8 @@ export default function ChatRoom() {
       <View style={styles.container}>
         <Text style={styles.errorText}>{error}</Text>
         <Text style={styles.errorDescription}>
-          {instance?.state.currentState !== 'Initialised'
-            ? `App model state: ${instance?.state.currentState}`
+          {instance?.currentState !== 'Initialised'
+            ? `App model state: ${instance?.currentState}`
             : 'Model initialization failed'}
         </Text>
       </View>

@@ -900,7 +900,9 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
     setTempCommServerUrl(commServerUrl);
   }, [commServerUrl]);
   
-  // Get current user's Person ID for proper IoM filtering - MOVED FROM renderConnectionTab to fix hooks violation
+  // Get current user's Person ID and name for proper IoM filtering - MOVED FROM renderConnectionTab to fix hooks violation
+  const [myPersonName, setMyPersonName] = useState<string>('Me');
+  
   useEffect(() => {
     const getCurrentUserPersonId = async () => {
       try {
@@ -909,6 +911,20 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
         if (appModel?.leuteModel && typeof appModel.leuteModel.myMainIdentity === 'function') {
           const personId = await appModel.leuteModel.myMainIdentity();
           setMyPersonId(personId);
+          
+          // Get the user's name from their main profile
+          try {
+            const mainProfile = await appModel.leuteModel.getMyMainProfile();
+            if (mainProfile?.name) {
+              setMyPersonName(mainProfile.name);
+            } else {
+              // Fallback to a shortened person ID if no name is set
+              setMyPersonName(`User ${personId.slice(0, 8)}`);
+            }
+          } catch (profileError) {
+            console.warn('[NetworkSettings] Could not get user profile name:', profileError);
+            setMyPersonName(`User ${personId.slice(0, 8)}`);
+          }
         }
       } catch (error) {
         console.warn('[NetworkSettings] Could not get current user Person ID:', error);
@@ -972,20 +988,8 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
               try {
                 console.log('[NetworkSettings] Processing invitation via AppModel InviteManager');
                 
-                // Extract invitation from URL and connect - pass the URL parameter
-                const invitation = InviteManager.extractInvitationFromHash(invitationUrl);
-                if (!invitation) {
-                  throw new Error('Failed to extract invitation data from URL');
-                }
-                
-                console.log('[NetworkSettings] Successfully extracted invitation data:', {
-                  hasToken: !!invitation.token,
-                  hasPublicKey: !!invitation.publicKey,
-                  hasUrl: !!invitation.url
-                });
-                
                 // Connect using the proper invitation URL acceptance method
-                // This uses NetworkSettingsService which handles the correct flow for incoming invitations
+                // This uses the instance method acceptInvitationFromUrl which handles extraction internally
                 await appModel.inviteManager!.acceptInvitationFromUrl(invitationUrl);
                 
                 console.log('[NetworkSettings] ✅ Successfully connected via invitation');
@@ -1203,52 +1207,9 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
 
   // Device discovery effects - moved to top level to fix hooks violation
   useEffect(() => {
-    const loadDiscoveredDevices = async () => {
-      try {
-        const { ModelService } = await import('../services/ModelService');
-        const appModel = ModelService.getModel();
-        
-        if (appModel?.deviceDiscoveryModel) {
-          const devices = appModel.deviceDiscoveryModel.getDevices();
-          setDiscoveredDevices(devices || []);
-        }
-      } catch (error) {
-        console.error('[NetworkSettings] Error loading discovered devices:', error);
-      }
-    };
-    
-    loadDiscoveredDevices();
-    
-    // Set up device discovery listener if available
-    const setupDeviceListener = async () => {
-      try {
-        const { ModelService } = await import('../services/ModelService');
-        const appModel = ModelService.getModel();
-        
-        if (appModel?.deviceDiscoveryModel) {
-          const listener = appModel.deviceDiscoveryModel.onDeviceDiscovered.listen((device) => {
-            setDiscoveredDevices(prev => {
-              const existing = prev.find(d => d.id === device.id);
-              if (existing) {
-                return prev.map(d => d.id === device.id ? device : d);
-              } else {
-                return [...prev, device];
-              }
-            });
-          });
-          
-          return () => {
-            if (typeof listener === 'function') {
-              listener();
-            }
-          };
-        }
-      } catch (error) {
-        console.error('[NetworkSettings] Error setting up device listener:', error);
-      }
-    };
-    
-    setupDeviceListener();
+    // Device discovery functionality temporarily disabled due to architectural changes
+    // TODO: Re-implement device discovery through proper TransportManager interface
+    console.log('[NetworkSettings] Device discovery temporarily disabled - using empty device list');
   }, []);
 
   // Prepare discovered device data for rendering  
@@ -1459,13 +1420,21 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
   const renderConnectionTab = () => {
     type LiveConnection = any;
     
+    // Filter out null/undefined connections and ensure they have required properties
+    const validConnections = liveConnections.filter((conn: LiveConnection) => 
+      conn && 
+      typeof conn === 'object' && 
+      conn.summary && 
+      typeof conn.summary === 'object'
+    );
+    
     // Separate connections by Person ID ownership, not transport type
-    const iomConnections = liveConnections.filter((conn: LiveConnection) => {
+    const iomConnections = validConnections.filter((conn: LiveConnection) => {
       // IoM: My own devices/instances (same Person ID as me)
       return myPersonId && conn.remotePersonId === myPersonId;
     });
 
-    const otherPeopleConnections = liveConnections.filter((conn: LiveConnection) => {
+    const otherPeopleConnections = validConnections.filter((conn: LiveConnection) => {
       // Other People: Different Person ID from mine
       return myPersonId && conn.remotePersonId && conn.remotePersonId !== myPersonId;
     });
@@ -1473,7 +1442,9 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
     // Debug: Log connection details to understand the data structure
     console.log(`[NetworkSettings] Live connections breakdown:`, {
       total: liveConnections.length,
-      myPersonId: myPersonId?.slice(0, 8) + '...',
+      validConnections: validConnections.length,
+      myPersonName: myPersonName,
+      myPersonId: myPersonId ? myPersonId.slice(0, 8) + '...' : 'undefined',
       iomConnections: iomConnections.length,
       otherPeopleConnections: otherPeopleConnections.length
     });
@@ -1539,7 +1510,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
         remoteInstanceId: conn.remoteInstanceId,
         transport: conn.serverUrl?.includes('wss://') ? 'relay' : 'direct'
       })),
-      ...discoveredDevices.map((device: any) => ({
+      ...(discoveredDevices || []).filter(device => device && typeof device === 'object').map((device: any) => ({
         id: device.id || Math.random().toString(),
         deviceName: device.name || 'Discovered Device',
         deviceType: device.type || 'Unknown Type',
@@ -1570,7 +1541,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
       { type: 'otherPeopleHeader' },
       ...(internetOfPeopleExpanded ? [
         { type: 'peopleTableHeader' },
-        ...connections.map(connection => ({ type: 'personRow', data: connection })),
+        ...(someoneConnections || []).map(connection => ({ type: 'personRow', data: connection })),
         { type: 'peoplePagination' },
         { type: 'peopleActions' }
       ] : []),
@@ -1757,15 +1728,20 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
           
         case 'personRow':
           const connection = item.data;
-          const personId = connection.someone.personId;
-          const someoneId = connection.someone.someoneId;
+          if (!connection?.someone) {
+            console.warn('[NetworkSettings] Invalid connection data for personRow:', connection);
+            return null;
+          }
+          const personId = connection.someone.personId || 'unknown';
+          const someoneId = connection.someone.someoneId || 'unknown';
           const displayName = connection.someone.displayName || 'Unknown Contact';
           
           return (
             <TouchableOpacity 
               style={styles.tableRow}
               onPress={() => {
-                console.log(`[NetworkSettings] Navigating to Someone contact: ${someoneId} (Person: ${personId.slice(0, 8)}...)`);
+                const shortPersonId = personId.length > 8 ? `${personId.slice(0, 8)}...` : personId;
+                console.log(`[NetworkSettings] Navigating to Someone contact: ${someoneId} (Person: ${shortPersonId})`);
                 router.push(`/(screens)/contacts/someone/${someoneId}`);
               }}
             >
@@ -1774,20 +1750,20 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
                   {displayName}
                 </Text>
                 <Text style={styles.personDetails}>
-                  {connection.summary.activeConnections > 0 
+                  {connection.summary?.activeConnections > 0 
                     ? `${connection.summary.activeConnections} connected, ${connection.summary.totalConnections - connection.summary.activeConnections} disconnected`
                     : 'Disconnected'} • {connection.connections[0]?.isInternetOfMe ? 'Direct Connection' : 'Communication Server'}
                 </Text>
                 <Text style={styles.personIdDetails}>
-                  Person: {personId.slice(0, 8)}...{personId.slice(-8)} • Someone: {someoneId.slice(0, 8)}...{someoneId.slice(-8)}
+                  Person: {personId.length > 16 ? `${personId.slice(0, 8)}...${personId.slice(-8)}` : personId} • Someone: {someoneId.length > 16 ? `${someoneId.slice(0, 8)}...${someoneId.slice(-8)}` : someoneId}
                 </Text>
               </View>
               <View style={{ alignItems: 'center' }}>
               <View style={[
                 styles.statusIndicator, 
                 { 
-                  backgroundColor: connection.summary.activeConnections > 0 ? theme.colors.primary : theme.colors.error,
-                  borderWidth: connection.summary.activeConnections > 0 && connection.summary.activeConnections < connection.summary.totalConnections ? 2 : 0,
+                  backgroundColor: connection.summary?.activeConnections > 0 ? theme.colors.primary : theme.colors.error,
+                  borderWidth: connection.summary?.activeConnections > 0 && connection.summary?.activeConnections < connection.summary?.totalConnections ? 2 : 0,
                   borderColor: theme.colors.tertiary
                 }
               ]} />
@@ -1802,13 +1778,13 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
           );
           
         case 'peoplePagination':
-          if (!connections || connections.length === 0) {
+          if (!someoneConnections || someoneConnections.length === 0) {
             return (
               <View style={styles.emptyState}>
                 {isLoading ? (
                   <ActivityIndicator />
                 ) : (
-                  <Text style={styles.emptyStateText}>No connections established.</Text>
+                  <Text style={styles.emptyStateText}>No people connected.</Text>
                 )}
               </View>
             );
@@ -1824,7 +1800,7 @@ export const NetworkSettingsScreen: React.FC<NetworkSettingsScreenProps> = ({ in
               </View>
               
               <Text style={styles.paginationText}>
-                {connections ? `${connections.length} connection(s)` : 'Loading...'}
+                {someoneConnections ? `${someoneConnections.length} person(s)` : 'Loading...'}
               </Text>
               
               <View style={styles.paginationControls}>

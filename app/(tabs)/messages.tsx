@@ -64,7 +64,7 @@ export default function MessagesScreen() {
     
     return (
       <Card style={styles.debugCard}>
-        <Card.Title title="Model Status" subtitle={`App State: ${instance.state?.currentState || 'Unknown'}`} />
+        <Card.Title title="Model Status" subtitle={`App State: ${instance.currentState || 'Unknown'}`} />
         <Card.Content>
           <List.Section>
             {models ? (

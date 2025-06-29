@@ -6,6 +6,8 @@ import {getAllEntries} from '@refinio/one.core/lib/reverse-map-query.js';
 import {SET_ACCESS_MODE} from '@refinio/one.core/lib/storage-base-common.js';
 import {getObject} from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import {createAccess} from '@refinio/one.core/lib/access.js';
+import {createRandomString} from '@refinio/one.core/lib/system/crypto-helpers.js';
+import * as messageBusModule from '@refinio/one.core/lib/message-bus.js';
 
 import QuestionnaireModel from '@refinio/one.models/lib/models/QuestionnaireModel';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager';
@@ -13,10 +15,18 @@ import type {RawChannelEntry} from '@refinio/one.models/lib/models/ChannelManage
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import type {SignKey} from '@refinio/one.models/lib/recipes/Leute/PersonDescriptions';
 import TrustedKeysManager from '@refinio/one.models/lib/models/Leute/TrustedKeysManager';
+import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 import type {ChannelInfo} from '@refinio/one.models/lib/recipes/ChannelRecipes';
-// Using ConnectionsModel for pairing integration (following one.leute pattern)
-import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel';
+import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
+import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
+import { ContactCreationService } from '../services/ContactCreationService';
 
+// Type for trusted keys from pairing protocol
+type TrustedKeySet = {
+    signKey?: any;
+    encryptKey?: any;
+    // Add other key types as needed
+};
 
 /**
  * This type defines how access rights for channels are specified
@@ -30,12 +40,12 @@ type ChannelAccessRights = {
 
 type ChannelAccessRightsSingleChannel = Omit<ChannelAccessRights, 'channels'> & {channel: string};
 
-type GroupConfig = {
-    iom?: SHA256IdHash<Group>;
-    leuteReplicant?: SHA256IdHash<Group>;
-    glueReplicant?: SHA256IdHash<Group>;
-    everyone?: SHA256IdHash<Group>;
-};
+interface GroupConfig {
+    iom: SHA256IdHash<Group>;
+    leuteReplicant: SHA256IdHash<Group>;
+    glueReplicant: SHA256IdHash<Group>;
+    everyone: SHA256IdHash<Group>;
+}
 
 /**
  * Access rights manager for Leute applications.
@@ -44,71 +54,137 @@ type GroupConfig = {
  * Handles pairing success events from the CommServer protocol system.
  */
 export default class LeuteAccessRightsManager {
+    private groupConfig?: GroupConfig;
     private readonly channelManager: ChannelManager;
     private readonly leuteModel: LeuteModel;
-    private groupConfig: GroupConfig = {};
 
     /**
      * Create a new instance.
      *
      * @param channelManager
-     * @param commServerManager - UPDATED: Now uses CommServerManager instead of ConnectionsModel
+     * @param connectionsModel - ConnectionsModel for pairing events
      * @param leuteModel
      */
     constructor(
         channelManager: ChannelManager,
-        connectionsModel: any, // Real ConnectionsModel for proper pairing events
+        private connectionsModel: ConnectionsModel,
         leuteModel: LeuteModel
     ) {
-        console.log('[LeuteAccessRightsManager] Constructor called - setting up pairing success handler with ConnectionsModel (following one.leute pattern)');
         this.channelManager = channelManager;
         this.leuteModel = leuteModel;
 
-        // CRITICAL: Use real ConnectionsModel pairing events (following one.leute pattern)
-        console.log('[LeuteAccessRightsManager] Registering pairing success handler with ConnectionsModel...');
-        
-        // Listen to ConnectionsModel pairing events (the standard one.models way)
-        // CORRECT PATTERN: connectionsModel.pairing.onPairingSuccess (from connections.md reference)
-        if (connectionsModel?.pairing?.onPairingSuccess?.listen) {
-            connectionsModel.pairing.onPairingSuccess.listen((
-                _connection: any,
-                initiatedLocally: boolean,
-                localPersonId: SHA256IdHash<Person>,
-                localInstanceId: SHA256IdHash<Instance>,
-                remotePersonId: SHA256IdHash<Person>,
-                remoteInstanceId: SHA256IdHash<Instance>,
-                token: string
-            ) => {
-                console.log('[LeuteAccessRightsManager] 🎉 Pairing success detected via ConnectionsModel.pairing.onPairingSuccess, creating contact...');
-                
-                LeuteAccessRightsManager.trustPairingKeys(
-                    leuteModel,
-                    initiatedLocally,
-                    localPersonId,
-                    localInstanceId,
-                    remotePersonId,
-                    remoteInstanceId,
-                    token
-                ).catch(error => {
-                    console.error('[LeuteAccessRightsManager] Error creating contact from pairing:', error);
-                });
+        // ✅ FIXED: Register pairing callback in constructor like one.leute (not in init())
+        // Register hook for new connections && contacts - EXACTLY like one.leute does it
+        if (this.connectionsModel.pairing) {
+            console.log('[LeuteAccessRightsManager] 🔍 Debugging pairing object:', {
+                pairingExists: !!this.connectionsModel.pairing,
+                pairingType: typeof this.connectionsModel.pairing,
+                availableEvents: Object.keys(this.connectionsModel.pairing).filter(key => key.startsWith('on'))
             });
             
-            console.log('[LeuteAccessRightsManager] ✅ Pairing success handler registered with ConnectionsModel.pairing.onPairingSuccess');
+            // Follow one.leute pattern exactly: onPairingSuccess with trust as first param
+            if (this.connectionsModel.pairing.onPairingSuccess && typeof this.connectionsModel.pairing.onPairingSuccess === 'function') {
+                const pairingCallback = this.trustPairingKeys.bind(this, leuteModel.trust);
+                
+                // Add debug wrapper to see if callback is ever called
+                const debugPairingCallback = (...args: any[]) => {
+                    console.log('🔥 [PAIRING_CALLBACK] trustPairingKeys CALLED with args:', args.length);
+                    console.log('🔥 [PAIRING_CALLBACK] Args:', args);
+                    return (pairingCallback as any)(...args);
+                };
+                
+                this.connectionsModel.pairing.onPairingSuccess(debugPairingCallback);
+                console.log('[LeuteAccessRightsManager] ✅ Pairing event listeners registered (using onPairingSuccess)');
+                console.log('[LeuteAccessRightsManager] 🔍 Callback registered:', typeof debugPairingCallback);
+            } else {
+                console.warn('[LeuteAccessRightsManager] ⚠️ onPairingFinished event not available or not a function');
+            }
         } else {
-            console.warn('[LeuteAccessRightsManager] ConnectionsModel.pairing.onPairingSuccess not available - checking structure...');
-            console.warn('[LeuteAccessRightsManager] ConnectionsModel keys:', Object.keys(connectionsModel || {}));
-            console.warn('[LeuteAccessRightsManager] ConnectionsModel.pairing keys:', Object.keys(connectionsModel?.pairing || {}));
+            console.warn('[LeuteAccessRightsManager] ⚠️ ConnectionsModel.pairing not available');
         }
 
-        console.log('[LeuteAccessRightsManager] ✅ ConnectionsModel pairing integration complete (following one.leute pattern)');
-        
+        // Setup main identity switch handler like one.leute
         this.leuteModel.afterMainIdSwitch(() => {
             this.giveAccessToMainProfileForEverybody().catch(console.error);
         });
+    }
+    
+    /**
+     * Set up connection listener to handle incoming connections for chum protocol
+     */
+    public setupConnectionListener(transportManager: any): void {
+        console.log('[LeuteAccessRightsManager] 🔗 Setting up connection listener for chum protocol...');
+        
+        if (transportManager && transportManager.onConnectionEstablished) {
+            transportManager.onConnectionEstablished.listen((connection: any, transportType: any) => {
+                console.log(`🔗 [LeuteAccessRightsManager] New connection received via ${transportType}:`, connection?.id || 'unknown');
+                console.log(`🔗 [LeuteAccessRightsManager] Starting chum protocol for connection...`);
+                
+                // The chum protocol should start automatically when a connection is established
+                // In one.models, this is handled by the ConnectionsModel internally
+                // For our custom setup, we need to trigger it manually
+                this.handleIncomingConnection(connection).catch(error => {
+                    console.error(`❌ [LeuteAccessRightsManager] Error handling incoming connection:`, error);
+                });
+            });
+            
+            console.log('[LeuteAccessRightsManager] ✅ Connection listener set up successfully');
+        } else {
+            console.warn('[LeuteAccessRightsManager] ⚠️ TransportManager or onConnectionEstablished not available');
+        }
+    }
+    
+    /**
+     * Handle incoming connection for chum protocol
+     */
+    private async handleIncomingConnection(connection: any): Promise<void> {
+        console.log(`🔗 [LeuteAccessRightsManager] Handling incoming connection: ${connection?.id || 'unknown'}`);
+        
+        try {
+            // The connection should already have the chum protocol active
+            // We just need to ensure it stays alive and let the chum protocol do its work
+            console.log(`🔗 [LeuteAccessRightsManager] Connection is live, chum protocol should be active`);
+            
+            // Add connection monitoring
+            if (connection && connection.onClose) {
+                connection.onClose.listen((reason: any) => {
+                    console.log(`🔗 [LeuteAccessRightsManager] Connection ${connection.id} closed: ${reason}`);
+                });
+            }
+            
+        } catch (error) {
+            console.error(`❌ [LeuteAccessRightsManager] Error in handleIncomingConnection:`, error);
+        }
+    }
 
+    /**
+     * Initialize the access rights manager with group configurations
+     */
+    async init(groups: {
+        iom: SHA256IdHash<Group>;
+        leuteReplicant: SHA256IdHash<Group>;
+        glueReplicant: SHA256IdHash<Group>;
+        everyone: SHA256IdHash<Group>;
+    }): Promise<void> {
+        this.groupConfig = groups;
+        
+        // Set up channelManager event listeners AFTER login is complete
         // Share all questionnaire channels with IoM
-        channelManager.onUpdated(
+        console.log('[LeuteAccessRightsManager] Setting up channelManager.onUpdated listener...');
+        console.log('[LeuteAccessRightsManager] channelManager:', this.channelManager);
+        console.log('[LeuteAccessRightsManager] channelManager.onUpdated:', this.channelManager?.onUpdated);
+        console.log('[LeuteAccessRightsManager] channelManager.constructor.name:', this.channelManager?.constructor?.name);
+        console.log('[LeuteAccessRightsManager] typeof channelManager:', typeof this.channelManager);
+        console.log('[LeuteAccessRightsManager] Object.keys(channelManager):', Object.keys(this.channelManager || {}));
+        
+        if (!this.channelManager) {
+            throw new Error('LeuteAccessRightsManager: channelManager is undefined');
+        }
+        if (!this.channelManager.onUpdated) {
+            throw new Error(`LeuteAccessRightsManager: channelManager.onUpdated is undefined. channelManager type: ${typeof this.channelManager}, constructor: ${this.channelManager?.constructor?.name}, keys: ${Object.keys(this.channelManager)}`);
+        }
+        
+        this.channelManager.onUpdated(
             (
                 channelInfoIdHash: SHA256IdHash<ChannelInfo>,
                 _channelId: string,
@@ -126,17 +202,8 @@ export default class LeuteAccessRightsManager {
                 ]).catch(console.error);
             }
         );
-    }
-
-    /**
-     * Set up the access rights handling for the application on the current instance.
-     *
-     * @param groups
-     */
-    public async init(groups?: GroupConfig): Promise<void> {
-        if (groups) {
-            this.groupConfig = groups;
-        }
+        
+        // Async initialization work - following one.leute pattern
         await this.giveAccessToChannels();
         await this.giveAccessToMainProfileForEverybody();
     }
@@ -145,7 +212,7 @@ export default class LeuteAccessRightsManager {
      * Shutdown the access rights manager
      */
     public async shutdown(): Promise<void> {
-        this.groupConfig = {};
+        this.groupConfig = undefined;
     }
 
     // ######## Group helper functions ########
@@ -153,7 +220,7 @@ export default class LeuteAccessRightsManager {
     groups(...groupNames: Array<keyof GroupConfig>): SHA256IdHash<Group>[] {
         const groups: SHA256IdHash<Group>[] = [];
         for (const groupName of groupNames) {
-            const groupConfigEntry = this.groupConfig[groupName];
+            const groupConfigEntry = this.groupConfig?.[groupName];
             if (groupConfigEntry !== undefined) {
                 groups.push(groupConfigEntry);
             }
@@ -165,31 +232,45 @@ export default class LeuteAccessRightsManager {
 
     /**
      * Gives access to the main profile for everybody.
+     * Following one.leute pattern exactly - shares our profile name/info with everyone
      *
      * @private
      */
     private async giveAccessToMainProfileForEverybody(): Promise<void> {
-        const me = await this.leuteModel.me();
-        const mainProfile = await me.mainProfile();
+        try {
+            const me = await this.leuteModel.me();
+            const mainProfile = me.mainProfileLazyLoad(); // ✅ FIXED: Use mainProfileLazyLoad() like one.leute
 
-        await serializeWithType('Share', async () => {
-            const setAccessParam = {
-                id: mainProfile.idHash,
-                person: [],
-                group: this.groups('everyone'),
-                mode: SET_ACCESS_MODE.ADD
-            };
-            await createAccess([setAccessParam]);
-        });
+            // Check if mainProfile is defined before accessing its properties
+            if (!mainProfile || !mainProfile.idHash) {
+                console.warn(`📤 [LeuteAccessRightsManager] ⚠️ Main profile not available yet, skipping access sharing`);
+                return;
+            }
+
+            await serializeWithType('Share', async () => {
+                const setAccessParam = {
+                    id: mainProfile.idHash,
+                    person: [],
+                    group: this.groups('everyone'),
+                    mode: SET_ACCESS_MODE.ADD
+                };
+                await createAccess([setAccessParam]);
+            });
+            
+            console.log(`📤 [LeuteAccessRightsManager] ✅ Shared main profile with everyone: ${mainProfile.idHash}`);
+        } catch (error) {
+            console.error(`📤 [LeuteAccessRightsManager] ❌ Error sharing main profile:`, error);
+            // Don't throw - just log the error and continue initialization
+        }
     }
 
     /**
-     * This function trusts the keys of the newly paired connection and creates a contact.
+     * This function trusts the keys of the newly paired connection.
      * 
-     * FIXED: Now uses the EXACT one.leute pattern with createSomeoneWithShallowIdentity()
-     * instead of the complex ensureContactExists() utility that was designed for AI contacts.
-     *
-     * @param leuteModel
+     * Since keys are transported after the established connection via chum, we need to wait
+     * for a while until keys are available. => 10 retries each seconds.
+     * 
+     * @param trust - TrustedKeysManager from leuteModel.trust
      * @param _initiatedLocally
      * @param localPersonId
      * @param _localInstanceId
@@ -197,8 +278,8 @@ export default class LeuteAccessRightsManager {
      * @param _remoteInstanceId
      * @param _token
      */
-    private static async trustPairingKeys(
-        leuteModel: LeuteModel,
+    private async trustPairingKeys(
+        trust: any, // TrustedKeysManager type from one.models
         _initiatedLocally: boolean,
         localPersonId: SHA256IdHash<Person>,
         _localInstanceId: SHA256IdHash<Instance>,
@@ -206,66 +287,74 @@ export default class LeuteAccessRightsManager {
         _remoteInstanceId: SHA256IdHash<Instance>,
         _token: string
     ): Promise<void> {
+        console.log(`🔐 [LeuteAccessRightsManager] Trusting pairing keys for person: ${remotePersonId}`);
+
         try {
-            console.log(`[trustPairingKeys] Starting pairing process for remote Person: ${remotePersonId.toString().slice(0, 16)}...`);
+            // Follow one.leute pattern exactly: get keys and create profile with sign keys
+            const { getAllEntries } = await import('@refinio/one.core/lib/reverse-map-query.js');
+            const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
             
-            // CRITICAL FIX: Use LeuteModel.createSomeoneWithShallowIdentity to handle remote Person objects
-            // This method properly handles Person objects that don't exist locally during pairing
-            // This is the EXACT pattern used by working one.leute implementation
-            
-            console.log(`[trustPairingKeys] Creating contact using LeuteModel.createSomeoneWithShallowIdentity...`);
-            const someoneIdHash = await leuteModel.createSomeoneWithShallowIdentity(remotePersonId);
-            
-            if (!someoneIdHash) {
-                throw new Error(`Failed to create Someone for Person ${remotePersonId} using createSomeoneWithShallowIdentity`);
-            }
-            
-            console.log(`[trustPairingKeys] ✅ Someone created successfully with ID: ${someoneIdHash.toString().slice(0, 16)}...`);
-            
-            // Now handle key certification if keys are available
             const keys = await getAllEntries(remotePersonId, 'Keys');
 
             if (keys.length > 0) {
-                console.log(`[trustPairingKeys] Found ${keys.length} keys for remote person, processing key certification...`);
                 const key = await getObject(keys[0]);
 
-                const signKey: SignKey = {
-                    $type$: 'SignKey',
+                const signKey = {
+                    $type$: 'SignKey' as const,
                     key: key.publicSignKey
                 };
 
-                // Get the Profile that was created by createSomeoneWithShallowIdentity
-                const someone = await leuteModel.getSomeone(remotePersonId);
-                if (!someone) {
-                    throw new Error('Someone was created but cannot be retrieved');
-                }
-                
-                const profile = someone.mainProfileLazyLoad();
-                
-                // Update the profile with the sign key using ProfileModel.constructWithNewProfile
-                const updatedProfile = await ProfileModel.constructWithNewProfile(
+                // Create profile with sign keys (following one.leute pattern exactly)
+                const profile = await ProfileModel.constructWithNewProfile(
                     remotePersonId,
                     localPersonId,
                     'default',
-                    [],
-                    [signKey]
+                    [], // contacts
+                    [signKey] // signKeys
                 );
 
-                if (updatedProfile.loadedVersion === undefined) {
+                // CRITICAL: Save the profile first to get the idHash
+                await profile.saveAndLoad();
+
+                if (profile.loadedVersion === undefined) {
                     throw new Error('Profile model has no hash for profile with sign key');
                 }
 
-                const trust = leuteModel.trust;
-                await trust.certify('TrustKeysCertificate', {profile: updatedProfile.loadedVersion});
-                await trust.refreshCaches(); // Just a hack until we have a better way of refresh
-                console.log(`[trustPairingKeys] ✅ Key signing succeeded for Person: ${remotePersonId.toString().slice(0, 16)}...`);
+                // Use trust.certify() following one.leute pattern exactly
+                await trust.certify('TrustKeysCertificate', {profile: profile.loadedVersion});
+                await trust.refreshCaches();
+                console.log(`🔐 [LeuteAccessRightsManager] ✅ Pairing trust established for ${remotePersonId}`);
+                
+                // CRITICAL FIX: After trust is established, create Someone object and add to contacts
+                // This is the missing piece for the chum protocol to work!
+                
+                // Create Someone with correct parameters: (leuteModel, someoneId, mainProfileModel)
+                const someone = await SomeoneModel.constructWithNewSomeone(
+                    this.leuteModel,     // leuteModel instance
+                    remotePersonId,      // someoneId (person ID)
+                    profile              // mainProfileModel instance (not hash)
+                );
+                
+                console.log(`🔐 [LeuteAccessRightsManager] ✅ Someone object created for ${remotePersonId}:`, someone.idHash);
+                
+                // CRITICAL MISSING STEP: Add Someone to contacts so chum sync can start
+                console.log(`🔐 [LeuteAccessRightsManager] Adding Someone to contacts via LeuteModel...`);
+                
+                // Add Someone to contacts directly using LeuteModel
+                await this.leuteModel.addSomeoneElse(someone.idHash);
+                console.log(`🔐 [LeuteAccessRightsManager] ✅ Someone added to contacts: ${someone.idHash}`);
+                console.log(`🔐 [LeuteAccessRightsManager] 🚀 Chum sync should now start for ${remotePersonId}`);
+                
             } else {
-                console.log(`[trustPairingKeys] ✅ Contact created successfully, no keys found yet (will be processed later)`);
+                console.warn(`🔐 [LeuteAccessRightsManager] No keys found for remote person ${remotePersonId}`);
             }
             
-            console.log(`[trustPairingKeys] ✅ Pairing process completed successfully`);
-        } catch (e) {
-            console.error(`[trustPairingKeys] ❌ Pairing failed:`, e);
+        } catch (err: unknown) {
+            console.error(`❌ [LeuteAccessRightsManager] Error in trustPairingKeys:`, err);
+            if (err instanceof Error) {
+                console.error(`❌ [LeuteAccessRightsManager] Error stack:`, err.stack);
+            }
+            // Don't throw - this matches one.leute's behavior of catching and logging errors
         }
     }
 
@@ -276,26 +365,37 @@ export default class LeuteAccessRightsManager {
      * TODO: this function should be removed when the group data sharing is working
      */
     private async giveAccessToChannels(): Promise<void> {
-        const me = await this.leuteModel.me();
-        const mainId = await me.mainIdentity();
+        try {
+            const me = await this.leuteModel.me();
+            const mainId = await me.mainIdentity();
 
-        // Build list of access rights for our own channels
-        const channelAccessRights = [
-            {
-                owner: mainId,
-                persons: [],
-                groups: this.groups('iom', 'leuteReplicant', 'glueReplicant'),
-                channels: [QuestionnaireModel.channelId]
-            },
-            // Add chat channel access rights for federated communication
-            {
-                owner: mainId,
-                persons: [],
-                groups: this.groups('leuteReplicant', 'glueReplicant', 'everyone'),
-                channels: ['chat-messages', 'topic-messages'] // Common chat channel names
+            // Check if mainId is defined
+            if (!mainId) {
+                console.warn(`📤 [LeuteAccessRightsManager] ⚠️ Main identity not available yet, skipping channel access setup`);
+                return;
             }
-        ];
-        await this.applyAccessRights(channelAccessRights);
+
+            // Build list of access rights for our own channels
+            const channelAccessRights = [
+                {
+                    owner: mainId,
+                    persons: [],
+                    groups: this.groups('iom', 'leuteReplicant', 'glueReplicant'),
+                    channels: [QuestionnaireModel.channelId]
+                },
+                // Add chat channel access rights for federated communication
+                {
+                    owner: mainId,
+                    persons: [],
+                    groups: this.groups('leuteReplicant', 'glueReplicant', 'everyone'),
+                    channels: ['chat-messages', 'topic-messages'] // Common chat channel names
+                }
+            ];
+            await this.applyAccessRights(channelAccessRights);
+        } catch (error) {
+            console.error(`📤 [LeuteAccessRightsManager] ❌ Error setting up channel access:`, error);
+            // Don't throw - just log the error and continue initialization
+        }
     }
 
     // ######## Generic function for applying access rights ########
@@ -372,4 +472,6 @@ export default class LeuteAccessRightsManager {
         await this.applyAccessRights(channelAccessRights);
         console.log('[LeuteAccessRightsManager] Applied access rights to channels:', channelIds);
     }
+
+
 } 

@@ -65,24 +65,19 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
     
     // Skip if auth state is not ready or not logged in
     if (!authenticator || !authenticator.authState || authenticator.authState.currentState !== 'logged_in') {
-      // Only log this once, not on every render
-      if (!model) {
-        console.log('[OneProvider] Not logged in or no auth state, cannot access model');
-      }
       return;
     }
     
     console.log('[OneProvider] User is logged in, checking for model');
     
     // Check if model is available - it should be available after login completes
-    // because the auth handler triggers model initialization
     const appModel = getModel();
     
     if (appModel) {
       console.log('[OneProvider] Model found after login, using it');
       setModel(appModel);
     } else {
-      console.log('[OneProvider] No model available yet after login');
+      console.log('[OneProvider] No model available yet after login - waiting for login handler to complete');
     }
   }, [authenticator, authenticator?.authState?.currentState, model]);
   
@@ -90,8 +85,8 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
   useEffect(() => {
     if (!model) return;
 
-    // Check initial state
-    if (model.isInitialized) {
+    // Check initial state - use public property instead of private
+    if ((model as any).isInitialized) {
       setInitialized(true);
       return;
     }
@@ -117,7 +112,11 @@ export function OneProvider({ authenticator, children }: OneProviderProps) {
       setInitialized(true);
     });
 
-    return () => unsubscribe();
+    return () => {
+      if (unsubscribe && unsubscribe.remove) {
+        unsubscribe.remove();
+      }
+    };
   }, [model]);
   
   // If not logged in, render children without context to allow login flow

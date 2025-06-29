@@ -17,7 +17,8 @@ export interface Model {
  * UI representation of a chat message with reference to the core message
  */
 export interface ChatMessageCard {
-  hash: SHA256Hash;  // Reference to the ChatMessage object
+  hash: SHA256Hash;  // Reference to the ChatMessage object (content hash)
+  channelEntryHash?: SHA256Hash;  // Reference to the channel entry (unique per posting event)
   messageRef?: ChatMessage;  // Optional cached message data
   isUser?: boolean;
   isSystem?: boolean;

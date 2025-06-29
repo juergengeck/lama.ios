@@ -16,7 +16,8 @@ import { UdpRemoteInfo } from './UdpModel';
 export interface IQuicTransport {
   // Core functionality
   init(options?: QuicTransportOptions): Promise<void>;
-  send(data: Buffer | Uint8Array | string, address: string, port: number): Promise<void>;
+  listen(options?: QuicTransportOptions): Promise<void>;
+  send(data: any, address: string, port: number): Promise<void>;
   close(): Promise<void>;
   
   // Status methods
@@ -32,8 +33,9 @@ export interface IQuicTransport {
   clearServices(): void;
   
   // Event handling using OEvent pattern
-  on(event: string, listener: Function): void;
-  emit(event: string, ...args: any[]): void;
+  on(event: 'ready' | 'close', listener: () => void): this;
+  on(event: 'error', listener: (error: Error) => void): this;
+  on(event: 'message', listener: (data: Buffer, rinfo: UdpRemoteInfo) => void): this;
   
   // Optional properties (implementation specific)
   readonly socketId?: string | number;
@@ -197,3 +199,8 @@ export interface EventEmitterLike {
   removeListener(event: string, listener: Function): this;
   removeAllListeners(event?: string): this;
 } 
+
+export interface UdpBindOptions {
+  address?: string;
+  port: number;
+}

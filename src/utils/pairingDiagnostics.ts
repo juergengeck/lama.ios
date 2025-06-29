@@ -74,20 +74,21 @@ export async function runPairingDiagnostics(): Promise<void> {
         // 5. Check version information
         console.log('[PairingDiagnostics] 🔧 5. Version Information:');
         try {
-            const packageInfo = require('@refinio/one.core/package.json');
+            // Note: Using dynamic import for JSON package info
+            const packageInfo = await import('@refinio/one.core/package.json');
             console.log('  - one.core version:', packageInfo.version);
         } catch (versionError) {
             console.log('  - one.core version: Cannot detect');
         }
         
-        // 6. Generate edda.one URL only (alternative formats removed)
-        console.log('[PairingDiagnostics] 🔧 6. edda.one URL Generation:');
+        // 6. Generate edda URL (configurable domain)
+        console.log('[PairingDiagnostics] 🔧 6. Edda URL Generation:');
         try {
             const eddaUrl = await appModel.inviteManager.generateInvitationUrl();
-            console.log('  - ✅ edda.one URL generated');
-            console.log('  - Contains edda.one domain:', eddaUrl.includes('edda.one') ? '✅' : '❌');
+            console.log('  - ✅ Edda URL generated');
+            console.log('  - Contains edda domain:', eddaUrl.includes('edda.one') || eddaUrl.includes('edda.dev.refinio.one') ? '✅' : '❌');
         } catch (eddaError) {
-            console.log('  - ❌ edda.one URL generation failed:', eddaError instanceof Error ? eddaError.message : String(eddaError));
+            console.log('  - ❌ Edda URL generation failed:', eddaError instanceof Error ? eddaError.message : String(eddaError));
         }
         
         console.log('[PairingDiagnostics] 🔧 =====================================');
@@ -192,7 +193,7 @@ export function debugConnectionsModelPipeline(): void {
         console.log('  - isOnline:', appModel.connections.onlineState);
         console.log('  - allowPairing: true (hardcoded in our config)');
         console.log('  - acceptIncomingConnections: true (hardcoded in our config)');
-        console.log('  - acceptUnknownPersons: false (hardcoded in our config)');
+        console.log('  - acceptUnknownPersons: false (security: only known persons, like one.leute)');
         console.log('  - acceptUnknownInstances: true (hardcoded in our config)');
         
         // Check PairingManager

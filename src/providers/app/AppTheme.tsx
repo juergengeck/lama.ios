@@ -189,11 +189,17 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
 
   /**
    * Sync theme settings to propertyTree after login
+   * TEMPORARILY DISABLED: Prevents Settings infinite loop during initialization
    */
   const syncThemeToPropertyTree = useCallback(async () => {
     if (!instance?.propertyTree || !isLoggedIn) {
       return;
     }
+    
+    // TEMPORARILY DISABLED: This causes infinite Settings object creation loop
+    // that prevents AppModel initialization from completing
+    console.log(`[AppTheme] PropertyTree sync temporarily disabled to prevent Settings loop`);
+    return;
     
     try {
       await instance.propertyTree.setValue('darkMode', String(isDarkMode));
@@ -228,8 +234,10 @@ export function AppThemeProvider({ children }: AppThemeProviderProps) {
       await setStoredDarkMode(newDarkMode);
       
       // Save to propertyTree if logged in
+      // TEMPORARILY DISABLED: Prevents Settings infinite loop during initialization
       if (instance?.propertyTree && isLoggedIn) {
-        await instance.propertyTree.setValue('darkMode', String(newDarkMode));
+        console.log(`[AppTheme] PropertyTree sync in toggleTheme temporarily disabled to prevent Settings loop`);
+        // await instance.propertyTree.setValue('darkMode', String(newDarkMode));
       }
     } catch (error) {
       console.error('[AppTheme] Failed to toggle theme:', error);

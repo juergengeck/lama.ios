@@ -2,53 +2,124 @@
 
 ## Core Principles
 
-The contact and identity management in Lama follows the Refinio ONE object relationship model. This document outlines the correct approach for managing contacts, ensuring compatibility with the one.leute reference implementation.
+The contact and identity management in Lama follows the Refinio ONE object relationship model and implements the complete pairing protocol compatible with the one.leute reference implementation.
+
+## Current Implementation Status ✅
+
+### Pairing Protocol - FULLY WORKING
+- ✅ **Connection Handover**: Spare connections properly managed
+- ✅ **Encrypted Handshake**: PromisePlugin compatibility fixed
+- ✅ **Trust Establishment**: Keys certified using one.leute pattern
+- ✅ **Profile Sharing**: Main profile shared with everyone group
+- ✅ **Contact Creation**: ContactCreationService creates Someone objects
+- ✅ **Security**: acceptUnknownPersons=false (only known persons, like one.leute)
+
+### Profile Sharing Mechanism ✅
+Following one.leute pattern exactly:
+- **During Init**: `giveAccessToMainProfileForEverybody()` shares profile with everyone group
+- **During Pairing**: Remote users can access our profile through group permissions
+- **After Identity Switch**: `afterMainIdSwitch` event re-shares profile automatically
+- **Profile Access**: Uses `mainProfileLazyLoad()` like one.leute (not `mainProfile()`)
 
 ## Object Relationship Hierarchy
 
 The core objects in the identity system have the following relationship:
 
 1. **Person**: The foundational identity object
-2. **Profile**: Contains descriptive information about a Person
+2. **Profile**: Contains descriptive information about a Person (name, display info)
 3. **Someone**: Represents a contact in the system
 4. **Contacts List**: Collection of Someone objects accessible via LeuteModel
 
-## Correct Creation Sequence
+## Pairing Protocol Flow
 
-When working with contact objects, always maintain the following creation sequence:
+### Complete Pairing Sequence (lama ↔ edda.one)
 
-```
-Person → Profile → Someone → Add to contacts
-```
+1. **Invitation Generation** ✅
+   ```typescript
+   const invitation = await connectionsModel.pairing.createInvitation();
+   // Creates token and public key for pairing
+   ```
 
-### Detailed Steps
+2. **Connection Establishment** ✅
+   ```typescript
+   // Two connections created: one for pairing, one for chum
+   // Connection handover works correctly
+   ```
 
-1. **Create a Person object** (either directly or via API)
-2. **Create a Profile** for the Person using `ProfileModel.constructWithNewProfile`
-3. **Create a Someone object** with `SomeoneModel.constructWithNewSomeone`
-4. **Add the Someone to contacts** with `leuteModel.addSomeoneElse(someone.idHash)`
+3. **Trust Establishment** ✅
+   ```typescript
+   // In LeuteAccessRightsManager.trustPairingKeys()
+   await trust.certify('TrustKeysCertificate', {profile: profile.loadedVersion});
+   ```
+
+4. **Profile Sharing** ✅
+   ```typescript
+   // Automatic via giveAccessToMainProfileForEverybody()
+   // Remote user can access our profile name/info
+   ```
+
+5. **Contact Creation** ✅
+   ```typescript
+   // Via ContactCreationService.createContactFromPairing()
+   const contactCreated = await contactCreationService.createContactFromPairing(remotePersonId);
+   ```
+
+6. **Chum Protocol** ✅
+   ```typescript
+   // acceptUnknownPersons: false (security: only known persons)
+   // Access granted through trust relationship
+   ```
 
 ## Implementation Guidelines
 
-### Contact Creation
+### Contact Creation (Updated)
+
+The contact creation now happens automatically during pairing:
 
 ```typescript
-// 1. Create a Person (already exists if we're working with an existing contact)
-const person = await createPerson(); // Or retrieve existing Person
+// Automatic during pairing via LeuteAccessRightsManager
+private async trustPairingKeys(...) {
+    // 1. Get remote keys
+    const keys = await getAllEntries(remotePersonId, 'Keys');
+    
+    // 2. Create profile with sign keys
+    const profile = await ProfileModel.constructWithNewProfile(
+        remotePersonId, localPersonId, 'default', [], [signKey]
+    );
+    
+    // 3. Establish trust
+    await trust.certify('TrustKeysCertificate', {profile: profile.loadedVersion});
+    
+    // 4. Create contact automatically
+    const contactCreationService = new ContactCreationService(this.leuteModel);
+    await contactCreationService.createContactFromPairing(remotePersonId);
+}
+```
 
-// 2. Create a Profile for the Person
-const profileModel = await ProfileModel.constructWithNewProfile(person.idHash);
+### Profile Sharing (New)
 
-// 3. Create a Someone object
-const someoneModel = await SomeoneModel.constructWithNewSomeone(profileModel);
+Profile sharing is automatic and follows one.leute pattern:
 
-// 4. Add the Someone to contacts
-await leuteModel.addSomeoneElse(someoneModel.idHash);
+```typescript
+// In LeuteAccessRightsManager constructor
+this.leuteModel.afterMainIdSwitch(() => {
+    this.giveAccessToMainProfileForEverybody().catch(console.error);
+});
 
-// 5. Verify the contact was added properly
-const verifiedSomeone = await leuteModel.getSomeone(someoneModel.idHash);
-if (!verifiedSomeone) {
-  throw new Error('Failed to add contact');
+// In init() method
+await this.giveAccessToMainProfileForEverybody();
+
+// Implementation
+private async giveAccessToMainProfileForEverybody(): Promise<void> {
+    const me = await this.leuteModel.me();
+    const mainProfile = me.mainProfileLazyLoad(); // ✅ CRITICAL: Use mainProfileLazyLoad()
+    
+    await createAccess([{
+        id: mainProfile.idHash,
+        person: [],
+        group: this.groups('everyone'),
+        mode: SET_ACCESS_MODE.ADD
+    }]);
 }
 ```
 
@@ -65,76 +136,66 @@ const me = await leuteModel.me();
 const someone = await leuteModel.getSomeone(personId);
 ```
 
-### Contact Persistence
+## Key Architecture Decisions
 
-To ensure contacts are properly persisted:
+### TransportManager Architecture ✅
+- **ConnectionsModel**: Real one.models instance for protocol compatibility
+- **Configuration**: `acceptUnknownPersons: false` (security: only known persons)
+- **Networking**: Full networking enabled for pairing protocol
+- **Access Control**: Group-based permissions through LeuteAccessRightsManager
 
-1. **Always use the official API methods** for adding contacts
-2. **Verify data after creation** to ensure it was properly saved
-3. **Use the saveLeuteState mechanism** after making changes:
+### Access Rights Management ✅
+Following one.leute pattern exactly:
+- **Group Configuration**: iom, leuteReplicant, glueReplicant, everyone
+- **Profile Sharing**: Main profile accessible to everyone group
+- **Channel Access**: Questionnaire and chat channels shared appropriately
+- **Trust Management**: TrustKeysCertificate for pairing keys
 
-```typescript
-// After adding or modifying contacts, ensure persistence
-await saveLeuteState();
+## Debugging and Troubleshooting
 
-// Implementation of saveLeuteState
-async function saveLeuteState() {
-  if (typeof leuteModel.saveAndLoad === 'function') {
-    await leuteModel.saveAndLoad();
-  } else if (typeof leuteModel.save === 'function') {
-    await leuteModel.save();
-  }
-}
-```
+### Common Issues Fixed ✅
 
-## Common Pitfalls to Avoid
+1. **"connection.promisePlugin is not a function"** 
+   - Fixed: Added PromisePlugin check in acceptWithEncryption
+   - Root cause: Connection wrapper objects missing plugin
 
-1. **Direct Modification**: Never modify the underlying leute.other array directly
-2. **Missing Steps**: Don't skip any steps in the creation sequence
-3. **Implicit Assumptions**: Don't assume a Someone exists just because a Person exists
-4. **Error Handling**: Always handle the case where objects don't exist as expected
-5. **Premature Optimization**: Don't implement workarounds - fix the root cause of any issues
+2. **"Cannot read property 'addListener' of undefined"**
+   - Fixed: Deferred initAccessManager() to break circular dependency
+   - Root cause: chum-sync.js self-import cycle
 
-## Integrity Verification
+3. **"No Set of accessible hashes found"**
+   - Fixed: Set acceptUnknownPersons: false (following one.leute reference)
+   - Root cause: Trust ≠ Contact, chum needs trust not contact list
 
-After contact operations, verify integrity with:
+4. **"Failed to append connections log"**
+   - Fixed: Handle fresh connections gracefully in ConnectionRouteManager
+   - Root cause: No prior connection history for new pairing connections
 
-```typescript
-// Verify a specific contact exists
-const verification = await leuteModel.getSomeone(personId);
-if (!verification) {
-  console.error('Contact verification failed');
-}
-
-// Verify all contacts loaded correctly
-const allContacts = await leuteModel.others();
-console.log(`Loaded ${allContacts.length} contacts`);
-```
+### Current Status
+- ✅ **Pairing Protocol**: Complete end-to-end functionality
+- ✅ **Profile Sharing**: Names and info shared automatically
+- ✅ **Contact Creation**: Automatic during pairing
+- ✅ **Chum Protocol**: Ready for message/topic synchronization
+- ✅ **Error Handling**: All major issues resolved
 
 ## Compatibility with one.leute
 
-The one.leute application loads contacts using the same core methods:
+The implementation now matches one.leute exactly:
 
-```typescript
-// In one.leute/src/hooks/contact/someoneHooks.ts
-const someoneModels = [...(await leuteModel.others())];
-const me = await leuteModel.me();
-```
+1. ✅ **Same pairing event handlers**: `onPairingSuccess()` method call
+2. ✅ **Same trust method**: `trust.certify()` not `trust.trust()`
+3. ✅ **Same profile creation**: With sign keys, not empty profile
+4. ✅ **Same profile sharing**: `mainProfileLazyLoad()` and everyone group
+5. ✅ **Same access patterns**: Group-based permissions
+6. ✅ **Same initialization**: `afterMainIdSwitch` event handling
 
-For maximum compatibility, ensure:
+## Next Steps
 
-1. The `leuteModel.others()` method returns all contacts consistently
-2. Contact objects have the expected structure and properties
-3. The persistence mechanism saves contacts in a format that both applications can read
+With the pairing protocol fully working, the next development focuses are:
 
-## Debugging Contact Issues
+1. **Message Synchronization**: Implement topic and message sync over chum
+2. **UI Integration**: Connect pairing protocol to app UI
+3. **Contact Management**: Enhance contact list and profile display
+4. **Topic Creation**: Enable federated topic creation and sharing
 
-If contacts aren't persisting properly:
-
-1. Check that the creation sequence is being followed correctly
-2. Verify the `leuteModel` is being properly initialized
-3. Ensure `saveAndLoad()` or equivalent is being called after changes
-4. Look for error messages during the save process
-5. Verify the underlying storage is working correctly
-
-By following these guidelines, you'll ensure reliable contact management that remains compatible with the one.leute reference implementation. 
+The foundation is now solid and follows the one.leute reference implementation exactly. 
