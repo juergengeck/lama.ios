@@ -17,11 +17,11 @@ interface TransportManagerDependencies {
 
 export class TransportManager {
   private static instance: TransportManager | null = null;
-  
+
   private transports: Map<TransportType, ITransport> = new Map();
   private preferences: TransportPreferences;
   private dependencies: TransportManagerDependencies;
-  
+
   // Events
   public readonly onTransportRegistered = new OEvent<(transport: ITransport) => void>();
   public readonly onTransportUnregistered = new OEvent<(type: TransportType) => void>();
@@ -91,7 +91,7 @@ export class TransportManager {
       try {
         console.log(`🛑 [TransportManager] Shutting down transport: ${type}`);
         if (transport.shutdown) {
-          await transport.shutdown();
+        await transport.shutdown();
         }
       } catch (error) {
         console.error(`❌ [TransportManager] Error shutting down transport ${type}:`, error);

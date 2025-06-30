@@ -19,6 +19,111 @@ The app follows ONE platform's model hierarchy:
   - `Settings`: Application configuration
   - `QuicModel`: QUIC transport and UDP socket management
 
+### Connection Handover and Pairing Protocol
+
+The app implements a sophisticated connection handover mechanism for device pairing through CommServer relay. This system enables secure peer-to-peer connections between devices using invitation URLs.
+
+#### Connection Flow Architecture
+
+The pairing process follows this sequence:
+
+1. **Spare Connection Creation**: Lama creates spare connections to CommServer that wait for handover
+2. **Invitation Generation**: Lama generates invitation URLs containing pairing tokens
+3. **Invitation Acceptance**: edda.one scans/enters the invitation URL
+4. **Connection Handover**: CommServer hands over spare connections to edda.one for pairing
+5. **Pairing Protocol**: Encrypted key exchange and trust establishment
+6. **Chum Sync**: Ongoing data synchronization between paired devices
+
+#### Technical Implementation
+
+**Key Fix: Message Flow Separation**
+
+The critical fix implemented separates the message handling responsibilities:
+
+- **CommunicationServerListener**: Handles connection establishment and handover
+  - Receives `connection_handover` from CommServer
+  - Immediately emits connection for pairing protocol
+  - Does NOT consume `communication_request` messages
+
+- **ConnectionSetup**: Handles pairing protocol
+  - Waits for and processes `communication_request` messages
+  - Performs encrypted key exchange
+  - Establishes secure communication channel
+
+**Previous Issue**: The system was double-consuming `communication_request` messages, causing connections to stall at the pairing phase.
+
+**Solution**: Modified `CommunicationServerListener.js` to emit connections immediately after handover without consuming pairing-specific messages.
+
+#### Person ID Resolution Fix
+
+**Issue**: After successful pairing, connections showed `remotePersonId: '0000000000000000000000000000000000000000000000000000000000000000'` instead of the actual person ID.
+
+**Root Cause**: The `knownPeerMap` in `LeuteConnectionsModule` was not being populated with newly paired peer information because the profile created during pairing had empty contacts instead of including the `OneInstanceEndpoint`.
+
+**Technical Flow**:
+1. `connectionsInfo()` returns `peerInfo ? peerInfo.personId : dummyPersonId` where `dummyPersonId = '0'.repeat(64)`
+2. `knownPeerMap` is populated only in `setupRoutesForOneInstanceEndpoint()` called from `updateCache()`
+3. `updateCache()` calls `findAllOneInstanceEndpointsForOthers()` which searches for endpoints in contact profiles
+4. During pairing, `trustPairingKeys()` created profiles with empty contacts `[]` instead of OneInstanceEndpoint
+5. Without endpoints in profiles, `knownPeerMap` remained empty and returned dummy zeros
+
+**Solution**: Modified `LeuteAccessRightsManager.trustPairingKeys()` to include `OneInstanceEndpoint` in the profile:
+
+```typescript
+const oneInstanceEndpoint = {
+    $type$: 'OneInstanceEndpoint' as const,
+    personId: remotePersonId,
+    url: 'wss://commserver.edda.one',
+    instanceId: _remoteInstanceId,
+    instanceKeys: keys[0],
+    personKeys: keys[0]
+};
+
+const profile = await ProfileModel.constructWithNewProfile(
+    remotePersonId,
+    localPersonId,
+    'default',
+    [oneInstanceEndpoint], // Include OneInstanceEndpoint in contacts
+    [signKey]
+);
+```
+
+**Result**: Now `updateCache()` finds the OneInstanceEndpoint, populates `knownPeerMap`, and `connectionsInfo()` returns the correct person ID.
+
+#### Connection States
+
+1. **Spare Connection State**:
+   ```
+   Connection -> Register -> Authenticate -> Wait for Handover
+   ```
+
+2. **Handover State**:
+   ```
+   Handover Received -> Emit for Pairing -> Ready for Protocol
+   ```
+
+3. **Pairing State**:
+   ```
+   Communication Request -> Key Exchange -> Trust Establishment -> Success
+   ```
+
+#### Error Handling
+
+The system implements graceful handling of interrupted flows:
+
+- **WebSocket Suspension**: Normal app backgrounding doesn't throw errors
+- **Network Changes**: Connection interruptions are logged as normal events
+- **Connection Closure**: Distinguishes between normal suspension and actual errors
+
+#### Debugging and Monitoring
+
+Comprehensive logging is implemented throughout the connection flow:
+
+- **NetworkPlugin**: Logs connection lifecycle events with appropriate severity
+- **CommunicationServerListener**: Traces handover and pairing emission
+- **ConnectionSetup**: Detailed phase-by-phase pairing progress
+- **PairingManager**: Trust establishment and success notifications
+
 ### Platform Implementation
 
 The app integrates with the ONE platform through carefully designed platform-specific implementations:

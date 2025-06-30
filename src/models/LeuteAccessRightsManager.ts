@@ -304,12 +304,22 @@ export default class LeuteAccessRightsManager {
                     key: key.publicSignKey
                 };
 
-                // Create profile with sign keys (following one.leute pattern exactly)
+                // Create profile with sign keys AND OneInstanceEndpoint (following one.leute pattern exactly)
+                // CRITICAL FIX: Include OneInstanceEndpoint so findAllOneInstanceEndpointsForOthers() can find it
+                const oneInstanceEndpoint = {
+                    $type$: 'OneInstanceEndpoint' as const,
+                    personId: remotePersonId,
+                    url: 'wss://commserver.edda.one', // CommServer URL where the peer can be reached
+                    instanceId: _remoteInstanceId,
+                    instanceKeys: keys[0], // Hash of the Keys object
+                    personKeys: keys[0] // Hash of the Keys object (same as instanceKeys for default case)
+                };
+
                 const profile = await ProfileModel.constructWithNewProfile(
                     remotePersonId,
                     localPersonId,
                     'default',
-                    [], // contacts
+                    [oneInstanceEndpoint], // Include OneInstanceEndpoint in contacts
                     [signKey] // signKeys
                 );
 

@@ -6,7 +6,7 @@
 
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import LamaConnectionsModel, { type LamaConnectionsConfig } from '../ConnectionsModel';
+import ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 import type BlacklistModel from '../../BlacklistModel';
 import LeuteAccessRightsManager from '../../LeuteAccessRightsManager';
 import { TransportType, TransportStatus } from '../../../types/transport';
@@ -34,7 +34,7 @@ export default class CommServerManager {
   public status: TransportStatus = TransportStatus.UNINITIALIZED;
   // State tracking
   public isOnline = false;
-  private connectionsModel?: LamaConnectionsModel;
+  private connectionsModel?: InstanceType<typeof ConnectionsModel>;
   private leuteAccessRightsManager?: LeuteAccessRightsManager;
   
   // Dependencies
@@ -54,6 +54,10 @@ export default class CommServerManager {
   public readonly onConnectionClosed = new OEvent<(connectionId: string, reason?: string) => void>();
   public readonly onMessageReceived = new OEvent<(connectionId: string, message: any) => void>();
   public readonly onStatusChanged = new OEvent<(status: TransportStatus) => void>();
+
+  // Debug counter to track init calls
+  private static initCallCount = 0;
+  private initCalled = false;
 
   constructor(
     leuteModel: InstanceType<typeof LeuteModel>, 
@@ -82,15 +86,45 @@ export default class CommServerManager {
    * Initialize - create and set up our own ConnectionsModel
    */
   async init(): Promise<void> {
+    CommServerManager.initCallCount++;
+    console.log(`🚀 [CommServerManager] Initializing transport manager... (Call #${CommServerManager.initCallCount})`);
+    
+    if (this.initCalled) {
+      console.error('❌ [CommServerManager] DUPLICATE INIT CALL DETECTED!');
+      console.error('❌ [CommServerManager] Stack trace:', new Error().stack);
+      throw new Error('CommServerManager.init() called multiple times');
+    }
+    this.initCalled = true;
+    
     console.log('🚀 [CommServerManager] Initializing transport manager...');
     
-    // Create our own ConnectionsModel
-    console.log('🔌 [CommServerManager] Creating ConnectionsModel...');
-    this.connectionsModel = new LamaConnectionsModel(this.leuteModel, this.config);
+    // Create standard one.models ConnectionsModel
+    console.log('🔌 [CommServerManager] Creating standard one.models ConnectionsModel...');
+    console.log('🔍 [DEBUG] About to call new ConnectionsModel() - BEFORE');
+    console.log('🔍 [DEBUG] LeuteModel instance:', !!this.leuteModel);
+    console.log('🔍 [DEBUG] Config object:', this.config);
+    
+    // Use the static import from the top of the file (line 8)
+    console.log('🔍 [DEBUG] Using static ConnectionsModel import');
+    
+    this.connectionsModel = new ConnectionsModel(this.leuteModel, {
+      commServerUrl: this.config.commServerUrl,
+      acceptIncomingConnections: this.config.acceptIncomingConnections,
+      establishOutgoingConnections: this.config.establishOutgoingConnections,
+      allowPairing: this.config.allowPairing,
+      acceptUnknownInstances: this.config.acceptUnknownInstances,
+      acceptUnknownPersons: this.config.acceptUnknownPersons,
+      allowDebugRequests: this.config.allowDebugRequests,
+      pairingTokenExpirationDuration: this.config.pairingTokenExpirationDuration
+    });
+    console.log('🔍 [DEBUG] new ConnectionsModel() completed - AFTER');
+    console.log('🔍 [DEBUG] ConnectionsModel instance created:', !!this.connectionsModel);
     
     // Initialize the ConnectionsModel
     console.log('🔌 [CommServerManager] Initializing ConnectionsModel...');
+    console.log('🔍 [DEBUG] About to call connectionsModel.init() - BEFORE');
     await this.connectionsModel.init(this.blacklistModel.blacklistGroupModel);
+    console.log('🔍 [DEBUG] connectionsModel.init() completed - AFTER');
     
     console.log('✅ [CommServerManager] ConnectionsModel initialized successfully');
     
@@ -122,39 +156,84 @@ export default class CommServerManager {
     // We need to pass the TransportManager instance, but we don't have it here yet
     // This will be set up after CommServerManager is registered with TransportManager
     
-    // Setup connection listeners
-    this.connectionsModel.onConnection.listen((connection: any) => {
-      console.log('🔗 [CommServerManager] New connection received');
-      this.onConnection.emit(connection);
-      this.onConnectionEstablished.emit(connection); // ✅ FIXED: Also emit via onConnectionEstablished for TransportManager
-    });
+    // Debug ConnectionsModel event properties before setting up listeners
+    console.log('🔍 [DEBUG] Checking ConnectionsModel event properties...');
+    console.log('🔍 [DEBUG] connectionsModel exists:', !!this.connectionsModel);
+    console.log('🔍 [DEBUG] onConnectionsChange exists:', !!this.connectionsModel?.onConnectionsChange);
+    console.log('🔍 [DEBUG] onConnectionsChange.listen exists:', !!this.connectionsModel?.onConnectionsChange?.listen);
+    console.log('🔍 [DEBUG] onOnlineStateChange exists:', !!this.connectionsModel?.onOnlineStateChange);
+    console.log('🔍 [DEBUG] onOnlineStateChange.listen exists:', !!this.connectionsModel?.onOnlineStateChange?.listen);
+    console.log('🔍 [DEBUG] onProtocolStart exists:', !!this.connectionsModel?.onProtocolStart);
+    console.log('🔍 [DEBUG] onProtocolStart.listen exists:', !!this.connectionsModel?.onProtocolStart?.listen);
     
-    this.connectionsModel.onOnlineStateChange.listen((isOnline: boolean) => {
-      console.log(`🌐 [CommServerManager] Online state changed: ${isOnline}`);
-      this.isOnline = isOnline;
-      this.onOnlineStateChanged.emit(isOnline);
-    });
-    
-    // Set up chum protocol monitoring
-    if (this.connectionsModel!.onProtocolStart) {
-      this.connectionsModel!.onProtocolStart.listen((
-        initiatedLocally: boolean,
-        localPersonId: string,
-        localInstanceId: string,
-        remotePersonId: string,
-        remoteInstanceId: string,
-        protocol: string
-      ) => {
-        console.log(`🔄 [CommServerManager] Protocol started: ${protocol}`);
-        console.log(`🔄 [CommServerManager]   - initiatedLocally: ${initiatedLocally}`);
-        console.log(`🔄 [CommServerManager]   - localPersonId: ${localPersonId}`);
-        console.log(`🔄 [CommServerManager]   - remotePersonId: ${remotePersonId}`);
-        
-        if (protocol === 'chum') {
-          console.log('🎉 [CommServerManager] ✅ CHUM PROTOCOL STARTED SUCCESSFULLY!');
+    // Set up event listeners - use the correct event names for standard one.models ConnectionsModel
+    if (this.connectionsModel.onConnectionsChange && this.connectionsModel.onConnectionsChange.listen) {
+      console.log('🔍 [DEBUG] Setting up onConnectionsChange listener...');
+      this.connectionsModel.onConnectionsChange.listen(() => {
+        console.log('🔗 [CommServerManager] ⚡️ CONNECTIONS CHANGED');
+        // Get current connections and emit events for new ones
+        const connections = this.connectionsModel?.connectionsInfo();
+        if (connections && Array.isArray(connections)) {
+          connections.forEach((connInfo: any) => {
+            // ✅ FIXED: Use isConnected property instead of accessing connection.state
+            if (connInfo.isConnected) {
+              console.log('🔗 [CommServerManager] ⚡️ ACTIVE CONNECTION:', connInfo.id);
+              console.log('🔗 [CommServerManager] ⚡️ Protocol:', connInfo.protocolName);
+              console.log('🔗 [CommServerManager] ⚡️ Remote Person:', connInfo.remotePersonId);
+              
+              // Create a minimal connection object for the event
+              // Note: The actual connection object is internal to ConnectionsModel
+              const connectionEvent = {
+                id: connInfo.id,
+                protocolName: connInfo.protocolName,
+                isConnected: connInfo.isConnected,
+                remotePersonId: connInfo.remotePersonId,
+                remoteInstanceId: connInfo.remoteInstanceId,
+                localPersonId: connInfo.localPersonId,
+                localInstanceId: connInfo.localInstanceId
+              };
+              
+              // Forward to TransportManager via onConnection (which accepts any)
+              // Note: onConnectionEstablished expects a full Connection object which we don't have access to
+              this.onConnection.emit(connectionEvent);
+            }
+          });
         }
       });
+      console.log('🔍 [DEBUG] onConnectionsChange listener set up successfully');
+    } else {
+      console.error('🔍 [DEBUG] ❌ onConnectionsChange or onConnectionsChange.listen is undefined!');
     }
+
+    if (this.connectionsModel.onOnlineStateChange && this.connectionsModel.onOnlineStateChange.listen) {
+      console.log('🔍 [DEBUG] Setting up onOnlineStateChange listener...');
+      this.connectionsModel.onOnlineStateChange.listen((isOnline: boolean) => {
+        console.log(`🌐 [CommServerManager] Online state changed: ${isOnline}`);
+        this.onOnlineStateChanged.emit(isOnline);
+      });
+      console.log('🔍 [DEBUG] onOnlineStateChange listener set up successfully');
+    } else {
+      console.error('🔍 [DEBUG] ❌ onOnlineStateChange or onOnlineStateChange.listen is undefined!');
+    }
+
+    if (this.connectionsModel.onProtocolStart && this.connectionsModel.onProtocolStart.listen) {
+      console.log('🔍 [DEBUG] Setting up onProtocolStart listener...');
+      this.connectionsModel.onProtocolStart.listen((
+        initiatedLocally: boolean,
+        localPersonId: any,
+        localInstanceId: any,
+        remotePersonId: any,
+        remoteInstanceId: any,
+        protocol: string
+      ) => {
+        console.log(`🚀 [CommServerManager] Protocol started: ${protocol}`);
+      });
+      console.log('🔍 [DEBUG] onProtocolStart listener set up successfully');
+    } else {
+      console.error('🔍 [DEBUG] ❌ onProtocolStart or onProtocolStart.listen is undefined!');
+    }
+
+
     
     this.status = TransportStatus.READY;
     this.onStatusChanged.emit(TransportStatus.READY);
@@ -202,7 +281,7 @@ export default class CommServerManager {
   /**
    * Get the managed ConnectionsModel
    */
-  getConnectionsModel(): LamaConnectionsModel | undefined {
+  getConnectionsModel(): InstanceType<typeof ConnectionsModel> | undefined {
     return this.connectionsModel;
   }
 
@@ -256,8 +335,12 @@ export default class CommServerManager {
       throw new Error('ConnectionsModel not available or pairing not enabled');
     }
     
-    console.log('🔗 [PAIRING_DEBUG] Delegating to ConnectionsModel.pairing.connectUsingInvitation()');
-    return this.connectionsModel.pairing.connectUsingInvitation(invitation);
+        const result = await this.connectionsModel.pairing.connectUsingInvitation(invitation);
+    
+    // After pairing, update the cache so the new peer appears in connectionsInfo()
+    await this.connectionsModel.updateCache();
+    
+    return result;
   }
 
   /**

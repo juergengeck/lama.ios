@@ -8,24 +8,30 @@ import {
   ScrollView,
   Alert,
   BackHandler,
-  Modal
+  Modal,
+  Share
 } from 'react-native';
+import * as Clipboard from 'expo-clipboard';
+import * as Sharing from 'expo-sharing';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { useTheme } from 'react-native-paper';
 import { useTranslation } from 'react-i18next';
 import QRCode from 'react-native-qrcode-svg';
-import * as Clipboard from 'expo-clipboard';
 import { Ionicons } from '@expo/vector-icons';
 import { useModel } from '@src/providers/app/OneProvider';
 import { useNetworkSettings } from '@src/hooks/useNetworkSettings';
+import { Button } from 'react-native-paper';
+import { useInstance } from '@src/providers/app';
+import InviteQRCode from '@src/components/contacts/InviteQRCode';
+import Constants from 'expo-constants';
 
 export default function InviteScreen() {
   const router = useRouter();
   const theme = useTheme();
   const { t } = useTranslation('contacts');
   const { model, initialized } = useModel();
-  const { connections: liveConnections } = useNetworkSettings();
+  const { someoneConnections } = useNetworkSettings();
   const insets = useSafeAreaInsets();
   
   const [inviteUrl, setInviteUrl] = useState<string | null>(null);
@@ -76,26 +82,30 @@ export default function InviteScreen() {
     return () => backHandler.remove();
   }, [isWaitingForConnection, router]);
 
-  // Monitor connection changes to detect when someone connects
+  // Monitor pairing completion to detect when someone successfully pairs
   useEffect(() => {
-    const currentConnectionCount = liveConnections?.length || 0;
+    const currentPairedCount = someoneConnections?.length || 0;
+    
+    console.log('[InviteScreen] Monitoring pairing - current:', currentPairedCount, 'previous:', connectionCount, 'waiting:', isWaitingForConnection);
     
     // On first load, just set the initial count
     if (connectionCount === 0) {
-      setConnectionCount(currentConnectionCount);
+      console.log('[InviteScreen] Setting initial pairing count:', currentPairedCount);
+      setConnectionCount(currentPairedCount);
       return;
     }
     
-    // If we have more connections than before and we're waiting, someone connected
-    if (currentConnectionCount > connectionCount && isWaitingForConnection) {
-      console.log('[InviteScreen] New connection detected:', currentConnectionCount, 'vs', connectionCount);
+    // If we have more paired people than before and we're waiting, someone paired successfully
+    if (currentPairedCount > connectionCount && isWaitingForConnection) {
+      console.log('[InviteScreen] 🎉 NEW PAIRING DETECTED! Count increased from', connectionCount, 'to', currentPairedCount);
       Alert.alert(
-        'Connection Established!',
-        'Someone has successfully connected to you.',
+        'Pairing Successful!',
+        'Someone has successfully paired with you.',
         [
           {
             text: 'OK',
             onPress: () => {
+              console.log('[InviteScreen] User acknowledged pairing, navigating to home');
               setIsWaitingForConnection(false);
               router.replace('/(tabs)/home');
             }
@@ -104,8 +114,8 @@ export default function InviteScreen() {
       );
     }
     
-    setConnectionCount(currentConnectionCount);
-  }, [liveConnections, connectionCount, isWaitingForConnection, router]);
+    setConnectionCount(currentPairedCount);
+  }, [someoneConnections, connectionCount, isWaitingForConnection, router]);
 
   // NOTE: Pairing success is now handled automatically by LeuteAccessRightsManager
   // based on one.leute reference implementation. UI notifications should be 
@@ -142,49 +152,20 @@ export default function InviteScreen() {
   }, [model, isGenerating]);
 
   // Copy invitation to clipboard
-  const copyInvitation = async () => {
-    console.log('[InviteScreen] Copy button pressed, inviteUrl:', inviteUrl ? 'exists' : 'null');
-    
-    if (inviteUrl) {
-      try {
-        // Enhanced debugging for copy issues
-        console.log('[InviteScreen] 🔍 COPY DEBUG - Full URL details:');
-        console.log('  - URL length:', inviteUrl.length);
-        console.log('  - URL starts with:', inviteUrl.substring(0, 50));
-        console.log('  - URL ends with:', inviteUrl.substring(inviteUrl.length - 50));
-        console.log('  - Contains hash (#):', inviteUrl.includes('#'));
-        console.log('  - Hash position:', inviteUrl.indexOf('#'));
-        
-        // Perform the copy operation
-        await Clipboard.setStringAsync(inviteUrl);
-        
-        // Immediately verify what was actually copied
-        const copiedContent = await Clipboard.getStringAsync();
-        console.log('[InviteScreen] 🔍 COPY VERIFICATION:');
-        console.log('  - Copied length:', copiedContent.length);
-        console.log('  - Copied starts with:', copiedContent.substring(0, 50));
-        console.log('  - Copied ends with:', copiedContent.substring(copiedContent.length - 50));
-        console.log('  - Copy matches original:', copiedContent === inviteUrl ? '✅ YES' : '❌ NO');
-        
-        if (copiedContent !== inviteUrl) {
-          console.error('[InviteScreen] ❌ COPY CORRUPTION DETECTED!');
-          console.error('  - Original URL:', inviteUrl);
-          console.error('  - Copied content:', copiedContent);
-          Alert.alert('Copy Warning', 'The copied link may be corrupted. Please try generating a new code.');
-        } else {
-          console.log('[InviteScreen] ✅ Copy verification successful');
-          Alert.alert('Copied!', 'Invitation link copied to clipboard.');
-        }
-        
-      } catch (error) {
-        console.error('[InviteScreen] Failed to copy to clipboard:', error);
-        Alert.alert('Error', 'Failed to copy invitation link.');
-      }
-    } else {
-      console.warn('[InviteScreen] No invitation URL to copy');
+  const copyInvitation = useCallback(async () => {
+    if (!inviteUrl) {
       Alert.alert('Error', 'No invitation link available to copy.');
+      return;
     }
-  };
+
+    try {
+      await Clipboard.setStringAsync(inviteUrl);
+      Alert.alert('Success', 'Invitation link copied to clipboard!');
+    } catch (error) {
+      console.error('Clipboard error:', error);
+      Alert.alert('Error', 'Failed to copy invitation link to clipboard.');
+    }
+  }, [inviteUrl]);
 
   const handleClose = () => {
     if (isWaitingForConnection) {
@@ -253,7 +234,7 @@ export default function InviteScreen() {
           <TouchableOpacity onPress={copyInvitation} style={[styles.copyButton, { borderColor: theme.colors.primary }]}>
             <Ionicons name="copy-outline" size={24} color={theme.colors.primary} />
             <Text style={[styles.copyButtonText, { color: theme.colors.primary }]}>
-              {t('invite.copy_link')}
+              Copy Link
             </Text>
           </TouchableOpacity>
 
@@ -368,10 +349,12 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     paddingHorizontal: 20,
     paddingVertical: 14,
-    flex: 1,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    gap: 8,
     marginTop: 16,
+    minWidth: 120,
   },
   regenerateButtonText: {
     fontSize: 17,

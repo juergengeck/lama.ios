@@ -594,17 +594,14 @@ export async function initModel(auth?: MultiUser, secret?: string): Promise<AppM
   console.log('[initModel] Setting up network state synchronization...');
   try {
     const transportManager = model.getTransportManager();
-    if (transportManager && transportManager.onOnlineStateChanged) {
-      transportManager.onOnlineStateChanged.listen((isOnline) => {
-        console.log(`[AppModel] Network state changed: ${isOnline ? 'Online' : 'Offline'}`);
-        // You can add more logic here to handle network state changes globally
-      });
-      console.log('[initModel] ✅ Network state synchronization set up successfully');
+    if (transportManager) {
+      console.log('[initModel] TransportManager available, but no network state events to subscribe to');
+      console.log('[initModel] Network state will be managed by individual transports');
     } else {
-      console.warn('[initModel] TransportManager not available, skipping network state synchronization');
+      console.warn('[initModel] TransportManager not available');
     }
   } catch (error) {
-    console.error('[initModel] Failed to set up network state synchronization:', error);
+    console.error('[initModel] Failed to access TransportManager:', error);
     // Don't throw - this is not critical for basic functionality
   }
 

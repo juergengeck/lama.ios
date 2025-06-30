@@ -199,7 +199,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
                     acceptIncomingConnections: true,
                     establishOutgoingConnections: true,
                     acceptUnknownInstances: true,
-                    acceptUnknownPersons: true,
+                    acceptUnknownPersons: false,  // ✅ FIXED: Match one.leute security pattern
                     allowDebugRequests: true,
                     pairingTokenExpirationDuration: 60000 * 15
                 }

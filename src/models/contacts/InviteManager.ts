@@ -46,6 +46,94 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
   }
 
   /**
+   * Generate invitation URL with clean, isolated flow
+   * This method creates the invitation URL directly without any intermediate steps
+   * that could interfere with clipboard operations.
+   */
+  async generateCleanInvitationUrl(domainName?: string): Promise<string> {
+    console.log('[InviteManager] 🔧 CLEAN GENERATION: Starting isolated invitation URL generation...');
+    
+    const transportManager = this.appModel.getTransportManager();
+    if (!transportManager) {
+      throw new Error('TransportManager not available');
+    }
+    
+    // Get CommServerManager from TransportManager
+    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+    if (!commServerTransport) {
+        throw new Error('CommServer transport not available');
+    }
+    
+    console.log('[InviteManager] 🔧 CLEAN GENERATION: Creating raw invitation...');
+    const rawInvitation = await commServerTransport.createInvitation();
+    
+    // 🔍 CRITICAL: Log the actual object structure to see what we're dealing with
+    console.log('[InviteManager] 🔍 RAW INVITATION OBJECT ANALYSIS:');
+    console.log('  - Type:', typeof rawInvitation);
+    console.log('  - Constructor:', rawInvitation?.constructor?.name);
+    console.log('  - Keys:', Object.keys(rawInvitation));
+    console.log('  - Own property names:', Object.getOwnPropertyNames(rawInvitation));
+    console.log('  - Prototype:', Object.getPrototypeOf(rawInvitation));
+    console.log('  - JSON stringifiable:', JSON.stringify(rawInvitation));
+    
+    // 🔧 FORCE PLAIN OBJECT EXTRACTION: Extract values explicitly as strings
+    const token = String(rawInvitation.token || '');
+    const publicKey = String(rawInvitation.publicKey || '');
+    const url = String(rawInvitation.url || '');
+    
+    console.log('[InviteManager] 🔧 EXTRACTED VALUES:');
+    console.log('  - Token type:', typeof token, 'length:', token.length);
+    console.log('  - PublicKey type:', typeof publicKey, 'length:', publicKey.length);
+    console.log('  - URL type:', typeof url, 'length:', url.length);
+    
+    // Validate required fields
+    if (!token || !publicKey || !url) {
+      throw new Error(`Invalid invitation data: missing required fields - token:${!!token} publicKey:${!!publicKey} url:${!!url}`);
+    }
+    
+    console.log('[InviteManager] 🔧 CLEAN GENERATION: Building invitation URL...');
+    
+    // Create invitation data object as PLAIN object (not from one.models)
+    const invitationData = {
+      token: token,
+      publicKey: publicKey,
+      url: url
+    };
+    
+    // 🔍 VERIFY PLAIN OBJECT: Log the plain object we created
+    console.log('[InviteManager] 🔍 PLAIN INVITATION DATA:');
+    console.log('  - Type:', typeof invitationData);
+    console.log('  - Constructor:', invitationData?.constructor?.name);
+    console.log('  - Keys:', Object.keys(invitationData));
+    console.log('  - JSON:', JSON.stringify(invitationData));
+    
+    // Serialize and encode the data
+    const serializedData = JSON.stringify(invitationData);
+    const encodedData = encodeURIComponent(serializedData);
+    
+    console.log('[InviteManager] 🔍 SERIALIZATION:');
+    console.log('  - Serialized length:', serializedData.length);
+    console.log('  - Encoded length:', encodedData.length);
+    console.log('  - Serialized preview:', serializedData.substring(0, 100));
+    
+    // Get domain
+    const finalDomain = domainName || this.getEddaDomainFromSettings();
+    
+    // Construct the complete URL as a plain string
+    const completeUrl = `https://${finalDomain}/invites/invitePartner/?invited=true/#${encodedData}`;
+    
+    // 🔍 FINAL URL VERIFICATION: Ensure it's a plain string
+    console.log('[InviteManager] 🔧 FINAL URL VERIFICATION:');
+    console.log('  - URL type:', typeof completeUrl);
+    console.log('  - URL constructor:', completeUrl?.constructor?.name);
+    console.log('  - URL length:', completeUrl.length);
+    console.log('  - URL preview:', completeUrl.substring(0, 100) + '...');
+    
+    // Return a guaranteed plain string
+    return String(completeUrl);
+  }
+
+  /**
    * Generate invitation URL
    */
   async generateInvitationUrl(domainName?: string): Promise<string> {

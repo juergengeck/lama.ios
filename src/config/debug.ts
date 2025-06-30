@@ -142,6 +142,9 @@ export function setupDebugLogging(): void {
   // CRITICAL: Force one.models internal logging to be visible
   forceOneModelsLogging();
   
+  // Subscribe to one.models MessageBus for enhanced debug
+  subscribeToMessageBus();
+  
   // Set environment variables for debugging
   process.env.DEBUG = [
     'chum:*',
@@ -713,6 +716,227 @@ export function addGlobalDebugFunctions() {
 
     // Add the new API inspection function
     (global as any).inspectConnectionsModelAPI = inspectConnectionsModelAPI;
+    (global as any).tracePairingFlow = tracePairingFlow;
+
+    // Add simple clipboard test
+    (global as any).testClipboard = async () => {
+        console.log('🧪 [CLIPBOARD_TEST] Testing basic clipboard functionality...');
+        
+        try {
+            const Clipboard = await import('expo-clipboard');
+            
+            // Test 1: Simple string
+            console.log('🧪 [CLIPBOARD_TEST] Test 1: Writing simple string...');
+            await Clipboard.setStringAsync('hello world');
+            
+            const result1 = await Clipboard.getStringAsync();
+            console.log('🧪 [CLIPBOARD_TEST] Test 1 result:', result1);
+            console.log('🧪 [CLIPBOARD_TEST] Test 1 success:', result1 === 'hello world');
+            
+            // Test 2: URL-like string
+            console.log('🧪 [CLIPBOARD_TEST] Test 2: Writing URL-like string...');
+            const testUrl = 'https://edda.one/invite#test123';
+            await Clipboard.setStringAsync(testUrl);
+            
+            const result2 = await Clipboard.getStringAsync();
+            console.log('🧪 [CLIPBOARD_TEST] Test 2 result:', result2);
+            console.log('🧪 [CLIPBOARD_TEST] Test 2 success:', result2 === testUrl);
+            
+            // Test 3: Clear clipboard
+            console.log('🧪 [CLIPBOARD_TEST] Test 3: Clearing clipboard...');
+            await Clipboard.setStringAsync('');
+            
+            const result3 = await Clipboard.getStringAsync();
+            console.log('🧪 [CLIPBOARD_TEST] Test 3 result length:', result3.length);
+            console.log('🧪 [CLIPBOARD_TEST] Test 3 success:', result3.length === 0);
+            
+            console.log('✅ [CLIPBOARD_TEST] All tests completed');
+            
+        } catch (error) {
+            console.error('❌ [CLIPBOARD_TEST] Test failed:', error);
+        }
+    };
+
+    // Test raw invitation data
+    (global as any).testRawInvitation = async () => {
+        console.log('🧪 [RAW_INVITATION_TEST] Testing raw invitation data...');
+        
+        try {
+            const { ModelService } = await import('../services/ModelService');
+            const appModel = ModelService.getModel();
+            
+            if (!appModel) {
+                console.log('❌ [RAW_INVITATION_TEST] AppModel not available');
+                return;
+            }
+            
+            const transportManager = appModel.getTransportManager();
+            if (!transportManager) {
+                console.log('❌ [RAW_INVITATION_TEST] TransportManager not available');
+                return;
+            }
+            
+            const { TransportType } = await import('../types/transport');
+            const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+            if (!commServerTransport) {
+                console.log('❌ [RAW_INVITATION_TEST] CommServer transport not available');
+                return;
+            }
+            
+            console.log('🧪 [RAW_INVITATION_TEST] Getting raw invitation data...');
+            const rawInvitation = await commServerTransport.createInvitation();
+            
+            console.log('🧪 [RAW_INVITATION_TEST] Raw invitation data:');
+            console.log('  - Token:', rawInvitation.token);
+            console.log('  - PublicKey:', rawInvitation.publicKey);
+            console.log('  - URL:', rawInvitation.url);
+            console.log('  - Token length:', rawInvitation.token?.length || 0);
+            console.log('  - PublicKey length:', rawInvitation.publicKey?.length || 0);
+            
+            // Log raw data components separately (no combined format)
+            console.log('🧪 [RAW_INVITATION_TEST] Raw components available for analysis');
+            
+            // Test InviteManager URL generation
+            console.log('🧪 [RAW_INVITATION_TEST] Testing InviteManager URL generation...');
+            const inviteUrl = await appModel.inviteManager.generateInvitationUrl();
+            console.log('🧪 [RAW_INVITATION_TEST] InviteManager URL:', inviteUrl);
+            
+        } catch (error) {
+            console.error('❌ [RAW_INVITATION_TEST] Test failed:', error);
+        }
+    };
+
+    // Add initialization state diagnostic
+    (global as any).checkInitState = () => {
+        console.log('🔍 [INIT_CHECK] Checking initialization state...');
+        
+        try {
+            const { ModelService } = require('../services/ModelService');
+            const appModel = ModelService.getModel();
+            
+            console.log('📊 [INIT_CHECK] AppModel Status:');
+            console.log('  - AppModel exists:', !!appModel);
+            console.log('  - AppModel state:', appModel?.currentState || 'unknown');
+            console.log('  - AppModel initialized:', appModel?.isInitialized || false);
+            
+            if (appModel) {
+                console.log('📊 [INIT_CHECK] Component Status:');
+                console.log('  - LeuteModel:', !!appModel.leuteModel);
+                console.log('  - ChannelManager:', !!appModel.channelManager);
+                console.log('  - TransportManager:', !!appModel.getTransportManager());
+                console.log('  - InviteManager:', !!appModel.inviteManager);
+                console.log('  - EveryoneGroup:', !!appModel.everyoneGroup);
+                
+                const transportManager = appModel.getTransportManager();
+                if (transportManager) {
+                    console.log('📊 [INIT_CHECK] TransportManager Status:');
+                    const { TransportType } = require('../types/transport');
+                    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+                    console.log('  - CommServer transport:', !!commServerTransport);
+                    
+                    if (commServerTransport) {
+                        console.log('  - CommServer transport type:', typeof commServerTransport);
+                        console.log('  - CommServer createInvitation method:', typeof commServerTransport.createInvitation);
+                    }
+                }
+                
+                if (appModel.inviteManager) {
+                    console.log('📊 [INIT_CHECK] InviteManager Status:');
+                    console.log('  - InviteManager state:', appModel.inviteManager.currentState || 'unknown');
+                    console.log('  - generateInvitationUrl method:', typeof appModel.inviteManager.generateInvitationUrl);
+                }
+            }
+            
+        } catch (error) {
+            console.error('❌ [INIT_CHECK] Check failed:', error);
+        }
+    };
+
+    // Add quick invitation test
+    (global as any).quickInviteTest = async () => {
+        console.log('🚀 [QUICK_INVITE] Testing invitation generation...');
+        
+        try {
+            const { ModelService } = await import('../services/ModelService');
+            const appModel = ModelService.getModel();
+            
+            if (!appModel) {
+                console.log('❌ [QUICK_INVITE] AppModel not available');
+                return;
+            }
+            
+            if (appModel.currentState !== 'Initialised') {
+                console.log(`❌ [QUICK_INVITE] AppModel not initialized (state: ${appModel.currentState})`);
+                return;
+            }
+            
+            if (!appModel.inviteManager) {
+                console.log('❌ [QUICK_INVITE] InviteManager not available');
+                return;
+            }
+            
+            console.log('🚀 [QUICK_INVITE] Generating invitation URL...');
+            const inviteUrl = await appModel.inviteManager.generateInvitationUrl();
+            
+            console.log('✅ [QUICK_INVITE] Success!');
+            console.log('  - URL length:', inviteUrl.length);
+            console.log('  - URL preview:', inviteUrl.substring(0, 100) + '...');
+            console.log('  - Contains edda.one:', inviteUrl.includes('edda.one'));
+            console.log('  - Full URL:', inviteUrl);
+            
+            // Test clipboard
+            const Clipboard = await import('expo-clipboard');
+            await Clipboard.setStringAsync(inviteUrl);
+            console.log('✅ [QUICK_INVITE] URL copied to clipboard');
+            
+        } catch (error) {
+            console.error('❌ [QUICK_INVITE] Test failed:', error);
+            console.error('❌ [QUICK_INVITE] Error details:', {
+                name: error instanceof Error ? error.name : 'Unknown',
+                message: error instanceof Error ? error.message : String(error),
+                stack: error instanceof Error ? error.stack : undefined
+            });
+        }
+    };
+
+    // Add simple expo-clipboard test
+    (global as any).testExpoClipboard = async () => {
+        console.log('🧪 [EXPO_CLIPBOARD_TEST] Testing expo-clipboard functionality...');
+        
+        try {
+            const Clipboard = await import('expo-clipboard');
+            
+            // Test 1: Simple string
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 1: Writing simple string...');
+            await Clipboard.setStringAsync('test123');
+            
+            const result1 = await Clipboard.getStringAsync();
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 1 result:', result1);
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 1 success:', result1 === 'test123');
+            
+            // Test 2: URL-like string
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 2: Writing URL...');
+            const testUrl = 'https://example.com/test?param=value';
+            await Clipboard.setStringAsync(testUrl);
+            
+            const result2 = await Clipboard.getStringAsync();
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 2 result:', result2);
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 2 success:', result2 === testUrl);
+            
+            // Test 3: Empty string
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 3: Writing empty string...');
+            await Clipboard.setStringAsync('');
+            
+            const result3 = await Clipboard.getStringAsync();
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 3 result:', result3);
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 3 success:', result3 === '');
+            
+            console.log('🧪 [EXPO_CLIPBOARD_TEST] ✅ All tests completed');
+            
+        } catch (error) {
+            console.error('🧪 [EXPO_CLIPBOARD_TEST] ❌ Error:', error);
+        }
+    };
 
     console.log('[DEBUG] ✅ Global debug functions added:');
     console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - inspectPairing() - inspect ConnectionsModel configuration');
@@ -721,6 +945,12 @@ export function addGlobalDebugFunctions() {
     console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - await testLamaToEddaPairing() - test lama → edda invitation creation');
     console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - await testBothPairingDirections() - comprehensive pairing test');
     console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - inspectConnectionsModelAPI() - inspect actual ConnectionsModel API methods');
+    console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - tracePairingFlow() - detailed trace of pairing routing and state');
+    console.log('🔍 [DIAGNOSTICS]                      - checkInitState() - check component initialization status');
+    console.log('🚀 [QUICK_TEST]                       - await quickInviteTest() - quick invitation generation test');
+    console.log('🧪 [RAW_TEST]                         - await testRawInvitation() - test raw invitation data');
+    console.log('🧪 [CLIPBOARD_TEST]                     - await testClipboard() - test basic clipboard functionality');
+    console.log('🧪 [EXPO_CLIPBOARD_TEST]                 - await testExpoClipboard() - test expo-clipboard functionality');
     
   } catch (e) {
     console.warn('[DEBUG] Could not add global debug functions:', e);
@@ -1035,12 +1265,20 @@ export function inspectConnectionsModelAPI() {
     }
 }
 
+// Global flag to prevent double-interception
+let messageBusInterceptionSetup = false;
+
 /**
  * CRITICAL: Force one.models MessageBus logs to be visible
  * The issue is that one.models uses MessageBus.send('log', ...) internally
  * but these logs are not appearing in our console
  */
 export function forceOneModelsLogging(): void {
+  if (messageBusInterceptionSetup) {
+    console.log('🔧 [ONE_MODELS_LOGGING] MessageBus interception already set up, skipping...');
+    return;
+  }
+  
   console.log('🔧 [ONE_MODELS_LOGGING] Forcing one.models internal logging to be visible...');
   
   try {
@@ -1060,15 +1298,19 @@ export function forceOneModelsLogging(): void {
         // Intercept the send method
         const originalSend = messageBus.send;
         messageBus.send = function(type, ...args) {
-          // Check if this is from LamaConnectionsModel to avoid duplication
-          const isLamaConnectionsLog = (name === 'LamaConnectionsModel') || 
-            (args.length > 0 && typeof args[0] === 'string' && args[0].includes('[LamaConnectionsModel]'));
-          
-          // Only log if it's not from LamaConnectionsModel (to prevent duplication)
-          if (!isLamaConnectionsLog) {
-            if (type === 'log') {
+          // Log all one.models internal messages with enhanced routing debug
+          if (type === 'log') {
+            // Enhanced routing debug for critical routing decisions
+            if (name === 'LeuteConnectionsModule' || name === 'IncomingConnectionManager' || name === 'ConnectionRouteManager') {
+              console.log(`🔥 [ONE_MODELS_ROUTING] [${name}]`, ...args);
+            } else {
               console.log(`🔥 [ONE_MODELS_INTERNAL] [${name}]`, ...args);
-            } else if (type === 'debug') {
+            }
+          } else if (type === 'debug') {
+            // Enhanced routing debug for critical routing decisions
+            if (name === 'LeuteConnectionsModule' || name === 'IncomingConnectionManager' || name === 'ConnectionRouteManager') {
+              console.log(`🐛 [ONE_MODELS_ROUTING_DEBUG] [${name}]`, ...args);
+            } else {
               console.log(`🐛 [ONE_MODELS_DEBUG] [${name}]`, ...args);
             }
           }
@@ -1080,6 +1322,7 @@ export function forceOneModelsLogging(): void {
         return messageBus;
       };
       
+      messageBusInterceptionSetup = true;
       console.log('✅ [ONE_MODELS_LOGGING] Global MessageBus interception set up successfully');
     } else {
       console.log('❌ [ONE_MODELS_LOGGING] createMessageBus not found or not a function');
@@ -1089,5 +1332,80 @@ export function forceOneModelsLogging(): void {
   }
 }
 
-// Call the function immediately when this module loads
-forceOneModelsLogging(); 
+/**
+ * Enhanced debug function to trace pairing flow in detail
+ */
+export function tracePairingFlow() {
+  console.log('🔍 [PAIRING_TRACE] Starting detailed pairing flow trace...');
+  
+  try {
+    const { getAppModelInstance } = require('../models/AppModel');
+    const appModel = getAppModelInstance();
+    if (!appModel) {
+      console.log('❌ [PAIRING_TRACE] AppModel not available');
+      return;
+    }
+
+    const connectionsModel = appModel.connections;
+    if (!connectionsModel) {
+      console.log('❌ [PAIRING_TRACE] No ConnectionsModel found');
+      return;
+    }
+
+    // Check current routing configuration
+    console.log('🔍 [PAIRING_TRACE] Checking routing configuration...');
+    if (connectionsModel.leuteConnectionsModule) {
+      console.log('  - LeuteConnectionsModule exists:', !!connectionsModel.leuteConnectionsModule);
+      
+      if (connectionsModel.leuteConnectionsModule.connectionRouteManager) {
+        console.log('  - ConnectionRouteManager exists:', !!connectionsModel.leuteConnectionsModule.connectionRouteManager);
+        
+        // Check route groups
+        if (connectionsModel.leuteConnectionsModule.connectionRouteManager.incomingRoutes) {
+          console.log('  - Incoming routes:', Object.keys(connectionsModel.leuteConnectionsModule.connectionRouteManager.incomingRoutes));
+        }
+        
+        if (connectionsModel.leuteConnectionsModule.connectionRouteManager.outgoingRoutes) {
+          console.log('  - Outgoing routes:', Object.keys(connectionsModel.leuteConnectionsModule.connectionRouteManager.outgoingRoutes));
+        }
+      }
+    }
+    
+    // Check pairing manager state
+    console.log('🔍 [PAIRING_TRACE] Checking pairing manager state...');
+    if (connectionsModel.pairing) {
+      console.log('  - Pairing manager exists:', !!connectionsModel.pairing);
+      
+      if (connectionsModel.pairing.activeInvitations) {
+        console.log('  - Active invitations count:', connectionsModel.pairing.activeInvitations.size);
+        
+        // Log active invitations
+        for (const [token, invitation] of connectionsModel.pairing.activeInvitations) {
+          console.log(`    - Token: ${token.substring(0, 10)}...`);
+          console.log(`    - Public Key: ${invitation.publicKey?.substring(0, 10)}...`);
+          console.log(`    - Expires: ${invitation.expirationTime}`);
+        }
+      }
+    }
+    
+    // Check connection info
+    console.log('🔍 [PAIRING_TRACE] Checking current connections...');
+    const connections = connectionsModel.connectionsInfo();
+    console.log('  - Total connections:', connections.length);
+    
+    connections.forEach((conn, index) => {
+      console.log(`    Connection ${index + 1}:`);
+      console.log(`      - ID: ${conn.id}`);
+      console.log(`      - Connected: ${conn.isConnected}`);
+      console.log(`      - Protocol: ${conn.protocolName}`);
+      console.log(`      - Remote Person: ${conn.remotePersonId?.substring(0, 10)}...`);
+    });
+    
+    console.log('✅ [PAIRING_TRACE] Pairing flow trace completed');
+    
+  } catch (error: any) {
+    console.log('❌ [PAIRING_TRACE] Trace failed:', error.message);
+  }
+}
+
+// Note: forceOneModelsLogging() is called from setupDebugLogging() - no need to call it here 
