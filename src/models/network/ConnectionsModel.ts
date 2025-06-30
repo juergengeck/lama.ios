@@ -6,13 +6,13 @@
  */
 
 import { MessageBusObj as MessageBus } from '@refinio/one.core/lib/message-bus.js';
-import { getDefaultKeys } from '@refinio/one.core/lib/keychain/keychain.js';
+import { getDefaultKeys, createCryptoApiFromDefaultKeys } from '@refinio/one.core/lib/keychain/keychain.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import { Person, Instance } from '@refinio/one.core/lib/recipes.js';
-
-// one.models imports  
+import { hexToUint8Array, uint8arrayToHexString } from '@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js';
+import { ensurePublicKey } from '@refinio/one.core/lib/crypto/encryption.js';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { Person, Instance } from '@refinio/one.core/lib/recipes.js';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import type GroupModel from '@refinio/one.models/lib/models/Leute/GroupModel';
 
@@ -72,10 +72,12 @@ export default class LamaConnectionsModel {
     protocol: string
   ) => void>();
   public readonly onPairingSuccess = new OEvent<(
+    initiatedLocally: boolean,
     localPersonId: SHA256IdHash<Person>,
     localInstanceId: SHA256IdHash<Instance>,
     remotePersonId: SHA256IdHash<Person>,
-    remoteInstanceId: SHA256IdHash<Instance>
+    remoteInstanceId: SHA256IdHash<Instance>,
+    token: string
   ) => void>();
 
   // Dependencies
@@ -101,7 +103,7 @@ export default class LamaConnectionsModel {
     acceptInvitation: this.acceptInvitation.bind(this),
     invalidateInvitation: this.invalidateInvitation.bind(this),
     invalidateAllInvitations: this.invalidateAllInvitations.bind(this),
-    onPairingSuccess: this.onPairingSuccess.listen.bind(this.onPairingSuccess)
+    onPairingSuccess: (callback: any) => this.onPairingSuccess.listen(callback)
   };
 
   constructor(leuteModel: InstanceType<typeof LeuteModel>, config: LamaConnectionsConfig) {
@@ -169,10 +171,8 @@ export default class LamaConnectionsModel {
    * Register with CommServer for incoming connections
    */
   private async registerWithCommServer(): Promise<void> {
-    // Get my public key for registration
+    // Get my public key for registration using static imports
     const personId = await this.leuteModel.myMainIdentity();
-    const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain');
-    const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects');
     
     const keysHash = await getDefaultKeys(personId);
     const keys = await getObject(keysHash);
@@ -311,56 +311,55 @@ export default class LamaConnectionsModel {
   }
 
   /**
-   * Create a proper Connection object from the handed-over WebSocket
+   * Create a proper Connection object from the handed-over WebSocket and route to appropriate protocol
    */
   private async createConnectionFromHandover(ws: WebSocket): Promise<void> {
     console.log('🔧 [LamaConnectionsModel] Creating Connection object from handed-over WebSocket');
     
     try {
-      // CRITICAL: Remove our message handler before creating Connection object
-      // This prevents conflicts between our handler and the Connection's plugins
+      // CRITICAL: Remove ALL event listeners from WebSocket before creating Connection object
+      // This prevents conflicts between our handlers and the Connection's plugins
       if (this._mainMessageHandler) {
         console.log('🔧 [LamaConnectionsModel] Removing main message handler from WebSocket');
         ws.removeEventListener('message', this._mainMessageHandler);
         this._mainMessageHandler = undefined;
       }
       
+      // CRITICAL: Also remove other event handlers to prevent duplication
+      console.log('🔧 [LamaConnectionsModel] Removing all other event handlers from WebSocket');
+      ws.onopen = null;
+      ws.onclose = null;
+      ws.onerror = null;
+      ws.onmessage = null;
+      
       // Import required classes
       const { default: Connection } = await import('@refinio/one.models/lib/misc/Connection/Connection');
+      const { default: PromisePlugin } = await import('@refinio/one.models/lib/misc/Connection/plugins/PromisePlugin');
       
       // Create Connection with the handed-over WebSocket
-      // Connection constructor automatically adds WebSocketPlugin, StatisticsPlugin, and NetworkPlugin
+      // Connection constructor automatically adds WebSocketPlugin and StatisticsPlugin
       const connection = new Connection(ws);
       
-      console.log('🎉 [LamaConnectionsModel] Connection object created - emitting onConnection');
+      // Add PromisePlugin which is required for identity exchange protocols
+      connection.addPlugin(new PromisePlugin());
       
-      // Emit the connection for other listeners
+      console.log('🎉 [LamaConnectionsModel] Connection object created successfully');
+      
+      // ✅ CRITICAL FIX: Route connection through one.models pairing protocol
+      // Don't try to handle identity exchange ourselves - let one.models do it
+      console.log('🤝 [LamaConnectionsModel] Connection is ready for chum protocol (CommServer handled handshake)');
+      
+      // Store the connection
+      this._connections.set(connection.id.toString(), connection);
+      
+      // Emit the connection directly for LeuteAccessRightsManager to handle the pairing protocol
+      console.log('📡 [LamaConnectionsModel] Emitting connection for chum protocol handling');
       this.onConnection.emit(connection);
       
-      // 🔥 CRITICAL FIX: Start the actual pairing protocol instead of just emitting success
-      await this.startPairingProtocol(connection);
+      console.log('✅ [LamaConnectionsModel] Connection successfully handed over for chum protocol');
       
     } catch (error) {
       console.error('❌ [LamaConnectionsModel] Error creating Connection object:', error);
-    }
-  }
-
-  /**
-   * Start the pairing protocol for an incoming connection
-   */
-  private async startPairingProtocol(connection: any): Promise<void> {
-    console.log('🤝 [LamaConnectionsModel] Connection handed over - letting Connection handle its own protocol');
-    
-    try {
-      // Don't interfere with the Connection's internal protocol
-      // The Connection object expects to handle its own message flow after handover
-      // Our custom pairing messages were conflicting with its expected protocol
-      
-      console.log('🎉 [LamaConnectionsModel] Connection ready - protocol will be handled internally');
-      
-    } catch (error) {
-      console.error('❌ [LamaConnectionsModel] Error in connection setup:', error);
-      connection.close(error instanceof Error ? error.toString() : String(error));
     }
   }
 
@@ -478,7 +477,7 @@ export default class LamaConnectionsModel {
               const localInstanceId = await this.leuteModel.myMainInstanceId();
               
               // Emit pairing success event
-              this.onPairingSuccess.emit(localPersonId, localInstanceId, remotePersonId, remoteInstanceId);
+              this.onPairingSuccess.emit(true, localPersonId, localInstanceId, remotePersonId, remoteInstanceId, invitation.token);
               
               clearTimeout(timeout);
               ws.close();
@@ -532,7 +531,7 @@ export default class LamaConnectionsModel {
     try {
       // Emit pairing success with real IDs
       console.log('🎉 [LamaConnectionsModel] Emitting onPairingSuccess with real identities');
-      this.onPairingSuccess.emit(localPersonId, localInstanceId, remotePersonId, remoteInstanceId);
+      this.onPairingSuccess.emit(false, localPersonId, localInstanceId, remotePersonId, remoteInstanceId, '');
       
       console.log('🎉 [LamaConnectionsModel] Pairing accepted successfully');
       
@@ -687,11 +686,6 @@ export default class LamaConnectionsModel {
     console.log('🔐 [LamaConnectionsModel] Processing authentication challenge');
     
     try {
-      // Import crypto functions
-      const { hexToUint8Array, uint8arrayToHexString } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string');
-      const { ensurePublicKey } = await import('@refinio/one.core/lib/crypto/encryption');
-      const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain');
-      
       // Get person ID
       const personId = await this.leuteModel.myMainIdentity();
       
@@ -741,5 +735,258 @@ export default class LamaConnectionsModel {
     
     // Authentication completed successfully
     console.log('✅ [LamaConnectionsModel] CommServer registration completed');
+  }
+
+  /**
+   * Start the chum protocol for a connection with known identities
+   */
+  private async startChumProtocolForConnection(
+    connection: any,
+    localPersonId: SHA256IdHash<Person>,
+    localInstanceId: SHA256IdHash<Instance>,
+    remotePersonId: SHA256IdHash<Person>,
+    remoteInstanceId: SHA256IdHash<Instance>,
+    initiatedLocally: boolean = false
+  ): Promise<void> {
+    console.log('🔄 [LamaConnectionsModel] Starting chum protocol...');
+    console.log(`🔄 [LamaConnectionsModel]   - localPersonId: ${localPersonId}`);
+    console.log(`🔄 [LamaConnectionsModel]   - remotePersonId: ${remotePersonId}`);
+    
+    try {
+      // Emit protocol start event
+      this.onProtocolStart.emit(
+        initiatedLocally,
+        localPersonId,
+        localInstanceId,
+        remotePersonId,
+        remoteInstanceId,
+        'chum'
+      );
+      
+      // Import chum creation functions dynamically
+      const { createChum } = await import('@refinio/one.core/lib/chum-sync.js');
+      const { createWebsocketPromisifier } = await import('@refinio/one.core/lib/websocket-promisifier.js');
+      const { getIdObject } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
+      
+      console.log('🔄 [LamaConnectionsModel] Sending synchronisation message...');
+      
+      // Send synchronisation message like the standard implementation
+      connection.send('synchronisation');
+      await connection.promisePlugin().waitForMessage();
+      connection.removePlugin('promise');
+      
+      console.log('🔄 [LamaConnectionsModel] Creating chum connection...');
+      
+      // Create websocket promisifier API
+      const websocketPromisifierAPI = createWebsocketPromisifier(connection);
+      
+      // Get instance names for logging
+      const localInstanceName = (await getIdObject(localInstanceId)).name;
+      const remoteInstanceName = (await getIdObject(remoteInstanceId)).name;
+      
+      console.log('🔄 [LamaConnectionsModel] Starting chum sync...');
+      
+      // Create and start chum sync
+      await createChum({
+        connection: websocketPromisifierAPI,
+        localPersonId,
+        remotePersonId,
+        chumName: 'comm_server', // Connection route group name
+        localInstanceName,
+        remoteInstanceName,
+        keepRunning: true,
+        disableImporter: this.config.noImport || false,
+        disableExporter: this.config.noExport || false
+      }).promise;
+      
+      console.log('🎉 [LamaConnectionsModel] ✅ CHUM PROTOCOL STARTED SUCCESSFULLY!');
+      
+    } catch (error) {
+      console.error('❌ [LamaConnectionsModel] Failed to start chum protocol:', error);
+      throw error;
+    }
+  }
+
+  /**
+   * Accept connection via catch-all (handles unknown connections for pairing)
+   * Copied from LeuteConnectionsModule.acceptConnectionViaCatchAll
+   */
+  private async acceptConnectionViaCatchAll(
+    conn: any,
+    localPublicKey: any,
+    remotePublicKey: any,
+    connectionRoutesGroupName: string,
+    initiatedLocally: boolean
+  ): Promise<void> {
+    console.log(`🔗 [LamaConnectionsModel] acceptConnectionViaCatchAll - route: ${connectionRoutesGroupName}`);
+    
+    try {
+      // Import the identity exchange protocols
+      const { verifyAndExchangePersonId } = await import('@refinio/one.models/lib/misc/ConnectionEstablishment/protocols/ExchangePersonIds');
+      const { exchangeInstanceIdObjects } = await import('@refinio/one.models/lib/misc/ConnectionEstablishment/protocols/ExchangeInstanceIds');
+      
+      // Get our identity information
+      const localPersonId = await this.leuteModel.myMainIdentity();
+      const mainInstance = await this.leuteModel.getMyMainInstance();
+      const localInstanceId = mainInstance.instanceId;
+      
+      console.log('🤝 [LamaConnectionsModel] Exchanging person IDs...');
+      const personInfo = await verifyAndExchangePersonId(
+        this.leuteModel,
+        conn,
+        localPersonId,
+        initiatedLocally,
+        undefined // No expected remote person ID for pairing
+      );
+      
+      console.log('🏢 [LamaConnectionsModel] Exchanging instance IDs...');
+      const instanceInfo = await exchangeInstanceIdObjects(conn, localInstanceId);
+      
+      console.log('✅ [LamaConnectionsModel] Identity exchange completed');
+      
+      // Route to the appropriate protocol with real identity information
+      await this.onUnknownConnection(
+        conn,
+        localPersonId,
+        localInstanceId,
+        personInfo.personId, // This is the remote person ID
+        instanceInfo.remoteInstanceId,
+        initiatedLocally,
+        connectionRoutesGroupName
+      );
+      
+    } catch (error) {
+      console.error('❌ [LamaConnectionsModel] Error in acceptConnectionViaCatchAll:', error);
+      conn.close(error instanceof Error ? error.message : String(error));
+      throw error;
+    }
+  }
+
+  /**
+   * This function is called whenever a connection with a known instance was established
+   *
+   * @param conn
+   * @param localPersonId
+   * @param localInstanceId
+   * @param remotePersonId
+   * @param remoteInstanceId
+   * @param initiatedLocally
+   * @param connectionRoutesGroupName
+   */
+  private async onKnownConnection(
+    conn: any,
+    localPersonId: SHA256IdHash<Person>,
+    localInstanceId: SHA256IdHash<Instance>,
+    remotePersonId: SHA256IdHash<Person>,
+    remoteInstanceId: SHA256IdHash<Instance>,
+    initiatedLocally: boolean,
+    connectionRoutesGroupName: string
+  ): Promise<void> {
+    console.log(`🔗 [LamaConnectionsModel] onKnownConnection - route: ${connectionRoutesGroupName}`);
+
+    try {
+      if (connectionRoutesGroupName === 'chum') {
+        console.log('🔄 [LamaConnectionsModel] Starting chum protocol for known connection');
+        await this.startChumProtocolForConnection(
+          conn,
+          localPersonId,
+          localInstanceId,
+          remotePersonId,
+          remoteInstanceId,
+          initiatedLocally
+        );
+      } else if (connectionRoutesGroupName === 'pairing') {
+        console.log('🤝 [LamaConnectionsModel] Starting pairing protocol for known connection');
+        await this.acceptInvitation(
+          conn,
+          localPersonId,
+          localInstanceId,
+          remotePersonId,
+          remoteInstanceId
+        );
+      } else if (connectionRoutesGroupName === 'debug') {
+        console.log('🐛 [LamaConnectionsModel] Starting debug protocol for known connection');
+        // TODO: Implement debug protocol if needed
+        throw new Error('Debug protocol not implemented yet');
+      } else {
+        throw new Error(
+          `ConnectionRoutesGroupName ${connectionRoutesGroupName} not supported`
+        );
+      }
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      console.error(`❌ [LamaConnectionsModel] onKnownConnection: Error in protocol ${errorMessage}`);
+      conn.close(errorMessage);
+      return;
+    }
+  }
+
+  /**
+   * This function is called whenever a connection with an unknown instance was established
+   *
+   * @param conn
+   * @param localPersonId
+   * @param localInstanceId
+   * @param remotePersonId
+   * @param remoteInstanceId
+   * @param initiatedLocally
+   * @param connectionRoutesGroupName
+   */
+  private async onUnknownConnection(
+    conn: any,
+    localPersonId: SHA256IdHash<Person>,
+    localInstanceId: SHA256IdHash<Instance>,
+    remotePersonId: SHA256IdHash<Person>,
+    remoteInstanceId: SHA256IdHash<Instance>,
+    initiatedLocally: boolean,
+    connectionRoutesGroupName: string
+  ): Promise<void> {
+    console.log(`🔗 [LamaConnectionsModel] onUnknownConnection - route: ${connectionRoutesGroupName}`);
+
+    try {
+      // On outgoing connections we try to use the chum protocol
+      if (initiatedLocally) {
+        // noinspection ExceptionCaughtLocallyJS
+        throw new Error('Locally initiated connections should never be unknown.');
+      }
+
+      if (connectionRoutesGroupName === 'chum') {
+        if (!this.config.acceptUnknownPersons) {
+          throw new Error('Unable to start chum because you are unknown');
+        }
+
+        console.log('🔄 [LamaConnectionsModel] Starting chum protocol for unknown connection');
+        await this.startChumProtocolForConnection(
+          conn,
+          localPersonId,
+          localInstanceId,
+          remotePersonId,
+          remoteInstanceId,
+          initiatedLocally
+        );
+      } else if (connectionRoutesGroupName === 'debug') {
+        console.log('🐛 [LamaConnectionsModel] Starting debug protocol for unknown connection');
+        // TODO: Implement debug protocol if needed
+        throw new Error('Debug protocol not implemented yet');
+      } else if (connectionRoutesGroupName === 'pairing') {
+        console.log('🤝 [LamaConnectionsModel] Starting pairing protocol for unknown connection');
+        await this.acceptInvitation(
+          conn,
+          localPersonId,
+          localInstanceId,
+          remotePersonId,
+          remoteInstanceId
+        );
+      } else {
+        throw new Error(
+          `ConnectionRoutesGroupName ${connectionRoutesGroupName} not supported`
+        );
+      }
+    } catch (e) {
+      const errorMessage = e instanceof Error ? e.message : String(e);
+      console.error(`❌ [LamaConnectionsModel] onUnknownConnection: Error in protocol ${errorMessage}`);
+      conn.close(errorMessage);
+      return;
+    }
   }
 } 

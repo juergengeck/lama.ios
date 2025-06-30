@@ -62,9 +62,9 @@ export class ConnectionsModelTransport implements ITransport {
 
       this.connectionsModel = new ConnectionsModel(this.leuteModel, {
         commServerUrl: this.config.options.commServerUrl,
-        acceptIncomingConnections: true,
+        acceptIncomingConnections: false,  // ✅ DISABLED: LamaConnectionsModel handles all connections
         establishOutgoingConnections: false,
-        allowPairing: true,
+        allowPairing: true,                // ✅ ENABLED: Keep pairing API available for compatibility
         acceptUnknownInstances: true,
         acceptUnknownPersons: false,
         allowDebugRequests: true,
@@ -82,6 +82,11 @@ export class ConnectionsModelTransport implements ITransport {
     this.setupEventForwarding();
     this.updateStatus(TransportStatus.CONNECTED);
     connectionLogger.log('ConnectionsModelTransport: ✅ Initialized successfully');
+  }
+
+  // Add missing init method for ITransport interface compatibility
+  async init(): Promise<void> {
+    return this.initialize();
   }
 
   /**
@@ -262,7 +267,7 @@ export class ConnectionsModelTransport implements ITransport {
               connection,
               'Connection closed'
             );
-            this.onConnectionClosed.emit(connection.id, 'closed by peer');
+            this.onConnectionClosed.emit(connection.id.toString(), 'closed by peer');
         });
     }
 

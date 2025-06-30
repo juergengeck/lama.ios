@@ -1,0 +1,130 @@
+/**
+ * TransportManager - Simple container for multiple transport types
+ * CommServerManager, QuicTransport, BLETransport, etc. register themselves here
+ */
+
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
+import type { ITransport, ITransportManager, TransportType, TransportStatus, ConnectionTarget, TransportPreferences } from '../../types/transport';
+import type Connection from '@refinio/one.models/lib/misc/Connection/Connection';
+
+interface TransportManagerDependencies {
+  leuteModel: any;
+  channelManager: any;
+  everyoneGroup: any;
+  commServerUrl: string;
+}
+
+export class TransportManager {
+  private static instance: TransportManager | null = null;
+  
+  private transports: Map<TransportType, ITransport> = new Map();
+  private preferences: TransportPreferences;
+  private dependencies: TransportManagerDependencies;
+  
+  // Events
+  public readonly onTransportRegistered = new OEvent<(transport: ITransport) => void>();
+  public readonly onTransportUnregistered = new OEvent<(type: TransportType) => void>();
+  public readonly onConnectionEstablished = new OEvent<(connection: Connection, transport: TransportType) => void>();
+  public readonly onConnectionClosed = new OEvent<(connectionId: string, transport: TransportType, reason?: string) => void>();
+
+  constructor(dependencies: TransportManagerDependencies) {
+    console.log('🏗️ [TransportManager] Creating transport manager...');
+    
+    this.dependencies = dependencies;
+    this.preferences = {
+      preferred: [TransportType.COMM_SERVER],
+      fallback: [],
+      timeout: 30000,
+      retryAttempts: 3
+    };
+    
+    console.log('✅ [TransportManager] Transport manager created');
+  }
+
+  /**
+   * Initialize - just set up the container, transports register themselves
+   */
+  async init(): Promise<void> {
+    console.log('🚀 [TransportManager] Initializing transport manager...');
+    console.log('✅ [TransportManager] Transport manager initialized - ready for transport registration');
+  }
+
+  /**
+   * Register a transport implementation
+   */
+  registerTransport(transport: ITransport): void {
+    console.log(`📡 [TransportManager] Registering transport: ${transport.type}`);
+    this.transports.set(transport.type, transport);
+    
+    // Set up event forwarding
+    transport.onConnectionEstablished.listen((connection) => {
+      this.onConnectionEstablished.emit(connection, transport.type);
+    });
+    
+    transport.onConnectionClosed.listen((connectionId, reason) => {
+      this.onConnectionClosed.emit(connectionId, transport.type, reason);
+    });
+    
+    this.onTransportRegistered.emit(transport);
+    console.log(`✅ [TransportManager] Transport registered: ${transport.type}`);
+  }
+
+  /**
+   * Unregister a transport
+   */
+  unregisterTransport(type: TransportType): void {
+    console.log(`📡 [TransportManager] Unregistering transport: ${type}`);
+    this.transports.delete(type);
+    this.onTransportUnregistered.emit(type);
+    console.log(`✅ [TransportManager] Transport unregistered: ${type}`);
+  }
+
+  /**
+   * Get all registered transports
+   */
+  getTransports(): Map<TransportType, ITransport> {
+    return this.transports;
+  }
+
+  /**
+   * Get a specific transport
+   */
+  getTransport(type: TransportType): ITransport | undefined {
+    return this.transports.get(type);
+  }
+
+  /**
+   * Shutdown all transports
+   */
+  async shutdown(): Promise<void> {
+    console.log('🛑 [TransportManager] Shutting down all transports...');
+    
+    for (const [type, transport] of this.transports) {
+      try {
+        console.log(`🛑 [TransportManager] Shutting down transport: ${type}`);
+        await transport.shutdown();
+      } catch (error) {
+        console.error(`❌ [TransportManager] Error shutting down transport ${type}:`, error);
+      }
+    }
+    
+    this.transports.clear();
+    console.log('✅ [TransportManager] All transports shut down');
+  }
+
+  /**
+   * Get singleton instance
+   */
+  static getInstance(): TransportManager | null {
+    return TransportManager.instance;
+  }
+
+  /**
+   * Set singleton instance
+   */
+  static setInstance(instance: TransportManager): void {
+    TransportManager.instance = instance;
+  }
+}
+
+export default TransportManager; 

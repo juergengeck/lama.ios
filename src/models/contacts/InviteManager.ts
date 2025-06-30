@@ -11,6 +11,7 @@ import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
+import { TransportType } from '../../types/transport';
 
 export class InviteManager extends StateMachine<"Uninitialised" | "Initialised", "shutdown" | "init"> {
   public onUpdated: OEvent<() => void>;
@@ -53,7 +54,15 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
       throw new Error('TransportManager not available');
     }
     
-    const invitation = await transportManager.createInvitation();
+    console.log('[TransportManager] Creating invitation via ConnectionsModel...');
+    
+    // Get CommServerManager from TransportManager
+    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+    if (!commServerTransport) {
+        throw new Error('CommServer transport not available');
+    }
+    
+    const invitation = await commServerTransport.createInvitation();
     
     // Use edda.one format with 'url' field (NOT 'commServerUrl')
     const invitationData = {
@@ -97,7 +106,15 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
       throw new Error('TransportManager not available');
     }
     
-    return await transportManager.createInvitation();
+    console.log('[InviteManager] Creating invitation via CommServerManager...');
+    
+    // Get CommServerManager from TransportManager
+    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+    if (!commServerTransport) {
+        throw new Error('CommServer transport not available');
+    }
+    
+    return await commServerTransport.createInvitation();
   }
 
   /**
@@ -149,7 +166,15 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
       throw new Error('TransportManager not available');
     }
     
-    await transportManager.connectUsingInvitation(invitation);
+    console.log('[InviteManager] Connecting using invitation via CommServerManager...');
+    
+    // Get CommServerManager from TransportManager
+    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+    if (!commServerTransport) {
+        throw new Error('CommServer transport not available');
+    }
+    
+    await commServerTransport.connectUsingInvitation(invitation);
   }
 
   /**

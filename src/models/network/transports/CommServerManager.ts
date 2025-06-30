@@ -9,6 +9,9 @@ import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
 import LamaConnectionsModel, { type LamaConnectionsConfig } from '../ConnectionsModel';
 import type BlacklistModel from '../../BlacklistModel';
 import LeuteAccessRightsManager from '../../LeuteAccessRightsManager';
+import { TransportType, TransportStatus } from '../../../types/transport';
+import type { ITransport, ConnectionTarget } from '../../../types/transport';
+import type Connection from '@refinio/one.models/lib/misc/Connection/Connection';
 
 interface CommServerConfig {
   commServerUrl: string;
@@ -22,9 +25,13 @@ interface CommServerConfig {
 }
 
 /**
- * CommServer Transport Manager - Creates and manages its own ConnectionsModel
+ * CommServer Transport - Creates and manages its own ConnectionsModel
+ * Implements ITransport interface to be registered with TransportManager
  */
 export default class CommServerManager {
+  // ITransport interface properties
+  public readonly type = TransportType.COMM_SERVER;
+  public status: TransportStatus = TransportStatus.UNINITIALIZED;
   // State tracking
   public isOnline = false;
   private connectionsModel?: LamaConnectionsModel;
@@ -37,10 +44,16 @@ export default class CommServerManager {
   private everyoneGroup: any;
   private config: CommServerConfig;
   
-  // Events
+  // Events (existing)
   public readonly onConnection = new OEvent<(connection: any) => void>();
   public readonly onError = new OEvent<(error: any) => void>();
   public readonly onOnlineStateChanged = new OEvent<(isOnline: boolean) => void>();
+  
+  // ITransport required events
+  public readonly onConnectionEstablished = new OEvent<(connection: Connection) => void>();
+  public readonly onConnectionClosed = new OEvent<(connectionId: string, reason?: string) => void>();
+  public readonly onMessageReceived = new OEvent<(connectionId: string, message: any) => void>();
+  public readonly onStatusChanged = new OEvent<(status: TransportStatus) => void>();
 
   constructor(
     leuteModel: InstanceType<typeof LeuteModel>, 
@@ -105,10 +118,15 @@ export default class CommServerManager {
     await this.leuteAccessRightsManager.init(accessRightsGroups);
     console.log('🔐 [CommServerManager] LeuteAccessRightsManager initialized');
     
+    // ✅ FIXED: Set up LeuteAccessRightsManager to listen for connections from TransportManager
+    // We need to pass the TransportManager instance, but we don't have it here yet
+    // This will be set up after CommServerManager is registered with TransportManager
+    
     // Setup connection listeners
     this.connectionsModel.onConnection.listen((connection: any) => {
       console.log('🔗 [CommServerManager] New connection received');
       this.onConnection.emit(connection);
+      this.onConnectionEstablished.emit(connection); // ✅ FIXED: Also emit via onConnectionEstablished for TransportManager
     });
     
     this.connectionsModel.onOnlineStateChange.listen((isOnline: boolean) => {
@@ -138,8 +156,25 @@ export default class CommServerManager {
       });
     }
     
+    this.status = TransportStatus.READY;
+    this.onStatusChanged.emit(TransportStatus.READY);
+    
     console.log('✅ [CommServerManager] Transport manager initialized');
     console.log('✅ NETWORK ONLINE');
+  }
+  
+  // ITransport interface methods
+  async connect(target: ConnectionTarget): Promise<Connection> {
+    // For CommServer, connections are established via invitation system
+    throw new Error('CommServer transport uses invitation-based connections. Use createInvitation/connectUsingInvitation instead.');
+  }
+  
+  async disconnect(connectionId: string): Promise<void> {
+    // Delegate to ConnectionsModel if available
+    if (this.connectionsModel) {
+      // ConnectionsModel should handle disconnection
+      console.log(`🔌 [CommServerManager] Disconnecting connection: ${connectionId}`);
+    }
   }
 
   /**

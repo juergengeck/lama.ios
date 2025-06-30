@@ -1,4 +1,4 @@
-# Lama ConnectionsModel Integration
+# Lama ConnectionsModel Integration & Protocol Documentation
 
 This directory provides lama-specific utilities and configurations for working with the one.models ConnectionsModel while maintaining full compatibility with the original implementation.
 
@@ -18,6 +18,152 @@ Rather than copying the entire ConnectionsModel source code, this approach:
 - ✅ **Maintainability** - Automatic updates when one.models is updated
 - ✅ **Customization** - Lama-specific presets and utilities
 - ✅ **Compatibility** - Works with existing TransportManager architecture
+
+---
+
+# Protocol Documentation
+
+## CommServer Connection & Handover Protocol
+
+### Phase 1: Initial Registration
+
+```
+1. Client connects to CommServer WebSocket
+2. Client sends: {"command": "register", "publicKey": "..."}
+3. CommServer sends: {"command": "authentication_request", "challenge": "..."}
+4. Client signs challenge and sends: {"command": "authentication_response", "signature": "..."}
+5. CommServer sends: {"command": "authentication_success"}
+6. Client is now registered and listening for connections
+```
+
+### Phase 2: Invitation Creation
+
+```
+1. Invitation creator calls ConnectionsModel.pairing.createInvitation()
+2. System generates invitation with:
+   - token: random 32-byte hex string
+   - publicKey: creator's public key
+   - url: CommServer WebSocket URL
+3. Invitation URL format: https://edda.dev.refinio.one/invites/invitePartner#data={...}
+```
+
+### Phase 3: Connection Handover Flow
+
+When someone connects using an invitation:
+
+```
+INVITATION ACCEPTOR (edda.one):
+1. Connects to CommServer WebSocket from invitation URL
+2. Sends: {"command": "communication_request", "sourcePublicKey": "...", "targetPublicKey": "...", "token": "..."}
+
+INVITATION CREATOR (lama):
+3. Receives: {"command": "communication_request", ...}
+4. Validates target public key matches own
+5. Sends: {"command": "communication_ready", "sourcePublicKey": "...", "targetPublicKey": "..."}
+
+COMMSERVER:
+6. Receives communication_ready from creator
+7. Sends to BOTH parties: {"command": "connection_handover"}
+8. WebSocket connections are now "handed over" for direct peer communication
+```
+
+### Phase 4: Connection Object Creation
+
+```
+BOTH PARTIES:
+1. Receive connection_handover message
+2. Remove all WebSocket event listeners to prevent conflicts
+3. Create one.models Connection object from handed-over WebSocket
+4. Add required plugins (PromisePlugin for identity exchange)
+5. Emit connection via onConnection event for chum protocol handling
+```
+
+## Chum Protocol & Identity Exchange
+
+### Connection Lifecycle in one.models
+
+```
+1. Connection object created: "🔥 [ONE_MODELS_INTERNAL] [Connection Lifecycle] X: Opened connection."
+2. NetworkPlugin attached: "🚀 NetworkPlugin constructor called - ID: conn-xxxxx"
+3. Connection ready for protocol: "🟢 Connection conn-xxxxx opened"
+4. Identity exchange begins automatically via chum protocol
+5. LeuteAccessRightsManager handles pairing callbacks
+```
+
+### Identity Exchange Protocol
+
+The chum protocol handles identity exchange between peers:
+
+```
+1. Connection established and emitted via onConnection
+2. LeuteAccessRightsManager receives connection
+3. Chum protocol starts identity exchange:
+   - Exchange person IDs
+   - Exchange instance IDs
+   - Verify cryptographic signatures
+   - Establish trust relationship
+4. On success: onPairingSuccess event fired
+5. Contact creation and topic setup
+```
+
+## Critical Debugging Insights
+
+### Duplicate Connection Issue
+
+**Problem**: Seeing duplicate "Connection Lifecycle" logs indicates multiple Connection objects being created from the same WebSocket.
+
+**Root Cause**: WebSocket event handlers conflicting between our custom handlers and one.models Connection plugins.
+
+**Solution**: Remove ALL WebSocket event handlers before creating Connection object:
+```typescript
+// Remove custom handlers
+ws.removeEventListener('message', this._mainMessageHandler);
+// Remove all other handlers
+ws.onopen = null;
+ws.onclose = null;
+ws.onerror = null;
+ws.onmessage = null;
+// Now safe to create Connection
+const connection = new Connection(ws);
+```
+
+### Ping/Pong Protocol
+
+CommServer sends raw "ping" strings for keepalive. These must be filtered before JSON parsing:
+
+```typescript
+if (event.data === 'ping') {
+  ws.send('pong');
+  return;
+}
+if (event.data === 'pong') {
+  return;
+}
+```
+
+### Connection Timing Issues
+
+**Critical**: Connection objects must be created ONLY after connection_handover is received. Creating them too early or too late breaks the protocol.
+
+**Correct Sequence**:
+1. Register with CommServer
+2. Wait for communication_request (invitation creator)
+3. Send communication_ready
+4. Wait for connection_handover
+5. Create Connection object
+6. Emit for chum protocol
+
+### Architecture Conflicts
+
+**Issue**: Multiple ConnectionsModel instances can conflict when both try to handle the same CommServer connections.
+
+**Solution**: Ensure only ONE ConnectionsModel has networking enabled:
+- LamaConnectionsModel: acceptIncomingConnections: true
+- Standard ConnectionsModel (if used): acceptIncomingConnections: false
+
+---
+
+# Configuration & Usage
 
 ## Usage
 
@@ -111,6 +257,52 @@ const config = LamaConnectionsConfigBuilder
     .forTransportManager()
     .build();
 ```
+
+## Debugging Tools
+
+### Connection Logging
+
+Enable comprehensive logging:
+```typescript
+// Environment variables for debugging
+ONE_MODELS_DEBUG=true
+ONE_MODELS_INTERNAL_DEBUG=true
+COMMUNICATION_SERVER_DEBUG=true
+DEBUG=chum:*,pairing:*,communication:*
+```
+
+### Protocol State Inspection
+
+```typescript
+// Check connection state
+connectionsModel.connectionsInfo();
+
+// Check online state
+connectionsModel.onlineState;
+
+// Debug dump
+connectionsModel.debugDump('[Debug]');
+```
+
+### Common Issues & Solutions
+
+1. **"connection.promisePlugin is not a function"**
+   - Ensure PromisePlugin is added to Connection after creation
+   - Check that Connection object has proper plugin structure
+
+2. **"Received unexpected type 'person_id_object'"**
+   - Race condition in identity exchange
+   - Ensure proper role coordination (creator waits, acceptor initiates)
+
+3. **Connection closes immediately**
+   - Check ping/pong filtering
+   - Verify WebSocket event handler cleanup
+   - Ensure no competing ConnectionsModel instances
+
+4. **Duplicate connections**
+   - Multiple ConnectionsModel instances with networking enabled
+   - Incomplete WebSocket event handler cleanup
+   - Check for multiple Connection object creation
 
 ## Files
 

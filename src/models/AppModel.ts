@@ -16,6 +16,8 @@ import JournalModel from '@refinio/one.models/lib/models/JournalModel';
 import Notifications from '@refinio/one.models/lib/models/Notifications';
 
 import { TransportManager } from './network/TransportManager';
+import CommServerManager from './network/transports/CommServerManager';
+import BlacklistModel from './BlacklistModel';
 import { InviteManager } from './contacts/InviteManager';
 import type AIAssistantModel from './AIAssistantModel';
 import { SettingsModel } from '../models/SettingsModel';
@@ -54,8 +56,9 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     public auth: any;
     public authState?: any;
     
-    // Network management - delegated to TransportManager
+    // Network management - simplified architecture
     private _transportManager!: TransportManager;
+    private _commServerManager!: CommServerManager;
     private commServerUrl: string;
     
     private isInitialized = false;
@@ -167,14 +170,53 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             console.log('[AppModel] 8.   - channelManager.onUpdated:', this._channelManager?.onUpdated);
             console.log('[AppModel] 8.   - channelManager.constructor.name:', this._channelManager?.constructor?.name);
             
-            this._transportManager = TransportManager.getInstance({
+            // Create TransportManager
+            this._transportManager = new TransportManager({
                 leuteModel: this.leuteModel,
                 channelManager: this._channelManager,
                 everyoneGroup: this.everyoneGroup,
                 commServerUrl: this.commServerUrl
             });
             await this._transportManager.init();
-            console.log('[AppModel] ✅ TransportManager initialized. All networking is now live.');
+            
+            // Create and register CommServerManager
+            const blacklistModel = new BlacklistModel();
+            
+            // Initialize BlacklistModel with required groups
+            console.log('[AppModel] 8.1 Initializing BlacklistModel...');
+            const blacklistGroup = await this.leuteModel.createGroup('blacklist');
+            await blacklistModel.init(blacklistGroup, this.everyoneGroup);
+            console.log('[AppModel] ✅ BlacklistModel initialized.');
+            
+            this._commServerManager = new CommServerManager(
+                this.leuteModel,
+                blacklistModel,
+                this._channelManager,
+                this.everyoneGroup,
+                {
+                    commServerUrl: this.commServerUrl,
+                    allowPairing: true,
+                    acceptIncomingConnections: true,
+                    establishOutgoingConnections: true,
+                    acceptUnknownInstances: true,
+                    acceptUnknownPersons: true,
+                    allowDebugRequests: true,
+                    pairingTokenExpirationDuration: 60000 * 15
+                }
+            );
+            await this._commServerManager.init();
+            
+            // Register CommServerManager with TransportManager
+            this._transportManager.registerTransport(this._commServerManager);
+            
+            // ✅ FIXED: Set up LeuteAccessRightsManager to listen for connections from TransportManager
+            const leuteAccessRightsManager = this._commServerManager.getLeuteAccessRightsManager();
+            if (leuteAccessRightsManager) {
+                leuteAccessRightsManager.setupConnectionListener(this._transportManager);
+                console.log('[AppModel] ✅ LeuteAccessRightsManager connection listener set up');
+            }
+            
+            console.log('[AppModel] ✅ TransportManager and CommServerManager initialized. All networking is now live.');
 
             // 9. Initialize InviteManager
             console.log('[AppModel] 9. Initializing InviteManager...');
@@ -295,9 +337,9 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         }
     }
 
-    // Access to ConnectionsModel through TransportManager
+    // Access to ConnectionsModel through CommServerManager
     public get connections() {
-        return this._transportManager?.getConnectionsModel();
+        return this._commServerManager?.getConnectionsModel();
     }
 
     // PropertyTree access through SettingsModel
