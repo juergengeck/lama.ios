@@ -139,11 +139,19 @@ export function disableFocusedConnectionDebugging() {
  * fully understand the dependencies between components.
  */
 
+// CRITICAL: Fix platform detection by ensuring global.__expo exists
+// The one.core platform detection requires BOTH global.expo AND global.__expo
+// but Expo CLI doesn't always set up global.__expo in development
+if (typeof global.expo !== 'undefined' && typeof (global as any).__expo === 'undefined') {
+  console.log('[PLATFORM_FIX] Setting up missing global.__expo for platform detection');
+  (global as any).__expo = (global as any).expo;
+}
+
+// CRITICAL: Load Expo platform FIRST before any other one.core imports
+import '@refinio/one.core/lib/system/load-expo';
+
 // Import global references first
 import '../global/references';
-
-// Import preload third to ensure StateMachine and OEvent are loaded
-import './preload';
 
 // Import debug helpers for console access
 import '../utils/debugHelpers';
@@ -183,6 +191,7 @@ import { registerServices } from '@src/services/registerServices';
 import { ModelService } from '../services/ModelService';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import { COMMSERVER_URL } from '@src/config/server';
+import { getNetworkSettingsService } from '../services/NetworkSettingsService';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
@@ -239,7 +248,6 @@ import { setupDebugLogging } from '../config/debug';
 import { subscribeToMessageBus } from '../config/debug';
 import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher';
-import '@refinio/one.core/lib/system/load-expo';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus';
 import { hasDefaultKeys, createCryptoApiFromDefaultKeys } from '@refinio/one.core/lib/keychain/keychain';
 // import { initPlatform } from '../platform/init'; // REMOVED: function doesn't exist
@@ -555,9 +563,11 @@ export async function initModel(auth?: MultiUser, secret?: string): Promise<AppM
   console.log('[initModel] ✅ one.core platform loaded successfully');
 
   console.log('[initModel] Creating LeuteModel...');
+  console.log(`[initModel] 🔍 DEBUG: COMMSERVER_URL = "${COMMSERVER_URL}"`);
+  
   leuteModel = new LeuteModel(COMMSERVER_URL, true);
   await leuteModel.init();
-  console.log('[initModel] Initializing LeuteModel...');
+  console.log('[initModel] ✅ LeuteModel initialized successfully');
 
   // Create ChannelManager with the initialized LeuteModel
   console.log('[initModel] Creating ChannelManager...');
@@ -1115,3 +1125,10 @@ class ModelReadyEmitter {
   }
 }
 export const onModelReady = new ModelReadyEmitter(); 
+
+// DEBUG: Log the CommServer URL being used
+console.log(`[initModel] 🔍 DEBUG: COMMSERVER_URL = "${COMMSERVER_URL}"`);
+console.log(`[initModel] 🔍 DEBUG: NetworkSettingsService URL = "${getNetworkSettingsService().getCommServerUrl()}"`);
+console.log(`[initModel] 🔍 DEBUG: Verifying URLs match: ${COMMSERVER_URL === getNetworkSettingsService().getCommServerUrl()}`);
+
+console.log('[initModel] Initializing LeuteModel...'); 

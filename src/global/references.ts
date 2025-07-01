@@ -2,72 +2,84 @@
 import '../config/one-core-debug';
 
 /**
- * Global References
+ * Global References & Polyfills
  * 
- * Provides a single source of truth for critical dependencies like StateMachine.
+ * Provides polyfills for missing browser APIs and a single source of truth 
+ * for critical dependencies like StateMachine.
  * Prevents issues with circular dependencies and module initialization order.
  * 
  * IMPORTANT: This file MUST be imported first in the application
- * to ensure StateMachine is loaded before the Model constructor is called.
+ * to ensure polyfills and StateMachine are loaded before any other code.
  */
+
+// CRITICAL: Add SharedArrayBuffer polyfill for React Native
+// The chum protocol in one.models tries to access globalThis.SharedArrayBuffer directly
+// which throws ReferenceError in React Native. We need to provide a minimal polyfill
+// to prevent the error, even though the actual functionality won't work.
+if (typeof globalThis.SharedArrayBuffer === 'undefined') {
+  console.log('[GlobalReferences] Adding SharedArrayBuffer polyfill for React Native compatibility');
+  
+  // Create a minimal SharedArrayBuffer polyfill that prevents ReferenceError
+  // This is just to prevent the error - actual SharedArrayBuffer functionality won't work
+  class SharedArrayBufferPolyfill {
+    constructor(length: number) {
+      // Return a regular ArrayBuffer instead
+      return new ArrayBuffer(length) as any;
+    }
+  }
+  
+  // Add to globalThis to prevent ReferenceError
+  (globalThis as any).SharedArrayBuffer = SharedArrayBufferPolyfill;
+  
+  console.log('[GlobalReferences] SharedArrayBuffer polyfill installed successfully');
+}
 
 // Direct imports to force eager loading
 import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { Model as ModelModule } from '@refinio/one.models/lib/models/Model.js';
 
-// For React Native/Expo, we use globalThis instead of global
-const globalRef = globalThis as any;
+/**
+ * Global StateMachine reference to prevent circular dependencies
+ * 
+ * This ensures all modules use the same StateMachine instance and prevents
+ * issues with modules importing StateMachine in different orders.
+ */
+export const GlobalStateMachine = StateMachine;
 
-// Create global references with double underscore prefix (our internal convention)
-globalRef.__StateMachine = StateMachine;
-globalRef.__OEvent = OEvent;
+/**
+ * Global OEvent reference for event handling
+ */
+export const GlobalOEvent = OEvent;
 
-// Also provide direct references without prefix (for constructor injection)
-globalRef.StateMachine = StateMachine;
-globalRef.OEvent = OEvent;
+/**
+ * Global Model reference for base model functionality
+ */
+export const GlobalModel = ModelModule;
 
-// Force import the Model module to ensure it sees our globals
-// This is a hack, but it's necessary in React Native's module system
-try {
-  // We use this technique to force the module to load
-  // but we don't need to use the import directly
-  console.log('[GlobalReferences] Successfully pre-loaded Model module', {
-    Model: typeof ModelModule,
-    ModelLoaded: !!ModelModule
-  });
-} catch (err) {
-  console.error('[GlobalReferences] Error pre-loading Model module:', err);
-}
-
-// Verify that StateMachine is properly loaded
-const stateMachineLoaded = typeof StateMachine === 'function' && 
-  typeof StateMachine.prototype?.addState === 'function';
-
-console.log('[GlobalReferences] StateMachine and OEvent registered globally', {
-  StateMachine: typeof globalRef.StateMachine,
-  StateMachineAddState: typeof globalRef.StateMachine?.prototype?.addState,
-  OEvent: typeof globalRef.OEvent,
-  StateMachineProperlyLoaded: stateMachineLoaded
-});
-
-// Override the global StateMachine constructor if needed
-if (!stateMachineLoaded) {
-  console.error('[GlobalReferences] StateMachine not properly loaded, attempting to fix');
+/**
+ * Utility function to get the global StateMachine instance
+ * 
+ * This is the recommended way to access StateMachine to ensure
+ * consistent usage across the entire application.
+ */
+export function getStateMachine() {
+  return StateMachine;
 }
 
 /**
- * Get the global StateMachine reference
+ * Utility function to get the global OEvent class
  */
-export const getStateMachine = (): typeof StateMachine => globalRef.__StateMachine;
+export function getOEvent() {
+  return OEvent;
+}
 
 /**
- * Get the global OEvent reference
+ * Utility function to get the global Model class
  */
-export const getOEvent = (): typeof OEvent => globalRef.__OEvent;
+export function getModel() {
+  return ModelModule;
+}
 
-// Export the global references
-export { globalRef };
-
-// Export the Model module
-export { ModelModule }; 
+console.log('[GlobalReferences] Loaded core references - StateMachine, OEvent, Model');
+console.log('[GlobalReferences] Using one.core buffer system for proper Expo compatibility'); 

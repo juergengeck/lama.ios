@@ -1299,14 +1299,14 @@ export function forceOneModelsLogging(): void {
         const originalSend = messageBus.send;
         messageBus.send = function(type, ...args) {
           // Log all one.models internal messages with enhanced routing debug
-          if (type === 'log') {
+            if (type === 'log') {
             // Enhanced routing debug for critical routing decisions
             if (name === 'LeuteConnectionsModule' || name === 'IncomingConnectionManager' || name === 'ConnectionRouteManager') {
               console.log(`🔥 [ONE_MODELS_ROUTING] [${name}]`, ...args);
             } else {
               console.log(`🔥 [ONE_MODELS_INTERNAL] [${name}]`, ...args);
             }
-          } else if (type === 'debug') {
+            } else if (type === 'debug') {
             // Enhanced routing debug for critical routing decisions
             if (name === 'LeuteConnectionsModule' || name === 'IncomingConnectionManager' || name === 'ConnectionRouteManager') {
               console.log(`🐛 [ONE_MODELS_ROUTING_DEBUG] [${name}]`, ...args);

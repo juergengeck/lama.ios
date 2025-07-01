@@ -1,8 +1,8 @@
 /**
  * Root layout component for the application.
  */
+// CRITICAL: Import polyfill FIRST before any other code
 import '@src/global/references';
-import '@src/initialization/preload';
 // Import i18n configuration
 import '../i18n';
 // Import enhanced i18n config separately to load all translations

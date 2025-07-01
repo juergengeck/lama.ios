@@ -20,6 +20,8 @@ import type {ChannelInfo} from '@refinio/one.models/lib/recipes/ChannelRecipes';
 import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import { ContactCreationService } from '../services/ContactCreationService';
+import { getNetworkSettingsService } from '../services/NetworkSettingsService';
+import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects';
 
 // Type for trusted keys from pairing protocol
 type TrustedKeySet = {
@@ -304,23 +306,42 @@ export default class LeuteAccessRightsManager {
                     key: key.publicSignKey
                 };
 
-                // Create profile with sign keys AND OneInstanceEndpoint (following one.leute pattern exactly)
-                // CRITICAL FIX: Include OneInstanceEndpoint so findAllOneInstanceEndpointsForOthers() can find it
+                // CRITICAL FIX: Create OneInstanceEndpoint for the remote peer
+                // This is what populates the knownPeerMap for chum connections!
+                console.log(`🔗 [LeuteAccessRightsManager] Creating OneInstanceEndpoint for ${remotePersonId}...`);
+                
+                // Get instance keys for the remote instance
+                const instanceKeys = await getAllEntries(_remoteInstanceId, 'Keys');
+                
+                if (instanceKeys.length === 0) {
+                    console.warn(`🔗 [LeuteAccessRightsManager] No instance keys found for ${_remoteInstanceId}, using person keys`);
+                }
+                
+                // Create OneInstanceEndpoint object following the recipe structure
                 const oneInstanceEndpoint = {
                     $type$: 'OneInstanceEndpoint' as const,
                     personId: remotePersonId,
-                    url: 'wss://commserver.edda.one', // CommServer URL where the peer can be reached
                     instanceId: _remoteInstanceId,
-                    instanceKeys: keys[0], // Hash of the Keys object
-                    personKeys: keys[0] // Hash of the Keys object (same as instanceKeys for default case)
+                    personKeys: keys[0], // Hash of the person keys object
+                    instanceKeys: instanceKeys.length > 0 ? instanceKeys[0] : keys[0], // Use instance keys if available, otherwise person keys
+                    url: getNetworkSettingsService().getCommServerUrl() // Use configured CommServer URL
                 };
+                
+                console.log(`🔗 [LeuteAccessRightsManager] OneInstanceEndpoint created:`, {
+                    personId: oneInstanceEndpoint.personId,
+                    instanceId: oneInstanceEndpoint.instanceId,
+                    url: oneInstanceEndpoint.url,
+                    hasPersonKeys: !!oneInstanceEndpoint.personKeys,
+                    hasInstanceKeys: !!oneInstanceEndpoint.instanceKeys
+                });
 
+                // Create profile with OneInstanceEndpoint in communicationEndpoints
                 const profile = await ProfileModel.constructWithNewProfile(
                     remotePersonId,
                     localPersonId,
                     'default',
-                    [oneInstanceEndpoint], // Include OneInstanceEndpoint in contacts
-                    [signKey] // signKeys
+                    [oneInstanceEndpoint], // ✅ Include OneInstanceEndpoint for knownPeerMap population
+                    [signKey]
                 );
 
                 // CRITICAL: Save the profile first to get the idHash
@@ -353,7 +374,28 @@ export default class LeuteAccessRightsManager {
                 // Add Someone to contacts directly using LeuteModel
                 await this.leuteModel.addSomeoneElse(someone.idHash);
                 console.log(`🔐 [LeuteAccessRightsManager] ✅ Someone added to contacts: ${someone.idHash}`);
-                console.log(`🔐 [LeuteAccessRightsManager] 🚀 Chum sync should now start for ${remotePersonId}`);
+                
+                // FINAL CRITICAL FIX: Update the knownPeerMap after pairing
+                console.log(`🔗 [LeuteAccessRightsManager] Updating knownPeerMap after pairing...`);
+                
+                // Add debug logging before updateCache
+                console.log(`🔍 [LeuteAccessRightsManager] DEBUG: Current knownPeerMap size before updateCache:`, this.connectionsModel.leuteConnectionsModule.knownPeerMap.size);
+                
+                await this.connectionsModel.leuteConnectionsModule.updateCache();
+                
+                // Add debug logging after updateCache
+                console.log(`🔍 [LeuteAccessRightsManager] DEBUG: Current knownPeerMap size after updateCache:`, this.connectionsModel.leuteConnectionsModule.knownPeerMap.size);
+                
+                // Dump the knownPeerMap contents
+                console.log(`🔍 [LeuteAccessRightsManager] DEBUG: knownPeerMap contents:`);
+                for (const [peerId, endpoint] of this.connectionsModel.leuteConnectionsModule.knownPeerMap.entries()) {
+                    console.log(`  - PeerID: ${peerId}`);
+                    console.log(`  - Endpoint PersonID: ${endpoint.personId}`);
+                    console.log(`  - Endpoint InstanceID: ${endpoint.instanceId}`);
+                    console.log(`  - Endpoint URL: ${endpoint.url}`);
+                }
+                
+                console.log(`🔗 [LeuteAccessRightsManager] ✅ knownPeerMap updated - chum connections should now work!`);
                 
             } else {
                 console.warn(`🔐 [LeuteAccessRightsManager] No keys found for remote person ${remotePersonId}`);
@@ -483,5 +525,58 @@ export default class LeuteAccessRightsManager {
         console.log('[LeuteAccessRightsManager] Applied access rights to channels:', channelIds);
     }
 
+    /**
+     * Update existing OneInstanceEndpoint objects to use the correct CommServer URL
+     * This fixes the issue where old endpoints with incorrect URLs cause connection failures
+     */
+    public async updateEndpointsToCorrectUrl(): Promise<void> {
+        try {
+            console.log(`🔧 [LeuteAccessRightsManager] Updating existing OneInstanceEndpoint objects to correct URL...`);
+            
+            const correctUrl = getNetworkSettingsService().getCommServerUrl();
+            console.log(`🔧 [LeuteAccessRightsManager] Target URL: ${correctUrl}`);
+            
+            // Find all OneInstanceEndpoint objects for others
+            const endpoints = await this.leuteModel.findAllOneInstanceEndpointsForOthers();
+            console.log(`🔧 [LeuteAccessRightsManager] Found ${endpoints.length} existing endpoints`);
+            
+            let updatedCount = 0;
+            
+            for (const endpoint of endpoints) {
+                if (endpoint.url !== correctUrl) {
+                    console.log(`🔧 [LeuteAccessRightsManager] Updating endpoint ${endpoint.personId} from ${endpoint.url} to ${correctUrl}`);
+                    
+                    // Create updated endpoint with correct URL
+                    const updatedEndpoint = {
+                        ...endpoint,
+                        url: correctUrl
+                    };
+                    
+                    // Store the updated endpoint
+                    await storeUnversionedObject(updatedEndpoint);
+                    updatedCount++;
+                    
+                    console.log(`✅ [LeuteAccessRightsManager] Updated endpoint for ${endpoint.personId}`);
+                } else {
+                    console.log(`✅ [LeuteAccessRightsManager] Endpoint for ${endpoint.personId} already has correct URL`);
+                }
+            }
+            
+            if (updatedCount > 0) {
+                console.log(`🔧 [LeuteAccessRightsManager] Updated ${updatedCount} endpoints. Refreshing connection cache...`);
+                
+                // Update the connection cache to use the new endpoints
+                await this.connectionsModel.leuteConnectionsModule.updateCache();
+                
+                console.log(`✅ [LeuteAccessRightsManager] Connection cache updated with correct URLs`);
+            } else {
+                console.log(`✅ [LeuteAccessRightsManager] All endpoints already have correct URLs`);
+            }
+            
+        } catch (error) {
+            console.error(`❌ [LeuteAccessRightsManager] Error updating endpoints:`, error);
+            // Don't throw - this is a migration/fix operation that shouldn't break initialization
+        }
+    }
 
 } 

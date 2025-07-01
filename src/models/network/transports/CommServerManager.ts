@@ -123,6 +123,14 @@ export default class CommServerManager {
     // Initialize the ConnectionsModel
     console.log('🔌 [CommServerManager] Initializing ConnectionsModel...');
     console.log('🔍 [DEBUG] About to call connectionsModel.init() - BEFORE');
+    
+    // CRITICAL FIX: Populate knownPeerMap with existing contacts BEFORE connections arrive
+    // This ensures that any existing contacts (from previous pairings) are available
+    // when subsequent connections are established, preventing "unknown person" errors
+    console.log(`🔄 [CommServerManager] Updating knownPeerMap with existing contacts...`);
+    await this.connectionsModel.leuteConnectionsModule.updateCache();
+    console.log(`🔄 [CommServerManager] ✅ knownPeerMap populated with existing contacts`);
+    
     await this.connectionsModel.init(this.blacklistModel.blacklistGroupModel);
     console.log('🔍 [DEBUG] connectionsModel.init() completed - AFTER');
     
@@ -152,6 +160,12 @@ export default class CommServerManager {
     await this.leuteAccessRightsManager.init(accessRightsGroups);
     console.log('🔐 [CommServerManager] LeuteAccessRightsManager initialized');
     
+    // CRITICAL FIX: Update existing OneInstanceEndpoint objects to use correct CommServer URL
+    // This fixes the issue where old endpoints with incorrect URLs cause connection failures
+    console.log('🔧 [CommServerManager] Updating existing OneInstanceEndpoint objects...');
+    await this.leuteAccessRightsManager.updateEndpointsToCorrectUrl();
+    console.log('✅ [CommServerManager] OneInstanceEndpoint objects updated');
+    
     // ✅ FIXED: Set up LeuteAccessRightsManager to listen for connections from TransportManager
     // We need to pass the TransportManager instance, but we don't have it here yet
     // This will be set up after CommServerManager is registered with TransportManager
@@ -180,6 +194,47 @@ export default class CommServerManager {
               console.log('🔗 [CommServerManager] ⚡️ ACTIVE CONNECTION:', connInfo.id);
               console.log('🔗 [CommServerManager] ⚡️ Protocol:', connInfo.protocolName);
               console.log('🔗 [CommServerManager] ⚡️ Remote Person:', connInfo.remotePersonId);
+              
+              // CRITICAL DEBUG: Check what peerId is being used for this connection
+              if (connInfo.localPublicKey && connInfo.remotePublicKey) {
+                console.log(`🔍 [PEERID_DEBUG] Connection details:`);
+                console.log(`🔍 [PEERID_DEBUG]   localKey: ${connInfo.localPublicKey}`);
+                console.log(`🔍 [PEERID_DEBUG]   remoteKey: ${connInfo.remotePublicKey}`);
+                
+                try {
+                  // Import the exact PeerId creation function from one.models
+                  const LeuteConnectionsModule = require('@refinio/one.models/lib/misc/ConnectionEstablishment/LeuteConnectionsModule.js');
+                  const { hexToUint8Array } = require('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
+                  const { ensurePublicKey } = require('@refinio/one.core/lib/crypto/encryption.js');
+                  
+                  // Create PublicKey objects exactly like LeuteConnectionsModule does
+                  const localPublicKey = ensurePublicKey(hexToUint8Array(connInfo.localPublicKey));
+                  const remotePublicKey = ensurePublicKey(hexToUint8Array(connInfo.remotePublicKey));
+                  
+                  // Create the exact PeerId that would be used in connection acceptance
+                  const exactPeerId = LeuteConnectionsModule.createPeerId(localPublicKey, remotePublicKey);
+                  console.log(`🔍 [PEERID_DEBUG]   exactPeerId: ${exactPeerId}`);
+                  
+                  // Check if this exact PeerId exists in knownPeerMap
+                  const knownPeerMap = this.connectionsModel.leuteConnectionsModule.knownPeerMap;
+                  console.log(`🔍 [PEERID_DEBUG]   knownPeerMap size: ${knownPeerMap.size}`);
+                  
+                  // Look for exact match using the proper PeerId
+                  const exactMatch = knownPeerMap.get(exactPeerId);
+                  if (exactMatch) {
+                    console.log(`🔍 [PEERID_DEBUG]   ✅ EXACT MATCH FOUND in knownPeerMap!`);
+                    console.log(`🔍 [PEERID_DEBUG]     PersonID: ${exactMatch.person}`);
+                  } else {
+                    console.log(`�� [PEERID_DEBUG]   ❌ NO EXACT MATCH in knownPeerMap`);
+                    console.log(`🔍 [PEERID_DEBUG]   Available PeerIDs in knownPeerMap:`);
+                    for (const [peerId, peerInfo] of knownPeerMap.entries()) {
+                      console.log(`🔍 [PEERID_DEBUG]     - ${peerId} → ${peerInfo.person}`);
+                    }
+                  }
+                } catch (error) {
+                  console.error(`🔍 [PEERID_DEBUG] Error creating exact PeerId: ${error}`);
+                }
+              }
               
               // Create a minimal connection object for the event
               // Note: The actual connection object is internal to ConnectionsModel
@@ -234,6 +289,10 @@ export default class CommServerManager {
     }
 
 
+    
+            // Note: updateCache() is called automatically during ConnectionsModel.init()
+    
+    // ConnectionsModel initialization complete
     
     this.status = TransportStatus.READY;
     this.onStatusChanged.emit(TransportStatus.READY);
@@ -338,7 +397,15 @@ export default class CommServerManager {
         const result = await this.connectionsModel.pairing.connectUsingInvitation(invitation);
     
     // After pairing, update the cache so the new peer appears in connectionsInfo()
+    console.log('🔗 [CommServerManager] Calling updateCache() after pairing...');
     await this.connectionsModel.updateCache();
+    
+    // DEBUG: Check if knownPeerMap was populated
+    const connections = this.connectionsModel.connectionsInfo();
+    console.log('🔍 [DEBUG] After updateCache, connections:', connections.length);
+    connections.forEach((conn, i) => {
+      console.log(`🔍 [DEBUG] Connection ${i}: remotePersonId=${conn.remotePersonId?.substring(0, 16)}...`);
+    });
     
     return result;
   }
