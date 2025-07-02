@@ -3,8 +3,8 @@ import i18n from 'i18next';
 import { initReactI18next } from 'react-i18next';
 import * as Localization from 'expo-localization';
 
-// Use device locale in a synchronous way
-const deviceLanguage = Localization.locale.split('-')[0];
+// Use device locale in a synchronous way with proper error handling
+const deviceLanguage = Localization.getLocales()[0]?.languageCode || 'en';
 const supportedLanguages = ['de', 'en', 'fr'];
 const defaultLanguage = 'en';
 const initialLanguage = supportedLanguages.includes(deviceLanguage) ? deviceLanguage : defaultLanguage;

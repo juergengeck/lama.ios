@@ -952,6 +952,32 @@ export function addGlobalDebugFunctions() {
     console.log('🧪 [CLIPBOARD_TEST]                     - await testClipboard() - test basic clipboard functionality');
     console.log('🧪 [EXPO_CLIPBOARD_TEST]                 - await testExpoClipboard() - test expo-clipboard functionality');
     
+    // Add crypto diagnostic function
+    (global as any).cryptoDiagnostic = async () => {
+      console.log('🔬 [CRYPTO_DIAGNOSTIC] Starting comprehensive crypto system analysis...');
+      
+      try {
+        const { getInstanceOwnerIdHash } = await import('@refinio/one.core/lib/instance');
+        
+        const personId = getInstanceOwnerIdHash();
+        if (!personId) {
+          console.log('❌ [CRYPTO_DIAGNOSTIC] No person ID available - not logged in');
+          return;
+        }
+        
+        // Import and call the diagnostic function directly from initialization module
+        const initModule = await import('../initialization');
+        if ('diagnosticCryptoKeyCreation' in initModule) {
+          await (initModule as any).diagnosticCryptoKeyCreation(personId);
+        } else {
+          console.log('❌ [CRYPTO_DIAGNOSTIC] Diagnostic function not available in initialization module');
+        }
+        
+      } catch (error) {
+        console.error('❌ [CRYPTO_DIAGNOSTIC] Failed to run crypto diagnostic:', error);
+      }
+    };
+    
   } catch (e) {
     console.warn('[DEBUG] Could not add global debug functions:', e);
   }
