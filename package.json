@@ -4,8 +4,11 @@
   "scripts": {
     "start": "expo start",
     "android": "expo run:android",
+    "android-debug": "npx expo start --android",
     "ios": "expo run:ios",
+    "ios-debug": "npx expo start --ios",
     "web": "expo start --web",
+    "web-debug": "npx expo start --web",
     "setup-llama": "node scripts/setup-llama-rn.js",
     "setup-modules": "npm run setup-llama",
     "setup-udp-compat": "ios-custom-modules/setup-udp-core-headers.sh",

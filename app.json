@@ -78,7 +78,8 @@
           }
         }
       ],
-      "expo-image-picker"
+      "expo-image-picker",
+      "expo-localization"
     ],
     "scheme": "lama.one",
     "experiments": {

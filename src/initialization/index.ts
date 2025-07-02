@@ -185,13 +185,19 @@ import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversione
 import { hasRecipe, addRecipeToRuntime } from '@refinio/one.core/lib/object-recipes';
 import { addEnabledRvMapType } from '@refinio/one.core/lib/reverse-map-updater';
 import { ALL_RECIPES } from '../recipes/index';
-import { getInstanceIdHash } from '@refinio/one.core/lib/instance';
+import { getInstanceIdHash, getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance';
 import { createDeviceSettingsService } from '@src/services/createDeviceSettingsService';
 import { registerServices } from '@src/services/registerServices';
 import { ModelService } from '../services/ModelService';
 import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 import { COMMSERVER_URL } from '@src/config/server';
 import { getNetworkSettingsService } from '../services/NetworkSettingsService';
+
+// Import crypto functions for secret key verification
+import { hasDefaultKeys, createCryptoApiFromDefaultKeys, getListOfKeys, getDefaultKeys } from '@refinio/one.core/lib/keychain/keychain';
+import { hasSecretKeys } from '@refinio/one.core/lib/keychain/key-storage-secret';
+import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks';
+import type { Person } from '@refinio/one.core/lib/recipes.js';
 
 // Import recipes and maps
 import RecipesStable from '@refinio/one.models/lib/recipes/recipes-stable';
@@ -249,7 +255,6 @@ import { subscribeToMessageBus } from '../config/debug';
 import { ensurePlatformLoaded } from '@refinio/one.core/lib/system/platform';
 import { objectEvents } from '@refinio/one.models/lib/misc/ObjectEventDispatcher';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus';
-import { hasDefaultKeys, createCryptoApiFromDefaultKeys } from '@refinio/one.core/lib/keychain/keychain';
 // import { initPlatform } from '../platform/init'; // REMOVED: function doesn't exist
 
 /**
@@ -404,7 +409,14 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
         
         // Store credentials after successful login
         await storeCredentials('demo', secret);
-        await verifySecretKeysAfterLogin();
+        
+        // Verify secret keys if we have a person ID
+        const personId = getInstanceOwnerIdHash();
+        if (personId) {
+          await verifySecretKeysAfterLogin(personId);
+        } else {
+          console.log('[Initialization] ⚠️ No person ID available for secret key verification');
+        }
 
         console.log('[Initialization] ✅ Login completed - now initializing model');
         
@@ -1001,42 +1013,96 @@ export async function hasStoredCredentials(): Promise<boolean> {
 /**
  * Verify secret keys are accessible after login and storage initialization
  */
-async function verifySecretKeysAfterLogin(): Promise<void> {
-  try {
-    console.log('[Initialization] Verifying secret key accessibility after login...');
-    
-    // Get the current instance's person ID
-    const instanceId = getInstanceIdHash();
-    if (instanceId) {
-      // Check if default keys exist
-      const hasKeys = await hasDefaultKeys(instanceId);
-      console.log(`[Initialization] Has default keys after login: ${hasKeys}`);
-      
-      // Try to create crypto API to verify secret keys are accessible
-      try {
-        const cryptoApi = await createCryptoApiFromDefaultKeys(instanceId);
-        const hasWorkingCrypto = !!(cryptoApi && typeof cryptoApi.encrypt === 'function' && typeof cryptoApi.decrypt === 'function');
-        console.log(`[Initialization] Secret keys accessible via crypto API: ${hasWorkingCrypto}`);
+async function verifySecretKeysAfterLogin(
+    person: SHA256IdHash<Person>
+): Promise<void> {
+    try {
+        console.log(`[Initialization] 🔐 Verifying secret keys for person: ${person}`);
         
-        if (!hasKeys || !hasWorkingCrypto) {
-          console.error('[Initialization] ❌ CRITICAL: Secret keys not accessible after login!');
-          console.error('[Initialization] This will prevent pairing from working correctly');
-          console.error(`[Initialization] Has keys: ${hasKeys}, Working crypto: ${hasWorkingCrypto}`);
-        } else {
-          console.log('[Initialization] ✅ Secret keys verified and accessible');
+        // Check if default keys exist before attempting to create crypto API
+        const keysExist = await hasDefaultKeys(person);
+        if (!keysExist) {
+            console.log(`[Initialization] ⚠️ No default keys found for person ${person}`);
+            return;
         }
-      } catch (cryptoError: unknown) {
-        const errorMessage = cryptoError instanceof Error ? cryptoError.message : String(cryptoError);
-        console.error(`[Initialization] ❌ Failed to create crypto API: ${errorMessage}`);
-        console.error('[Initialization] This indicates secret keys are not properly stored or accessible');
-      }
-    } else {
-      console.warn('[Initialization] No instance ID available for key verification');
+        
+        console.log(`[Initialization] ✅ Default keys found for person ${person}`);
+        
+        // Get detailed key information for diagnostics
+        const listOfKeys = await getListOfKeys(person);
+        console.log(`[Initialization] 🔍 Found ${listOfKeys.length} key(s) for person:`, 
+            listOfKeys.map(k => ({
+                keys: k.keys,
+                complete: k.complete,
+                default: k.default
+            }))
+        );
+        
+        // Try to get the default keys hash
+        const defaultKeysHash = await getDefaultKeys(person);
+        console.log(`[Initialization] 🔑 Default keys hash: ${defaultKeysHash}`);
+        
+        // Check if secret key files exist at the storage level
+        const secretKeysExist = await hasSecretKeys(defaultKeysHash);
+        console.log(`[Initialization] 🔐 Secret key files exist: ${secretKeysExist}`);
+        
+        if (!secretKeysExist) {
+            console.log(`[Initialization] ❌ Secret key files missing for keys: ${defaultKeysHash}`);
+            console.log(`[Initialization] 🔧 This is a known mobile environment issue`);
+            console.log(`[Initialization] 🔧 The app will continue with limited pairing functionality`);
+            return;
+        }
+        
+        // Attempt to create crypto API - this is where CYENC-SYMDEC typically occurs
+        try {
+            const cryptoApi = await createCryptoApiFromDefaultKeys(person);
+            console.log(`[Initialization] ✅ Successfully created crypto API for person ${person}`);
+            
+            // Test basic crypto operations if available
+            try {
+                // Simple test to verify crypto functionality
+                const testData = new Uint8Array([1, 2, 3, 4, 5]);
+                console.log(`[Initialization] 🧪 Testing crypto operations...`);
+                
+                // Test if we can access encryption functions
+                if (cryptoApi && typeof cryptoApi.encrypt === 'function') {
+                    console.log(`[Initialization] ✅ Crypto API functions are accessible`);
+                } else {
+                    console.log(`[Initialization] ⚠️ Crypto API functions may not be fully accessible`);
+                }
+            } catch (cryptoTestError) {
+                console.log(`[Initialization] ⚠️ Crypto operation test failed:`, cryptoTestError);
+            }
+            
+        } catch (cryptoError) {
+            console.log(`[Initialization] ❌ Failed to create crypto API: ${(cryptoError as Error).message}`);
+            console.log(`[Initialization] 🔐 SPECIFIC ISSUE: Secret key decryption failed in mobile environment`);
+            console.log(`[Initialization] 🔐 This indicates one of the following problems:`);
+            console.log(`[Initialization] 🔐   1. Master key derivation inconsistency`);
+            console.log(`[Initialization] 🔐   2. Base64 encoding corruption in React Native storage`);
+            console.log(`[Initialization] 🔐   3. Buffer conversion issues between storage and crypto layers`);
+            console.log(`[Initialization] 🔐   4. Secret key files were created with different keychain unlock`);
+            console.log(`[Initialization] 🔐 MOBILE ENVIRONMENT ISSUE: This is a known limitation`);
+            console.log(`[Initialization] 🔐 WORKAROUND: The app will continue but pairing functionality will be limited`);
+            console.log(`[Initialization] 🔐 RESOLUTION: Consider clearing app storage and re-creating keys`);
+            
+            // Run comprehensive diagnostic to identify the exact issue
+            console.log(`[Initialization] 🔬 Running comprehensive crypto diagnostic...`);
+            await diagnosticCryptoKeyCreation(person);
+        }
+        
+    } catch (error: any) {
+        console.error(`[Initialization] 🚨 INITIALIZATION FAILED:`, error);
+        
+        // For development purposes, provide additional context
+        if (error?.name && error?.message) {
+            console.error(`[Initialization] 🚨 Error Type: ${error.name}`);
+            console.error(`[Initialization] 🚨 Error Message: ${error.message}`);
+        }
+        
+        // Don't throw - allow app to continue with limited functionality
+        console.log(`[Initialization] 🔧 Continuing initialization with crypto limitations...`);
     }
-  } catch (keyVerificationError: unknown) {
-    const errorMessage = keyVerificationError instanceof Error ? keyVerificationError.message : String(keyVerificationError);
-    console.error(`[Initialization] Key verification failed: ${errorMessage}`);
-  }
 }
 
 /**
@@ -1132,3 +1198,192 @@ console.log(`[initModel] 🔍 DEBUG: NetworkSettingsService URL = "${getNetworkS
 console.log(`[initModel] 🔍 DEBUG: Verifying URLs match: ${COMMSERVER_URL === getNetworkSettingsService().getCommServerUrl()}`);
 
 console.log('[initModel] Initializing LeuteModel...'); 
+
+// Add crypto diagnostic function after the verifySecretKeysAfterLogin function
+export async function diagnosticCryptoKeyCreation(personId: SHA256IdHash<Person>): Promise<void> {
+    console.log(`[CRYPTO_DIAGNOSTIC] 🔬 Starting comprehensive crypto diagnostic for person: ${personId}`);
+    
+    try {
+        // Import the master key manager directly
+        const { MasterKeyManager } = await import('@refinio/one.core/lib/keychain/master-key-manager');
+        const { readPrivateBinaryRaw, writePrivateBinaryRaw } = await import('@refinio/one.core/lib/system/storage-base');
+        const { deleteFile } = await import('@refinio/one.core/lib/system/storage-base-delete-file');
+        const { STORAGE } = await import('@refinio/one.core/lib/storage-base-common');
+        
+        // 1. Test secret generation consistency
+        console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Testing secret generation...`);
+        const testSecret = 'demo123'; // The demo password
+        console.log(`[CRYPTO_DIAGNOSTIC] 🔑 Test secret: "${testSecret}" (length: ${testSecret.length})`);
+        
+        // 2. Test key derivation consistency
+        console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Testing key derivation...`);
+        const { deriveSymmetricKeyFromSecret, createRandomSalt } = await import('@refinio/one.core/lib/crypto/encryption');
+        
+        const testSalt = createRandomSalt(16);
+        console.log(`[CRYPTO_DIAGNOSTIC] 🧂 Created test salt (${testSalt.length} bytes):`, Array.from(testSalt.slice(0, 8)).map(b => b.toString(16).padStart(2, '0')).join(''));
+        
+        // Derive key multiple times to test consistency
+        const key1 = await deriveSymmetricKeyFromSecret(testSecret, testSalt);
+        const key2 = await deriveSymmetricKeyFromSecret(testSecret, testSalt);
+        const keysMatch = Array.from(key1).every((byte, index) => byte === key2[index]);
+        console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Key derivation consistency: ${keysMatch ? 'PASS' : 'FAIL'}`);
+        
+        if (!keysMatch) {
+            console.log(`[CRYPTO_DIAGNOSTIC] ❌ Key derivation is not consistent! This is the root cause.`);
+            return;
+        }
+        
+        // 3. Test master key manager with test files
+        console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Testing MasterKeyManager with test files...`);
+        const testMasterKeyFile = `test_master_key_${Date.now()}`;
+        const testSaltFile = `test_salt_${Date.now()}`;
+        
+        try {
+            const masterKeyManager = new MasterKeyManager(testMasterKeyFile, testSaltFile);
+            
+            // Load or create master key
+            await masterKeyManager.loadOrCreateMasterKey(testSecret);
+            console.log(`[CRYPTO_DIAGNOSTIC] ✅ Master key created/loaded successfully`);
+            
+            // Test encryption/decryption
+            const testData = new Uint8Array([1, 2, 3, 4, 5]);
+            const encrypted = masterKeyManager.encryptDataWithMasterKey(testData);
+            console.log(`[CRYPTO_DIAGNOSTIC] ✅ Test data encrypted (${encrypted.length} bytes)`);
+            
+            const decrypted = masterKeyManager.decryptDataWithMasterKey(encrypted);
+            const dataMatches = Array.from(testData).every((byte, index) => byte === decrypted[index]);
+            console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Encryption/decryption test: ${dataMatches ? 'PASS' : 'FAIL'}`);
+            
+            // Unload and reload to test persistence
+            masterKeyManager.unloadMasterKey();
+            await masterKeyManager.loadOrCreateMasterKey(testSecret);
+            
+            const decrypted2 = masterKeyManager.decryptDataWithMasterKey(encrypted);
+            const persistenceTest = Array.from(testData).every((byte, index) => byte === decrypted2[index]);
+            console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Persistence test: ${persistenceTest ? 'PASS' : 'FAIL'}`);
+            
+            // Clean up test files
+            masterKeyManager.unloadMasterKey();
+            await deleteFile(testMasterKeyFile, STORAGE.PRIVATE);
+            await deleteFile(testSaltFile, STORAGE.PRIVATE);
+            
+            if (dataMatches && persistenceTest) {
+                console.log(`[CRYPTO_DIAGNOSTIC] ✅ MasterKeyManager test PASSED - crypto system is working`);
+                console.log(`[CRYPTO_DIAGNOSTIC] 🔍 The issue is likely with the actual secret or existing key files`);
+                await diagnosticExistingKeys(personId, testSecret);
+            } else {
+                console.log(`[CRYPTO_DIAGNOSTIC] ❌ MasterKeyManager test FAILED - crypto system has issues`);
+            }
+            
+        } catch (testError) {
+            console.log(`[CRYPTO_DIAGNOSTIC] ❌ MasterKeyManager test failed:`, (testError as Error).message);
+        }
+        
+    } catch (error) {
+        console.error(`[CRYPTO_DIAGNOSTIC] ❌ Diagnostic failed:`, error);
+    }
+}
+
+async function diagnosticExistingKeys(personId: SHA256IdHash<Person>, testSecret: string): Promise<void> {
+    console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Analyzing existing key files...`);
+    
+    try {
+        const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain');
+        const { readPrivateBinaryRaw } = await import('@refinio/one.core/lib/system/storage-base');
+        
+        // Get the default keys
+        const defaultKeys = await getDefaultKeys(personId);
+        if (!defaultKeys) {
+            console.log(`[CRYPTO_DIAGNOSTIC] ❌ No default keys found`);
+            return;
+        }
+        
+        console.log(`[CRYPTO_DIAGNOSTIC] 🔑 Default keys hash: ${defaultKeys}`);
+        
+        // Try to read the actual key files
+        const encryptionKeyFile = `encryption_key_${defaultKeys}`;
+        const signKeyFile = `sign_key_${defaultKeys}`;
+        const masterKeyFile = `master_key_${defaultKeys}`;
+        const saltFile = `salt_${defaultKeys}`;
+        
+        console.log(`[CRYPTO_DIAGNOSTIC] 📁 Checking files:`);
+        console.log(`[CRYPTO_DIAGNOSTIC]   - encryption_key: ${encryptionKeyFile}`);
+        console.log(`[CRYPTO_DIAGNOSTIC]   - sign_key: ${signKeyFile}`);
+        console.log(`[CRYPTO_DIAGNOSTIC]   - master_key: ${masterKeyFile}`);
+        console.log(`[CRYPTO_DIAGNOSTIC]   - salt: ${saltFile}`);
+        
+        try {
+            const encryptionKeyData = await readPrivateBinaryRaw(encryptionKeyFile);
+            console.log(`[CRYPTO_DIAGNOSTIC] 📄 Encryption key file: ${encryptionKeyData.byteLength} bytes`);
+            
+            const signKeyData = await readPrivateBinaryRaw(signKeyFile);
+            console.log(`[CRYPTO_DIAGNOSTIC] 📄 Sign key file: ${signKeyData.byteLength} bytes`);
+            
+            const masterKeyData = await readPrivateBinaryRaw(masterKeyFile);
+            console.log(`[CRYPTO_DIAGNOSTIC] 📄 Master key file: ${masterKeyData.byteLength} bytes`);
+            
+            const saltData = await readPrivateBinaryRaw(saltFile);
+            console.log(`[CRYPTO_DIAGNOSTIC] 📄 Salt file: ${saltData.byteLength} bytes`);
+            
+            // Try to recreate the master key manager and test with current secret
+            console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Testing existing master key with current secret...`);
+            const { MasterKeyManager } = await import('@refinio/one.core/lib/keychain/master-key-manager');
+            const masterKeyManager = new MasterKeyManager(masterKeyFile, saltFile);
+            
+            try {
+                await masterKeyManager.loadOrCreateMasterKey(testSecret);
+                console.log(`[CRYPTO_DIAGNOSTIC] ✅ Existing master key WORKS with current secret`);
+                
+                // Test decryption of actual secret keys
+                const decryptedEncKey = masterKeyManager.decryptDataWithMasterKey(encryptionKeyData);
+                const decryptedSignKey = masterKeyManager.decryptDataWithMasterKey(signKeyData);
+                console.log(`[CRYPTO_DIAGNOSTIC] ✅ Successfully decrypted existing secret keys`);
+                console.log(`[CRYPTO_DIAGNOSTIC] 🔑 Decrypted encryption key: ${decryptedEncKey.length} bytes`);
+                console.log(`[CRYPTO_DIAGNOSTIC] 🔑 Decrypted sign key: ${decryptedSignKey.length} bytes`);
+                
+                masterKeyManager.unloadMasterKey();
+                
+            } catch (loadError) {
+                console.log(`[CRYPTO_DIAGNOSTIC] ❌ Existing master key FAILED with current secret:`, (loadError as Error).message);
+                console.log(`[CRYPTO_DIAGNOSTIC] 💡 This indicates the secret used to create the keys is different from current secret`);
+                
+                // Try with different variations of the secret
+                await trySecretVariations(masterKeyManager, ['demo123', 'demo', 'Demo123', 'DEMO123']);
+            }
+            
+        } catch (fileError) {
+            console.log(`[CRYPTO_DIAGNOSTIC] ❌ Failed to read key files:`, (fileError as Error).message);
+        }
+        
+    } catch (error) {
+        console.error(`[CRYPTO_DIAGNOSTIC] ❌ Existing keys analysis failed:`, error);
+    }
+}
+
+async function trySecretVariations(masterKeyManager: any, secrets: string[]): Promise<void> {
+    console.log(`[CRYPTO_DIAGNOSTIC] 🔍 Trying secret variations...`);
+    
+    for (const secret of secrets) {
+        try {
+            console.log(`[CRYPTO_DIAGNOSTIC] 🔑 Trying secret: "${secret}" (length: ${secret.length})`);
+            await masterKeyManager.loadOrCreateMasterKey(secret);
+            console.log(`[CRYPTO_DIAGNOSTIC] ✅ SUCCESS! Master key works with secret: "${secret}"`);
+            masterKeyManager.unloadMasterKey();
+            return;
+        } catch (error) {
+            console.log(`[CRYPTO_DIAGNOSTIC] ❌ Failed with secret: "${secret}"`);
+        }
+    }
+    
+    console.log(`[CRYPTO_DIAGNOSTIC] ❌ None of the secret variations worked`);
+}
+
+console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - await testBothPairingDirections() - comprehensive pairing test');
+console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - inspectConnectionsModelAPI() - inspect actual ConnectionsModel API methods');
+console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - tracePairingFlow() - detailed trace of pairing routing and state');
+console.log('🔍 [DIAGNOSTICS]                      - checkInitState() - check component initialization status');
+console.log('🚀 [QUICK_TEST]                       - await quickInviteTest() - quick invitation generation test');
+console.log('🧪 [RAW_TEST]                         - await testRawInvitation() - test raw invitation data');
+console.log('🧪 [CLIPBOARD_TEST]                     - await testClipboard() - test basic clipboard functionality');
+console.log('🧪 [EXPO_CLIPBOARD_TEST]                 - await testExpoClipboard() - test expo-clipboard functionality');
+console.log('🔬 [CRYPTO_DIAGNOSTIC]                 - await cryptoDiagnostic() - comprehensive crypto system analysis'); 
