@@ -87,7 +87,7 @@ export class TransportManager {
   async shutdown(): Promise<void> {
     console.log('🛑 [TransportManager] Shutting down all transports...');
     
-    for (const [type, transport] of this.transports) {
+    for (const [type, transport] of Array.from(this.transports)) {
       try {
         console.log(`🛑 [TransportManager] Shutting down transport: ${type}`);
         if (transport.shutdown) {

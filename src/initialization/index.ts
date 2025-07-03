@@ -3,8 +3,10 @@
 // Must be the first code executed to guard against runtime ReferenceErrors in libs
 // -------------------------------------------------------------------------------------
 
+// Note: SharedArrayBuffer polyfill is now handled in index.js to avoid conflicts
+
 // Platform abstraction is handled by one.core/src/system facade
-// No manual polyfills needed - use the proper platform abstraction
+// Additional platform-specific polyfills handled there
 
 // -------------------------------------------------------------------------------------
 // Existing initialization debug and configuration follows
@@ -435,6 +437,9 @@ async function attachAuthHandlers(auth: MultiUser): Promise<void> {
         } else {
           console.log('[Initialization] ⚠️ No person ID available for secret key verification');
         }
+
+        // CRITICAL: Validate complete user setup before proceeding
+        await validateUserSetup();
 
         console.log('[Initialization] ✅ Login completed - now initializing model');
         
@@ -1034,7 +1039,7 @@ export async function hasStoredCredentials(): Promise<boolean> {
 async function verifySecretKeysAfterLogin(
     person: SHA256IdHash<Person>
 ): Promise<void> {
-    try {
+  try {
         console.log(`[Initialization] 🔐 Verifying secret keys for person: ${person}`);
         
         // Check if default keys exist before attempting to create crypto API
@@ -1059,7 +1064,7 @@ async function verifySecretKeysAfterLogin(
         // Try to get the default keys hash
         const defaultKeysHash = await getDefaultKeys(person);
         console.log(`[Initialization] 🔑 Default keys hash: ${defaultKeysHash}`);
-        
+      
         // Check if secret key files exist at the storage level
         const secretKeysExist = await hasSecretKeys(defaultKeysHash);
         console.log(`[Initialization] 🔐 Secret key files exist: ${secretKeysExist}`);
@@ -1085,9 +1090,9 @@ async function verifySecretKeysAfterLogin(
                 // Test if we can access encryption functions
                 if (cryptoApi && typeof cryptoApi.encrypt === 'function') {
                     console.log(`[Initialization] ✅ Crypto API functions are accessible`);
-                } else {
+        } else {
                     console.log(`[Initialization] ⚠️ Crypto API functions may not be fully accessible`);
-                }
+        }
             } catch (cryptoTestError) {
                 console.log(`[Initialization] ⚠️ Crypto operation test failed:`, cryptoTestError);
             }
@@ -1107,7 +1112,7 @@ async function verifySecretKeysAfterLogin(
             // Run comprehensive diagnostic to identify the exact issue
             console.log(`[Initialization] 🔬 Running comprehensive crypto diagnostic...`);
             await diagnosticCryptoKeyCreation(person);
-        }
+    }
         
     } catch (error: any) {
         console.error(`[Initialization] 🚨 INITIALIZATION FAILED:`, error);
@@ -1120,7 +1125,7 @@ async function verifySecretKeysAfterLogin(
         
         // Don't throw - allow app to continue with limited functionality
         console.log(`[Initialization] 🔧 Continuing initialization with crypto limitations...`);
-    }
+  }
 }
 
 /**
@@ -1215,7 +1220,7 @@ console.log(`[initModel] 🔍 DEBUG: COMMSERVER_URL = "${COMMSERVER_URL}"`);
 console.log(`[initModel] 🔍 DEBUG: NetworkSettingsService URL = "${getNetworkSettingsService().getCommServerUrl()}"`);
 console.log(`[initModel] 🔍 DEBUG: Verifying URLs match: ${COMMSERVER_URL === getNetworkSettingsService().getCommServerUrl()}`);
 
-console.log('[initModel] Initializing LeuteModel...'); 
+console.log('[initModel] Initializing LeuteModel...');
 
 // Add crypto diagnostic function after the verifySecretKeysAfterLogin function
 export async function diagnosticCryptoKeyCreation(personId: SHA256IdHash<Person>): Promise<void> {
@@ -1405,3 +1410,113 @@ console.log('🧪 [RAW_TEST]                         - await testRawInvitation()
 console.log('🧪 [CLIPBOARD_TEST]                     - await testClipboard() - test basic clipboard functionality');
 console.log('🧪 [EXPO_CLIPBOARD_TEST]                 - await testExpoClipboard() - test expo-clipboard functionality');
 console.log('🔬 [CRYPTO_DIAGNOSTIC]                 - await cryptoDiagnostic() - comprehensive crypto system analysis');
+
+/**
+ * Validate user identity and keys after login
+ * This ensures we have everything needed for proper invitation creation
+ */
+async function validateUserSetup(): Promise<void> {
+  console.log('[Initialization] 🔍 VALIDATING USER SETUP...');
+  
+  try {
+    // Import required functions
+    const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+    const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
+    const { getInstanceIdHash, getInstanceOwnerIdHash, getInstanceName } = await import('@refinio/one.core/lib/instance.js');
+    
+    // 1. Verify we have a current instance
+    const instanceId = getInstanceIdHash();
+    if (!instanceId) {
+      throw new Error('No current instance available');
+    }
+    console.log('[Initialization] ✅ Current instance ID:', instanceId);
+    
+    // 1b. Verify instance name
+    const instanceName = getInstanceName();
+    if (!instanceName) {
+      throw new Error('No instance name available');
+    }
+    console.log('[Initialization] ✅ Instance name:', instanceName);
+    
+    // 2. Verify we have an owner ID hash  
+    const ownerIdHash = getInstanceOwnerIdHash();
+    if (!ownerIdHash) {
+      throw new Error('No instance owner ID hash available');
+    }
+    console.log('[Initialization] ✅ Instance owner ID hash:', ownerIdHash.substring(0, 16) + '...');
+    
+    // 3. Verify we can get default keys for the owner
+    const keysHash = await getDefaultKeys(ownerIdHash);
+    if (!keysHash) {
+      throw new Error('No default keys hash available for owner');
+    }
+    console.log('[Initialization] ✅ Default keys hash:', keysHash);
+    
+    // 4. Verify we can retrieve the actual keys object
+    const keys = await getObject(keysHash);
+    if (!keys) {
+      throw new Error('Could not retrieve keys object');
+    }
+    
+    // DEBUG: Log the actual keys object structure
+    console.log('[Initialization] 🔍 Keys object structure:');
+    console.log('  - Type:', typeof keys);
+    console.log('  - Keys:', Object.keys(keys));
+    console.log('  - publicKey type:', typeof keys.publicKey, 'length:', keys.publicKey?.length);
+    console.log('  - privateKey present:', 'privateKey' in keys, '(should be false for security)');
+    
+    // 5. Validate key structure
+    if (!keys.publicKey || typeof keys.publicKey !== 'string') {
+      throw new Error('Invalid or missing public key in keys object');
+    }
+    
+    // SECURITY: Private key should NOT be in the keys object
+    if ('privateKey' in keys) {
+      console.warn('[Initialization] ⚠️ Private key found in keys object - this is a security risk');
+    }
+    
+    // 5b. Validate that we can access private key through secure keychain
+    try {
+      const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+      const cryptoApi = await createCryptoApiFromDefaultKeys(ownerIdHash);
+      if (!cryptoApi) {
+        throw new Error('Could not create crypto API for private key access');
+      }
+      console.log('[Initialization] ✅ Private key accessible through secure crypto API');
+    } catch (error) {
+      throw new Error(`Cannot access private key through secure keychain: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    
+    // 6. Validate public key format (should be 64 hex characters)
+    if (keys.publicKey.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(keys.publicKey)) {
+      throw new Error(`Invalid public key format: ${keys.publicKey} (length: ${keys.publicKey.length})`);
+    }
+    
+    console.log('[Initialization] ✅ Public key format valid:', keys.publicKey.substring(0, 16) + '...');
+    
+    // 8. Test that we can create a LeuteModel and get main identity
+    const LeuteModel = (await import('@refinio/one.models/lib/models/Leute/LeuteModel.js')).default;
+    const testLeuteModel = new LeuteModel('wss://comm10.dev.refinio.one', true);
+    await testLeuteModel.init();
+    
+    const mainIdentity = await testLeuteModel.myMainIdentity();
+    if (!mainIdentity) {
+      throw new Error('LeuteModel.myMainIdentity() returned null/undefined');
+    }
+    
+    if (mainIdentity !== ownerIdHash) {
+      throw new Error(`Identity mismatch: LeuteModel identity (${mainIdentity}) != owner hash (${ownerIdHash})`);
+    }
+    
+    console.log('[Initialization] ✅ LeuteModel main identity matches owner hash');
+    
+    // Clean up test models
+    await testLeuteModel.shutdown();
+    
+    console.log('[Initialization] ✅ USER SETUP VALIDATION COMPLETE - All checks passed');
+    
+  } catch (error) {
+    console.error('[Initialization] ❌ USER SETUP VALIDATION FAILED:', error);
+    throw new Error(`User setup validation failed: ${error instanceof Error ? error.message : String(error)}`);
+  }
+}

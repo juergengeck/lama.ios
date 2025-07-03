@@ -159,13 +159,29 @@ export default function InviteScreen() {
     }
 
     try {
+      console.log('[InviteScreen] 📋 Copying to clipboard, URL length:', inviteUrl.length);
+      console.log('[InviteScreen] 📋 URL preview:', inviteUrl.substring(0, 100) + '...');
+      
       await Clipboard.setStringAsync(inviteUrl);
-      Alert.alert('Success', 'Invitation link copied to clipboard!');
+      
+      // Verify what was actually copied
+      const copiedContent = await Clipboard.getStringAsync();
+      console.log('[InviteScreen] 📋 Verification - copied length:', copiedContent.length);
+      console.log('[InviteScreen] 📋 Verification - matches original:', copiedContent === inviteUrl);
+      
+      if (copiedContent === inviteUrl) {
+        Alert.alert('Success', 'Invitation link copied to clipboard!');
+      } else {
+        console.error('[InviteScreen] ❌ Clipboard corruption detected!');
+        Alert.alert('Warning', 'Link copied but may be corrupted. Try generating a new code.');
+      }
     } catch (error) {
       console.error('Clipboard error:', error);
       Alert.alert('Error', 'Failed to copy invitation link to clipboard.');
     }
   }, [inviteUrl]);
+
+
 
   const handleClose = () => {
     if (isWaitingForConnection) {
@@ -244,6 +260,8 @@ export default function InviteScreen() {
               {t('invite.regenerate_code')}
             </Text>
           </TouchableOpacity>
+
+
         </>
       );
     }
@@ -422,4 +440,5 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlign: 'center',
   },
+
 }); 

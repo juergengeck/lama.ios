@@ -5,9 +5,9 @@
  * using the proper one.leute pattern for peer-to-peer connections.
  */
 
-import { AppModel } from '../AppModel';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
+import type { TransportManager } from '../network/TransportManager';
 
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
@@ -17,13 +17,13 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
   public onUpdated: OEvent<() => void>;
 
   private leuteModel: LeuteModel;
-  private appModel: AppModel;
+  private transportManager: TransportManager;
 
-  constructor(leuteModel: LeuteModel, appModel: AppModel) {
+  constructor(leuteModel: LeuteModel, transportManager: TransportManager) {
     super();
     
     this.leuteModel = leuteModel;
-    this.appModel = appModel;
+    this.transportManager = transportManager;
 
     // Set up state machine
     this.addState('Uninitialised');
@@ -53,13 +53,12 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
   async generateCleanInvitationUrl(domainName?: string): Promise<string> {
     console.log('[InviteManager] 🔧 CLEAN GENERATION: Starting isolated invitation URL generation...');
     
-    const transportManager = this.appModel.getTransportManager();
-    if (!transportManager) {
+    if (!this.transportManager) {
       throw new Error('TransportManager not available');
     }
     
     // Get CommServerManager from TransportManager
-    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+    const commServerTransport = this.transportManager.getTransport(TransportType.COMM_SERVER);
     if (!commServerTransport) {
         throw new Error('CommServer transport not available');
     }
@@ -134,40 +133,189 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
   }
 
   /**
-   * Generate invitation URL
+   * Generate invitation URL with comprehensive validation
+   * Performs strict validation to ensure all required data is available
    */
   async generateInvitationUrl(domainName?: string): Promise<string> {
-    const transportManager = this.appModel.getTransportManager();
-    if (!transportManager) {
-      throw new Error('TransportManager not available');
+    console.log('[InviteManager] 🔍 Starting invitation generation with strict validation...');
+    
+    // 1. Validate TransportManager availability
+    if (!this.transportManager) {
+      throw new Error('FATAL: TransportManager not available - app not fully initialized');
     }
-    
-    console.log('[TransportManager] Creating invitation via ConnectionsModel...');
-    
-    // Get CommServerManager from TransportManager
-    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+
+    // 2. Validate CommServer transport availability
+    const commServerTransport = this.transportManager.getTransport(TransportType.COMM_SERVER);
     if (!commServerTransport) {
-        throw new Error('CommServer transport not available');
+        throw new Error('FATAL: CommServer transport not available - network layer not initialized');
     }
-    
+
+    // 3. CRITICAL: Comprehensive user identity validation
+    await this.validateUserIdentity();
+
+    // 4. CRITICAL: Validate ConnectionsModel and pairing availability
+    const commServerManager = commServerTransport.getCommServerManager();
+    if (!commServerManager) {
+      throw new Error('FATAL: CommServerManager not available');
+    }
+
+    // Access the underlying ConnectionsModel to check pairing
+    const connectionsModel = (commServerManager as any).connectionsModel;
+    if (!connectionsModel) {
+      throw new Error('FATAL: ConnectionsModel not available in CommServerManager');
+    }
+
+    if (!connectionsModel.pairing) {
+      throw new Error('FATAL: Pairing functionality not available in ConnectionsModel');
+    }
+
+    console.log('[InviteManager] ✅ All prerequisites validated, creating invitation...');
+
+    // 5. Create the invitation
     const invitation = await commServerTransport.createInvitation();
     
-    // Use edda.one format with 'url' field (NOT 'commServerUrl')
+    // 6. CRITICAL: Strict invitation validation
+    await this.validateInvitationData(invitation);
+
+    // 7. Build the invitation URL
     const invitationData = {
       token: invitation.token,
       publicKey: invitation.publicKey,
-      url: invitation.url  // Use 'url' to match edda.one format exactly
+      url: invitation.url
     };
-    
+
     const serializedData = JSON.stringify(invitationData);
-    // Use URL encoding to match edda.one format, not base64
     const encodedData = encodeURIComponent(serializedData);
-    
-    // Get domain from settings or use provided/default value
     const finalDomain = domainName || this.getEddaDomainFromSettings();
+    const fullUrl = `https://${finalDomain}/invites/invitePartner/?invited=true/#${encodedData}`;
     
-    // Construct the full URL with the correct path and URL-encoded fragment
-    return `https://${finalDomain}/invites/invitePartner/?invited=true/#${encodedData}`;
+    console.log('[InviteManager] ✅ Generated valid invitation URL:', fullUrl.substring(0, 100) + '...');
+    console.log('[InviteManager] 🔍 FULL URL DEBUG:');
+    console.log('  - Full URL:', fullUrl);
+    console.log('  - URL length:', fullUrl.length);
+    console.log('  - Contains edda.one:', fullUrl.includes('edda.one'));
+    console.log('  - Contains JSON data:', fullUrl.includes('{'));
+    console.log('  - Hash fragment:', fullUrl.split('#')[1]?.substring(0, 50) + '...');
+    return fullUrl;
+  }
+
+  /**
+   * Validate user identity and cryptographic setup
+   */
+  private async validateUserIdentity(): Promise<void> {
+    console.log('[InviteManager] 🔍 Validating user identity...');
+    
+    try {
+      // Check LeuteModel main identity
+      const personId = await this.leuteModel.myMainIdentity();
+      if (!personId) {
+        throw new Error('LeuteModel.myMainIdentity() returned null/undefined');
+      }
+      
+      // Validate person ID format
+      if (typeof personId !== 'string' || personId.length === 0) {
+        throw new Error(`Invalid person ID format: ${personId}`);
+      }
+      
+      console.log('[InviteManager] ✅ Person ID valid:', personId.substring(0, 16) + '...');
+      
+      // Import required functions first
+      const { getInstanceIdHash, getInstanceName } = await import('@refinio/one.core/lib/instance.js');
+      const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+      const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
+      
+      // Validate instance setup
+      const instanceId = getInstanceIdHash();
+      if (!instanceId) {
+        throw new Error('No instance ID available');
+      }
+      
+      const instanceName = getInstanceName();
+      if (!instanceName) {
+        throw new Error('No instance name available');
+      }
+      
+      console.log('[InviteManager] ✅ Instance validated:', instanceName, 'ID:', instanceId.substring(0, 16) + '...');
+      
+      // Validate cryptographic keys
+      
+      const keysHash = await getDefaultKeys(personId);
+      if (!keysHash) {
+        throw new Error('No default keys available for person ID');
+      }
+      
+      const keys = await getObject(keysHash);
+      if (!keys || !keys.publicKey) {
+        throw new Error('Invalid keys object - missing public key');
+      }
+      
+      // Validate public key format
+      if (keys.publicKey.length !== 64 || !/^[0-9a-fA-F]{64}$/.test(keys.publicKey)) {
+        throw new Error(`Invalid public key format: ${keys.publicKey}`);
+      }
+      
+      // SECURITY: Validate private key access through secure keychain (not stored in keys object)
+      try {
+        const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+        const cryptoApi = await createCryptoApiFromDefaultKeys(personId);
+        if (!cryptoApi) {
+          throw new Error('Cannot create crypto API for private key access');
+        }
+      } catch (error) {
+        throw new Error(`Cannot access private key through secure keychain: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      
+      console.log('[InviteManager] ✅ Cryptographic keys validated');
+      
+    } catch (error) {
+      console.error('[InviteManager] ❌ User identity validation failed:', error);
+      throw new Error(`FATAL: User identity validation failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Validate invitation data structure and format
+   */
+  private async validateInvitationData(invitation: any): Promise<void> {
+    console.log('[InviteManager] 🔍 Validating invitation data...');
+    
+    if (!invitation || typeof invitation !== 'object') {
+      throw new Error('FATAL: Invitation is not a valid object');
+    }
+    
+    const requiredFields = ['token', 'publicKey', 'url'];
+    const missingFields = requiredFields.filter(field => !invitation[field]);
+    
+    if (missingFields.length > 0) {
+      throw new Error(`FATAL: Missing required invitation fields: ${missingFields.join(', ')}`);
+    }
+    
+    // Validate token format (base64 or base64url - be permissive)
+    if (typeof invitation.token !== 'string' || invitation.token.length === 0) {
+      throw new Error(`FATAL: Invalid token format: ${invitation.token}`);
+    }
+    
+    // Allow any reasonable token format (base64, base64url, or custom format)
+    if (!/^[A-Za-z0-9+/\-_=]+$/.test(invitation.token)) {
+      throw new Error(`FATAL: Invalid token format: ${invitation.token}`);
+    }
+    
+    // Validate public key format (64 hex characters)
+    if (typeof invitation.publicKey !== 'string' || 
+        invitation.publicKey.length !== 64 || 
+        !/^[0-9a-fA-F]{64}$/.test(invitation.publicKey)) {
+      throw new Error(`FATAL: Invalid public key format: ${invitation.publicKey} (length: ${invitation.publicKey?.length})`);
+    }
+    
+    // Validate URL format
+    if (typeof invitation.url !== 'string' || !invitation.url.startsWith('wss://')) {
+      throw new Error(`FATAL: Invalid URL format: ${invitation.url}`);
+    }
+    
+    console.log('[InviteManager] ✅ Invitation data validation passed');
+    console.log('[InviteManager] Token length:', invitation.token.length);
+    console.log('[InviteManager] Public key:', invitation.publicKey.substring(0, 16) + '...');
+    console.log('[InviteManager] URL:', invitation.url);
   }
 
   /**
@@ -176,7 +324,7 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
   private getEddaDomainFromSettings(): string {
     try {
       // Try to get from NetworkSettingsService
-      const { getNetworkSettingsService } = require('@src/services/NetworkSettingsService');
+      const { getNetworkSettingsService } = require('../../services/NetworkSettingsService');
       const networkService = getNetworkSettingsService();
       return networkService.getEddaDomain();
     } catch (error) {
@@ -189,15 +337,14 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
    * Create CommServer invitation through TransportManager
    */
   async createCommServerInvitation(): Promise<Invitation> {
-    const transportManager = this.appModel.getTransportManager();
-    if (!transportManager) {
+    if (!this.transportManager) {
       throw new Error('TransportManager not available');
     }
     
     console.log('[InviteManager] Creating invitation via CommServerManager...');
     
     // Get CommServerManager from TransportManager
-    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+    const commServerTransport = this.transportManager.getTransport(TransportType.COMM_SERVER);
     if (!commServerTransport) {
         throw new Error('CommServer transport not available');
     }
@@ -249,45 +396,42 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
    * Connect using invitation data
    */
   async connectUsingInvitation(invitation: any): Promise<void> {
-    const transportManager = this.appModel.getTransportManager();
-    if (!transportManager) {
+    console.log('[InviteManager] 🔗 connectUsingInvitation called with invitation:', {
+      token: invitation.token?.substring(0, 16) + '...',
+      publicKey: invitation.publicKey?.substring(0, 16) + '...',
+      url: invitation.url
+    });
+
+    if (!this.transportManager) {
       throw new Error('TransportManager not available');
     }
 
-    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
+    const commServerTransport = this.transportManager.getTransport(TransportType.COMM_SERVER);
     if (!commServerTransport) {
         throw new Error('CommServer transport not available');
     }
 
-    const pairingManager = commServerTransport.getPairingManager();
-    if (!pairingManager) {
-      throw new Error('PairingManager not available');
+    // Use the CommServerManager's pairing functionality directly
+    const commServerManager = commServerTransport.getCommServerManager();
+    if (!commServerManager) {
+      throw new Error('CommServerManager not available');
     }
 
-    // First, we need to establish a connection to the other party.
-    // The `connectUsingInvitation` method on the `PairingManager` is for the initiator.
-    // Since we are the recipient, we need to wait for the initiator to connect to us.
-    // The `PairingManager` will emit an `onConnection` event when a new connection is established.
-    // We can listen for this event and then call `acceptInvitation` on the `PairingManager`.
-
-    console.log('[InviteManager] Waiting for incoming connection to accept invitation...');
-
-    pairingManager.onConnection.listen(async (connection: any) => {
-      console.log(`[InviteManager] New connection received: ${connection.id}`);
-      // Now that we have a connection, we can accept the invitation.
-      // The `acceptInvitation` method will handle the rest of the pairing protocol.
-      try {
-        await pairingManager.acceptInvitation(connection, invitation);
-        console.log('[InviteManager] Invitation accepted successfully.');
+    try {
+      console.log('[InviteManager] 🚀 Starting connectUsingInvitation...');
+      
+      // Call connectUsingInvitation directly - this handles the entire pairing flow
+      await commServerManager.connectUsingInvitation(invitation);
+      
+      console.log('[InviteManager] ✅ connectUsingInvitation completed successfully');
+      
+      // The pairing protocol handles all the necessary setup internally
+      // No need for manual cache updates - the ConnectionsModel handles this
+      
       } catch (error) {
-        console.error('[InviteManager] Error accepting invitation:', error);
-      }
-    });
-
-    // To trigger the connection, the initiator (edda.one) needs to connect to our CommServer.
-    // The invitation contains our CommServer URL.
-    // We don't need to do anything here to initiate the connection, we just need to be listening.
-    // The `TransportManager` and `CommServerManager` are already listening for incoming connections.
+      console.error('[InviteManager] ❌ connectUsingInvitation failed:', error);
+      throw error;
+    }
   }
 
   /**

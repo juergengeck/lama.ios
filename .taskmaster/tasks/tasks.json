@@ -1,0 +1,587 @@
+{
+  "master": {
+    "tasks": [
+      {
+        "id": 166,
+        "title": "Analyze Current Connection Systems",
+        "description": "Evaluate the existing NetworkPlugin, ConnectionsModel, and TransportManager systems to understand their roles, conflicts, and propose a unified architecture.",
+        "status": "done",
+        "dependencies": [],
+        "priority": "high",
+        "details": "Review codebase for each connection system. Document functionalities, overlaps, and issues like public key conflicts and initialization inconsistencies. Identify root causes of architectural mess due to three competing systems.",
+        "testStrategy": "Manual review of code documentation, logs, and recent changes in AppModel.ts lines 2570-2620.",
+        "subtasks": [
+          {
+            "id": 1661,
+            "title": "Document Findings from Analysis",
+            "description": "Summarize the roles, conflicts, and issues identified in NetworkPlugin, ConnectionsModel, and TransportManager.",
+            "details": "Include findings on public key registration conflict between NetworkPlugin and ConnectionsModel. Note that TransportManager exists but is not properly integrated.",
+            "status": "completed"
+          },
+          {
+            "id": 1662,
+            "title": "Assess Bandaid Fix in AppModel.ts",
+            "description": "Evaluate the temporary method override used to disconnect NetworkPlugin during pairing.",
+            "details": "Review lines 2570-2620 in AppModel.ts for fragility and architectural principle violations. Document potential risks.",
+            "status": "completed"
+          },
+          {
+            "id": 1663,
+            "title": "Propose Unified Architecture",
+            "description": "Recommend a single connection system architecture to replace the current competing systems.",
+            "details": "Analyze pros and cons of NetworkPlugin, ConnectionsModel, and TransportManager. Propose one system for full implementation.",
+            "status": "done"
+          },
+          {
+            "id": 1664,
+            "title": "Plan Integration Strategy",
+            "description": "Develop a strategy to integrate the chosen architecture into the existing codebase.",
+            "details": "Outline steps for deprecating other systems and ensuring smooth transition. Address public key registration conflict resolution.",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 167,
+        "title": "Evaluate Architectural Options",
+        "description": "Assess and document findings on the pros and cons of TransportManager, ConnectionsModel, and NetworkPlugin approaches for connection management.",
+        "status": "done",
+        "dependencies": [
+          166
+        ],
+        "priority": "high",
+        "details": "Consider factors like Expo limitations, one.models compatibility, and CommServer protocol. Document findings to guide architectural decision towards an Enhanced Hybrid Architecture with proper integration.",
+        "testStrategy": "Comparative analysis based on documented requirements, constraints, and the recommended solution of Enhanced Hybrid Architecture.",
+        "subtasks": [
+          {
+            "id": 1671,
+            "title": "Document Pure TransportManager Architecture Evaluation",
+            "description": "Record the pros and cons of the Pure TransportManager approach.",
+            "details": "Pros: Clean separation of concerns, designed for multi-transport. Cons: Currently incomplete implementation, requires major refactoring. Status: Not production-ready, would break working functionality.",
+            "status": "completed"
+          },
+          {
+            "id": 1672,
+            "title": "Document Pure ConnectionsModel Architecture Evaluation",
+            "description": "Record the pros and cons of the Pure ConnectionsModel approach.",
+            "details": "Pros: Standard one.models approach, well-tested. Cons: BROKEN in Expo environment (catch-all routes fail). Issue: Asymmetric pairing (edda.one→lama works, lama→edda.one fails). Root Cause: Platform-specific limitations in Expo.",
+            "status": "completed"
+          },
+          {
+            "id": 1673,
+            "title": "Document Clean Hybrid Architecture Evaluation",
+            "description": "Record the pros and cons of the Clean Hybrid approach.",
+            "details": "Current: NetworkPlugin + ConnectionsModel + BANDAID override. Proposed: NetworkPlugin + ConnectionsModel + PROPER integration. Benefits: Keeps working NetworkPlugin for regular connections, uses ConnectionsModel for pairing protocol compatibility, eliminates bandaid fix with proper architecture.",
+            "status": "completed"
+          },
+          {
+            "id": 1674,
+            "title": "Implement Enhanced Hybrid Architecture",
+            "description": "Transition to the recommended Enhanced Hybrid Architecture solution.",
+            "details": "1. Keep NetworkPlugin for regular connections (WORKS). 2. Keep ConnectionsModel for pairing protocol (REQUIRED). 3. Replace bandaid override with proper connection coordination. 4. Add proper connection state management. 5. Implement clean separation of responsibilities.",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 168,
+        "title": "Make Architectural Decision",
+        "description": "Implement the Enhanced Hybrid Architecture approach based on evaluation results.",
+        "status": "done",
+        "dependencies": [
+          167
+        ],
+        "priority": "high",
+        "details": "The decision involves using NetworkPlugin for regular connections, ConnectionsModel for pairing protocol compatibility, and introducing a new Connection Coordinator to manage conflicts. This replaces previous bandaid fixes with a more robust architectural component.",
+        "testStrategy": "Review implementation against project requirements, ensuring platform compatibility and maintaining backward compatibility with existing features.",
+        "subtasks": [
+          {
+            "id": 1681,
+            "title": "Create ConnectionCoordinator class",
+            "description": "Develop the new component to manage conflicts between NetworkPlugin and ConnectionsModel.",
+            "details": "Implement logic for conflict management, ensuring seamless integration with existing components.",
+            "status": "done"
+          },
+          {
+            "id": 1682,
+            "title": "Replace bandaid method override",
+            "description": "Integrate proper coordination logic within the Connection Coordinator.",
+            "details": "Remove temporary fixes and replace them with structured conflict resolution mechanisms.",
+            "status": "done"
+          },
+          {
+            "id": 1683,
+            "title": "Implement clean state management",
+            "description": "Ensure smooth operation between NetworkPlugin and ConnectionsModel.",
+            "details": "Develop a strategy for maintaining consistent states across both systems.",
+            "status": "done"
+          },
+          {
+            "id": 1684,
+            "title": "Add error handling and recovery mechanisms",
+            "description": "Enhance robustness of the Enhanced Hybrid Architecture.",
+            "details": "Implement comprehensive error detection, logging, and recovery processes.",
+            "status": "done"
+          },
+          {
+            "id": 1685,
+            "title": "Maintain backward compatibility",
+            "description": "Ensure existing features continue to function with new architecture.",
+            "details": "Test and validate that current functionalities are preserved post-implementation.",
+            "status": "done"
+          }
+        ]
+      },
+      {
+        "id": 169,
+        "title": "Document Chosen Approach",
+        "description": "Create comprehensive documentation for the modular network architecture.",
+        "status": "done",
+        "dependencies": [
+          168
+        ],
+        "priority": "medium",
+        "details": "Include architectural diagrams, component responsibilities, and integration points focusing on the modular network design. Ensure clarity for future developers by documenting:\n- Network modules handling all networking concerns\n- AppModel focusing only on app-level coordination\n- Clear separation of responsibilities between modules\n- Dedicated modules managing network initialization, identity, configuration\n- TransportManager coordination moved out of AppModel",
+        "testStrategy": "Peer review of documentation for completeness and accuracy.",
+        "subtasks": []
+      },
+      {
+        "id": 170,
+        "title": "Remove Unused Connection Managers",
+        "description": "Delete code related to the non-selected connection systems to clean up the architecture.",
+        "details": "Identify and safely remove NetworkPlugin, ConnectionsModel, or TransportManager components not chosen. Ensure no dependencies are broken.",
+        "testStrategy": "Run existing tests to verify system stability post-removal.",
+        "priority": "high",
+        "dependencies": [
+          168
+        ],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 171,
+        "title": "Consolidate Initialization Methods",
+        "description": "Unify connection initialization into a single method for consistency and simplicity.",
+        "details": "Refactor code to replace initializeConnectionManagement and initializeConnectionsModelForPairing with a unified approach.",
+        "testStrategy": "Test new initialization process across different scenarios.",
+        "priority": "high",
+        "dependencies": [
+          170
+        ],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 172,
+        "title": "Remove Bandaid Fixes",
+        "description": "Identify and eliminate temporary solutions in the codebase.",
+        "status": "done",
+        "dependencies": [
+          170,
+          "182"
+        ],
+        "priority": "high",
+        "details": "Locate overrides like ConnectionsModel.pairing.connectUsingInvitation with disconnect logic. Replace with robust architectural solutions. Urgent fix required for pairing protocol flow failure: handle binary messages during pairing phase, verify if binary data is encrypted person_id_object, fix message parsing in pairing phase, and ensure proper one.models protocol compatibility.",
+        "testStrategy": "Code review and testing to ensure functionality is preserved. Additional tests for handling binary messages and verifying encryption during the pairing phase.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Extract Transport Coordination Logic",
+            "description": "Identify and extract transport coordination logic from AppModel.",
+            "status": "done",
+            "dependencies": [],
+            "details": "Review the current implementation of transport management in AppModel. Identify all methods, properties, and dependencies related to transport coordination. Refactor these into a new class named TransportManager. Ensure that TransportManager is initialized properly within the application lifecycle.",
+            "testStrategy": "Write unit tests for TransportManager to verify correct initialization and operation of transport-related functionalities."
+          },
+          {
+            "id": 2,
+            "title": "Initialize CommServerManager in Network Modules",
+            "description": "Move CommServerManager initialization from AppModel to dedicated network modules.",
+            "status": "done",
+            "dependencies": [
+              1
+            ],
+            "details": "Locate the initialization code for CommServerManager within AppModel. Extract this logic and place it into a new or existing network module class. Ensure that the network module is responsible for initializing and managing the lifecycle of CommServerManager.",
+            "testStrategy": "Create integration tests to ensure that CommServerManager initializes correctly when the network modules are loaded."
+          },
+          {
+            "id": 3,
+            "title": "Refactor ConnectionsModel Configuration",
+            "description": "Move configuration logic for ConnectionsModel into network modules.",
+            "status": "done",
+            "dependencies": [
+              2
+            ],
+            "details": "Identify all configuration-related code within ConnectionsModel that is currently in AppModel. Extract this logic and integrate it into the newly created or existing network module classes. Ensure that the network modules handle all aspects of ConnectionsModel setup and teardown.",
+            "testStrategy": "Develop unit tests for the network modules to confirm that ConnectionsModel is configured correctly."
+          },
+          {
+            "id": 4,
+            "title": "Transfer Pairing Protocol Handling",
+            "description": "Move pairing protocol handling from AppModel to TransportManager.",
+            "status": "done",
+            "dependencies": [
+              3
+            ],
+            "details": "Identify all methods and logic related to the pairing protocol within AppModel. Refactor these into the TransportManager class, ensuring that it handles all aspects of the pairing process. Update any references in the codebase to use the new location for pairing logic.",
+            "testStrategy": "Write unit tests for TransportManager to validate the correct handling of pairing protocols."
+          },
+          {
+            "id": 5,
+            "title": "Extract Network Identity Setup",
+            "description": "Move network identity setup from AppModel to a dedicated module.",
+            "status": "done",
+            "dependencies": [
+              4
+            ],
+            "details": "Locate all code related to network identity setup within AppModel. Extract this logic and place it into a new or existing network module class responsible for managing network identities. Ensure that the module is properly integrated with the rest of the application.",
+            "testStrategy": "Implement unit tests for the network module to ensure correct setup and management of network identities."
+          },
+          {
+            "id": 6,
+            "title": "Handle Binary Messages During Pairing Phase",
+            "description": "Update pairing protocol to handle binary messages.",
+            "status": "done",
+            "dependencies": [],
+            "details": "Modify the pairing logic to correctly process binary data received during the pairing phase. Ensure that the system can distinguish between JSON and binary responses, handling each appropriately.",
+            "testStrategy": "Write tests to verify that binary messages are handled correctly without causing connection failures."
+          },
+          {
+            "id": 7,
+            "title": "Verify Encrypted Person ID Object in Binary Data",
+            "description": "Check if binary data is an encrypted person_id_object.",
+            "status": "done",
+            "dependencies": [
+              6
+            ],
+            "details": "Implement logic to verify whether the received binary data during pairing is an encrypted version of the expected JSON person_id_object. Ensure proper decryption and validation mechanisms are in place.",
+            "testStrategy": "Develop tests to confirm that encrypted person_id_objects are correctly identified and decrypted."
+          },
+          {
+            "id": 8,
+            "title": "Fix Message Parsing in Pairing Phase",
+            "description": "Correct message parsing logic during pairing phase.",
+            "status": "done",
+            "dependencies": [
+              7
+            ],
+            "details": "Refactor the message parsing logic to handle both JSON and binary formats correctly. Ensure that any protocol mismatches are resolved, allowing seamless communication between peers.",
+            "testStrategy": "Conduct tests to ensure messages are parsed accurately in all scenarios."
+          },
+          {
+            "id": 9,
+            "title": "Ensure Protocol Compatibility with one.models",
+            "description": "Align pairing protocol with one.models standards.",
+            "status": "done",
+            "dependencies": [
+              8
+            ],
+            "details": "Review and update the pairing protocol to ensure full compatibility with one.models specifications. Address any discrepancies that may lead to protocol mismatches or failures.",
+            "testStrategy": "Conduct comprehensive tests to ensure the entire pairing flow is handled seamlessly by one.models without any fallbacks to custom logic."
+          },
+          {
+            "id": 10,
+            "title": "Implement ConnectionsModel Initialization",
+            "description": "Enable PairingManager through proper ConnectionsModel initialization.",
+            "status": "completed",
+            "dependencies": [],
+            "details": "Replace `this.connections = null` with a properly initialized ConnectionsModel to enable the availability of PairingManager. Ensure that the pairing protocol can handle person_id_object exchange and binary message parsing correctly.",
+            "testStrategy": "Write tests to verify that connections.pairing is available with PairingManager, and ensure proper handling of person_id_object exchanges."
+          },
+          {
+            "id": 11,
+            "title": "Adopt Hybrid Architecture for ConnectionsModel",
+            "description": "Configure ConnectionsModel with PairingManager but disable networking.",
+            "status": "completed",
+            "dependencies": [
+              10
+            ],
+            "details": "Set up the ConnectionsModel to provide PairingManager (pairing=true) while ensuring that networking is disabled (acceptIncomingConnections=false, establishOutgoingConnections=false). This setup should maintain our custom networking stack.",
+            "testStrategy": "Conduct tests to confirm that the hybrid architecture works as intended without initiating network connections."
+          },
+          {
+            "id": 12,
+            "title": "Ensure Proper Initialization Sequence",
+            "description": "Follow one.leute pattern for initialization sequence.",
+            "status": "completed",
+            "dependencies": [
+              11
+            ],
+            "details": "Implement the initialization sequence following the one.leute pattern: start with LeuteAccessRightsManager, then initialize ConnectionsModel. This ensures that all components are set up in the correct order.",
+            "testStrategy": "Write tests to verify that the initialization sequence follows the specified pattern and initializes all components correctly."
+          },
+          {
+            "id": 13,
+            "title": "Fix sendMessage Parameter Issue",
+            "description": "Correct parameter usage in sendMessage calls.",
+            "status": "completed",
+            "dependencies": [
+              6
+            ],
+            "details": "1. Fixed `sendMessage` calls: Changed `sendMessage(connectionState.context.rawConnection, message)` to `sendMessage(connectionId, message)`. \n2. Removed unnecessary await: `sendMessage()` is not async, removed await keywords.\n3. Applied to all affected methods: Fixed in `continueToKeysExchange()`, `handleKeyChallenge()`, and `startPersonInstanceExchange()`.",
+            "testStrategy": "Test the pairing flow to ensure binary person_id_object is received and handled correctly, keys exchange proceeds without errors, protocol continues to instance exchange phase, and complete pairing flow works as expected."
+          }
+        ]
+      },
+      {
+        "id": 173,
+        "title": "Clean Up Interfaces",
+        "description": "Refactor interfaces to remove redundant methods and aliases, ensuring clarity and maintainability.",
+        "details": "Simplify interfaces by removing unnecessary complexity. Ensure each component has a clear responsibility.",
+        "testStrategy": "Review interface changes with team for validation.",
+        "priority": "medium",
+        "dependencies": [
+          172
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 174,
+        "title": "Implement Chosen Architecture",
+        "description": "Optimize and refine the connection management system based on Phase 1 completion.",
+        "status": "in-progress",
+        "dependencies": [
+          171,
+          172,
+          173
+        ],
+        "priority": "medium",
+        "details": "Refactor existing architecture to improve performance and integrate additional transports as part of future enhancements. Ensure current implementation remains stable while preparing for incremental improvements.",
+        "testStrategy": "Conduct regression tests to ensure stability post-optimization, followed by integration tests for new transport features.",
+        "subtasks": [
+          {
+            "id": 1,
+            "title": "Create NetworkInitializationManager",
+            "description": "Optimize the NetworkInitializationManager class for better performance.",
+            "status": "pending",
+            "dependencies": [],
+            "details": "Refactor methods within NetworkInitializationManager to enhance efficiency and maintainability. Ensure it remains compatible with existing infrastructure.",
+            "testStrategy": "Write unit tests to verify that optimizations do not affect current functionality."
+          },
+          {
+            "id": 2,
+            "title": "Move TransportManager Coordination",
+            "description": "Refactor the codebase for improved TransportManager coordination logic.",
+            "status": "pending",
+            "dependencies": [
+              1
+            ],
+            "details": "Review and optimize TransportManager-related methods previously extracted from AppModel. Ensure seamless integration with NetworkInitializationManager or other relevant modules.",
+            "testStrategy": "Conduct regression tests to ensure no functionality is broken after optimization."
+          },
+          {
+            "id": 3,
+            "title": "Create NetworkIdentityManager",
+            "description": "Optimize the NetworkIdentityManager class for better performance.",
+            "status": "pending",
+            "dependencies": [
+              1
+            ],
+            "details": "Refactor methods within NetworkIdentityManager to enhance efficiency. Ensure it continues to interface correctly with other network components.",
+            "testStrategy": "Write unit tests to validate that identity management functions as expected post-optimization."
+          },
+          {
+            "id": 4,
+            "title": "Implement NetworkConfigurationManager",
+            "description": "Optimize the NetworkConfigurationManager class for better performance.",
+            "status": "pending",
+            "dependencies": [
+              1
+            ],
+            "details": "Refactor methods within NetworkConfigurationManager to improve efficiency and dynamic configuration handling. Ensure it can adjust settings based on runtime conditions more effectively.",
+            "testStrategy": "Perform integration tests to confirm that configuration changes are applied correctly across the system post-optimization."
+          },
+          {
+            "id": 5,
+            "title": "Create and Integrate NetworkCoordinator",
+            "description": "Optimize the NetworkCoordinator class for better performance.",
+            "status": "pending",
+            "dependencies": [
+              2,
+              3,
+              4
+            ],
+            "details": "Refactor methods within NetworkCoordinator to enhance efficiency in managing interactions between network modules. Ensure it continues to provide a unified interface for network operations.",
+            "testStrategy": "Conduct end-to-end tests to ensure all network modules work together seamlessly under the coordination of NetworkCoordinator post-optimization."
+          },
+          {
+            "id": 6,
+            "title": "Plan Additional Transports Integration",
+            "description": "Prepare for future integration of additional transports like UDP/BLE.",
+            "status": "pending",
+            "dependencies": [],
+            "details": "Outline a strategy for integrating new transport protocols. Identify potential challenges and necessary modifications to the current architecture.",
+            "testStrategy": "Develop test cases for anticipated scenarios involving new transport integrations."
+          }
+        ]
+      },
+      {
+        "id": 175,
+        "title": "Add Proper Error Handling",
+        "description": "Implement robust error handling mechanisms to replace temporary fixes.",
+        "details": "Develop error handling for connection conflicts, protocol mismatches, and other identified issues. Ensure graceful recovery.",
+        "testStrategy": "Simulate error scenarios and validate system response.",
+        "priority": "high",
+        "dependencies": [
+          174
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 176,
+        "title": "Optimize Performance",
+        "description": "Enhance connection handling to improve speed and reduce resource usage.",
+        "details": "Implement performance optimizations like efficient timeouts and reduced memory footprint. Ensure compatibility with existing UI components.",
+        "testStrategy": "Performance testing under various load conditions.",
+        "priority": "medium",
+        "dependencies": [
+          174
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 177,
+        "title": "Add Comprehensive Logging",
+        "description": "Integrate detailed logging for debugging and monitoring connection processes.",
+        "details": "Implement logging at key points in the connection lifecycle. Ensure logs are informative and non-intrusive.",
+        "testStrategy": "Review log outputs during test runs for completeness.",
+        "priority": "medium",
+        "dependencies": [
+          174
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 178,
+        "title": "Test Connection Stability",
+        "description": "Validate that connections are established and maintained reliably without conflicts or spam.",
+        "details": "Conduct tests to ensure connection success rate is above 95% and no duplicate registrations occur.",
+        "testStrategy": "Automated tests simulating various network conditions.",
+        "priority": "high",
+        "dependencies": [
+          174,
+          175
+        ],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 179,
+        "title": "Test Pairing Functionality",
+        "description": "Ensure pairing works seamlessly without errors or temporary disconnects.",
+        "details": "Verify that invitations generate successfully and pairing success rate is above 95%.",
+        "testStrategy": "User acceptance testing with real-world scenarios.",
+        "priority": "high",
+        "dependencies": [
+          174,
+          175
+        ],
+        "status": "done",
+        "subtasks": []
+      },
+      {
+        "id": 180,
+        "title": "Performance Testing",
+        "description": "Assess connection speed, stability, and resource usage to meet performance requirements.",
+        "details": "Measure connection time (<5 seconds), uptime (>95%), memory usage, and battery impact.",
+        "testStrategy": "Benchmarking against baseline metrics.",
+        "priority": "medium",
+        "dependencies": [
+          176
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 181,
+        "title": "Code Quality Review",
+        "description": "Conduct a thorough review to ensure code is maintainable, well-documented, and follows best practices.",
+        "details": "Evaluate code for complexity reduction, clear naming conventions, and separation of concerns.",
+        "testStrategy": "Peer review sessions with development team.",
+        "priority": "medium",
+        "dependencies": [
+          174
+        ],
+        "status": "pending",
+        "subtasks": []
+      },
+      {
+        "id": 182,
+        "title": "Audit AppModel for Network-Related Logic",
+        "description": "Conduct a thorough audit of the current AppModel to identify network-related logic that should be moved to dedicated network modules.",
+        "details": "The audit will focus on identifying and documenting various aspects of network-related logic currently embedded within the AppModel. This includes:\n\n1. **Network Initialization Code**: Locate all instances where network initialization is handled in the AppModel.\n2. **Transport Coordination Logic**: Identify sections responsible for managing transport layers or protocols.\n3. **CommServerManager Setup and Configuration**: Document how CommServerManager is set up and configured within the AppModel.\n4. **ConnectionsModel Configuration**: Examine how ConnectionsModel is configured in the current architecture.\n5. **Network Identity Setup**: Review code related to setting up network identities.\n6. **Pairing Protocol Handling**: Identify logic handling pairing protocols that should be modularized.\n7. **Other Networking Concerns**: Note any additional networking concerns mixed with app logic.\n\nThe results of this audit will guide the subsequent task of modularizing these components into dedicated network modules, ensuring a clear separation of responsibilities and improved maintainability.",
+        "testStrategy": "To verify the completion and accuracy of the audit:\n1. **Code Review**: Conduct a peer review session with team members to ensure all identified areas are correctly documented.\n2. **Cross-Verification**: Compare findings against existing documentation (e.g., connections.md) for consistency.\n3. **Stakeholder Feedback**: Present the audit results to stakeholders for validation and feedback.\n4. **Documentation Check**: Ensure that the audit report is comprehensive, clear, and includes actionable insights for modularization.",
+        "status": "pending",
+        "dependencies": [
+          166
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 183,
+        "title": "Update connections.md for Architectural Transition",
+        "description": "Document the completion of Phase 1 and outline the planning for Phase 2 in network architecture within connections.md.",
+        "status": "done",
+        "dependencies": [
+          182,
+          169
+        ],
+        "priority": "medium",
+        "details": "The documentation update involves several key components:\n\n- **Current State**: Clearly describe how network logic is currently organized, emphasizing that Phase 1 is complete with stable implementations such as Comm-Server Registration & Authentication, Communication Handshake, and Transport Abstraction. Highlight the successful migration of Person/Instance Exchange and Pairing to their respective models.\n- **Target State**: Outline the envisioned architecture for Phase 2 focusing on UDP/BLE transports. Emphasize the continued separation of app logic and network logic with enhanced transport capabilities.\n- **Migration Plan**: Provide a detailed plan for transitioning from the current state (Phase 1 completion) to the target state (Phase 2 planning). This should include steps, timelines, and any potential challenges or considerations during migration.\n- **Network Module Responsibilities**: Define the responsibilities and interfaces of each network module in the new architecture. Ensure clarity on how these modules will interact with other parts of the system, especially concerning UDP/BLE transports.",
+        "testStrategy": "To verify the accuracy and completeness of the updated connections.md:\n\n1. **Peer Review**: Conduct a peer review session involving team members who are familiar with both phases of the architecture. Ensure that all aspects of Phase 1 completion and Phase 2 planning, including current state, target state, migration plan, and module responsibilities, are accurately documented.\n2. **Cross-Verification**: Compare the updated documentation against existing architectural diagrams and notes (e.g., from Task #169) to ensure consistency and completeness.\n3. **Feedback Loop**: Gather feedback from developers who will be implementing or using the new architecture based on this documentation. Make necessary revisions based on their input.",
+        "subtasks": []
+      },
+      {
+        "id": 184,
+        "title": "Implement Chum Sync Protocol for Data Synchronization",
+        "description": "Develop protocols to enable ongoing data synchronization between paired devices using chum connections.",
+        "details": "This task involves implementing a robust chum sync protocol that facilitates continuous data exchange after successful pairing. Key steps include:\n\n1. **Reconnection Handling**: Implement logic to handle reconnections for connections with the `connectionRoutesGroupName` set to 'chum'. Ensure seamless re-establishment of connections without user intervention.\n2. **Routing through ConnectionsModel**: Integrate chum connection routing via `ConnectionsModel.onKnownConnection()` to maintain consistency and leverage existing infrastructure.\n3. **Data Synchronization Protocols**: Develop protocols for synchronizing various data types, including messages and profiles. Ensure that these protocols are efficient and secure, supporting real-time updates where necessary.\n4. **Ongoing Communication Support**: Implement mechanisms to support continuous communication between paired devices, ensuring low latency and high reliability.\n5. **Connection State Management**: Establish comprehensive state management for chum connections, handling states such as connected, disconnected, reconnecting, etc., with appropriate transitions and error handling.\n\nConsiderations:\n- Ensure compatibility with existing one.models protocols.\n- Prioritize security in data transmission to prevent unauthorized access or data breaches.\n- Optimize performance to minimize resource usage on devices.",
+        "testStrategy": "To verify the correct implementation of the chum sync protocol, follow these steps:\n\n1. **Unit Testing**: Write unit tests for each component of the synchronization protocol, including reconnection logic, routing mechanisms, and state management.\n2. **Integration Testing**: Conduct integration testing to ensure that all components work together seamlessly within the ConnectionsModel framework.\n3. **Simulated Reconnections**: Test the system's ability to handle simulated disconnections and subsequent reconnections without data loss or corruption.\n4. **Data Synchronization Tests**: Validate synchronization protocols by simulating various scenarios, such as simultaneous updates from both devices, ensuring consistency and accuracy of synchronized data.\n5. **Performance Testing**: Measure resource usage (CPU, memory) during active synchronization to ensure efficiency.\n6. **Security Audits**: Perform security audits to verify that data transmission is encrypted and secure against potential threats.\n7. **User Acceptance Testing (UAT)**: Engage users in testing real-world scenarios to confirm the system's reliability and usability under typical usage conditions.",
+        "status": "pending",
+        "dependencies": [
+          174,
+          178
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 185,
+        "title": "Reduce Spare Connection Limit in CommunicationServerListener",
+        "description": "Adjust the spareConnectionLimit parameter to prevent connection flooding and resolve 'No listening connection for the specified publicKey' errors.",
+        "details": "This task involves modifying the CommunicationServerListener component to reduce the number of spare connections it creates simultaneously. The current implementation leads to excessive spare connections, causing performance issues and error messages related to unavailable listening connections. Key steps include:\n\n1. **Code Analysis**: Review the existing codebase for the CommunicationServerListener to understand how the spareConnectionLimit is currently set and used.\n2. **Parameter Adjustment**: Determine an optimal value for the spareConnectionLimit that balances connection availability with resource constraints, preventing flooding while maintaining performance.\n3. **Implementation**: Update the parameter in the relevant configuration files or code sections, ensuring changes are well-documented and follow coding standards.\n4. **Integration Testing**: Ensure the new limit integrates smoothly with existing systems by conducting thorough testing to verify that connections are handled efficiently without causing errors.",
+        "testStrategy": "To ensure successful implementation of the reduced spare connection limit:\n\n1. **Unit Tests**: Develop unit tests specifically targeting the CommunicationServerListener component, focusing on scenarios where the spareConnectionLimit is reached and exceeded.\n2. **Load Testing**: Simulate high-load conditions to verify that the new limit prevents connection flooding without negatively impacting performance or causing errors.\n3. **Regression Testing**: Run existing test suites to ensure no other functionalities are adversely affected by this change, particularly focusing on tasks related to connection stability (Task 178) and performance optimization (Task 176).",
+        "status": "pending",
+        "dependencies": [
+          166,
+          178
+        ],
+        "priority": "high",
+        "subtasks": []
+      },
+      {
+        "id": 186,
+        "title": "Implement Sequential Spare Connection Creation",
+        "description": "Modify CommunicationServerListener.updateState() to ensure sequential creation of spare connections, preventing simultaneous handovers.",
+        "details": "The task involves modifying the logic within CommunicationServerListener.updateState() to introduce a mechanism that ensures each new spare connection is created only after the previous one has successfully completed its handover process. This will prevent conflicts and errors such as 'No listening connection for the specified publicKey'. The implementation steps include:\n\n1. **Identify Current State**: Analyze the existing logic in CommunicationServerListener.updateState() to understand how connections are currently managed.\n2. **Introduce a Queue System**: Implement a queue system that holds spare connection requests until they can be processed sequentially.\n3. **Modify Connection Logic**: Adjust the connection creation logic to dequeue and process each request only after confirming the previous one has completed its handover.\n4. **Error Handling**: Enhance error handling to manage scenarios where connections fail or are interrupted during the handover process.\n5. **Logging**: Integrate logging at key points in the new logic to facilitate debugging and monitoring of connection states.",
+        "testStrategy": "To verify the correct implementation of sequential spare connection creation, follow these steps:\n\n1. **Unit Testing**: Write unit tests for the queue system and modified connection logic to ensure they handle connections sequentially.\n2. **Integration Testing**: Conduct integration tests within CommunicationServerListener.updateState() to validate that connections are processed in order without conflicts.\n3. **Simulate Concurrent Requests**: Test with multiple simultaneous spare connection requests to confirm that only one is processed at a time, and others wait for their turn.\n4. **Error Scenario Testing**: Simulate error conditions such as failed handovers or interruptions to ensure robust error handling and logging.",
+        "status": "pending",
+        "dependencies": [
+          174
+        ],
+        "priority": "high",
+        "subtasks": []
+      }
+    ],
+    "metadata": {
+      "created": "2025-06-15T05:31:09.278Z",
+      "updated": "2025-07-01T17:44:16.495Z",
+      "description": "Tasks for master context"
+    }
+  }
+}

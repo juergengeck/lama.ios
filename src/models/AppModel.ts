@@ -80,8 +80,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         this.journalModel = new JournalModel([]); // Initialize with empty array for now
         this.notifications = new Notifications(channelManager);
         
-        // Create InviteManager
-        this.inviteManager = new InviteManager(this.leuteModel, this);
+        // InviteManager will be created after TransportManager is initialized
         
         // Set up states and transitions
         this.addState('Uninitialised');
@@ -218,10 +217,11 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             
             console.log('[AppModel] ✅ TransportManager and CommServerManager initialized. All networking is now live.');
 
-            // 9. Initialize InviteManager
-            console.log('[AppModel] 9. Initializing InviteManager...');
+            // 9. Create and initialize InviteManager (after TransportManager is ready)
+            console.log('[AppModel] 9. Creating and initializing InviteManager...');
+            this.inviteManager = new InviteManager(this.leuteModel, this._transportManager);
             await this.inviteManager.init();
-            console.log('[AppModel] ✅ InviteManager initialized.');
+            console.log('[AppModel] ✅ InviteManager created and initialized.');
 
             // 10. Create system topics
             console.log('[AppModel] 10. Creating system topics...');

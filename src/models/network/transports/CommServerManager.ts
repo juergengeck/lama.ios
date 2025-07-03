@@ -238,7 +238,7 @@ export default class CommServerManager {
                     console.log(`🔍 [PEERID_DEBUG]   ✅ EXACT MATCH FOUND in knownPeerMap!`);
                     console.log(`🔍 [PEERID_DEBUG]     PersonID: ${exactMatch.person}`);
                   } else {
-                    console.log(`�� [PEERID_DEBUG]   ❌ NO EXACT MATCH in knownPeerMap`);
+                    console.log(`🔍 [PEERID_DEBUG]   ❌ NO EXACT MATCH in knownPeerMap`);
                     console.log(`🔍 [PEERID_DEBUG]   Available PeerIDs in knownPeerMap:`);
                     for (const [peerId, peerInfo] of knownPeerMap.entries()) {
                       console.log(`🔍 [PEERID_DEBUG]     - ${peerId} → ${peerInfo.person}`);
@@ -462,5 +462,9 @@ export default class CommServerManager {
     }
     
     return this.connectionsModel.connectionsInfo();
+  }
+
+  getCommServerManager(): CommServerManager {
+    return this;
   }
 }

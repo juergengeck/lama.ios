@@ -718,42 +718,104 @@ export function addGlobalDebugFunctions() {
     (global as any).inspectConnectionsModelAPI = inspectConnectionsModelAPI;
     (global as any).tracePairingFlow = tracePairingFlow;
 
-    // Add simple clipboard test
-    (global as any).testClipboard = async () => {
-        console.log('🧪 [CLIPBOARD_TEST] Testing basic clipboard functionality...');
+    // Add comprehensive clipboard and invitation debugging
+    (global as any).debugInviteClipboard = async () => {
+        console.log('🚀 [DEBUG_INVITE_CLIPBOARD] Starting comprehensive invitation clipboard debug...');
         
         try {
+            // Step 1: Test basic clipboard functionality
+            console.log('📋 [DEBUG_INVITE_CLIPBOARD] Step 1: Testing basic clipboard...');
             const Clipboard = await import('expo-clipboard');
             
-            // Test 1: Simple string
-            console.log('🧪 [CLIPBOARD_TEST] Test 1: Writing simple string...');
-            await Clipboard.setStringAsync('hello world');
+            await Clipboard.setStringAsync('test123');
+            const clipboardTest = await Clipboard.getStringAsync();
+            console.log('📋 [DEBUG_INVITE_CLIPBOARD] Basic clipboard test:', clipboardTest === 'test123' ? '✅ PASS' : '❌ FAIL');
             
-            const result1 = await Clipboard.getStringAsync();
-            console.log('🧪 [CLIPBOARD_TEST] Test 1 result:', result1);
-            console.log('🧪 [CLIPBOARD_TEST] Test 1 success:', result1 === 'hello world');
+            if (clipboardTest !== 'test123') {
+                console.error('❌ [DEBUG_INVITE_CLIPBOARD] Basic clipboard functionality is broken!');
+                return;
+            }
             
-            // Test 2: URL-like string
-            console.log('🧪 [CLIPBOARD_TEST] Test 2: Writing URL-like string...');
-            const testUrl = 'https://edda.one/invite#test123';
-            await Clipboard.setStringAsync(testUrl);
+            // Step 2: Check AppModel availability
+            console.log('🏗️ [DEBUG_INVITE_CLIPBOARD] Step 2: Checking AppModel...');
+            const { ModelService } = await import('../services/ModelService');
+            const appModel = ModelService.getModel();
             
-            const result2 = await Clipboard.getStringAsync();
-            console.log('🧪 [CLIPBOARD_TEST] Test 2 result:', result2);
-            console.log('🧪 [CLIPBOARD_TEST] Test 2 success:', result2 === testUrl);
+            if (!appModel) {
+                console.error('❌ [DEBUG_INVITE_CLIPBOARD] AppModel not available');
+                return;
+            }
             
-            // Test 3: Clear clipboard
-            console.log('🧪 [CLIPBOARD_TEST] Test 3: Clearing clipboard...');
-            await Clipboard.setStringAsync('');
+            console.log('🏗️ [DEBUG_INVITE_CLIPBOARD] AppModel state:', appModel.currentState);
             
-            const result3 = await Clipboard.getStringAsync();
-            console.log('🧪 [CLIPBOARD_TEST] Test 3 result length:', result3.length);
-            console.log('🧪 [CLIPBOARD_TEST] Test 3 success:', result3.length === 0);
+            if (appModel.currentState !== 'Initialised') {
+                console.error(`❌ [DEBUG_INVITE_CLIPBOARD] AppModel not initialized (state: ${appModel.currentState})`);
+                return;
+            }
             
-            console.log('✅ [CLIPBOARD_TEST] All tests completed');
+            // Step 3: Check InviteManager
+            console.log('📨 [DEBUG_INVITE_CLIPBOARD] Step 3: Checking InviteManager...');
+            if (!appModel.inviteManager) {
+                console.error('❌ [DEBUG_INVITE_CLIPBOARD] InviteManager not available');
+                return;
+            }
+            
+            console.log('📨 [DEBUG_INVITE_CLIPBOARD] InviteManager state:', appModel.inviteManager.currentState);
+            
+            // Step 4: Try generating invitation
+            console.log('🎫 [DEBUG_INVITE_CLIPBOARD] Step 4: Generating invitation...');
+            let inviteUrl;
+            try {
+                inviteUrl = await appModel.inviteManager.generateInvitationUrl();
+                console.log('🎫 [DEBUG_INVITE_CLIPBOARD] Invitation generated successfully!');
+                console.log('🎫 [DEBUG_INVITE_CLIPBOARD] URL length:', inviteUrl.length);
+                console.log('🎫 [DEBUG_INVITE_CLIPBOARD] URL preview:', inviteUrl.substring(0, 100) + '...');
+            } catch (inviteError) {
+                console.error('❌ [DEBUG_INVITE_CLIPBOARD] Invitation generation failed:', inviteError);
+                console.error('❌ [DEBUG_INVITE_CLIPBOARD] Error details:', {
+                    name: inviteError instanceof Error ? inviteError.name : 'Unknown',
+                    message: inviteError instanceof Error ? inviteError.message : String(inviteError),
+                    stack: inviteError instanceof Error ? inviteError.stack : undefined
+                });
+                return;
+            }
+            
+            // Step 5: Test copying to clipboard
+            console.log('📋 [DEBUG_INVITE_CLIPBOARD] Step 5: Copying to clipboard...');
+            try {
+                await Clipboard.setStringAsync(inviteUrl);
+                console.log('📋 [DEBUG_INVITE_CLIPBOARD] Copy operation completed');
+                
+                // Step 6: Verify clipboard contents
+                console.log('📋 [DEBUG_INVITE_CLIPBOARD] Step 6: Verifying clipboard...');
+                const copiedContent = await Clipboard.getStringAsync();
+                
+                console.log('📋 [DEBUG_INVITE_CLIPBOARD] Verification results:');
+                console.log('  - Original length:', inviteUrl.length);
+                console.log('  - Copied length:', copiedContent.length);
+                console.log('  - Lengths match:', inviteUrl.length === copiedContent.length ? '✅ YES' : '❌ NO');
+                console.log('  - Content matches:', inviteUrl === copiedContent ? '✅ YES' : '❌ NO');
+                console.log('  - Copied content preview:', copiedContent.substring(0, 100) + '...');
+                
+                if (inviteUrl === copiedContent) {
+                    console.log('✅ [DEBUG_INVITE_CLIPBOARD] SUCCESS! Invitation copied to clipboard correctly');
+                } else {
+                    console.error('❌ [DEBUG_INVITE_CLIPBOARD] CLIPBOARD CORRUPTION DETECTED!');
+                    console.error('  - Original:', inviteUrl);
+                    console.error('  - Copied:', copiedContent);
+                }
+                
+            } catch (clipboardError) {
+                console.error('❌ [DEBUG_INVITE_CLIPBOARD] Clipboard copy failed:', clipboardError);
+            }
             
         } catch (error) {
-            console.error('❌ [CLIPBOARD_TEST] Test failed:', error);
+            console.error('❌ [DEBUG_INVITE_CLIPBOARD] Overall test failed:', error);
+            console.error('❌ [DEBUG_INVITE_CLIPBOARD] Error details:', {
+                name: error instanceof Error ? error.name : 'Unknown',
+                message: error instanceof Error ? error.message : String(error),
+                stack: error instanceof Error ? error.stack : undefined
+            });
         }
     };
 

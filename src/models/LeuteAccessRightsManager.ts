@@ -85,7 +85,7 @@ export default class LeuteAccessRightsManager {
             
             // Follow one.leute pattern exactly: onPairingSuccess with trust as first param
             if (this.connectionsModel.pairing.onPairingSuccess && typeof this.connectionsModel.pairing.onPairingSuccess === 'function') {
-                const pairingCallback = this.trustPairingKeys.bind(this, leuteModel.trust);
+                const pairingCallback = this.trustPairingKeys.bind(this);
                 
                 // Add debug wrapper to see if callback is ever called
                 const debugPairingCallback = (...args: any[]) => {
@@ -266,23 +266,18 @@ export default class LeuteAccessRightsManager {
     }
 
     /**
-     * This function trusts the keys of the newly paired connection.
+     * This is the main callback for successful pairings.
+     * It receives trusted keys from the pairing protocol and uses them to create
+     * a new Someone object for the remote person, establishing them as a contact.
      * 
-     * Since keys are transported after the established connection via chum, we need to wait
-     * for a while until keys are available. => 10 retries each seconds.
-     * 
-     * FOLLOWS one.leute REFERENCE IMPLEMENTATION EXACTLY
-     * 
-     * @param trust - TrustedKeysManager from leuteModel.trust
-     * @param _initiatedLocally
-     * @param localPersonId
-     * @param _localInstanceId
-     * @param remotePersonId
-     * @param _remoteInstanceId - NOTE: Unused in reference implementation (prefixed with _)
-     * @param _token
+     * @param _initiatedLocally - Whether the pairing was initiated by this device
+     * @param localPersonId - The ID of the local person
+     * @param _localInstanceId - The ID of the local instance
+     * @param remotePersonId - The ID of the remote person
+     * @param _remoteInstanceId - The ID of the remote instance
+     * @param _token - The pairing token
      */
     private async trustPairingKeys(
-        trust: any, // TrustedKeysManager type from one.models
         _initiatedLocally: boolean,
         localPersonId: SHA256IdHash<Person>,
         _localInstanceId: SHA256IdHash<Instance>,
@@ -290,53 +285,27 @@ export default class LeuteAccessRightsManager {
         _remoteInstanceId: SHA256IdHash<Instance>, // ← Unused like in reference
         _token: string
     ): Promise<void> {
-        console.log(`🔐 [LeuteAccessRightsManager] Trusting pairing keys for person: ${remotePersonId}`);
-
+        console.log('✅ [PAIRING_TRUST] trustPairingKeys called');
         try {
-            // Follow one.leute pattern exactly: get keys and create profile with sign keys
-            const { getAllEntries } = await import('@refinio/one.core/lib/reverse-map-query.js');
-            const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
+            const trust = this.leuteModel.trust;
             
-            const keys = await getAllEntries(remotePersonId, 'Keys');
-
-            if (keys.length > 0) {
-                const key = await getObject(keys[0]);
-
-                const signKey = {
-                    $type$: 'SignKey' as const,
-                    key: key.publicSignKey
-                };
-
-                // ✅ FOLLOW REFERENCE EXACTLY: Create profile with empty communicationEndpoints
-                // The reference implementation does NOT try to parse remote instance data
-                // and does NOT create OneInstanceEndpoint objects in the pairing callback
-                const profile = await ProfileModel.constructWithNewProfile(
-                    remotePersonId,
-                    localPersonId,
-                    'default',
-                    [], // ← Empty communicationEndpoints array like in reference
-                    [signKey]
-                );
-
-                if (profile.loadedVersion === undefined) {
-                    throw new Error('Profile model has no hash for profile with sign key');
-                }
-
-                // ✅ FOLLOW REFERENCE EXACTLY: Only establish trust, don't manage connections
-                await trust.certify('TrustKeysCertificate', { profile: profile.loadedVersion });
-                await trust.refreshCaches();
-                console.log(`🔐 [LeuteAccessRightsManager] ✅ Key signing succeeded for ${remotePersonId}`);
+            console.log(`✅ [PAIRING_TRUST] Remote Person ID: ${remotePersonId}`);
                 
-            } else {
-                console.warn(`🔐 [LeuteAccessRightsManager] No keys found for remote person ${remotePersonId}`);
+            // This is not strictly needed for contact creation but good for verification
+            const trustedKeys = await trust.getTrustedKeysForPerson(remotePersonId);
+            console.log(`✅ [PAIRING_TRUST] Successfully retrieved ${trustedKeys.length} trusted keys.`);
+
+            if (trustedKeys.length === 0) {
+                console.warn('⚠️ [PAIRING_TRUST] No trusted keys found for remote person, but proceeding with contact creation anyway.');
             }
+
+            const contactCreationService = new ContactCreationService(this.leuteModel);
+            await contactCreationService.createContactFromPairing(remotePersonId);
+
+            console.log('✅ [PAIRING_TRUST] Contact creation process initiated for remote person.');
             
-        } catch (err: unknown) {
-            console.error(`❌ [LeuteAccessRightsManager] Error in trustPairingKeys:`, err);
-            if (err instanceof Error) {
-                console.error(`❌ [LeuteAccessRightsManager] Error stack:`, err.stack);
-            }
-            // Don't throw - this matches one.leute's behavior of catching and logging errors
+        } catch (error) {
+            console.error('❌ [PAIRING_TRUST] Error in trustPairingKeys:', error);
         }
     }
 
