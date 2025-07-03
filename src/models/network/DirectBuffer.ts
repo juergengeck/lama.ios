@@ -254,6 +254,7 @@ export class DirectBuffer {
       return true; // Indicate success
     } catch (error) {
       log('Error releasing buffer via releaseSharedArrayBuffer:', error);
+      
       // Keep bufferId as is if release failed, so retry might be possible or indicates a problem
       throw new Error(`Failed to release direct buffer using releaseSharedArrayBuffer: ${error instanceof Error ? error.message : String(error)}`);
     }

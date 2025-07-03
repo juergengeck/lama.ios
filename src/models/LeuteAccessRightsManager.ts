@@ -4,7 +4,7 @@ import {calculateIdHashOfObj} from '@refinio/one.core/lib/util/object.js';
 import {serializeWithType} from '@refinio/one.core/lib/util/promise.js';
 import {getAllEntries} from '@refinio/one.core/lib/reverse-map-query.js';
 import {SET_ACCESS_MODE} from '@refinio/one.core/lib/storage-base-common.js';
-import {getObject} from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import {getObject, storeUnversionedObject} from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import {createAccess} from '@refinio/one.core/lib/access.js';
 import {createRandomString} from '@refinio/one.core/lib/system/crypto-helpers.js';
 import * as messageBusModule from '@refinio/one.core/lib/message-bus.js';
@@ -21,7 +21,6 @@ import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 import SomeoneModel from '@refinio/one.models/lib/models/Leute/SomeoneModel.js';
 import { ContactCreationService } from '../services/ContactCreationService';
 import { getNetworkSettingsService } from '../services/NetworkSettingsService';
-import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects';
 
 // Type for trusted keys from pairing protocol
 type TrustedKeySet = {
@@ -272,12 +271,14 @@ export default class LeuteAccessRightsManager {
      * Since keys are transported after the established connection via chum, we need to wait
      * for a while until keys are available. => 10 retries each seconds.
      * 
+     * FOLLOWS one.leute REFERENCE IMPLEMENTATION EXACTLY
+     * 
      * @param trust - TrustedKeysManager from leuteModel.trust
      * @param _initiatedLocally
      * @param localPersonId
      * @param _localInstanceId
      * @param remotePersonId
-     * @param _remoteInstanceId
+     * @param _remoteInstanceId - NOTE: Unused in reference implementation (prefixed with _)
      * @param _token
      */
     private async trustPairingKeys(
@@ -286,7 +287,7 @@ export default class LeuteAccessRightsManager {
         localPersonId: SHA256IdHash<Person>,
         _localInstanceId: SHA256IdHash<Instance>,
         remotePersonId: SHA256IdHash<Person>,
-        _remoteInstanceId: SHA256IdHash<Instance>,
+        _remoteInstanceId: SHA256IdHash<Instance>, // ← Unused like in reference
         _token: string
     ): Promise<void> {
         console.log(`🔐 [LeuteAccessRightsManager] Trusting pairing keys for person: ${remotePersonId}`);
@@ -306,96 +307,25 @@ export default class LeuteAccessRightsManager {
                     key: key.publicSignKey
                 };
 
-                // CRITICAL FIX: Create OneInstanceEndpoint for the remote peer
-                // This is what populates the knownPeerMap for chum connections!
-                console.log(`🔗 [LeuteAccessRightsManager] Creating OneInstanceEndpoint for ${remotePersonId}...`);
-                
-                // Get instance keys for the remote instance
-                const instanceKeys = await getAllEntries(_remoteInstanceId, 'Keys');
-                
-                if (instanceKeys.length === 0) {
-                    console.warn(`🔗 [LeuteAccessRightsManager] No instance keys found for ${_remoteInstanceId}, using person keys`);
-                }
-                
-                // Create OneInstanceEndpoint object following the recipe structure
-                const oneInstanceEndpoint = {
-                    $type$: 'OneInstanceEndpoint' as const,
-                    personId: remotePersonId,
-                    instanceId: _remoteInstanceId,
-                    personKeys: keys[0], // Hash of the person keys object
-                    instanceKeys: instanceKeys.length > 0 ? instanceKeys[0] : keys[0], // Use instance keys if available, otherwise person keys
-                    url: getNetworkSettingsService().getCommServerUrl() // Use configured CommServer URL
-                };
-                
-                console.log(`🔗 [LeuteAccessRightsManager] OneInstanceEndpoint created:`, {
-                    personId: oneInstanceEndpoint.personId,
-                    instanceId: oneInstanceEndpoint.instanceId,
-                    url: oneInstanceEndpoint.url,
-                    hasPersonKeys: !!oneInstanceEndpoint.personKeys,
-                    hasInstanceKeys: !!oneInstanceEndpoint.instanceKeys
-                });
-
-                // Create profile with OneInstanceEndpoint in communicationEndpoints
+                // ✅ FOLLOW REFERENCE EXACTLY: Create profile with empty communicationEndpoints
+                // The reference implementation does NOT try to parse remote instance data
+                // and does NOT create OneInstanceEndpoint objects in the pairing callback
                 const profile = await ProfileModel.constructWithNewProfile(
                     remotePersonId,
                     localPersonId,
                     'default',
-                    [oneInstanceEndpoint], // ✅ Include OneInstanceEndpoint for knownPeerMap population
+                    [], // ← Empty communicationEndpoints array like in reference
                     [signKey]
                 );
-
-                // CRITICAL: Save the profile first to get the idHash
-                await profile.saveAndLoad();
 
                 if (profile.loadedVersion === undefined) {
                     throw new Error('Profile model has no hash for profile with sign key');
                 }
 
-                // Use trust.certify() following one.leute pattern exactly
-                await trust.certify('TrustKeysCertificate', {profile: profile.loadedVersion});
+                // ✅ FOLLOW REFERENCE EXACTLY: Only establish trust, don't manage connections
+                await trust.certify('TrustKeysCertificate', { profile: profile.loadedVersion });
                 await trust.refreshCaches();
-                console.log(`🔐 [LeuteAccessRightsManager] ✅ Pairing trust established for ${remotePersonId}`);
-                
-                // CRITICAL FIX: After trust is established, create Someone object and add to contacts
-                // This is the missing piece for the chum protocol to work!
-                
-                // Create Someone with correct parameters: (leuteModel, someoneId, mainProfileModel)
-                const someone = await SomeoneModel.constructWithNewSomeone(
-                    this.leuteModel,     // leuteModel instance
-                    remotePersonId,      // someoneId (person ID)
-                    profile              // mainProfileModel instance (not hash)
-                );
-                
-                console.log(`🔐 [LeuteAccessRightsManager] ✅ Someone object created for ${remotePersonId}:`, someone.idHash);
-                
-                // CRITICAL MISSING STEP: Add Someone to contacts so chum sync can start
-                console.log(`🔐 [LeuteAccessRightsManager] Adding Someone to contacts via LeuteModel...`);
-                
-                // Add Someone to contacts directly using LeuteModel
-                await this.leuteModel.addSomeoneElse(someone.idHash);
-                console.log(`🔐 [LeuteAccessRightsManager] ✅ Someone added to contacts: ${someone.idHash}`);
-                
-                // FINAL CRITICAL FIX: Update the knownPeerMap after pairing
-                console.log(`🔗 [LeuteAccessRightsManager] Updating knownPeerMap after pairing...`);
-                
-                // Add debug logging before updateCache
-                console.log(`🔍 [LeuteAccessRightsManager] DEBUG: Current knownPeerMap size before updateCache:`, this.connectionsModel.leuteConnectionsModule.knownPeerMap.size);
-                
-                await this.connectionsModel.leuteConnectionsModule.updateCache();
-                
-                // Add debug logging after updateCache
-                console.log(`🔍 [LeuteAccessRightsManager] DEBUG: Current knownPeerMap size after updateCache:`, this.connectionsModel.leuteConnectionsModule.knownPeerMap.size);
-                
-                // Dump the knownPeerMap contents
-                console.log(`🔍 [LeuteAccessRightsManager] DEBUG: knownPeerMap contents:`);
-                for (const [peerId, endpoint] of this.connectionsModel.leuteConnectionsModule.knownPeerMap.entries()) {
-                    console.log(`  - PeerID: ${peerId}`);
-                    console.log(`  - Endpoint PersonID: ${endpoint.personId}`);
-                    console.log(`  - Endpoint InstanceID: ${endpoint.instanceId}`);
-                    console.log(`  - Endpoint URL: ${endpoint.url}`);
-                }
-                
-                console.log(`🔗 [LeuteAccessRightsManager] ✅ knownPeerMap updated - chum connections should now work!`);
+                console.log(`🔐 [LeuteAccessRightsManager] ✅ Key signing succeeded for ${remotePersonId}`);
                 
             } else {
                 console.warn(`🔐 [LeuteAccessRightsManager] No keys found for remote person ${remotePersonId}`);

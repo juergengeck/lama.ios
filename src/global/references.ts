@@ -4,35 +4,12 @@ import '../config/one-core-debug';
 /**
  * Global References & Polyfills
  * 
- * Provides polyfills for missing browser APIs and a single source of truth 
- * for critical dependencies like StateMachine.
+ * Provides a single source of truth for critical dependencies like StateMachine.
  * Prevents issues with circular dependencies and module initialization order.
  * 
- * IMPORTANT: This file MUST be imported first in the application
- * to ensure polyfills and StateMachine are loaded before any other code.
+ * IMPORTANT: This file MUST be imported after platform loading is complete
+ * to ensure proper module resolution.
  */
-
-// CRITICAL: Add SharedArrayBuffer polyfill for React Native
-// The chum protocol in one.models tries to access globalThis.SharedArrayBuffer directly
-// which throws ReferenceError in React Native. We need to provide a minimal polyfill
-// to prevent the error, even though the actual functionality won't work.
-if (typeof globalThis.SharedArrayBuffer === 'undefined') {
-  console.log('[GlobalReferences] Adding SharedArrayBuffer polyfill for React Native compatibility');
-  
-  // Create a minimal SharedArrayBuffer polyfill that prevents ReferenceError
-  // This is just to prevent the error - actual SharedArrayBuffer functionality won't work
-  class SharedArrayBufferPolyfill {
-    constructor(length: number) {
-      // Return a regular ArrayBuffer instead
-      return new ArrayBuffer(length) as any;
-    }
-  }
-  
-  // Add to globalThis to prevent ReferenceError
-  (globalThis as any).SharedArrayBuffer = SharedArrayBufferPolyfill;
-  
-  console.log('[GlobalReferences] SharedArrayBuffer polyfill installed successfully');
-}
 
 // Direct imports to force eager loading
 import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';

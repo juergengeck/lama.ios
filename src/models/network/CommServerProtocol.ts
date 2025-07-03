@@ -59,7 +59,23 @@ export class CommServerProtocol {
     }
 
     try {
-      this.cryptoApi = await createCryptoApiFromDefaultKeys(this.personId);
+      // CORRECTED: Use PairingManager pattern - get instance first, then keys for that instance
+      const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance');
+      const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+      const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
+      
+      console.log('🔑 [KEY_DEBUG] CommServerProtocol.initializeCrypto() - PersonId:', this.personId);
+      
+      const defaultInstance = await getLocalInstanceOfPerson(this.personId);
+      console.log('🔑 [KEY_DEBUG] CommServerProtocol.initializeCrypto() - DefaultInstance:', defaultInstance);
+      
+      const keysHash = await getDefaultKeys(defaultInstance);
+      console.log('🔑 [KEY_DEBUG] CommServerProtocol.initializeCrypto() - KeysHash:', keysHash);
+      
+      const keys = await getObject(keysHash);
+      console.log('🔑 [KEY_DEBUG] CommServerProtocol.initializeCrypto() - PublicKey:', keys.publicKey);
+      
+      this.cryptoApi = await createCryptoApiFromDefaultKeys(defaultInstance);
       debug('CryptoApi initialized for CommServer protocol');
     } catch (error) {
       debug('Failed to initialize CryptoApi:', error);

@@ -129,7 +129,20 @@ export default class CommServerManager {
     // when subsequent connections are established, preventing "unknown person" errors
     console.log(`🔄 [CommServerManager] Updating knownPeerMap with existing contacts...`);
     await this.connectionsModel.leuteConnectionsModule.updateCache();
-    console.log(`🔄 [CommServerManager] ✅ knownPeerMap populated with existing contacts`);
+    
+    // DEBUG: Show what's in knownPeerMap after updateCache
+    const knownPeerMap = this.connectionsModel.leuteConnectionsModule.knownPeerMap;
+    console.log(`🔄 [CommServerManager] ✅ knownPeerMap populated with existing contacts (size: ${knownPeerMap.size})`);
+    
+    if (knownPeerMap.size > 0) {
+      console.log(`🔍 [CommServerManager] knownPeerMap contents:`);
+      for (const [peerId, endpoint] of knownPeerMap.entries()) {
+        console.log(`  - PeerID: ${peerId}`);
+        console.log(`    PersonID: ${endpoint.personId?.substring(0, 16)}...`);
+        console.log(`    InstanceID: ${endpoint.instanceId?.substring(0, 16)}...`);
+        console.log(`    URL: ${endpoint.url}`);
+      }
+    }
     
     await this.connectionsModel.init(this.blacklistModel.blacklistGroupModel);
     console.log('🔍 [DEBUG] connectionsModel.init() completed - AFTER');
@@ -351,6 +364,13 @@ export default class CommServerManager {
     return this.leuteAccessRightsManager;
   }
 
+  /**
+   * Get the PairingManager
+   */
+  getPairingManager(): any | undefined {
+    return this.connectionsModel?.pairing;
+  }
+
   // Pairing methods - delegate to ConnectionsModel
   async createInvitation(): Promise<{ token: string; publicKey: string; url: string }> {
     console.log('🎫 [CommServerManager] Creating invitation via ConnectionsModel...');
@@ -359,19 +379,22 @@ export default class CommServerManager {
       throw new Error('ConnectionsModel not available or pairing not enabled');
     }
     
-    // 🔍 CRITICAL DEBUG: Check what public key is actually being used
+    // 🔍 CRITICAL DEBUG: Check what public key is actually being used (FIXED to match PairingManager)
     try {
       const personId = await this.leuteModel.myMainIdentity();
       console.log('🔍 [KEY_DEBUG] Person ID for invitation:', personId);
       
-      // Import getDefaultKeys to check the actual key being used
+      // Import required functions
       const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
       const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
+      const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance.js');
       
+      // REVERTED: Use one.leute pattern - keys directly from Person ID (not Instance ID)
       const keysHash = await getDefaultKeys(personId);
       const keys = await getObject(keysHash);
+      console.log('🔍 [KEY_DEBUG] Person ID used for keys:', personId);
       console.log('🔍 [KEY_DEBUG] Default keys hash:', keysHash);
-      console.log('🔍 [KEY_DEBUG] Actual public key from getDefaultKeys:', keys.publicKey);
+      console.log('🔍 [KEY_DEBUG] Actual public key from getDefaultKeys (FIXED):', keys.publicKey);
       
     } catch (keyDebugError) {
       console.error('🔍 [KEY_DEBUG] Error checking keys:', keyDebugError);

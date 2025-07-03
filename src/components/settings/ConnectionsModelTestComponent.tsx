@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, ScrollView } from 'react-native';
-import { Button, Text, Card, List, Divider } from 'react-native-paper';
+import { Button, Text, Card, List, Divider, useTheme } from 'react-native-paper';
 import { useAppModel } from '../../hooks/useAppModel';
-import { useTheme } from 'react-native-paper';
 
 /**
  * Test Component for Custom ConnectionsModel Architecture
@@ -264,7 +263,7 @@ export const ConnectionsModelTestComponent: React.FC = () => {
       try {
         const invitation = await transportManager.createInvitation();
         invitationPublicKey = invitation.publicKey;
-        addTestResult(`🎫 Invitation public key: ${invitationPublicKey.substring(0, 16)}...`);
+        addTestResult(`🎫 Invitation public key: ${invitationPublicKey?.substring(0, 16)}...`);
       } catch (error) {
         addTestResult(`❌ Failed to get invitation public key: ${error instanceof Error ? error.message : String(error)}`);
         return;
@@ -281,9 +280,14 @@ export const ConnectionsModelTestComponent: React.FC = () => {
           const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
           const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
           
+          // REVERTED: Use one.leute pattern - keys directly from Person ID (not Instance ID)
+          console.log('🔑 [KEY_DEBUG] ConnectionsModelTestComponent - PersonId:', personId);
+          
           const keysHash = await getDefaultKeys(personId);
+          console.log('🔑 [KEY_DEBUG] ConnectionsModelTestComponent - KeysHash:', keysHash);
           const keys = await getObject(keysHash);
           const directPublicKey = keys.publicKey;
+          console.log('🔑 [KEY_DEBUG] ConnectionsModelTestComponent - PublicKey:', directPublicKey);
           
           addTestResult(`🔐 Direct public key: ${directPublicKey.substring(0, 16)}...`);
           
@@ -311,6 +315,8 @@ export const ConnectionsModelTestComponent: React.FC = () => {
       setIsRunning(false);
     }
   };
+
+
 
   return (
     <Card style={styles.container}>
@@ -362,6 +368,8 @@ export const ConnectionsModelTestComponent: React.FC = () => {
             Public Key Test
           </Button>
         </View>
+
+
 
         <Divider style={styles.divider} />
 
@@ -474,4 +482,5 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     fontWeight: 'bold',
   },
+
 }); 

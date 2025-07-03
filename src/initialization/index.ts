@@ -1,3 +1,30 @@
+// -------------------------------------------------------------------------------------
+// Global polyfills for React-Native / Hermes environment
+// Must be the first code executed to guard against runtime ReferenceErrors in libs
+// -------------------------------------------------------------------------------------
+
+// Platform abstraction is handled by one.core/src/system facade
+// No manual polyfills needed - use the proper platform abstraction
+
+// -------------------------------------------------------------------------------------
+// Existing initialization debug and configuration follows
+// -------------------------------------------------------------------------------------
+
+// PLATFORM DETECTION DEBUGGING - Check if the fix worked
+console.log('[PLATFORM_DEBUG] Platform detection status:');
+console.log('[PLATFORM_DEBUG] - typeof global.expo:', typeof global.expo);
+console.log('[PLATFORM_DEBUG] - typeof global.__expo:', typeof (global as any).__expo);
+console.log('[PLATFORM_DEBUG] - typeof HermesInternal:', typeof (global as any).HermesInternal);
+console.log('[PLATFORM_DEBUG] - typeof globalThis.HermesInternal:', typeof (globalThis as any).HermesInternal);
+
+// Try to get the platform type
+try {
+  const { getPlatform } = require('@refinio/one.core/lib/system/platform');
+  console.log('[PLATFORM_DEBUG] - Detected platform:', getPlatform());
+} catch (e) {
+  console.log('[PLATFORM_DEBUG] - Error getting platform:', e);
+}
+
 // Enable comprehensive debugging for connection issues
 // This makes the WebSocket connection process completely transparent
 process.env.ONE_CORE_DEBUG = 'true';
@@ -139,16 +166,7 @@ export function disableFocusedConnectionDebugging() {
  * fully understand the dependencies between components.
  */
 
-// CRITICAL: Fix platform detection by ensuring global.__expo exists
-// The one.core platform detection requires BOTH global.expo AND global.__expo
-// but Expo CLI doesn't always set up global.__expo in development
-if (typeof global.expo !== 'undefined' && typeof (global as any).__expo === 'undefined') {
-  console.log('[PLATFORM_FIX] Setting up missing global.__expo for platform detection');
-  (global as any).__expo = (global as any).expo;
-}
-
-// CRITICAL: Load Expo platform FIRST before any other one.core imports
-import '@refinio/one.core/lib/system/load-expo';
+// Platform loading now happens in index.js - no need to duplicate here
 
 // Import global references first
 import '../global/references';
@@ -1386,4 +1404,4 @@ console.log('🚀 [QUICK_TEST]                       - await quickInviteTest() -
 console.log('🧪 [RAW_TEST]                         - await testRawInvitation() - test raw invitation data');
 console.log('🧪 [CLIPBOARD_TEST]                     - await testClipboard() - test basic clipboard functionality');
 console.log('🧪 [EXPO_CLIPBOARD_TEST]                 - await testExpoClipboard() - test expo-clipboard functionality');
-console.log('🔬 [CRYPTO_DIAGNOSTIC]                 - await cryptoDiagnostic() - comprehensive crypto system analysis'); 
+console.log('🔬 [CRYPTO_DIAGNOSTIC]                 - await cryptoDiagnostic() - comprehensive crypto system analysis');

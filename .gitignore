@@ -102,6 +102,8 @@ dev-debug.log
 *.sln
 *.sw?
 # OS specific
-# Task files
-tasks.json
 tasks/ .windsurfrules
+
+# Task files
+# tasks.json
+# tasks/ 

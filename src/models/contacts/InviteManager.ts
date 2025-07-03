@@ -253,16 +253,41 @@ export class InviteManager extends StateMachine<"Uninitialised" | "Initialised",
     if (!transportManager) {
       throw new Error('TransportManager not available');
     }
-    
-    console.log('[InviteManager] Connecting using invitation via CommServerManager...');
-    
-    // Get CommServerManager from TransportManager
+
     const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
     if (!commServerTransport) {
         throw new Error('CommServer transport not available');
     }
-    
-    await commServerTransport.connectUsingInvitation(invitation);
+
+    const pairingManager = commServerTransport.getPairingManager();
+    if (!pairingManager) {
+      throw new Error('PairingManager not available');
+    }
+
+    // First, we need to establish a connection to the other party.
+    // The `connectUsingInvitation` method on the `PairingManager` is for the initiator.
+    // Since we are the recipient, we need to wait for the initiator to connect to us.
+    // The `PairingManager` will emit an `onConnection` event when a new connection is established.
+    // We can listen for this event and then call `acceptInvitation` on the `PairingManager`.
+
+    console.log('[InviteManager] Waiting for incoming connection to accept invitation...');
+
+    pairingManager.onConnection.listen(async (connection: any) => {
+      console.log(`[InviteManager] New connection received: ${connection.id}`);
+      // Now that we have a connection, we can accept the invitation.
+      // The `acceptInvitation` method will handle the rest of the pairing protocol.
+      try {
+        await pairingManager.acceptInvitation(connection, invitation);
+        console.log('[InviteManager] Invitation accepted successfully.');
+      } catch (error) {
+        console.error('[InviteManager] Error accepting invitation:', error);
+      }
+    });
+
+    // To trigger the connection, the initiator (edda.one) needs to connect to our CommServer.
+    // The invitation contains our CommServer URL.
+    // We don't need to do anything here to initiate the connection, we just need to be listening.
+    // The `TransportManager` and `CommServerManager` are already listening for incoming connections.
   }
 
   /**

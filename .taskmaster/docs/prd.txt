@@ -508,3 +508,71 @@ The lama app is unable to authenticate with the CommServer. Through testing, we 
 - Public key extraction: `getDefaultKeys()` → `getObject()` → `keys.publicKey`
 - Conversion utility: `uint8arrayToHexString()` from one.core
 - Validation: regex `/^[0-9a-fA-F]+$/` and even character count
+
+# Product Requirements Document: Connection Management Optimization
+
+## Project Overview
+Fix connection management issues in the one.core/one.models networking stack to prevent duplicate connection attempts and improve spare connection lifecycle management.
+
+## Problem Statement
+The current CommunicationServerListener creates too many spare connections simultaneously, leading to:
+- "No listening connection for the specified publicKey" errors
+- Wasted network resources
+- Connection churn and instability
+- Race conditions in connection handover
+
+## Current Behavior
+1. CommunicationServerListener establishes spare connections eagerly
+2. Multiple spare connections are created before previous ones are handed over
+3. Comm-Server rejects duplicate connection attempts with "No listening connection" error
+4. Connection retry logic continues to flood the server
+
+## Goals
+1. **Option 1: Dial down spare connection limit** - Reduce the number of simultaneous spare connections to prevent flooding
+2. **Option 2: Sequential spare connection management** - Wait for previous spare to be handed over before creating the next one
+
+## Success Criteria
+- Eliminate "No listening connection for the specified publicKey" errors
+- Maintain connection reliability and availability
+- Reduce unnecessary network traffic
+- Preserve existing connection handover functionality
+
+## Technical Requirements
+
+### Option 1: Connection Limit Management
+- Implement configurable maximum spare connection limit
+- Add connection pool management
+- Prevent creation of new spares when limit is reached
+- Maintain connection availability for legitimate use cases
+
+### Option 2: Sequential Connection Management  
+- Modify CommunicationServerListener.updateState() to track handover status
+- Implement state machine for spare connection lifecycle
+- Add handover completion detection
+- Serialize spare connection creation based on previous handover completion
+
+## Implementation Considerations
+- Must not break existing connection handover protocol
+- Should maintain backward compatibility
+- Need to handle edge cases (connection failures, timeouts)
+- Consider impact on connection establishment latency
+
+## Testing Requirements
+- Verify connection stability under load
+- Test handover scenarios
+- Validate error message elimination
+- Performance testing for connection establishment time
+
+## Dependencies
+- one.core networking stack
+- one.models CommunicationServerListener
+- WebSocket connection management
+- Connection handover protocol
+
+## Deliverables
+1. Updated CommunicationServerListener implementation
+2. Connection state management improvements
+3. Configuration options for connection limits
+4. Unit tests for connection management
+5. Integration tests for handover scenarios
+6. Documentation updates

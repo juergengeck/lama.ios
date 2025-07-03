@@ -108,32 +108,52 @@ export class ConnectionsModelTransport implements ITransport {
       
       connectionLogger.log('[ConnectionsModelTransport] Connecting to target:', target);
       
-      // ConnectionsModel handles all connection logic internally
-      // We don't need to return a mock Connection object - ConnectionsModel manages everything
       if (target.address) {
-        // If we have an invitation URL/address, use pairing
+        // Set up a promise that resolves when the real connection is established
+        const connectionPromise = new Promise<Connection>((resolve, reject) => {
+          const timeout = setTimeout(() => {
+            reject(new Error('Connection timeout - no connection established within 30 seconds'));
+          }, 30000);
+
+          let listenerCleanup: (() => void) | undefined;
+
+          // Listen for the real connection from ConnectionsModel
+          const connectionListener = (connection: Connection) => {
+            clearTimeout(timeout);
+            if (listenerCleanup) {
+              listenerCleanup(); // Remove the listener to prevent memory leaks
+            }
+            connectionLogger.log('[ConnectionsModelTransport] ✅ Real connection established:', connection.id);
+            resolve(connection);
+          };
+
+          // Set up one-time listener for connection establishment
+          if (this.connectionsModel.onConnectionOpened) {
+            listenerCleanup = this.connectionsModel.onConnectionOpened.listen(connectionListener);
+          } else {
+            clearTimeout(timeout);
+            reject(new Error('ConnectionsModel.onConnectionOpened not available'));
+          }
+        });
+
+        // Initiate pairing - this will eventually trigger onConnectionOpened
         try {
-          // connectUsingInvitation returns void, ConnectionsModel handles the connection internally
+          connectionLogger.log('[ConnectionsModelTransport] Initiating pairing...');
           await this.connectionsModel.pairing.connectUsingInvitation(target.address as any);
-          connectionLogger.log('[ConnectionsModelTransport] ✅ Pairing initiated - ConnectionsModel will handle all communication');
+          connectionLogger.log('[ConnectionsModelTransport] ✅ Pairing initiated - waiting for connection...');
         } catch (error) {
-          throw new Error(`Failed to connect using invitation: ${error instanceof Error ? error.message : String(error)}`);
+          throw new Error(`Failed to initiate pairing: ${error instanceof Error ? error.message : String(error)}`);
         }
+
+        // Wait for the real connection to be established
+        const realConnection = await connectionPromise;
         
         this.status = TransportStatus.CONNECTED;
         this.onStatusChanged.emit(this.status);
         
-        // ConnectionsModel manages connections internally - no need for mock objects
-        // The pairing protocol and message handling is done automatically by ConnectionsModel
-        connectionLogger.log('[ConnectionsModelTransport] ✅ Connection established via ConnectionsModel pairing');
+        connectionLogger.log('[ConnectionsModelTransport] ✅ Connection established - returning real connection');
+        return realConnection;
         
-        // ConnectionsModel handles the connection internally. We return a placeholder.
-        return {
-          id: `cm-paired-${Date.now()}`,
-          send: (message: any) => {
-            console.warn('[ConnectionsModelTransport] Manual send called on paired connection. This should not happen.', message);
-          }
-        } as unknown as Connection;
       } else {
         throw new Error('No connection address provided in target');
       }

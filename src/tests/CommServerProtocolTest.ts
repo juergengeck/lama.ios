@@ -125,9 +125,11 @@ export class CommServerProtocolTest {
       const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
       const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
       const { uint8arrayToHexString } = await import('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
+      const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance.js');
       
-      // Follow the exact pattern from AppModel and InviteManager
-      const defaultKeys = await getDefaultKeys(personId);
+      // FIXED: Follow PairingManager pattern - get instance first, then keys for that instance
+      const defaultInstance = await getLocalInstanceOfPerson(personId);
+      const defaultKeys = await getDefaultKeys(defaultInstance);
       const keysObject = await getObject(defaultKeys);
       
       // Validate key structure

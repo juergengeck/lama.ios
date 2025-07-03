@@ -247,7 +247,20 @@ export class TrustModel implements Model {
             console.log('[TrustModel] Getting device credentials from secure keychain');
             
             // Check if default keys exist first
-            const keysHash = await getDefaultKeys(personId);
+            // CORRECTED: Use PairingManager pattern - get instance first, then keys for that instance
+            const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance');
+            const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
+            
+            console.log('🔑 [KEY_DEBUG] TrustModel.checkIdentityKeys() - PersonId:', personId);
+            
+            const defaultInstance = await getLocalInstanceOfPerson(personId);
+            console.log('🔑 [KEY_DEBUG] TrustModel.checkIdentityKeys() - DefaultInstance:', defaultInstance);
+            
+            const keysHash = await getDefaultKeys(defaultInstance);
+            console.log('🔑 [KEY_DEBUG] TrustModel.checkIdentityKeys() - KeysHash:', keysHash);
+            
+            const keys = await getObject(keysHash);
+            console.log('🔑 [KEY_DEBUG] TrustModel.checkIdentityKeys() - PublicKey:', keys.publicKey);
             if (!keysHash) {
                 console.log('[TrustModel] No default keys found in keychain, will generate device-specific keys');
                 throw new Error('No default keys found in keychain for person');
@@ -386,6 +399,18 @@ export class TrustModel implements Model {
      */
     public async getCryptoApi(personId: SHA256IdHash<Person>): Promise<any> {
         const { createCryptoApiFromDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+        const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
+        const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
+        
+        console.log('🔑 [KEY_DEBUG] TrustModel.getCryptoApi() - PersonId:', personId);
+        
+        // REVERTED: Use one.leute pattern - keys directly from Person ID (not Instance ID)
+        const keysHash = await getDefaultKeys(personId);
+        console.log('🔑 [KEY_DEBUG] TrustModel.getCryptoApi() - KeysHash:', keysHash);
+        
+        const keys = await getObject(keysHash);
+        console.log('🔑 [KEY_DEBUG] TrustModel.getCryptoApi() - PublicKey:', keys.publicKey);
+        
         return await createCryptoApiFromDefaultKeys(personId);
     }
 }
