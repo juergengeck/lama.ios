@@ -21,10 +21,10 @@ export interface Spec extends TurboModule {
   closeSocket: (socketId: number) => Promise<boolean>;
   bind: (socketId: number, port: number, address: string) => Promise<boolean>;
   
-  // Buffer Management
-  createSharedArrayBuffer: (size: number) => Promise<number>;
-  releaseSharedArrayBuffer: (bufferId: number) => Promise<boolean>;
-  writeToSharedArrayBuffer: (bufferId: number, data: any, offset: number) => Promise<number>;
+  // Buffer Management (UDP-specific)
+  createUdpBuffer: (size: number) => Promise<number>;
+  releaseUdpBuffer: (bufferId: number) => Promise<boolean>;
+  writeToUdpBuffer?: (bufferId: number, data: any, offset: number) => Promise<number>;
   
   // UDP Operations
   sendFromArrayBuffer: (

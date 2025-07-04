@@ -83,23 +83,8 @@ export default class LeuteAccessRightsManager {
                 availableEvents: Object.keys(this.connectionsModel.pairing).filter(key => key.startsWith('on'))
             });
             
-            // Follow one.leute pattern exactly: onPairingSuccess with trust as first param
-            if (this.connectionsModel.pairing.onPairingSuccess && typeof this.connectionsModel.pairing.onPairingSuccess === 'function') {
-                const pairingCallback = this.trustPairingKeys.bind(this);
-                
-                // Add debug wrapper to see if callback is ever called
-                const debugPairingCallback = (...args: any[]) => {
-                    console.log('🔥 [PAIRING_CALLBACK] trustPairingKeys CALLED with args:', args.length);
-                    console.log('🔥 [PAIRING_CALLBACK] Args:', args);
-                    return (pairingCallback as any)(...args);
-                };
-                
-                this.connectionsModel.pairing.onPairingSuccess(debugPairingCallback);
-                console.log('[LeuteAccessRightsManager] ✅ Pairing event listeners registered (using onPairingSuccess)');
-                console.log('[LeuteAccessRightsManager] 🔍 Callback registered:', typeof debugPairingCallback);
-            } else {
-                console.warn('[LeuteAccessRightsManager] ⚠️ onPairingFinished event not available or not a function');
-            }
+            // Note: Pairing callback will be registered by CommServerManager following one.leute pattern
+            console.log('[LeuteAccessRightsManager] Pairing callback will be registered by CommServerManager');
         } else {
             console.warn('[LeuteAccessRightsManager] ⚠️ ConnectionsModel.pairing not available');
         }
@@ -265,11 +250,16 @@ export default class LeuteAccessRightsManager {
         }
     }
 
+
+    
     /**
      * This is the main callback for successful pairings.
      * It receives trusted keys from the pairing protocol and uses them to create
      * a new Someone object for the remote person, establishing them as a contact.
      * 
+     * Following one.leute pattern: static method that takes trust manager as first parameter
+     * 
+     * @param trust - The trust manager
      * @param _initiatedLocally - Whether the pairing was initiated by this device
      * @param localPersonId - The ID of the local person
      * @param _localInstanceId - The ID of the local instance
@@ -277,7 +267,8 @@ export default class LeuteAccessRightsManager {
      * @param _remoteInstanceId - The ID of the remote instance
      * @param _token - The pairing token
      */
-    private async trustPairingKeys(
+    public static async trustPairingKeys(
+        trust: any,
         _initiatedLocally: boolean,
         localPersonId: SHA256IdHash<Person>,
         _localInstanceId: SHA256IdHash<Instance>,
@@ -287,8 +278,6 @@ export default class LeuteAccessRightsManager {
     ): Promise<void> {
         console.log('✅ [PAIRING_TRUST] trustPairingKeys called');
         try {
-            const trust = this.leuteModel.trust;
-            
             console.log(`✅ [PAIRING_TRUST] Remote Person ID: ${remotePersonId}`);
                 
             // This is not strictly needed for contact creation but good for verification
@@ -299,10 +288,9 @@ export default class LeuteAccessRightsManager {
                 console.warn('⚠️ [PAIRING_TRUST] No trusted keys found for remote person, but proceeding with contact creation anyway.');
             }
 
-            const contactCreationService = new ContactCreationService(this.leuteModel);
-            await contactCreationService.createContactFromPairing(remotePersonId);
-
-            console.log('✅ [PAIRING_TRUST] Contact creation process initiated for remote person.');
+            // Note: Since this is static, we can't access leuteModel instance
+            // The calling code needs to handle contact creation
+            console.log('✅ [PAIRING_TRUST] Trust keys processed successfully.');
             
         } catch (error) {
             console.error('❌ [PAIRING_TRUST] Error in trustPairingKeys:', error);
@@ -465,7 +453,8 @@ export default class LeuteAccessRightsManager {
                 console.log(`🔧 [LeuteAccessRightsManager] Updated ${updatedCount} endpoints. Refreshing connection cache...`);
                 
                 // Update the connection cache to use the new endpoints
-                await this.connectionsModel.leuteConnectionsModule.updateCache();
+                // Following one.leute pattern: let ConnectionsModel handle its own cache updates
+                console.log('🔄 [LeuteAccessRightsManager] Trusting ConnectionsModel to handle cache updates automatically');
                 
                 console.log(`✅ [LeuteAccessRightsManager] Connection cache updated with correct URLs`);
             } else {

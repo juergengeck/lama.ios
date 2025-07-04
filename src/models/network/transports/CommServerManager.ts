@@ -124,25 +124,8 @@ export default class CommServerManager {
     console.log('🔌 [CommServerManager] Initializing ConnectionsModel...');
     console.log('🔍 [DEBUG] About to call connectionsModel.init() - BEFORE');
     
-    // CRITICAL FIX: Populate knownPeerMap with existing contacts BEFORE connections arrive
-    // This ensures that any existing contacts (from previous pairings) are available
-    // when subsequent connections are established, preventing "unknown person" errors
-    console.log(`🔄 [CommServerManager] Updating knownPeerMap with existing contacts...`);
-    await this.connectionsModel.leuteConnectionsModule.updateCache();
-    
-    // DEBUG: Show what's in knownPeerMap after updateCache
-    const knownPeerMap = this.connectionsModel.leuteConnectionsModule.knownPeerMap;
-    console.log(`🔄 [CommServerManager] ✅ knownPeerMap populated with existing contacts (size: ${knownPeerMap.size})`);
-    
-    if (knownPeerMap.size > 0) {
-      console.log(`🔍 [CommServerManager] knownPeerMap contents:`);
-      for (const [peerId, endpoint] of knownPeerMap.entries()) {
-        console.log(`  - PeerID: ${peerId}`);
-        console.log(`    PersonID: ${endpoint.personId?.substring(0, 16)}...`);
-        console.log(`    InstanceID: ${endpoint.instanceId?.substring(0, 16)}...`);
-        console.log(`    URL: ${endpoint.url}`);
-      }
-    }
+    // Let ConnectionsModel handle its own cache initialization during init()
+    // Following one.leute pattern - no manual cache management needed
     
     await this.connectionsModel.init(this.blacklistModel.blacklistGroupModel);
     console.log('🔍 [DEBUG] connectionsModel.init() completed - AFTER');
@@ -173,6 +156,11 @@ export default class CommServerManager {
     await this.leuteAccessRightsManager.init(accessRightsGroups);
     console.log('🔐 [CommServerManager] LeuteAccessRightsManager initialized');
     
+    // Set up pairing callback following one.leute pattern
+    console.log('🔐 [CommServerManager] Setting up pairing callback following one.leute pattern...');
+    this.setupSimplePairingCallback();
+    console.log('🔐 [CommServerManager] Pairing callback configured');
+    
     // CRITICAL FIX: Update existing OneInstanceEndpoint objects to use correct CommServer URL
     // This fixes the issue where old endpoints with incorrect URLs cause connection failures
     console.log('🔧 [CommServerManager] Updating existing OneInstanceEndpoint objects...');
@@ -198,6 +186,7 @@ export default class CommServerManager {
       console.log('🔍 [DEBUG] Setting up onConnectionsChange listener...');
       this.connectionsModel.onConnectionsChange.listen(() => {
         console.log('🔗 [CommServerManager] ⚡️ CONNECTIONS CHANGED');
+        
         // Get current connections and emit events for new ones
         const connections = this.connectionsModel?.connectionsInfo();
         if (connections && Array.isArray(connections)) {
@@ -208,46 +197,9 @@ export default class CommServerManager {
               console.log('🔗 [CommServerManager] ⚡️ Protocol:', connInfo.protocolName);
               console.log('🔗 [CommServerManager] ⚡️ Remote Person:', connInfo.remotePersonId);
               
-              // CRITICAL DEBUG: Check what peerId is being used for this connection
-              if (connInfo.localPublicKey && connInfo.remotePublicKey) {
-                console.log(`🔍 [PEERID_DEBUG] Connection details:`);
-                console.log(`🔍 [PEERID_DEBUG]   localKey: ${connInfo.localPublicKey}`);
-                console.log(`🔍 [PEERID_DEBUG]   remoteKey: ${connInfo.remotePublicKey}`);
-                
-                try {
-                  // Import the exact PeerId creation function from one.models
-                  const LeuteConnectionsModule = require('@refinio/one.models/lib/misc/ConnectionEstablishment/LeuteConnectionsModule.js');
-                  const { hexToUint8Array } = require('@refinio/one.core/lib/util/arraybuffer-to-and-from-hex-string.js');
-                  const { ensurePublicKey } = require('@refinio/one.core/lib/crypto/encryption.js');
-                  
-                  // Create PublicKey objects exactly like LeuteConnectionsModule does
-                  const localPublicKey = ensurePublicKey(hexToUint8Array(connInfo.localPublicKey));
-                  const remotePublicKey = ensurePublicKey(hexToUint8Array(connInfo.remotePublicKey));
-                  
-                  // Create the exact PeerId that would be used in connection acceptance
-                  const exactPeerId = LeuteConnectionsModule.createPeerId(localPublicKey, remotePublicKey);
-                  console.log(`🔍 [PEERID_DEBUG]   exactPeerId: ${exactPeerId}`);
-                  
-                  // Check if this exact PeerId exists in knownPeerMap
-                  const knownPeerMap = this.connectionsModel.leuteConnectionsModule.knownPeerMap;
-                  console.log(`🔍 [PEERID_DEBUG]   knownPeerMap size: ${knownPeerMap.size}`);
-                  
-                  // Look for exact match using the proper PeerId
-                  const exactMatch = knownPeerMap.get(exactPeerId);
-                  if (exactMatch) {
-                    console.log(`🔍 [PEERID_DEBUG]   ✅ EXACT MATCH FOUND in knownPeerMap!`);
-                    console.log(`🔍 [PEERID_DEBUG]     PersonID: ${exactMatch.person}`);
-                  } else {
-                    console.log(`🔍 [PEERID_DEBUG]   ❌ NO EXACT MATCH in knownPeerMap`);
-                    console.log(`🔍 [PEERID_DEBUG]   Available PeerIDs in knownPeerMap:`);
-                    for (const [peerId, peerInfo] of knownPeerMap.entries()) {
-                      console.log(`🔍 [PEERID_DEBUG]     - ${peerId} → ${peerInfo.person}`);
-                    }
-                  }
-                } catch (error) {
-                  console.error(`🔍 [PEERID_DEBUG] Error creating exact PeerId: ${error}`);
-                }
-              }
+              // Following one.leute pattern: trust ConnectionsModel to provide correct remote person info
+              console.log(`🔍 [CommServerManager] Connection active: ${connInfo.id}`);
+              console.log(`🔍 [CommServerManager] Remote Person: ${connInfo.remotePersonId?.substring(0, 16)}...`);
               
               // Create a minimal connection object for the event
               // Note: The actual connection object is internal to ConnectionsModel
@@ -312,6 +264,34 @@ export default class CommServerManager {
     
     console.log('✅ [CommServerManager] Transport manager initialized');
     console.log('✅ NETWORK ONLINE');
+  }
+  
+  /**
+   * Set up simple pairing callback following one.leute pattern
+   * Let ConnectionsModel handle its own cache management
+   */
+  private setupSimplePairingCallback(): void {
+    if (!this.connectionsModel?.pairing) {
+      console.warn('🔐 [CommServerManager] ⚠️ ConnectionsModel.pairing not available for callback setup');
+      return;
+    }
+    
+    if (this.connectionsModel.pairing.onPairingSuccess && typeof this.connectionsModel.pairing.onPairingSuccess === 'function') {
+      console.log('🔐 [CommServerManager] Setting up simple pairing callback following one.leute pattern...');
+      
+      // Follow one.leute pattern exactly: use static method with trust manager as first parameter
+      const simplePairingCallback = LeuteAccessRightsManager.trustPairingKeys.bind(
+        null, 
+        this.leuteModel.trust
+      );
+      
+      // Register the simple callback
+      this.connectionsModel.pairing.onPairingSuccess(simplePairingCallback);
+      console.log('🔐 [CommServerManager] ✅ Simple pairing callback registered following one.leute pattern');
+      
+    } else {
+      console.warn('🔐 [CommServerManager] ⚠️ onPairingSuccess not available or not a function');
+    }
   }
   
   // ITransport interface methods
@@ -387,7 +367,7 @@ export default class CommServerManager {
       // Import required functions
       const { getDefaultKeys } = await import('@refinio/one.core/lib/keychain/keychain.js');
       const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-      const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance.js');
+      const { getLocalInstanceOfPerson } = await import('@refinio/one.models/lib/misc/instance');
       
       // REVERTED: Use one.leute pattern - keys directly from Person ID (not Instance ID)
       const keysHash = await getDefaultKeys(personId);
@@ -419,16 +399,8 @@ export default class CommServerManager {
     
         const result = await this.connectionsModel.pairing.connectUsingInvitation(invitation);
     
-    // After pairing, update the cache so the new peer appears in connectionsInfo()
-    console.log('🔗 [CommServerManager] Calling updateCache() after pairing...');
-    await this.connectionsModel.updateCache();
-    
-    // DEBUG: Check if knownPeerMap was populated
-    const connections = this.connectionsModel.connectionsInfo();
-    console.log('🔍 [DEBUG] After updateCache, connections:', connections.length);
-    connections.forEach((conn, i) => {
-      console.log(`🔍 [DEBUG] Connection ${i}: remotePersonId=${conn.remotePersonId?.substring(0, 16)}...`);
-    });
+    // Following one.leute pattern: let ConnectionsModel handle its own cache updates
+    console.log('🔗 [CommServerManager] Pairing completed, ConnectionsModel will handle cache updates automatically');
     
     return result;
   }

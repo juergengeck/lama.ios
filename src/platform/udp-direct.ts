@@ -68,10 +68,16 @@ const UDPDirectModule = new Proxy({}, {
     // No try-catch here for immediate errors; getUDPDirectModuleInternal will handle it.
     const module = getUDPDirectModuleInternal(); // This now uses the resolved module
     
-    // Alias createDirectBuffer to createSharedArrayBuffer if the latter exists
-    if (prop === 'createDirectBuffer' && typeof module.createSharedArrayBuffer === 'function') {
-      debug("Proxying 'createDirectBuffer' to 'createSharedArrayBuffer'");
-      return module.createSharedArrayBuffer;
+    // Alias createDirectBuffer to createUdpBuffer if available, otherwise fallback to legacy names
+    if (prop === 'createDirectBuffer') {
+      if (typeof module.createUdpBuffer === 'function') {
+        debug("Proxying 'createDirectBuffer' to 'createUdpBuffer'");
+        return module.createUdpBuffer;
+      }
+      if (typeof module.createSharedArrayBuffer === 'function') {
+        debug("Proxying 'createDirectBuffer' to legacy 'createSharedArrayBuffer'");
+        return module.createSharedArrayBuffer;
+      }
     }
 
     if (typeof module[prop] !== 'function') {
@@ -79,6 +85,10 @@ const UDPDirectModule = new Proxy({}, {
       if (prop === 'createDirectBuffer' && typeof module.createBuffer === 'function') {
         debug("Using alternate method 'createBuffer' instead of 'createDirectBuffer' as createSharedArrayBuffer was not found either");
         return module.createBuffer;
+      }
+      if (prop === 'releaseDirectBuffer' && typeof module.releaseUdpBuffer === 'function') {
+        debug("Using 'releaseUdpBuffer' for 'releaseDirectBuffer'");
+        return module.releaseUdpBuffer;
       }
       if (prop === 'releaseDirectBuffer' && typeof module.releaseBuffer === 'function') {
         debug("Using alternate method 'releaseBuffer' instead of 'releaseDirectBuffer'");
@@ -317,7 +327,9 @@ class DirectBufferManager {
   public async createBuffer(size: number): Promise<DirectBuffer> {
     if (!isUdpDirectInitialized || !ResolvedUDPModuleNative) throw new Error("UDP Direct not initialized");
     // UDPDirectModule.createDirectBuffer will be resolved by the proxy
-    const bufferId = await UDPDirectModule.createSharedArrayBuffer(size); // Assuming this is the native method
+    const alloc = (UDPDirectModule as any).createUdpBuffer ?? (UDPDirectModule as any).createSharedArrayBuffer;
+    if (typeof alloc !== 'function') throw new Error('UDPDirectModule.createUdpBuffer/createSharedArrayBuffer missing');
+    const bufferId = await alloc(size);
     if (typeof bufferId !== 'number') { // Or however your native module returns it
         throw new Error('Failed to create direct buffer, invalid bufferId received.');
     }
@@ -367,7 +379,8 @@ class DirectBufferManager {
     }
     try {
         // UDPDirectModule.releaseDirectBuffer will be resolved by the proxy
-        await UDPDirectModule.releaseSharedArrayBuffer(buffer.id);
+        const release = (UDPDirectModule as any).releaseUdpBuffer ?? (UDPDirectModule as any).releaseSharedArrayBuffer;
+        await release(buffer.id);
         return true;
     } catch (error) {
         debug("Error releasing buffer:", error);

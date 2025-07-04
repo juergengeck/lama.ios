@@ -165,16 +165,15 @@ export class DirectBuffer {
     }
     
     try {
-      // Ensure createSharedArrayBuffer is available and is a function
-      if (typeof module.createSharedArrayBuffer !== 'function') {
-        const availableMethods = Object.getOwnPropertyNames(module)
-          .filter(name => typeof module[name] === 'function')
-          .join(', ');
-        throw new Error(`UDPDirectModule.createSharedArrayBuffer is not a function. Available methods: ${availableMethods}`);
+      // Select allocation method – prefer new name `createUdpBuffer`, fall back to legacy `createSharedArrayBuffer`
+      const alloc = (module as any).createUdpBuffer ?? (module as any).createSharedArrayBuffer;
+      if (typeof alloc !== 'function') {
+        const availableMethods = Object.getOwnPropertyNames(module).join(', ');
+        throw new Error(`UDPDirectModule.createUdpBuffer/createSharedArrayBuffer is not a function. Available methods: ${availableMethods}`);
       }
       
-      log(`Calling createSharedArrayBuffer with size ${this.size}`);
-      const result = await module.createSharedArrayBuffer(this.size); // Always call createSharedArrayBuffer
+      log(`Calling UDP buffer allocation with size ${this.size}`);
+      const result = await alloc(this.size);
       
       // Handle different return value formats (HostObject or ID)
       // The JSI spec in NativeUdpModule.ts for createSharedArrayBuffer is Promise<SharedBufferHostObject>
@@ -198,7 +197,7 @@ export class DirectBuffer {
           // The README indicates createSharedArrayBuffer returns a Promise<SharedBufferHostObject>.
           // The SharedBufferHostObject in C++ has `bufferId_`.
           // Let's assume for now that if it's an object, it must have a bufferId property from the JSI call.
-           throw new Error(`Unexpected object structure from createSharedArrayBuffer. Expected bufferId property. Received: ${JSON.stringify(result)}`);
+           throw new Error(`Unexpected object structure from createUdpBuffer. Expected bufferId property. Received: ${JSON.stringify(result)}`);
         }
       } else if (typeof result === 'number') {
         // Buffer ID returned directly
@@ -208,13 +207,13 @@ export class DirectBuffer {
       }
       
       if (this.bufferId === undefined || this.bufferId === null || this.bufferId < 0) {
-        throw new Error(`Invalid bufferId received from createSharedArrayBuffer: ${this.bufferId}`);
+        throw new Error(`Invalid bufferId received from createUdpBuffer: ${this.bufferId}`);
       }
 
-      log(`Buffer ${this.bufferId} allocated with size ${this.size} using createSharedArrayBuffer`);
+      log(`Buffer ${this.bufferId} allocated with size ${this.size} using createUdpBuffer`);
     } catch (error) {
-      log('Error allocating buffer via createSharedArrayBuffer:', error);
-      throw new Error(`Failed to allocate direct buffer using createSharedArrayBuffer: ${error instanceof Error ? error.message : String(error)}`);
+      log('Error allocating buffer via createUdpBuffer:', error);
+      throw new Error(`Failed to allocate direct buffer using createUdpBuffer: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   
@@ -233,30 +232,25 @@ export class DirectBuffer {
     }
     
     try {
-      // Use releaseSharedArrayBuffer method from TurboModule
-      if (typeof module.releaseSharedArrayBuffer !== 'function') {
-        const availableMethods = Object.getOwnPropertyNames(module)
-          .filter(name => typeof module[name] === 'function')
-          .join(', ');
-        throw new Error(`UDPDirectModule.releaseSharedArrayBuffer is not a function. Available methods: ${availableMethods}`);
+      // Select release method – prefer new name `releaseUdpBuffer`, fall back to legacy `releaseSharedArrayBuffer`
+      const release = (module as any).releaseUdpBuffer ?? (module as any).releaseSharedArrayBuffer;
+      if (typeof release !== 'function') {
+        const availableMethods = Object.getOwnPropertyNames(module).join(', ');
+        throw new Error(`UDPDirectModule.releaseUdpBuffer/releaseSharedArrayBuffer is not a function. Available methods: ${availableMethods}`);
       }
       
-      // releaseSharedArrayBuffer expects the bufferId
-      const result = await module.releaseSharedArrayBuffer(this.bufferId); 
-      // The JSI spec for releaseSharedArrayBuffer is Promise<void>.
-      // So, if it resolves, it means success. We don't get a boolean `result` back directly from the promise.
-      // We'll assume success if no error is thrown.
+      const result = await release(this.bufferId);
       
       this.bufferId = -1; // Mark as released on JS side
       this.view = null;
       
-      log(`Buffer (formerly ID ${this.bufferId}, now -1) released via releaseSharedArrayBuffer`);
+      log(`Buffer (formerly ID ${this.bufferId}, now -1) released via releaseUdpBuffer`);
       return true; // Indicate success
     } catch (error) {
-      log('Error releasing buffer via releaseSharedArrayBuffer:', error);
+      log('Error releasing buffer via releaseUdpBuffer:', error);
       
       // Keep bufferId as is if release failed, so retry might be possible or indicates a problem
-      throw new Error(`Failed to release direct buffer using releaseSharedArrayBuffer: ${error instanceof Error ? error.message : String(error)}`);
+      throw new Error(`Failed to release direct buffer using releaseUdpBuffer: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   
