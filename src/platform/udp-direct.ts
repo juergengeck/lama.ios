@@ -76,7 +76,7 @@ const UDPDirectModule = new Proxy({}, {
       }
       if (typeof module.createSharedArrayBuffer === 'function') {
         debug("Proxying 'createDirectBuffer' to legacy 'createSharedArrayBuffer'");
-        return module.createSharedArrayBuffer;
+      return module.createSharedArrayBuffer;
       }
     }
 
