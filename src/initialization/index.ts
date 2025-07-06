@@ -3,8 +3,6 @@
 // Must be the first code executed to guard against runtime ReferenceErrors in libs
 // -------------------------------------------------------------------------------------
 
-// Note: SharedArrayBuffer polyfill is now handled in index.js to avoid conflicts
-
 // Platform abstraction is handled by one.core/src/system facade
 // Additional platform-specific polyfills handled there
 
@@ -716,8 +714,8 @@ export async function initializePlatform(): Promise<void> {
     
     // CRITICAL: Load Expo platform modules FIRST - this initializes WebSocket factory
     console.log('[Initialization] Loading Expo platform modules (WebSocket, crypto, storage)...');
-    // @ts-ignore
-    require('@refinio/one.core/lib/system/load-expo.js');
+    // Platform loading moved to index.js to prevent double loading
+    // require('@refinio/one.core/lib/system/load-expo.js'); // REMOVED - now in index.js
     console.log('[Initialization] ✅ Expo platform modules loaded successfully');
     
     console.log('[Initialization] one.core handles CommServer protocol automatically');

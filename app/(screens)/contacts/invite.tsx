@@ -25,6 +25,7 @@ import { Button } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import InviteQRCode from '@src/components/contacts/InviteQRCode';
 import Constants from 'expo-constants';
+import { routes } from '@src/config/routes';
 
 export default function InviteScreen() {
   const router = useRouter();
@@ -40,6 +41,8 @@ export default function InviteScreen() {
   const [isWaitingForConnection, setIsWaitingForConnection] = useState(false);
   const [connectionCount, setConnectionCount] = useState(0);
   const [pairingCompleted, setPairingCompleted] = useState(false);
+  const [showPairingSuccess, setShowPairingSuccess] = useState(false);
+  const [connectionTimedOut, setConnectionTimedOut] = useState(false);
 
   // Simplified invitation generation logic
   useEffect(() => {
@@ -75,7 +78,7 @@ export default function InviteScreen() {
         return true; // Prevent default back action
       }
       // Navigate to home instead of default back action
-      router.replace('/(tabs)/home');
+      router.push(routes.tabs.index);
       return true; // Prevent default back action
     });
 
@@ -98,24 +101,252 @@ export default function InviteScreen() {
     // If we have more paired people than before and we're waiting, someone paired successfully
     if (currentPairedCount > connectionCount && isWaitingForConnection) {
       console.log('[InviteScreen] 🎉 NEW PAIRING DETECTED! Count increased from', connectionCount, 'to', currentPairedCount);
+      
+      // Set states immediately to prevent multiple triggers
+      setIsWaitingForConnection(false);
+      setShowPairingSuccess(true);
+      
+      // Show success alert and navigate to home tab
       Alert.alert(
         'Pairing Successful!',
-        'Someone has successfully paired with you.',
+        'Someone has successfully paired with you. Taking you to the home screen.',
         [
           {
-            text: 'OK',
+            text: 'Go to Home',
             onPress: () => {
-              console.log('[InviteScreen] User acknowledged pairing, navigating to home');
-              setIsWaitingForConnection(false);
-              router.replace('/(tabs)/home');
+              console.log('[InviteScreen] User chose to go to home after pairing');
+              router.push(routes.tabs.index);
             }
           }
         ]
       );
+      
+      // Auto-navigate to home after 2 seconds as backup
+      setTimeout(() => {
+        console.log('[InviteScreen] Auto-navigation to home after pairing success');
+        router.push(routes.tabs.index);
+      }, 2000);
     }
     
     setConnectionCount(currentPairedCount);
   }, [someoneConnections, connectionCount, isWaitingForConnection, router]);
+
+  // Additional monitoring for contact creation completion via LeuteAccessRightsManager
+  useEffect(() => {
+    if (!isWaitingForConnection || !model?.leuteModel) return;
+    
+    console.log('[InviteScreen] Setting up LeuteModel change listener for contact creation');
+    
+    // Set up a more aggressive polling mechanism to detect contact changes
+    const pollInterval = setInterval(async () => {
+      try {
+        const currentContacts = await model.leuteModel.others();
+        const newContactCount = currentContacts.length;
+        
+        if (newContactCount > connectionCount && isWaitingForConnection) {
+          console.log('[InviteScreen] 🎉 CONTACT CREATION DETECTED via polling! Count increased from', connectionCount, 'to', newContactCount);
+          
+          // Clear the interval immediately
+          clearInterval(pollInterval);
+          
+          // Set states immediately to prevent multiple triggers
+          setIsWaitingForConnection(false);
+          setShowPairingSuccess(true);
+          
+          // Show success alert and navigate to home tab
+          Alert.alert(
+            'Pairing Successful!',
+            'Someone has successfully paired with you. Taking you to the contacts screen.',
+            [
+              {
+                text: 'Go to Contacts',
+                onPress: () => {
+                  console.log('[InviteScreen] User chose to go to contacts after pairing');
+                  router.push('/(tabs)/contacts');
+                }
+              }
+            ]
+          );
+          
+          // Auto-navigate to contacts after 2 seconds as backup
+          setTimeout(() => {
+            console.log('[InviteScreen] Auto-navigation to contacts after pairing success');
+            router.push('/(tabs)/contacts');
+          }, 2000);
+        }
+      } catch (error) {
+        console.error('[InviteScreen] Error polling for contact changes:', error);
+      }
+    }, 2000); // Poll every 2 seconds
+    
+    return () => {
+      console.log('[InviteScreen] Clearing contact polling interval');
+      clearInterval(pollInterval);
+    };
+  }, [isWaitingForConnection, model?.leuteModel, connectionCount, router]);
+
+  // Add timeout mechanism to prevent getting stuck in waiting state
+  useEffect(() => {
+    if (!isWaitingForConnection) return;
+    
+    console.log('[InviteScreen] Setting up connection timeout (5 minutes)');
+    const timeoutId = setTimeout(() => {
+      if (isWaitingForConnection) {
+        console.log('[InviteScreen] ⏰ Connection timeout reached, stopping wait');
+        setIsWaitingForConnection(false);
+        setConnectionTimedOut(true);
+        Alert.alert(
+          'Connection Timeout',
+          'No connection was established within 5 minutes. This might be due to network issues or app version incompatibility. You can generate a new code or try again.',
+          [
+            {
+              text: 'Generate New Code',
+              onPress: () => {
+                console.log('[InviteScreen] User chose to generate new code after timeout');
+                setConnectionTimedOut(false);
+                generateInvitation();
+              }
+            },
+            {
+              text: 'Go Back',
+              onPress: () => {
+                console.log('[InviteScreen] User chose to go back after timeout');
+                setConnectionTimedOut(false);
+                router.push(routes.tabs.index);
+              }
+            }
+          ]
+        );
+      }
+    }, 5 * 60 * 1000); // 5 minutes timeout
+    
+    return () => {
+      console.log('[InviteScreen] Clearing connection timeout');
+      clearTimeout(timeoutId);
+    };
+  }, [isWaitingForConnection]);
+
+  // Monitor connection events more comprehensively
+  // This includes detection of CHUM protocol failures which can occur due to:
+  // - Recipe version mismatches (e.g., version_head vs unversioned/versioned/id formats)
+  // - Access rights issues (AM-GARH1 errors)
+  // - Data parsing errors (DAH-PAO3 errors)
+  useEffect(() => {
+    if (!model?.connections || !isWaitingForConnection) return;
+    
+    console.log('[InviteScreen] Setting up connection event listeners');
+    
+    // Listen for connection events if available
+    const connectionsModel = model.connections;
+    const eventListeners: Array<() => void> = [];
+    
+    try {
+      // Listen for connection opened events
+      if (connectionsModel.onConnectionOpened) {
+        const unsubscribeOpened = connectionsModel.onConnectionOpened.listen((connection: any) => {
+          console.log('[InviteScreen] 🔗 Connection opened:', connection.id);
+          // Don't immediately treat this as success - wait for actual pairing success
+        });
+        eventListeners.push(unsubscribeOpened);
+      }
+      
+      // Listen for connection closed events (failures)
+      if (connectionsModel.onConnectionClosed) {
+        const unsubscribeClosed = connectionsModel.onConnectionClosed.listen((connection: any) => {
+          console.log('[InviteScreen] 🔴 Connection closed:', connection.id);
+          // If we're waiting and a connection closes, it might be a failed pairing attempt
+          if (isWaitingForConnection) {
+            console.log('[InviteScreen] Connection closed while waiting - checking for protocol errors');
+            
+            // Check if this is a CHUM protocol failure
+            const reason = connection.reason || connection.closeReason || '';
+            const isChumError = reason.includes('CHUM') || 
+                              reason.includes('DAH-PAO3') ||
+                              reason.includes('Expected unversioned') ||
+                              reason.includes('version_head') ||
+                              reason.includes('AM-GARH1');
+            
+            if (isChumError) {
+              console.log('[InviteScreen] 🚨 CHUM protocol failure detected:', reason);
+              setIsWaitingForConnection(false);
+              
+              Alert.alert(
+                'Connection Failed',
+                'The connection failed due to a protocol incompatibility. This may be due to different app versions. Please try again or contact support if the issue persists.',
+                [
+                  {
+                    text: 'Generate New Code',
+                    onPress: () => {
+                      console.log('[InviteScreen] User chose to generate new code after CHUM failure');
+                      generateInvitation();
+                    }
+                  },
+                  {
+                    text: 'Go Back',
+                    onPress: () => {
+                      console.log('[InviteScreen] User chose to go back after CHUM failure');
+                      router.push(routes.tabs.index);
+                    }
+                  }
+                ]
+              );
+            } else {
+              console.log('[InviteScreen] Connection closed but not a recognized protocol error');
+              // Don't immediately stop waiting as there might be other attempts
+            }
+          }
+        });
+        eventListeners.push(unsubscribeClosed);
+      }
+      
+      // Listen for pairing success events if available
+      if (connectionsModel.onPairingSuccess) {
+        const unsubscribePairingSuccess = connectionsModel.onPairingSuccess.listen((data: any) => {
+          console.log('[InviteScreen] 🎉 Pairing success event received:', data);
+          if (isWaitingForConnection) {
+            console.log('[InviteScreen] Pairing successful via event listener!');
+            setIsWaitingForConnection(false);
+            setShowPairingSuccess(true);
+            
+            Alert.alert(
+              'Pairing Successful!',
+              'Someone has successfully paired with you. Taking you to the home screen.',
+              [
+                {
+                  text: 'Go to Home',
+                  onPress: () => {
+                    console.log('[InviteScreen] User chose to go to home after pairing');
+                    router.push(routes.tabs.index);
+                  }
+                }
+              ]
+            );
+            
+            // Auto-navigate to home after 2 seconds as backup
+            setTimeout(() => {
+              console.log('[InviteScreen] Auto-navigation to home after pairing success');
+              router.push(routes.tabs.index);
+            }, 2000);
+          }
+        });
+        eventListeners.push(unsubscribePairingSuccess);
+      }
+      
+    } catch (error) {
+      console.error('[InviteScreen] Error setting up connection event listeners:', error);
+    }
+    
+    return () => {
+      console.log('[InviteScreen] Cleaning up connection event listeners');
+      eventListeners.forEach(cleanup => {
+        try {
+          cleanup();
+        } catch (error) {
+          console.error('[InviteScreen] Error cleaning up event listener:', error);
+        }
+      });
+    };
+  }, [model?.connections, isWaitingForConnection, router]);
 
   // NOTE: Pairing success is now handled automatically by LeuteAccessRightsManager
   // based on one.leute reference implementation. UI notifications should be 
@@ -127,6 +358,8 @@ export default function InviteScreen() {
     
     setIsGenerating(true);
     setError(null);
+    setConnectionTimedOut(false);
+    setShowPairingSuccess(false);
     
     try {
       if (!model || !model.leuteModel) {
@@ -181,8 +414,6 @@ export default function InviteScreen() {
     }
   }, [inviteUrl]);
 
-
-
   const handleClose = () => {
     if (isWaitingForConnection) {
       Alert.alert(
@@ -195,17 +426,32 @@ export default function InviteScreen() {
             style: 'destructive',
             onPress: () => {
               setIsWaitingForConnection(false);
-              router.replace('/(tabs)/home');
+              router.push(routes.tabs.index);
             }
           }
         ]
       );
     } else {
-      router.replace('/(tabs)/home');
+      router.push(routes.tabs.index);
     }
   };
 
   const renderContent = () => {
+    // Show pairing success state
+    if (showPairingSuccess) {
+      return (
+        <View style={styles.centered}>
+          <Ionicons name="checkmark-circle" size={64} color={theme.colors.primary} />
+          <Text style={[styles.statusText, { color: theme.colors.primary, fontWeight: '600' }]}>
+            Pairing Successful!
+          </Text>
+          <Text style={[styles.instructionText, { color: theme.colors.onSurface }]}>
+            Taking you to the home screen...
+          </Text>
+        </View>
+      );
+    }
+    
     // If the app isn't initialized, show a loading indicator.
     if (!initialized || isGenerating) {
       return (
@@ -244,8 +490,22 @@ export default function InviteScreen() {
             />
           </View>
           <Text style={[styles.instructionText, { color: theme.colors.onSurface }]}>
-            {t('invite.scan_qr_code')}
+            {isWaitingForConnection 
+              ? 'Waiting for someone to scan and connect...' 
+              : connectionTimedOut
+              ? 'Connection timed out. You can generate a new code or try again.'
+              : t('invite.scan_qr_code')
+            }
           </Text>
+          
+          {isWaitingForConnection && (
+            <View style={styles.waitingIndicator}>
+              <ActivityIndicator size="small" color={theme.colors.primary} />
+              <Text style={[styles.waitingText, { color: theme.colors.primary }]}>
+                Listening for connections
+              </Text>
+            </View>
+          )}
           
           <TouchableOpacity onPress={copyInvitation} style={[styles.copyButton, { borderColor: theme.colors.primary }]}>
             <Ionicons name="copy-outline" size={24} color={theme.colors.primary} />
@@ -261,6 +521,20 @@ export default function InviteScreen() {
             </Text>
           </TouchableOpacity>
 
+          {isWaitingForConnection && (
+            <TouchableOpacity 
+              onPress={() => {
+                console.log('[InviteScreen] User manually stopped waiting for connections');
+                setIsWaitingForConnection(false);
+              }} 
+              style={[styles.stopWaitingButton, { borderColor: theme.colors.outline }]}
+            >
+              <Ionicons name="stop-outline" size={24} color={theme.colors.outline} />
+              <Text style={[styles.stopWaitingButtonText, { color: theme.colors.outline }]}>
+                Stop Waiting
+              </Text>
+            </TouchableOpacity>
+          )}
 
         </>
       );
@@ -440,5 +714,32 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlign: 'center',
   },
-
+  waitingIndicator: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 16,
+    gap: 8,
+  },
+  waitingText: {
+    fontSize: 14,
+    fontWeight: '500',
+  },
+  stopWaitingButton: {
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 20,
+    paddingVertical: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    marginTop: 16,
+    minWidth: 120,
+  },
+  stopWaitingButtonText: {
+    fontSize: 17,
+    fontWeight: '400',
+  },
 }); 

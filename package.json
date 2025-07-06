@@ -24,7 +24,8 @@
     "test": "jest --watchAll",
     "test:watch": "jest --watch",
     "test:coverage": "jest --coverage",
-    "prestart": "node init-dev.mjs"
+    "prestart": "node init-dev.mjs",
+    "postinstall": "patch-package"
   },
   "dependencies": {
     "@babel/plugin-transform-export-namespace-from": "^7.23.4",

@@ -199,7 +199,7 @@ export class SettingsManager implements ISettingsManager {
     // Initialize network settings
     const networkSettings: NetworkSettingsGroup = {
       $type$: 'Settings.network',
-      eddaDomain: 'https://edda.dev.refinio.one', // Default to dev instance
+      eddaDomain: 'https://edda.dev.refinio.one', // Test against development instance
       autoConnect: false
     };
 
@@ -268,7 +268,7 @@ export class SettingsManager implements ISettingsManager {
   public static getDefaultNetworkSettings(): NetworkSettingsGroup {
     return {
       $type$: 'Settings.network',
-      eddaDomain: 'https://edda.dev.refinio.one', // Default to dev instance
+      eddaDomain: 'https://edda.dev.refinio.one', // Test against development instance
       autoConnect: false
     };
   }

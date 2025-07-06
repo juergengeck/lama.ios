@@ -35,18 +35,34 @@ export function SomeoneContactList({
 
   const loadContacts = async () => {
     if (!appModel?.leuteModel) {
-      console.log('[SomeoneContactList] LeuteModel not available yet');
+      console.log('[SomeoneContactList] AppModel or LeuteModel not available');
+      setError('LeuteModel not available');
       setLoading(false);
       return;
     }
 
+    setLoading(true);
+    setError(null);
+
     try {
-      setError(null);
       console.log('[SomeoneContactList] Loading contacts...');
       
-      // Get all contacts from LeuteModel using the correct API
-      const allContacts = await appModel.leuteModel.others();
-      console.log('[SomeoneContactList] Raw contacts:', allContacts?.length || 0);
+      // Debug: Check LeuteModel state
+      const leuteModel = appModel.leuteModel;
+      console.log('[SomeoneContactList] LeuteModel state:', leuteModel.state?.currentState);
+      console.log('[SomeoneContactList] LeuteModel initialized:', leuteModel.leute !== undefined);
+      
+      // Debug: Check raw leute.other array
+      if (leuteModel.leute) {
+        console.log('[SomeoneContactList] Raw leute.other array:', leuteModel.leute.other);
+        console.log('[SomeoneContactList] leute.other length:', leuteModel.leute.other.length);
+      } else {
+        console.log('[SomeoneContactList] leute object is undefined');
+      }
+
+      const allContacts = await leuteModel.others();
+      console.log('[SomeoneContactList] leuteModel.others() returned:', allContacts);
+      console.log('[SomeoneContactList] Number of contacts from others():', allContacts?.length || 0);
 
       if (!allContacts || allContacts.length === 0) {
         console.log('[SomeoneContactList] No contacts found');
@@ -60,6 +76,8 @@ export function SomeoneContactList({
       for (const someoneModel of allContacts) {
         try {
           console.log('[SomeoneContactList] Processing contact:', someoneModel);
+          console.log('[SomeoneContactList] Contact idHash:', someoneModel.idHash);
+          console.log('[SomeoneContactList] Contact hasData:', someoneModel.hasData());
           
           // allContacts from leuteModel.others() already contains SomeoneModel objects
           if (!someoneModel) {
@@ -70,19 +88,28 @@ export function SomeoneContactList({
           // Get profile from Someone
           const profile = await someoneModel.mainProfile();
           if (!profile) {
-            console.log('[SomeoneContactList] No profile found for Someone:', someoneModel.personId);
+            console.log('[SomeoneContactList] No profile found for Someone:', someoneModel.idHash);
             continue;
           }
 
-          // Get the Someone ID from the raw Someone data
-          const someoneData = (someoneModel as any).pSomeone;
-          const someoneId = someoneData?.someoneId || someoneData?.idHash || 'unknown';
+          console.log('[SomeoneContactList] Profile found:', profile.idHash);
+          console.log('[SomeoneContactList] Profile name:', profile.name);
+
+          // Get the Someone ID - use the someoneModel's idHash directly
+          const someoneId = someoneModel.idHash || 'unknown';
           
-          // Create contact entry
+          // Get the person ID from the SomeoneModel for the contact selection handler
+          const personId = await someoneModel.mainIdentity();
+          console.log('[SomeoneContactList] Person ID:', personId);
+          
+          // Create contact entry - use profile.name, not displayName
           const contactEntry: Contact = {
             someoneId: someoneId,
-            displayName: profile.displayName || `Contact ${someoneId.substring(0, 8)}`,
-            someone: someoneModel
+            displayName: profile.name || `Contact ${someoneId.substring(0, 8)}`,
+            someone: {
+              ...someoneModel,
+              personId: personId // Add personId property for the contact selection handler
+            }
           };
 
           transformedContacts.push(contactEntry);

@@ -11,10 +11,10 @@
 import React from 'react';
 
 // CRITICAL: Import debug configuration first (from index.js)
-import './src/config/debug';
+import './src/config/debug.ts';
 
 // CRITICAL: Initialize platform-specific code (from index.js)
-import './src/platform';
+import './src/platform/index.ts';
 
 import { App as ExpoRouterApp } from 'expo-router/build/qualified-entry';
 // Use absolute path import for react-native to avoid resolution issues

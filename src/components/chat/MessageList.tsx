@@ -1,5 +1,5 @@
 import React, { forwardRef, useImperativeHandle, useEffect, memo, useState, useRef, useCallback } from 'react';
-import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform, Clipboard, Modal, ScrollView, Dimensions, Animated, TouchableOpacity, Text, ActivityIndicator, StyleProp, ViewStyle } from 'react-native';
+import { View, StyleSheet, FlatList, RefreshControl, Linking, Platform, Modal, ScrollView, Dimensions, Animated, TouchableOpacity, Text, ActivityIndicator, StyleProp, ViewStyle } from 'react-native';
 import { Text as PaperText, Surface, useTheme, TouchableRipple, Menu, Button, IconButton } from 'react-native-paper';
 import Markdown from 'react-native-markdown-display';
 import type { ChatMessageCard } from '@src/models/chat/types';
@@ -10,6 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { Namespaces } from '@src/i18n/namespaces';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import MaterialCommunityIcons from 'react-native-vector-icons/MaterialCommunityIcons';
+import * as Clipboard from 'expo-clipboard';
 
 // Define simpler methods interface
 export interface MessageListMethods {
@@ -288,10 +289,10 @@ export const MessageList = forwardRef<MessageListMethods, MessageListProps>(({
     onShowSignatures?.(messageHash);
   }, [onShowSignatures]);
 
-  const handleCopyText = React.useCallback((text: string) => {
+  const handleCopyText = React.useCallback(async (text: string) => {
     setMenuVisible(null);
     if (text) {
-      Clipboard.setString(text);
+      await Clipboard.setStringAsync(text);
     }
   }, []);
 

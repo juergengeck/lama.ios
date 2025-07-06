@@ -718,289 +718,210 @@ export function addGlobalDebugFunctions() {
     (global as any).inspectConnectionsModelAPI = inspectConnectionsModelAPI;
     (global as any).tracePairingFlow = tracePairingFlow;
 
-    // Add comprehensive clipboard and invitation debugging
-    (global as any).debugInviteClipboard = async () => {
-        console.log('🚀 [DEBUG_INVITE_CLIPBOARD] Starting comprehensive invitation clipboard debug...');
+    // Add comprehensive clipboard monitoring
+    (global as any).monitorClipboard = (() => {
+        let originalSetString: any = null;
+        let originalGetString: any = null;
+        let monitoring = false;
+        let clipboardHistory: Array<{timestamp: number, action: string, content: string, stack: string}> = [];
         
-        try {
-            // Step 1: Test basic clipboard functionality
-            console.log('📋 [DEBUG_INVITE_CLIPBOARD] Step 1: Testing basic clipboard...');
-            const Clipboard = await import('expo-clipboard');
-            
-            await Clipboard.setStringAsync('test123');
-            const clipboardTest = await Clipboard.getStringAsync();
-            console.log('📋 [DEBUG_INVITE_CLIPBOARD] Basic clipboard test:', clipboardTest === 'test123' ? '✅ PASS' : '❌ FAIL');
-            
-            if (clipboardTest !== 'test123') {
-                console.error('❌ [DEBUG_INVITE_CLIPBOARD] Basic clipboard functionality is broken!');
+        const startMonitoring = async () => {
+            if (monitoring) {
+                console.log('🔍 [CLIPBOARD_MONITOR] Already monitoring clipboard');
                 return;
             }
             
-            // Step 2: Check AppModel availability
-            console.log('🏗️ [DEBUG_INVITE_CLIPBOARD] Step 2: Checking AppModel...');
-            const { ModelService } = await import('../services/ModelService');
-            const appModel = ModelService.getModel();
+            console.log('🔍 [CLIPBOARD_MONITOR] Starting comprehensive clipboard monitoring...');
             
-            if (!appModel) {
-                console.error('❌ [DEBUG_INVITE_CLIPBOARD] AppModel not available');
-                return;
-            }
-            
-            console.log('🏗️ [DEBUG_INVITE_CLIPBOARD] AppModel state:', appModel.currentState);
-            
-            if (appModel.currentState !== 'Initialised') {
-                console.error(`❌ [DEBUG_INVITE_CLIPBOARD] AppModel not initialized (state: ${appModel.currentState})`);
-                return;
-            }
-            
-            // Step 3: Check InviteManager
-            console.log('📨 [DEBUG_INVITE_CLIPBOARD] Step 3: Checking InviteManager...');
-            if (!appModel.inviteManager) {
-                console.error('❌ [DEBUG_INVITE_CLIPBOARD] InviteManager not available');
-                return;
-            }
-            
-            console.log('📨 [DEBUG_INVITE_CLIPBOARD] InviteManager state:', appModel.inviteManager.currentState);
-            
-            // Step 4: Try generating invitation
-            console.log('🎫 [DEBUG_INVITE_CLIPBOARD] Step 4: Generating invitation...');
-            let inviteUrl;
             try {
-                inviteUrl = await appModel.inviteManager.generateInvitationUrl();
-                console.log('🎫 [DEBUG_INVITE_CLIPBOARD] Invitation generated successfully!');
-                console.log('🎫 [DEBUG_INVITE_CLIPBOARD] URL length:', inviteUrl.length);
-                console.log('🎫 [DEBUG_INVITE_CLIPBOARD] URL preview:', inviteUrl.substring(0, 100) + '...');
-            } catch (inviteError) {
-                console.error('❌ [DEBUG_INVITE_CLIPBOARD] Invitation generation failed:', inviteError);
-                console.error('❌ [DEBUG_INVITE_CLIPBOARD] Error details:', {
-                    name: inviteError instanceof Error ? inviteError.name : 'Unknown',
-                    message: inviteError instanceof Error ? inviteError.message : String(inviteError),
-                    stack: inviteError instanceof Error ? inviteError.stack : undefined
-                });
-                return;
-            }
-            
-            // Step 5: Test copying to clipboard
-            console.log('📋 [DEBUG_INVITE_CLIPBOARD] Step 5: Copying to clipboard...');
-            try {
-                await Clipboard.setStringAsync(inviteUrl);
-                console.log('📋 [DEBUG_INVITE_CLIPBOARD] Copy operation completed');
+                const Clipboard = await import('expo-clipboard');
                 
-                // Step 6: Verify clipboard contents
-                console.log('📋 [DEBUG_INVITE_CLIPBOARD] Step 6: Verifying clipboard...');
-                const copiedContent = await Clipboard.getStringAsync();
+                // Store original functions
+                originalSetString = Clipboard.setStringAsync;
+                originalGetString = Clipboard.getStringAsync;
                 
-                console.log('📋 [DEBUG_INVITE_CLIPBOARD] Verification results:');
-                console.log('  - Original length:', inviteUrl.length);
-                console.log('  - Copied length:', copiedContent.length);
-                console.log('  - Lengths match:', inviteUrl.length === copiedContent.length ? '✅ YES' : '❌ NO');
-                console.log('  - Content matches:', inviteUrl === copiedContent ? '✅ YES' : '❌ NO');
-                console.log('  - Copied content preview:', copiedContent.substring(0, 100) + '...');
-                
-                if (inviteUrl === copiedContent) {
-                    console.log('✅ [DEBUG_INVITE_CLIPBOARD] SUCCESS! Invitation copied to clipboard correctly');
-                } else {
-                    console.error('❌ [DEBUG_INVITE_CLIPBOARD] CLIPBOARD CORRUPTION DETECTED!');
-                    console.error('  - Original:', inviteUrl);
-                    console.error('  - Copied:', copiedContent);
-                }
-                
-            } catch (clipboardError) {
-                console.error('❌ [DEBUG_INVITE_CLIPBOARD] Clipboard copy failed:', clipboardError);
-            }
-            
-        } catch (error) {
-            console.error('❌ [DEBUG_INVITE_CLIPBOARD] Overall test failed:', error);
-            console.error('❌ [DEBUG_INVITE_CLIPBOARD] Error details:', {
-                name: error instanceof Error ? error.name : 'Unknown',
-                message: error instanceof Error ? error.message : String(error),
-                stack: error instanceof Error ? error.stack : undefined
-            });
-        }
-    };
-
-    // Test raw invitation data
-    (global as any).testRawInvitation = async () => {
-        console.log('🧪 [RAW_INVITATION_TEST] Testing raw invitation data...');
-        
-        try {
-            const { ModelService } = await import('../services/ModelService');
-            const appModel = ModelService.getModel();
-            
-            if (!appModel) {
-                console.log('❌ [RAW_INVITATION_TEST] AppModel not available');
-                return;
-            }
-            
-            const transportManager = appModel.getTransportManager();
-            if (!transportManager) {
-                console.log('❌ [RAW_INVITATION_TEST] TransportManager not available');
-                return;
-            }
-            
-            const { TransportType } = await import('../types/transport');
-            const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
-            if (!commServerTransport) {
-                console.log('❌ [RAW_INVITATION_TEST] CommServer transport not available');
-                return;
-            }
-            
-            console.log('🧪 [RAW_INVITATION_TEST] Getting raw invitation data...');
-            const rawInvitation = await commServerTransport.createInvitation();
-            
-            console.log('🧪 [RAW_INVITATION_TEST] Raw invitation data:');
-            console.log('  - Token:', rawInvitation.token);
-            console.log('  - PublicKey:', rawInvitation.publicKey);
-            console.log('  - URL:', rawInvitation.url);
-            console.log('  - Token length:', rawInvitation.token?.length || 0);
-            console.log('  - PublicKey length:', rawInvitation.publicKey?.length || 0);
-            
-            // Log raw data components separately (no combined format)
-            console.log('🧪 [RAW_INVITATION_TEST] Raw components available for analysis');
-            
-            // Test InviteManager URL generation
-            console.log('🧪 [RAW_INVITATION_TEST] Testing InviteManager URL generation...');
-            const inviteUrl = await appModel.inviteManager.generateInvitationUrl();
-            console.log('🧪 [RAW_INVITATION_TEST] InviteManager URL:', inviteUrl);
-            
-        } catch (error) {
-            console.error('❌ [RAW_INVITATION_TEST] Test failed:', error);
-        }
-    };
-
-    // Add initialization state diagnostic
-    (global as any).checkInitState = () => {
-        console.log('🔍 [INIT_CHECK] Checking initialization state...');
-        
-        try {
-            const { ModelService } = require('../services/ModelService');
-            const appModel = ModelService.getModel();
-            
-            console.log('📊 [INIT_CHECK] AppModel Status:');
-            console.log('  - AppModel exists:', !!appModel);
-            console.log('  - AppModel state:', appModel?.currentState || 'unknown');
-            console.log('  - AppModel initialized:', appModel?.isInitialized || false);
-            
-            if (appModel) {
-                console.log('📊 [INIT_CHECK] Component Status:');
-                console.log('  - LeuteModel:', !!appModel.leuteModel);
-                console.log('  - ChannelManager:', !!appModel.channelManager);
-                console.log('  - TransportManager:', !!appModel.getTransportManager());
-                console.log('  - InviteManager:', !!appModel.inviteManager);
-                console.log('  - EveryoneGroup:', !!appModel.everyoneGroup);
-                
-                const transportManager = appModel.getTransportManager();
-                if (transportManager) {
-                    console.log('📊 [INIT_CHECK] TransportManager Status:');
-                    const { TransportType } = require('../types/transport');
-                    const commServerTransport = transportManager.getTransport(TransportType.COMM_SERVER);
-                    console.log('  - CommServer transport:', !!commServerTransport);
+                // Wrap setStringAsync to monitor all write operations
+                Clipboard.setStringAsync = async (text: string) => {
+                    const timestamp = Date.now();
+                    const stack = new Error().stack || 'No stack available';
                     
-                    if (commServerTransport) {
-                        console.log('  - CommServer transport type:', typeof commServerTransport);
-                        console.log('  - CommServer createInvitation method:', typeof commServerTransport.createInvitation);
-                    }
+                    console.log(`🔍 [CLIPBOARD_MONITOR] 📝 WRITE at ${new Date(timestamp).toISOString()}`);
+                    console.log(`  - Content length: ${text.length}`);
+                    console.log(`  - Content preview: ${text.substring(0, 100)}${text.length > 100 ? '...' : ''}`);
+                    console.log(`  - Stack trace:`);
+                    console.log(stack.split('\n').slice(1, 6).join('\n'));
+                    
+                    clipboardHistory.push({
+                        timestamp,
+                        action: 'WRITE',
+                        content: text,
+                        stack
+                    });
+                    
+                    return originalSetString(text);
+                };
+                
+                // Wrap getStringAsync to monitor all read operations
+                Clipboard.getStringAsync = async () => {
+                    const result = await originalGetString();
+                    const timestamp = Date.now();
+                    const stack = new Error().stack || 'No stack available';
+                    
+                    console.log(`🔍 [CLIPBOARD_MONITOR] 📖 READ at ${new Date(timestamp).toISOString()}`);
+                    console.log(`  - Content length: ${result.length}`);
+                    console.log(`  - Content preview: ${result.substring(0, 100)}${result.length > 100 ? '...' : ''}`);
+                    
+                    clipboardHistory.push({
+                        timestamp,
+                        action: 'READ',
+                        content: result,
+                        stack
+                    });
+                    
+                    return result;
+                };
+                
+                monitoring = true;
+                console.log('✅ [CLIPBOARD_MONITOR] Monitoring started successfully');
+            
+        } catch (error) {
+                console.error('❌ [CLIPBOARD_MONITOR] Failed to start monitoring:', error);
+        }
+    };
+
+        const stopMonitoring = async () => {
+            if (!monitoring) {
+                console.log('🔍 [CLIPBOARD_MONITOR] Not currently monitoring');
+                return;
+            }
+            
+            console.log('🔍 [CLIPBOARD_MONITOR] Stopping clipboard monitoring...');
+            
+            try {
+                const Clipboard = await import('expo-clipboard');
+                
+                // Restore original functions
+                if (originalSetString) {
+                    Clipboard.setStringAsync = originalSetString;
+                }
+                if (originalGetString) {
+                    Clipboard.getStringAsync = originalGetString;
                 }
                 
-                if (appModel.inviteManager) {
-                    console.log('📊 [INIT_CHECK] InviteManager Status:');
-                    console.log('  - InviteManager state:', appModel.inviteManager.currentState || 'unknown');
-                    console.log('  - generateInvitationUrl method:', typeof appModel.inviteManager.generateInvitationUrl);
-                }
-            }
+                monitoring = false;
+                console.log('✅ [CLIPBOARD_MONITOR] Monitoring stopped');
             
         } catch (error) {
-            console.error('❌ [INIT_CHECK] Check failed:', error);
+                console.error('❌ [CLIPBOARD_MONITOR] Failed to stop monitoring:', error);
         }
     };
 
-    // Add quick invitation test
-    (global as any).quickInviteTest = async () => {
-        console.log('🚀 [QUICK_INVITE] Testing invitation generation...');
-        
-        try {
-            const { ModelService } = await import('../services/ModelService');
-            const appModel = ModelService.getModel();
-            
-            if (!appModel) {
-                console.log('❌ [QUICK_INVITE] AppModel not available');
+        const getHistory = () => {
+            console.log('🔍 [CLIPBOARD_MONITOR] Clipboard operation history:');
+            if (clipboardHistory.length === 0) {
+                console.log('  - No operations recorded');
                 return;
             }
             
-            if (appModel.currentState !== 'Initialised') {
-                console.log(`❌ [QUICK_INVITE] AppModel not initialized (state: ${appModel.currentState})`);
-                return;
-            }
-            
-            if (!appModel.inviteManager) {
-                console.log('❌ [QUICK_INVITE] InviteManager not available');
-                return;
-            }
-            
-            console.log('🚀 [QUICK_INVITE] Generating invitation URL...');
-            const inviteUrl = await appModel.inviteManager.generateInvitationUrl();
-            
-            console.log('✅ [QUICK_INVITE] Success!');
-            console.log('  - URL length:', inviteUrl.length);
-            console.log('  - URL preview:', inviteUrl.substring(0, 100) + '...');
-            console.log('  - Contains edda.one:', inviteUrl.includes('edda.one'));
-            console.log('  - Full URL:', inviteUrl);
-            
-            // Test clipboard
-            const Clipboard = await import('expo-clipboard');
-            await Clipboard.setStringAsync(inviteUrl);
-            console.log('✅ [QUICK_INVITE] URL copied to clipboard');
-            
-        } catch (error) {
-            console.error('❌ [QUICK_INVITE] Test failed:', error);
-            console.error('❌ [QUICK_INVITE] Error details:', {
-                name: error instanceof Error ? error.name : 'Unknown',
-                message: error instanceof Error ? error.message : String(error),
-                stack: error instanceof Error ? error.stack : undefined
+            clipboardHistory.forEach((entry, index) => {
+                console.log(`\n📋 [${index + 1}] ${entry.action} at ${new Date(entry.timestamp).toISOString()}`);
+                console.log(`  - Content length: ${entry.content.length}`);
+                console.log(`  - Content preview: ${entry.content.substring(0, 100)}${entry.content.length > 100 ? '...' : ''}`);
+                console.log(`  - Stack trace (first 3 lines):`);
+                console.log(entry.stack.split('\n').slice(1, 4).join('\n'));
             });
+        };
+        
+        const clearHistory = () => {
+            clipboardHistory = [];
+            console.log('🔍 [CLIPBOARD_MONITOR] History cleared');
+        };
+        
+        const analyzeInviteClearing = () => {
+            console.log('🔍 [CLIPBOARD_MONITOR] Analyzing invite link clearing patterns...');
+            
+            const inviteWrites = clipboardHistory.filter(entry => 
+                entry.action === 'WRITE' && 
+                (entry.content.includes('edda.one') || entry.content.includes('refinio:'))
+            );
+            
+            if (inviteWrites.length === 0) {
+                console.log('  - No invite link writes found in history');
+                return;
+            }
+            
+            inviteWrites.forEach((inviteWrite, index) => {
+                console.log(`\n🎫 [INVITE_WRITE_${index + 1}] at ${new Date(inviteWrite.timestamp).toISOString()}`);
+                console.log(`  - Content: ${inviteWrite.content}`);
+                
+                // Find subsequent operations
+                const subsequentOps = clipboardHistory.filter(entry => 
+                    entry.timestamp > inviteWrite.timestamp
+                );
+                
+                if (subsequentOps.length === 0) {
+                    console.log('  - No subsequent clipboard operations');
+                } else {
+                    console.log(`  - ${subsequentOps.length} subsequent operations:`);
+                    subsequentOps.forEach((op, opIndex) => {
+                        const timeDiff = op.timestamp - inviteWrite.timestamp;
+                        console.log(`    [${opIndex + 1}] ${op.action} after ${timeDiff}ms`);
+                        console.log(`        Content: ${op.content.substring(0, 50)}${op.content.length > 50 ? '...' : ''}`);
+                        if (op.action === 'WRITE' && op.content !== inviteWrite.content) {
+                            console.log('        ⚠️ THIS OPERATION OVERWROTE THE INVITE LINK!');
+                            console.log('        Stack trace:');
+                            console.log(op.stack.split('\n').slice(1, 6).join('\n'));
+                        }
+                    });
+                }
+            });
+        };
+        
+        return {
+            start: startMonitoring,
+            stop: stopMonitoring,
+            history: getHistory,
+            clear: clearHistory,
+            analyze: analyzeInviteClearing,
+            isMonitoring: () => monitoring
+        };
+    })();
+
+    // Add clipboard monitoring debug functions
+    (global as any).startClipboardMonitoring = () => (global as any).monitorClipboard.start();
+    (global as any).stopClipboardMonitoring = () => (global as any).monitorClipboard.stop();
+    (global as any).clipboardHistory = () => (global as any).monitorClipboard.history();
+    (global as any).analyzeClipboardClearing = () => (global as any).monitorClipboard.analyze();
+
+    // Add quick clipboard check function
+    (global as any).checkClipboard = async () => {
+        try {
+            const Clipboard = await import('expo-clipboard');
+            const content = await Clipboard.getStringAsync();
+            console.log('📋 [CLIPBOARD_CHECK] Current clipboard content:');
+            console.log(`  - Length: ${content.length}`);
+            console.log(`  - Preview: ${content.substring(0, 100)}${content.length > 100 ? '...' : ''}`);
+            console.log(`  - Is invite link: ${content.includes('edda.one') || content.includes('refinio:') ? '✅ YES' : '❌ NO'}`);
+            console.log(`  - Full content: ${content}`);
+            return content;
+        } catch (error) {
+            console.error('❌ [CLIPBOARD_CHECK] Error:', error);
         }
     };
 
-    // Add simple expo-clipboard test
-    (global as any).testExpoClipboard = async () => {
-        console.log('🧪 [EXPO_CLIPBOARD_TEST] Testing expo-clipboard functionality...');
-        
-        try {
-            const Clipboard = await import('expo-clipboard');
-            
-            // Test 1: Simple string
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 1: Writing simple string...');
-            await Clipboard.setStringAsync('test123');
-            
-            const result1 = await Clipboard.getStringAsync();
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 1 result:', result1);
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 1 success:', result1 === 'test123');
-            
-            // Test 2: URL-like string
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 2: Writing URL...');
-            const testUrl = 'https://example.com/test?param=value';
-            await Clipboard.setStringAsync(testUrl);
-            
-            const result2 = await Clipboard.getStringAsync();
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 2 result:', result2);
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 2 success:', result2 === testUrl);
-            
-            // Test 3: Empty string
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 3: Writing empty string...');
-            await Clipboard.setStringAsync('');
-            
-            const result3 = await Clipboard.getStringAsync();
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 3 result:', result3);
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] Test 3 success:', result3 === '');
-            
-            console.log('🧪 [EXPO_CLIPBOARD_TEST] ✅ All tests completed');
-            
-        } catch (error) {
-            console.error('🧪 [EXPO_CLIPBOARD_TEST] ❌ Error:', error);
-        }
-    };
+    // Auto-start clipboard monitoring in debug mode
+    if (__DEV__) {
+        console.log('🔍 [DEBUG] Auto-starting clipboard monitoring...');
+        (global as any).startClipboardMonitoring();
+    }
 
     console.log('[DEBUG] ✅ Global debug functions added:');
+    console.log('[DEBUG] 📋 Clipboard monitoring functions:');
+    console.log('  - startClipboardMonitoring() - Start monitoring all clipboard operations');
+    console.log('  - stopClipboardMonitoring() - Stop monitoring clipboard operations'); 
+    console.log('  - clipboardHistory() - Show all recorded clipboard operations');
+    console.log('  - analyzeClipboardClearing() - Analyze what cleared invite links');
+    console.log('  - checkClipboard() - Check current clipboard content');
     console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - inspectPairing() - inspect ConnectionsModel configuration');
     console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - await createTestInvitation() - create a test pairing invitation');
     console.log('📡 [PROTOCOL] [ONE_MODELS_PROTOCOL]   - await testPairingProtocol(url) - test pairing with invitation URL');

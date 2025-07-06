@@ -40,7 +40,7 @@ export class ConnectionsModelTransport implements ITransport {
   public readonly onError = new OEvent<(error: TransportError) => void>();
   public readonly onStatusChanged = new OEvent<(status: TransportStatus) => void>();
 
-  private connectionsModel: ConnectionsModel;
+  private connectionsModel!: ConnectionsModel;
   private leuteModel: InstanceType<typeof LeuteModel>;
   private blacklistModel: BlacklistModel;
   private isShuttingDown = false;
@@ -55,28 +55,29 @@ export class ConnectionsModelTransport implements ITransport {
     this.blacklistModel = blacklistModel;
     this.config = config;
     
-    console.log('[ConnectionsModelTransport] Creating ConnectionsModel instance in constructor...');
-    // Statically import to allow synchronous creation in constructor
-    const ConnectionsModelModule = require('@refinio/one.models/lib/models/ConnectionsModel.js');
-    const ConnectionsModel = ConnectionsModelModule.default;
-
-      this.connectionsModel = new ConnectionsModel(this.leuteModel, {
-        commServerUrl: this.config.options.commServerUrl,
-        acceptIncomingConnections: false,  // ✅ DISABLED: LamaConnectionsModel handles all connections
-        establishOutgoingConnections: false,
-        allowPairing: true,                // ✅ ENABLED: Keep pairing API available for compatibility
-        acceptUnknownInstances: true,
-        acceptUnknownPersons: false,
-        allowDebugRequests: true,
-        pairingTokenExpirationDuration: 60000 * 15
-    });
-    connectionLogger.log('ConnectionsModelTransport: ConnectionsModel instance created.');
+    console.log('[ConnectionsModelTransport] Constructor complete - ConnectionsModel will be created in initialize()');
   }
 
   async initialize(): Promise<void> {
     connectionLogger.log('ConnectionsModelTransport: Initializing...');
     
-    // The ConnectionsModel instance already exists, now we initialize it.
+    // Create ConnectionsModel instance using dynamic import for ESM compatibility
+    console.log('[ConnectionsModelTransport] Creating ConnectionsModel instance...');
+    const { default: ConnectionsModel } = await import('@refinio/one.models/lib/models/ConnectionsModel.js');
+    
+    this.connectionsModel = new ConnectionsModel(this.leuteModel, {
+      commServerUrl: this.config.options.commServerUrl,
+      acceptIncomingConnections: true,   // ✅ ENABLED: Required for CHUM service functions (GET_ACCESSIBLE_ROOTS, etc.)
+      establishOutgoingConnections: true, // ✅ ENABLED: Required for full CHUM protocol support
+      allowPairing: true,                // ✅ ENABLED: Keep pairing API available
+      acceptUnknownInstances: true,      // ✅ ENABLED: Allow connections from unknown instances
+      acceptUnknownPersons: false,       // ❌ DISABLED: Security - only accept known persons
+      allowDebugRequests: true,          // ✅ ENABLED: Allow debug requests
+      pairingTokenExpirationDuration: 60000 * 15 // 15 minutes token expiration
+    });
+    connectionLogger.log('ConnectionsModelTransport: ConnectionsModel instance created with full CHUM protocol support.');
+    
+    // Initialize the ConnectionsModel instance
     await this.connectionsModel.init(this.blacklistModel.blacklistGroupModel);
 
     this.setupEventForwarding();
@@ -95,7 +96,7 @@ export class ConnectionsModelTransport implements ITransport {
   async connect(target: ConnectionTarget): Promise<Connection> {
     connectionLogger.log('ConnectionsModelTransport: connect called', { target });
     if (!this.connectionsModel) {
-      throw new Error('ConnectionsModel not initialized');
+      throw new Error('ConnectionsModel not initialized - call initialize() first');
     }
     
     if (this.status !== TransportStatus.READY) {
@@ -248,7 +249,6 @@ export class ConnectionsModelTransport implements ITransport {
    * Get the ConnectionsModel instance - for TransportManager compatibility
    */
   getConnectionsModel(): ConnectionsModel {
-    // No null check needed, it's created in the constructor.
     return this.connectionsModel;
   }
 

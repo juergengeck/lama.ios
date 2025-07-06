@@ -1,6 +1,41 @@
 /**
  * Root layout component for the application.
  */
+
+// CRITICAL: Load one.core polyfills FIRST before any other code
+console.log('🚀 Loading one.core polyfills in _layout.tsx...');
+import '@refinio/one.core/lib/util/feature-detection';
+import '@refinio/one.core/lib/system/load-expo';
+console.log('✅ one.core polyfills loaded successfully');
+
+// AGGRESSIVE: Ensure SharedArrayBuffer is available as global variable
+if (typeof SharedArrayBuffer === 'undefined') {
+    console.log('🔧 Applying additional SharedArrayBuffer polyfill...');
+    
+    // Multiple approaches to ensure it works
+    (globalThis as any).SharedArrayBuffer = ArrayBuffer;
+    (global as any).SharedArrayBuffer = ArrayBuffer;
+    (window as any).SharedArrayBuffer = ArrayBuffer;
+    
+    // Create actual global variable binding (same as one.core)
+    try {
+        // eslint-disable-next-line no-eval
+        (0, eval)('var SharedArrayBuffer = globalThis.SharedArrayBuffer;');
+        console.log('✅ SharedArrayBuffer global variable created successfully');
+    } catch (e) {
+        console.warn('⚠️ Could not create SharedArrayBuffer global variable:', e);
+    }
+    
+    // Verify it worked
+    try {
+        // eslint-disable-next-line no-eval
+        const test = eval('typeof SharedArrayBuffer');
+        console.log('🔍 SharedArrayBuffer type check:', test);
+    } catch (e) {
+        console.warn('⚠️ SharedArrayBuffer verification failed:', e);
+    }
+}
+
 // CRITICAL: Import polyfill FIRST before any other code
 import '@src/global/references';
 // Import i18n configuration

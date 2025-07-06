@@ -14,6 +14,7 @@ import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
 import TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import JournalModel from '@refinio/one.models/lib/models/JournalModel';
 import Notifications from '@refinio/one.models/lib/models/Notifications';
+import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
 
 import { TransportManager } from './network/TransportManager';
 import CommServerManager from './network/transports/CommServerManager';
@@ -22,6 +23,7 @@ import { InviteManager } from './contacts/InviteManager';
 import type AIAssistantModel from './AIAssistantModel';
 import { SettingsModel } from '../models/SettingsModel';
 import { LLMManager } from './ai/LLMManager';
+import {initAccessManager} from '@refinio/one.core/lib/accessManager.js';
 
 export type AppModelState = 'Uninitialised' | 'Initialising' | 'Initialised' | 'ShuttingDown';
 export type AppModelEvent = 'init' | 'shutdown';
@@ -57,9 +59,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     public authState?: any;
     
     // Network management - simplified architecture
-    private _transportManager!: TransportManager;
-    private _commServerManager!: CommServerManager;
-    private commServerUrl: string;
+    public transportManager: TransportManager;
     
     private isInitialized = false;
 
@@ -71,7 +71,6 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         }
         appModelInstance = this;
 
-        this.commServerUrl = commServerUrl;
         this.leuteModel = leuteModel;
         this._channelManager = channelManager;
         
@@ -80,7 +79,12 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         this.journalModel = new JournalModel([]); // Initialize with empty array for now
         this.notifications = new Notifications(channelManager);
         
-        // InviteManager will be created after TransportManager is initialized
+        // Create TransportManager which will handle CommServerManager internally
+        this.transportManager = new TransportManager(
+            this.leuteModel,
+            this._channelManager,
+            commServerUrl
+        );
         
         // Set up states and transitions
         this.addState('Uninitialised');
@@ -99,44 +103,26 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         console.log("[AppModel] Constructor: Basic setup complete.");
     }
 
-    public async init(): Promise<boolean> {
-        if (this.isInitialized) {
-            console.log('[AppModel] Already initialized, returning immediately');
-            return true;
-        }
+    /**
+     * Initialize the model
+     */
+    public async init(): Promise<void> {
+        console.log('🚀 [AppModel] Initializing...');
         
-        // This check is now safe because the state machine is configured
-        if (this.currentState !== 'Uninitialised') {
-            console.warn(`[AppModel] Init called in unexpected state: ${this.currentState}. Aborting.`);
-            return false;
-        }
-
-        this.triggerEvent('init'); // Uninitialised -> Initialising
-
         try {
-            console.log('[AppModel] 🚀 STARTING CLEAN, SEQUENTIAL INITIALIZATION...');
-
-            // 1. Get Everyone Group (using one.leute's method for compatibility)
-            console.log('[AppModel] 1. Getting Everyone group...');
-            const { default: GroupModel } = await import('@refinio/one.models/lib/models/Leute/GroupModel');
-            this.everyoneGroup = await GroupModel.constructFromLatestProfileVersionByGroupName(
-                'everyone' // LeuteModel.EVERYONE_GROUP_NAME constant
-            );
-            console.log('[AppModel] ✅ Everyone group retrieved using one.leute method.');
-
-            // 2. Initialize ChannelManager
-            console.log('[AppModel] 2. Initializing ChannelManager...');
+            // Initialize ChannelManager first
+            console.log('[AppModel] 1. Initializing ChannelManager...');
             await this._channelManager.init();
             console.log('[AppModel] ✅ ChannelManager initialized.');
             
-            // 3. Initialize SettingsModel
-            console.log('[AppModel] 3. Initializing SettingsModel...');
+            // Initialize SettingsModel
+            console.log('[AppModel] 2. Initializing SettingsModel...');
             this._settingsModel = new SettingsModel('lama');
             await this._settingsModel.init();
             console.log('[AppModel] ✅ SettingsModel initialized.');
             
-            // 4. Initialize LLMManager
-            console.log('[AppModel] 4. Initializing LLMManager...');
+            // Initialize LLMManager
+            console.log('[AppModel] 3. Initializing LLMManager...');
             try {
                 this._llmManager = await LLMManager.getInstance({
                     channelManager: this._channelManager,
@@ -150,99 +136,46 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
                 console.log('[AppModel] ⚠️ Continuing without LLMManager - AI features will be disabled.');
             }
             
-            // 5. Initialize TopicModel and JournalModel
-            console.log('[AppModel] 5. Initializing TopicModel...');
+            // Initialize TopicModel and JournalModel
+            console.log('[AppModel] 4. Initializing TopicModel...');
             await this.topicModel.init();
             console.log('[AppModel] ✅ TopicModel initialized.');
             
-            console.log('[AppModel] 6. Initializing JournalModel...');
+            console.log('[AppModel] 5. Initializing JournalModel...');
             await this.journalModel.init();
             console.log('[AppModel] ✅ JournalModel initialized.');
             
-            console.log('[AppModel] 7. Notifications ready (no init required).');
-            console.log('[AppModel] ✅ Notifications ready.');
+            // Initialize TransportManager (this will create and initialize CommServerManager)
+            console.log('[AppModel] 6. Initializing TransportManager...');
+            await this.transportManager.init();
             
-            // 8. Initialize TransportManager (handles ALL networking)
-            console.log('[AppModel] 8. Initializing TransportManager...');
-            console.log('[AppModel] 8. Debugging channelManager before passing to TransportManager:');
-            console.log('[AppModel] 8.   - channelManager:', this._channelManager);
-            console.log('[AppModel] 8.   - channelManager.onUpdated:', this._channelManager?.onUpdated);
-            console.log('[AppModel] 8.   - channelManager.constructor.name:', this._channelManager?.constructor?.name);
+            // Create everyone group for legacy compatibility
+            console.log('[AppModel] 7. Creating Everyone group...');
+            const { default: GroupModel } = await import('@refinio/one.models/lib/models/Leute/GroupModel');
+            this.everyoneGroup = await GroupModel.constructFromLatestProfileVersionByGroupName('everyone');
+            console.log('[AppModel] ✅ Everyone group created.');
             
-            // Create TransportManager
-            this._transportManager = new TransportManager({
-                leuteModel: this.leuteModel,
-                channelManager: this._channelManager,
-                everyoneGroup: this.everyoneGroup,
-                commServerUrl: this.commServerUrl
-            });
-            await this._transportManager.init();
-            
-            // Create and register CommServerManager
-            const blacklistModel = new BlacklistModel();
-            
-            // Initialize BlacklistModel with required groups
-            console.log('[AppModel] 8.1 Initializing BlacklistModel...');
-            const blacklistGroup = await this.leuteModel.createGroup('blacklist');
-            await blacklistModel.init(blacklistGroup, this.everyoneGroup);
-            console.log('[AppModel] ✅ BlacklistModel initialized.');
-            
-            this._commServerManager = new CommServerManager(
-                this.leuteModel,
-                blacklistModel,
-                this._channelManager,
-                this.everyoneGroup,
-                {
-                    commServerUrl: this.commServerUrl,
-                    allowPairing: true,
-                    acceptIncomingConnections: true,
-                    establishOutgoingConnections: true,
-                    acceptUnknownInstances: true,
-                    acceptUnknownPersons: true,   // 🚧 TEMPORARY: Allow unknown persons while fixing instance key issue
-                    allowDebugRequests: true,
-                    pairingTokenExpirationDuration: 60000 * 15
-                }
-            );
-            await this._commServerManager.init();
-            
-            // Register CommServerManager with TransportManager
-            this._transportManager.registerTransport(this._commServerManager);
-            
-            // ✅ FIXED: Set up LeuteAccessRightsManager to listen for connections from TransportManager
-            const leuteAccessRightsManager = this._commServerManager.getLeuteAccessRightsManager();
-            if (leuteAccessRightsManager) {
-                leuteAccessRightsManager.setupConnectionListener(this._transportManager);
-                console.log('[AppModel] ✅ LeuteAccessRightsManager connection listener set up');
-            }
-            
-            console.log('[AppModel] ✅ TransportManager and CommServerManager initialized. All networking is now live.');
-
-            // 9. Create and initialize InviteManager (after TransportManager is ready)
-            console.log('[AppModel] 9. Creating and initializing InviteManager...');
-            this.inviteManager = new InviteManager(this.leuteModel, this._transportManager);
+            // Create and initialize InviteManager (after TransportManager is ready)
+            console.log('[AppModel] 8. Creating and initializing InviteManager...');
+            this.inviteManager = new InviteManager(this.leuteModel, this.transportManager);
             await this.inviteManager.init();
             console.log('[AppModel] ✅ InviteManager created and initialized.');
 
-            // 10. Create system topics
-            console.log('[AppModel] 10. Creating system topics...');
+            // Create system topics
+            console.log('[AppModel] 9. Creating system topics...');
             await this.createSystemTopics();
             console.log('[AppModel] ✅ System topics created.');
+            
+            console.log('✅ [AppModel] Initialized successfully');
 
             this.isInitialized = true;
-            this.triggerEvent('init'); // Move to Initialised state
-            console.log(`[AppModel] ✅🎉 INITIALIZATION COMPLETE. State: ${this.currentState}`);
-
-            // Announce that the model is ready
-            this.onReady.emit();
-            
-            return true;
+            this.triggerEvent('init');
             
         } catch (error) {
-            console.error('[AppModel] 🚨 INITIALIZATION FAILED:', error);
+            console.error('❌ [AppModel] Initialization failed', error);
             this.triggerEvent('shutdown'); // Initialising -> ShuttingDown
             this.triggerEvent('shutdown'); // ShuttingDown -> Uninitialised
-            this.isInitialized = false;
-            return false;
+            throw error;
         }
     }
 
@@ -252,21 +185,11 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             return;
         }
         
-        console.log(`[AppModel] Shutting down from state: ${this.currentState}`);
-        this.triggerEvent('shutdown');
-
-        try {
-            await this._transportManager?.shutdown();
-            await this.inviteManager?.shutdown();
-            await this.journalModel?.shutdown();
-            await this.topicModel?.shutdown();
-            await this._channelManager?.shutdown();
-        } catch (error) {
-            console.error('[AppModel] Error during shutdown:', error);
-        }
+        console.log('🛑 [AppModel] Shutting down...');
+        await this.transportManager.shutdownAllTransports();
+        console.log('✅ [AppModel] Shutdown complete');
         
         this.isInitialized = false;
-        console.log('[AppModel] Shutdown complete.');
     }
 
     /**
@@ -300,10 +223,10 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     }
 
     public getTransportManager(): TransportManager {
-        if (!this._transportManager) {
+        if (!this.transportManager) {
             throw new Error("TransportManager not initialized");
         }
-        return this._transportManager;
+        return this.transportManager;
     }
 
     public get channelManager(): InstanceType<typeof ChannelManager> {
@@ -311,7 +234,16 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     }
 
     public getCommServerUrl(): string {
-        return this.commServerUrl;
+        // Return the URL from the transport manager's config
+        const commServerManager = this.transportManager.getCommServerManager();
+        return commServerManager.config.options.commServerUrl;
+    }
+
+    public get commServerManager(): CommServerManager {
+        if (!this.transportManager) {
+            throw new Error("CommServerManager not initialized");
+        }
+        return this.transportManager.getCommServerManager();
     }
 
     // Create system topics (Everyone and Glue topics)
@@ -339,7 +271,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
 
     // Access to ConnectionsModel through CommServerManager
     public get connections() {
-        return this._commServerManager?.getConnectionsModel();
+        return this.commServerManager.getConnectionsModel();
     }
 
     // PropertyTree access through SettingsModel
@@ -382,5 +314,18 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     // LLM Manager access via property (for compatibility)
     public get llmManager(): LLMManager | undefined {
         return this._llmManager;
+    }
+
+    // Convenience methods for backward compatibility
+    getCommServerManager(): CommServerManager {
+        return this.transportManager.getCommServerManager();
+    }
+
+    getConnectionsModel(): ConnectionsModel {
+        return this.commServerManager.getConnectionsModel();
+    }
+
+    getPairingManager(): any {
+        return this.commServerManager.getPairingManager();
     }
 }
