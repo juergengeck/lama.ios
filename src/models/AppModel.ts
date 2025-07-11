@@ -26,7 +26,7 @@ import { LLMManager } from './ai/LLMManager';
 import {initAccessManager} from '@refinio/one.core/lib/accessManager.js';
 
 export type AppModelState = 'Uninitialised' | 'Initialising' | 'Initialised' | 'ShuttingDown';
-export type AppModelEvent = 'init' | 'shutdown';
+export type AppModelEvent = 'init' | 'inited' | 'shutdown';
 
 let appModelInstance: AppModel | null = null;
 
@@ -93,9 +93,10 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         this.addState('ShuttingDown');
         this.setInitialState('Uninitialised');
         this.addEvent('init');
+        this.addEvent('inited');
         this.addEvent('shutdown');
         this.addTransition('init', 'Uninitialised', 'Initialising');
-        this.addTransition('init', 'Initialising', 'Initialised');
+        this.addTransition('inited', 'Initialising', 'Initialised');
         this.addTransition('shutdown', 'Initialising', 'ShuttingDown');
         this.addTransition('shutdown', 'Initialised', 'Uninitialised');
         this.addTransition('shutdown', 'ShuttingDown', 'Uninitialised');
@@ -108,6 +109,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
      */
     public async init(): Promise<void> {
         console.log('🚀 [AppModel] Initializing...');
+        this.triggerEvent('init');
         
         try {
             // Initialize ChannelManager first
@@ -169,7 +171,7 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             console.log('✅ [AppModel] Initialized successfully');
 
             this.isInitialized = true;
-            this.triggerEvent('init');
+            this.triggerEvent('inited');
             
         } catch (error) {
             console.error('❌ [AppModel] Initialization failed', error);

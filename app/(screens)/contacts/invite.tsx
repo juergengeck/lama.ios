@@ -43,6 +43,7 @@ export default function InviteScreen() {
   const [pairingCompleted, setPairingCompleted] = useState(false);
   const [showPairingSuccess, setShowPairingSuccess] = useState(false);
   const [connectionTimedOut, setConnectionTimedOut] = useState(false);
+  const [modalVisible, setModalVisible] = useState(true);
 
   // Simplified invitation generation logic
   useEffect(() => {
@@ -70,7 +71,10 @@ export default function InviteScreen() {
               style: 'destructive',
               onPress: () => {
                 setIsWaitingForConnection(false);
-                router.replace('/(tabs)/home');
+                setModalVisible(false);
+                setTimeout(() => {
+                  router.replace('/(tabs)/home');
+                }, 300);
               }
             }
           ]
@@ -78,7 +82,10 @@ export default function InviteScreen() {
         return true; // Prevent default back action
       }
       // Navigate to home instead of default back action
-      router.push(routes.tabs.index);
+      setModalVisible(false);
+      setTimeout(() => {
+        router.push(routes.tabs.index);
+      }, 300);
       return true; // Prevent default back action
     });
 
@@ -115,7 +122,10 @@ export default function InviteScreen() {
             text: 'Go to Home',
             onPress: () => {
               console.log('[InviteScreen] User chose to go to home after pairing');
-              router.push(routes.tabs.index);
+              setModalVisible(false);
+              setTimeout(() => {
+                router.push(routes.tabs.index);
+              }, 300);
             }
           }
         ]
@@ -124,7 +134,10 @@ export default function InviteScreen() {
       // Auto-navigate to home after 2 seconds as backup
       setTimeout(() => {
         console.log('[InviteScreen] Auto-navigation to home after pairing success');
-        router.push(routes.tabs.index);
+        setModalVisible(false);
+        setTimeout(() => {
+          router.push(routes.tabs.index);
+        }, 300);
       }, 2000);
     }
     
@@ -162,7 +175,10 @@ export default function InviteScreen() {
                 text: 'Go to Contacts',
                 onPress: () => {
                   console.log('[InviteScreen] User chose to go to contacts after pairing');
-                  router.push('/(tabs)/contacts');
+                  setModalVisible(false);
+                  setTimeout(() => {
+                    router.push('/(tabs)/contacts');
+                  }, 300);
                 }
               }
             ]
@@ -171,7 +187,10 @@ export default function InviteScreen() {
           // Auto-navigate to contacts after 2 seconds as backup
           setTimeout(() => {
             console.log('[InviteScreen] Auto-navigation to contacts after pairing success');
-            router.push('/(tabs)/contacts');
+            setModalVisible(false);
+            setTimeout(() => {
+              router.push('/(tabs)/contacts');
+            }, 300);
           }, 2000);
         }
       } catch (error) {
@@ -415,6 +434,8 @@ export default function InviteScreen() {
   }, [inviteUrl]);
 
   const handleClose = () => {
+    console.log('[InviteScreen] 🔧 Close button clicked, isWaitingForConnection:', isWaitingForConnection);
+    
     if (isWaitingForConnection) {
       Alert.alert(
         'Cancel Invitation?',
@@ -425,14 +446,24 @@ export default function InviteScreen() {
             text: 'Cancel', 
             style: 'destructive',
             onPress: () => {
+              console.log('[InviteScreen] 🔧 User confirmed cancel, closing modal and navigating');
               setIsWaitingForConnection(false);
-              router.push(routes.tabs.index);
+              setModalVisible(false);
+              // Navigate after modal close animation
+              setTimeout(() => {
+                router.push(routes.tabs.index);
+              }, 300);
             }
           }
         ]
       );
     } else {
-      router.push(routes.tabs.index);
+      console.log('[InviteScreen] 🔧 Not waiting for connection, closing modal and navigating');
+      setModalVisible(false);
+      // Navigate after modal close animation
+      setTimeout(() => {
+        router.push(routes.tabs.index);
+      }, 300);
     }
   };
 
@@ -525,7 +556,36 @@ export default function InviteScreen() {
             <TouchableOpacity 
               onPress={() => {
                 console.log('[InviteScreen] User manually stopped waiting for connections');
+                console.log('[InviteScreen] Clearing contact polling interval');
+                console.log('[InviteScreen] Clearing connection timeout');
+                console.log('[InviteScreen] Cleaning up connection event listeners');
                 setIsWaitingForConnection(false);
+                
+                // Show options after stopping
+                Alert.alert(
+                  'Stopped Waiting',
+                  'You are no longer waiting for connections. What would you like to do?',
+                  [
+                    { 
+                      text: 'Generate New Code', 
+                      onPress: () => {
+                        console.log('[InviteScreen] 🔧 User chose to generate new code after stopping');
+                        generateInvitation();
+                      }
+                    },
+                    { 
+                      text: 'Go Back', 
+                      style: 'default',
+                      onPress: () => {
+                        console.log('[InviteScreen] 🔧 User chose to go back after stopping');
+                        setModalVisible(false);
+                        setTimeout(() => {
+                          router.push(routes.tabs.contacts);
+                        }, 300);
+                      }
+                    }
+                  ]
+                );
               }} 
               style={[styles.stopWaitingButton, { borderColor: theme.colors.outline }]}
             >
@@ -545,17 +605,23 @@ export default function InviteScreen() {
 
   return (
     <Modal
-      visible={true}
+      visible={modalVisible}
       animationType="slide"
       presentationStyle="fullScreen"
-      onRequestClose={handleClose}
+      onRequestClose={() => {
+        console.log('[InviteScreen] 🔧 Modal onRequestClose triggered');
+        handleClose();
+      }}
     >
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
         <SafeAreaView style={[styles.inviteModalContainer, { backgroundColor: theme.colors.background }]}>
           <View style={[styles.inviteModalHeader, { backgroundColor: theme.colors.surface, borderBottomWidth: 1, borderBottomColor: theme.colors.outline }]}>
             <TouchableOpacity
               style={styles.inviteModalCloseButton}
-              onPress={handleClose}
+              onPress={() => {
+                console.log('[InviteScreen] 🔧 Close button TouchableOpacity pressed');
+                handleClose();
+              }}
             >
               <Ionicons name="close" size={28} color={theme.colors.primary} />
             </TouchableOpacity>
