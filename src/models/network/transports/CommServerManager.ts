@@ -5,16 +5,20 @@
  */
 
 import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
-import ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
-import LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
-import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
-import GroupModel from '@refinio/one.models/lib/models/Leute/GroupModel';
-import BlacklistModel from '../../BlacklistModel';
-import LeuteAccessRightsManager from '../../LeuteAccessRightsManager';
-import { ITransport, TransportType, TransportStatus, CommServerTransportConfig, ConnectionTarget } from '../../../types/transport';
 import type Connection from '@refinio/one.models/lib/misc/Connection/Connection';
 import type { Invitation } from '@refinio/one.models/lib/misc/ConnectionEstablishment/PairingManager.js';
+import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsModel.js';
+import GroupModel from '@refinio/one.models/lib/models/Leute/GroupModel';
+import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
+import { createAccess } from '@refinio/one.core/lib/access.js';
+import { SET_ACCESS_MODE } from '@refinio/one.core/lib/storage-base-common.js';
+import { TransportType, TransportStatus, type ITransport, type ConnectionTarget, type CommServerTransportConfig } from '../../../types/transport';
+import BlacklistModel from '../../BlacklistModel';
 import { getLogger } from '../../../utils/logger';
+import { createLamaConnectionsModel } from '../connections';
+import { ChumPlugin } from '../plugins/ChumPlugin';
+import { installConnectionFactory } from '../connections/ConnectionFactory';
 
 const log = getLogger('CommServerManager');
 
@@ -32,7 +36,6 @@ export default class CommServerManager implements ITransport {
   private leuteModel: InstanceType<typeof LeuteModel>;
   private channelManager: InstanceType<typeof ChannelManager>;
   private connectionsModel!: ConnectionsModel;
-  private leuteAccessRightsManager!: LeuteAccessRightsManager;
 
   constructor(
     leuteModel: InstanceType<typeof LeuteModel>, 
@@ -54,43 +57,25 @@ export default class CommServerManager implements ITransport {
     this.setStatus(TransportStatus.INITIALIZING);
 
     try {
+      // CRITICAL: Install ConnectionFactory FIRST to ensure ChumPlugin is added to all connections
+      installConnectionFactory();
       const blacklistModel = new BlacklistModel();
       const blacklistGroup = await this.leuteModel.createGroup('blacklist');
       const everyoneGroup = await GroupModel.constructFromLatestProfileVersionByGroupName('everyone');
       await blacklistModel.init(blacklistGroup, everyoneGroup);
-
-      // Import ConnectionsModel dynamically to create instance
-      const { default: ConnectionsModel } = await import('@refinio/one.models/lib/models/ConnectionsModel.js');
-    this.connectionsModel = new ConnectionsModel(this.leuteModel, {
-        commServerUrl: this.config.options.commServerUrl,
-        acceptIncomingConnections: true,   // ✅ ENABLED: Required for CHUM service functions
-        establishOutgoingConnections: true, // ✅ ENABLED: Required for full CHUM protocol support
-        allowPairing: true,                // ✅ ENABLED: Keep pairing API available
-        acceptUnknownInstances: false,     // ✅ MATCHES one.leute: Only accept known instances
-        acceptUnknownPersons: true,        // ✅ CHANGED: Allow CHUM protocol to handle unknown persons
-        allowDebugRequests: true,          // ✅ ENABLED: Allow debug requests
-        pairingTokenExpirationDuration: 2147483647 // ✅ MATCHES one.leute: Very long expiration
-      });
       
-    this.leuteAccessRightsManager = new LeuteAccessRightsManager(
-      this.channelManager,
-      this.connectionsModel,
-      this.leuteModel
-    );
-    
-    const iomGroup = await this.leuteModel.createGroup('iom');
-    const leuteReplicantGroup = await this.leuteModel.createGroup('leuteReplicant');
-    const glueReplicantGroup = await this.leuteModel.createGroup('glueReplicant');
-    
-      await this.leuteAccessRightsManager.init({
-      iom: iomGroup.groupIdHash,
-      leuteReplicant: leuteReplicantGroup.groupIdHash,
-      glueReplicant: glueReplicantGroup.groupIdHash,
-        everyone: everyoneGroup.groupIdHash,
-      });
+      // Use the factory to create a configured ConnectionsModel
+      this.connectionsModel = createLamaConnectionsModel(
+        this.leuteModel,
+        'FULL_NETWORKING',
+        this.config.options.commServerUrl
+      );
 
-      this.setupPairingCallback();
+      if (!this.connectionsModel) {
+        throw new Error('ConnectionsModel could not be created.');
+      }
 
+      // Initialize the created ConnectionsModel
       await this.connectionsModel.init(blacklistModel.blacklistGroupModel);
       
       this.setupEventListeners();
@@ -106,39 +91,66 @@ export default class CommServerManager implements ITransport {
   }
 
   private setupEventListeners(): void {
-      this.connectionsModel.onConnectionsChange.listen(() => {
+    this.connectionsModel.onConnectionsChange.listen(() => {
       // Logic to handle connection changes and emit onConnectionEstablished/onConnectionClosed
     });
+
     this.connectionsModel.onOnlineStateChange.listen((isOnline) => {
-        this.setStatus(isOnline ? TransportStatus.CONNECTED : TransportStatus.DISCONNECTED);
+      this.setStatus(isOnline ? TransportStatus.CONNECTED : TransportStatus.DISCONNECTED);
     });
-  }
 
-  private setupPairingCallback(): void {
-    if (!this.connectionsModel.pairing) return;
-    
-    // Create a properly bound callback that provides the required parameters
-    const pairingCallback = (
-        initiatedLocally: boolean,
-        localPersonId: any,
-        localInstanceId: any,
-        remotePersonId: any,
-        remoteInstanceId: any,
-      token: string
-    ) => {
-      return LeuteAccessRightsManager.trustPairingKeys(
-        this.leuteModel,           // ✅ CORRECT: Pass the full leuteModel
-        this.connectionsModel,     // ✅ CORRECT: Pass the connectionsModel
-        initiatedLocally,
-        localPersonId,
-        localInstanceId,
-        remotePersonId,
-        remoteInstanceId,
-        token
-      );
-    };
+    // Note: ChumPlugin should be configured in the connections factory
 
-    this.connectionsModel.pairing.onPairingSuccess(pairingCallback);
+    // Listen for local channel updates and propagate them to the network by creating access grants.
+    // This is the "glue" that connects the local ChannelManager to the network layer.
+    this.channelManager.onUpdated.listen(
+      async (
+        channelInfoIdHash: any,
+        channelId: string,
+        channelOwner: any,
+        _timeOfEarliestChange: Date,
+        data: any[]
+      ) => {
+        try {
+          log.info('📢 [CommServerManager] Channel updated locally, creating access grants...');
+          log.info(`  - Channel ID: ${channelId}`);
+          log.info(`  - Channel Info Hash: ${channelInfoIdHash}`);
+          log.info(`  - Channel Owner: ${channelOwner}`);
+          log.info(`  - New Entries: ${data.length}`);
+
+          // The 'everyone' group is used for public channels, like chat
+          const everyoneGroup = await GroupModel.constructFromLatestProfileVersionByGroupName(
+            'everyone'
+          );
+
+          // Grant access to the channel itself
+          await createAccess([
+            {
+              id: channelInfoIdHash,
+              person: [],
+              group: [everyoneGroup.groupIdHash],
+              mode: SET_ACCESS_MODE.ADD,
+            },
+          ]);
+
+          // Grant access to each new object in the channel
+          for (const entry of data) {
+            await createAccess([
+              {
+                id: entry.hash, // The hash of the object in the channel
+                person: [],
+                group: [everyoneGroup.groupIdHash],
+                mode: SET_ACCESS_MODE.ADD,
+              },
+            ]);
+          }
+
+          log.info('✅ [CommServerManager] Access grants created successfully.');
+        } catch (error) {
+          log.error('💥 [CommServerManager] Error creating access grants:', error);
+        }
+      }
+    );
   }
 
   public async connect(target: ConnectionTarget): Promise<Connection> {
@@ -151,7 +163,6 @@ export default class CommServerManager implements ITransport {
 
   public async shutdown(): Promise<void> {
     this.setStatus(TransportStatus.DISCONNECTING);
-    await this.leuteAccessRightsManager?.shutdown();
     await this.connectionsModel?.shutdown();
     this.setStatus(TransportStatus.DISCONNECTED);
     log.info('🛑 Shut down.');

@@ -55,7 +55,7 @@ export class ContactCreationService {
             const { getObjectByIdHash } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
             let personResult;
             try {
-                personResult = await getObjectByIdHash(remotePersonId, 'Person');
+                personResult = await getObjectByIdHash(remotePersonId);
                 if (!personResult?.obj) {
                     console.warn('[ContactCreationService] Person object not found in storage, contact creation may fail');
                 }
@@ -68,54 +68,29 @@ export class ContactCreationService {
             let someoneIdHash;
             
             try {
-                // First, try to get existing Someone object for this Person ID using ONE core
+                // First, try to get existing Someone object for this Person ID
                 const existingSomeone = await this.leuteModel.getSomeone(remotePersonId);
                 
                 if (existingSomeone) {
                     someoneIdHash = existingSomeone.idHash;
                     console.log('[ContactCreationService] ✅ Found existing Someone object:', someoneIdHash.toString().slice(0, 16) + '...');
                 } else {
-                    // Only create a new Someone if none exists for this Person ID
-                    console.log('[ContactCreationService] No existing Someone found, creating new one...');
-                    
-                    try {
-                        someoneIdHash = await this.leuteModel.createSomeoneWithShallowIdentity(remotePersonId);
-                        console.log('[ContactCreationService] ✅ New Someone created:', someoneIdHash.toString().slice(0, 16) + '...');
-                    } catch (createError) {
-                        // Handle "Person already exists" error gracefully
-                        if (createError instanceof Error && createError.message.includes('Person already exists')) {
-                            console.log('[ContactCreationService] Person already exists (from pairing), creating Someone for existing Person...');
-                            
-                            // Create Someone using the manual approach for existing Person
-                            const { createProfileAndSomeoneForPerson } = await import('../utils/contactUtils');
-                            const someone = await createProfileAndSomeoneForPerson(remotePersonId, this.leuteModel);
-                            someoneIdHash = someone.idHash;
-                            console.log('[ContactCreationService] ✅ Someone created for existing Person:', someoneIdHash.toString().slice(0, 16) + '...');
-                        } else {
-                            throw createError; // Re-throw if it's a different error
-                        }
-                    }
+                    // Create Someone using the fixed contactUtils function
+                    console.log('[ContactCreationService] Creating Someone for Person...');
+                    const { createProfileAndSomeoneForPerson } = await import('../utils/contactUtils');
+                    const someone = await createProfileAndSomeoneForPerson(remotePersonId, this.leuteModel, {});
+                    someoneIdHash = someone.idHash;
+                    console.log('[ContactCreationService] ✅ Someone created:', someoneIdHash.toString().slice(0, 16) + '...');
                 }
                 
             } catch (getSomeoneError) {
-                console.warn('[ContactCreationService] Error getting existing Someone, falling back to create:', getSomeoneError);
+                // If getSomeone fails, try to create Someone using the fixed contactUtils function
+                console.log('[ContactCreationService] Someone not found, creating new one...');
                 
-                try {
-                    someoneIdHash = await this.leuteModel.createSomeoneWithShallowIdentity(remotePersonId);
-                    console.log('[ContactCreationService] ✅ Fallback Someone created:', someoneIdHash.toString().slice(0, 16) + '...');
-                } catch (fallbackError) {
-                    // Handle "Person already exists" error in fallback case too
-                    if (fallbackError instanceof Error && fallbackError.message.includes('Person already exists')) {
-                        console.log('[ContactCreationService] Person already exists in fallback, creating Someone for existing Person...');
-                        
-                        const { createProfileAndSomeoneForPerson } = await import('../utils/contactUtils');
-                        const someone = await createProfileAndSomeoneForPerson(remotePersonId, this.leuteModel);
-                        someoneIdHash = someone.idHash;
-                        console.log('[ContactCreationService] ✅ Fallback Someone created for existing Person:', someoneIdHash.toString().slice(0, 16) + '...');
-                    } else {
-                        throw fallbackError; // Re-throw if it's a different error
-                    }
-                }
+                const { createProfileAndSomeoneForPerson } = await import('../utils/contactUtils');
+                const someone = await createProfileAndSomeoneForPerson(remotePersonId, this.leuteModel, {});
+                someoneIdHash = someone.idHash;
+                console.log('[ContactCreationService] ✅ Someone created:', someoneIdHash.toString().slice(0, 16) + '...');
             }
             
             if (!someoneIdHash) {
@@ -127,26 +102,7 @@ export class ContactCreationService {
             await this.leuteModel.addSomeoneElse(someoneIdHash);
             console.log('[ContactCreationService] ✅ Contact added to LeuteModel');
             
-            // Enable connection to this new diary contact
-            console.log('[ContactCreationService] Enabling connection to new diary contact...');
-            try {
-                const { ModelService } = await import('../services/ModelService');
-                const appModel = ModelService.getModel();
-                
-                if (appModel?.enableConnectionToDiaryContact) {
-                    const connectionEnabled = await appModel.enableConnectionToDiaryContact(remotePersonId);
-                    if (connectionEnabled) {
-                        console.log('[ContactCreationService] ✅ Connection enabled to new diary contact');
-                    } else {
-                        console.warn('[ContactCreationService] ⚠️ Could not enable connection to diary contact');
-                    }
-                } else {
-                    console.warn('[ContactCreationService] ⚠️ AppModel.enableConnectionToDiaryContact not available');
-                }
-            } catch (connectionError) {
-                console.warn('[ContactCreationService] Error enabling connection to diary contact:', connectionError);
-                // Don't fail the whole operation for this
-            }
+            // Note: Connection enabling is handled automatically by the pairing process
             
             // Create one-to-one topic for messaging  
             await this.ensureTopicExists(remotePersonId);
@@ -216,7 +172,7 @@ export class ContactCreationService {
         }
 
         // Check each connected Person ID
-        for (const [personIdString, connections] of connectionMap.entries()) {
+        for (const [personIdString, connections] of Array.from(connectionMap.entries())) {
             if (!existingPersonIds.has(personIdString)) {
                 console.log(`[ContactCreationService] Found connected Person without contact: ${personIdString.slice(0, 16)}...`);
                 

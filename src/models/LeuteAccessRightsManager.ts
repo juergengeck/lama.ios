@@ -19,7 +19,7 @@ import type ConnectionsModel from '@refinio/one.models/lib/models/ConnectionsMod
 import type {ChannelInfo} from '@refinio/one.models/lib/recipes/ChannelRecipes';
 import ProfileModel from '@refinio/one.models/lib/models/Leute/ProfileModel.js';
 
-import { ContactCreationService } from '../services/ContactCreationService';
+
 import { getNetworkSettingsService } from '../services/NetworkSettingsService';
 
 import { getLogger } from '../utils/logger';
@@ -78,85 +78,6 @@ export default class LeuteAccessRightsManager {
     ) {
         this.channelManager = channelManager;
         this.leuteModel = leuteModel;
-
-        log.info('🔗 Initializing with direct ConnectionsModel integration...');
-
-        if (!this.connectionsModel?.pairing?.onPairingSuccess) {
-            log.error('❌ ConnectionsModel or its pairing API is invalid. Cannot set up pairing listener.');
-            return;
-        }
-
-        // CORRECT WAY: Hook directly into the high-level pairing success event.
-        // This lets ConnectionsModel handle the entire CHUM protocol. We just
-        // react to the outcome.
-        this.connectionsModel.pairing.onPairingSuccess(
-            (
-                initiatedLocally: boolean,
-                localPersonId: SHA256IdHash<Person>,
-                localInstanceId: SHA256IdHash<Instance>,
-                remotePersonId: SHA256IdHash<Person>,
-                remoteInstanceId: SHA256IdHash<Instance>,
-                token: string,
-                oneInstanceEndpoint?: any, // Added to accept the endpoint from pairing
-                signKeyDescriptor?: any // Added for profile creation
-            ) => {
-                log.info('🎉 Pairing Successful! Trusting new keys.');
-                log.debug('Pairing details:', { localPersonId, remotePersonId, oneInstanceEndpoint });
-
-                LeuteAccessRightsManager.trustPairingKeys(
-                    this.leuteModel,
-                    this.connectionsModel, // Pass ConnectionsModel instance
-                    initiatedLocally,
-                    localPersonId,
-                    localInstanceId,
-                    remotePersonId,
-                    remoteInstanceId,
-                    token
-                ).catch(error => {
-                    log.error('❌ Error trusting pairing keys:', error);
-                });
-            }
-        );
-
-        // NEW: Add CHUM completion handler for automatic contact creation
-        // Listen for successful CHUM protocol completion to create contacts
-        if (this.connectionsModel.onUnknownConnection) {
-            const originalHandler = this.connectionsModel.onUnknownConnection;
-            this.connectionsModel.onUnknownConnection = (...args: any[]) => {
-                log.info('🔗 Unknown connection detected, monitoring for completion...');
-                
-                // Call the original handler
-                const result = originalHandler.apply(this.connectionsModel, args);
-                
-                // Extract connection info from the arguments
-                const [conn, localPersonId, localInstanceId, remotePersonId, remoteInstanceId] = args;
-                
-                // Monitor for successful completion
-                setTimeout(async () => {
-                    try {
-                        // Check if the remote person now has accessible data (successful CHUM)
-                        const keys = await getAllEntries(remotePersonId, 'Keys');
-                        if (keys.length > 0) {
-                            log.info('🎯 CHUM protocol completed successfully, creating contact for:', remotePersonId);
-                            await this.createContactFromChumCompletion(localPersonId, remotePersonId);
-                        } else {
-                            log.info('📭 CHUM protocol completed but no keys available yet for:', remotePersonId);
-                        }
-                    } catch (error) {
-                        log.debug('🔍 CHUM monitoring error (normal):', (error as Error).message);
-                    }
-                }, 2000); // Wait 2 seconds for CHUM to complete
-                
-                return result;
-            };
-        }
-
-        log.info('✅ Pairing success listener is set up.');
-
-        // Setup main identity switch handler like one.leute
-        this.leuteModel.afterMainIdSwitch(() => {
-            this.giveAccessToMainProfileForEverybody().catch(console.error);
-        });
     }
     
     /**
@@ -170,6 +91,9 @@ export default class LeuteAccessRightsManager {
     }): Promise<void> {
         this.groupConfig = groups;
         
+        // MOVED FROM CONSTRUCTOR: Setup event listeners here to ensure ConnectionsModel is ready.
+        this.setupEventListeners();
+
         // Set up channelManager event listeners AFTER login is complete
         // Share all questionnaire channels with IoM
         console.log('[LeuteAccessRightsManager] Setting up channelManager.onUpdated listener...');
@@ -208,6 +132,59 @@ export default class LeuteAccessRightsManager {
         // Async initialization work - following one.leute pattern
         await this.giveAccessToChannels();
         await this.giveAccessToMainProfileForEverybody();
+    }
+
+    /**
+     * Sets up all the necessary event listeners on the ConnectionsModel.
+     */
+    private setupEventListeners(): void {
+        log.info('🔗 Initializing with direct ConnectionsModel integration...');
+
+        if (!this.connectionsModel?.pairing?.onPairingSuccess) {
+            log.error('❌ ConnectionsModel or its pairing API is invalid. Cannot set up pairing listener.');
+            return;
+        }
+
+        // CORRECT WAY: Hook directly into the high-level pairing success event.
+        this.connectionsModel.pairing.onPairingSuccess(
+            (
+                initiatedLocally: boolean,
+                localPersonId: SHA256IdHash<Person>,
+                localInstanceId: SHA256IdHash<Instance>,
+                remotePersonId: SHA256IdHash<Person>,
+                remoteInstanceId: SHA256IdHash<Instance>,
+                token: string,
+                oneInstanceEndpoint?: any, // Added to accept the endpoint from pairing
+                signKeyDescriptor?: any // Added for profile creation
+            ) => {
+                log.info('🎉 Pairing Successful! Trusting new keys.');
+                log.debug('Pairing details:', { localPersonId, remotePersonId, oneInstanceEndpoint });
+
+                LeuteAccessRightsManager.trustPairingKeys(
+                    this.leuteModel,
+                    this.connectionsModel, // Pass ConnectionsModel instance
+                    initiatedLocally,
+                    localPersonId,
+                    localInstanceId,
+                    remotePersonId,
+                    remoteInstanceId,
+                    token
+                ).catch(error => {
+                    log.error('❌ Error trusting pairing keys:', error);
+                });
+            }
+        );
+
+        // NOTE: onUnknownConnection doesn't exist in ConnectionsModel API
+        // CHUM protocol completion and contact creation will be handled through pairing success events
+        log.info('ℹ️ CHUM protocol completion handled via pairing success events (onUnknownConnection API does not exist)');
+
+        log.info('✅ Pairing success listener is set up.');
+
+        // Setup main identity switch handler like one.leute
+        this.leuteModel.afterMainIdSwitch(() => {
+            this.giveAccessToMainProfileForEverybody().catch(console.error);
+        });
     }
 
     /**
@@ -349,14 +326,39 @@ export default class LeuteAccessRightsManager {
                 await leuteModel.trust.certify('TrustKeysCertificate', { profile: profile.loadedVersion });
                 await leuteModel.trust.refreshCaches(); // Refresh caches as Edda does
                 
-                // ✅ STEP 3: Create contact via ContactCreationService (following one.leute pattern)
+                // ✅ STEP 3: Let the pairing protocol naturally create the contact
+                // Note: Contact creation is handled automatically by the pairing process
+                // Manual intervention causes "Person already exists" errors and interferes with the natural flow
+                
+                // ✅ STEP 4: Establish ongoing connection for message transfer
+                // After pairing and key trust, we need to establish ongoing connections for data sync
                 try {
-                    const contactCreationService = new ContactCreationService(leuteModel);
-                    await contactCreationService.createContactFromPairing(remotePersonId);
-                    console.log('✅ [LeuteAccessRightsManager] Contact created via ContactCreationService for:', remotePersonId);
-                } catch (contactError) {
-                    console.warn('⚠️ [LeuteAccessRightsManager] Failed to create contact via ContactCreationService (non-critical):', contactError);
-                    // Continue without creating contact - trust establishment is the critical part
+                    console.log('🔗 [LeuteAccessRightsManager] Establishing ongoing connection for message transfer...');
+                    
+                    // Enable all connections to pick up the newly paired device
+                    // This forces ConnectionsModel to establish ongoing connections for message transfer
+                    if (connectionsModel && connectionsModel.enableAllConnections) {
+                        await connectionsModel.enableAllConnections();
+                        console.log('✅ [LeuteAccessRightsManager] Enabled all connections - should pick up newly paired device:', remotePersonId);
+                    } else {
+                        console.log('📝 [LeuteAccessRightsManager] ConnectionsModel.enableAllConnections not available');
+                    }
+                    
+                    // Also try to get connection info to verify
+                    if (connectionsModel && connectionsModel.connectionsInfo) {
+                        const connections = connectionsModel.connectionsInfo();
+                        console.log(`🔗 [LeuteAccessRightsManager] Current connections count: ${connections.length}`);
+                        
+                        // Check if we have a connection to the remote person
+                        const remoteConnection = connections.find((conn: any) => conn.personId === remotePersonId);
+                        if (remoteConnection) {
+                            console.log('✅ [LeuteAccessRightsManager] Found existing connection to paired device:', remotePersonId);
+                        } else {
+                            console.log('📝 [LeuteAccessRightsManager] No direct connection found yet - CHUM protocol should establish it automatically');
+                        }
+                    }
+                } catch (connectionError) {
+                    console.warn('⚠️ [LeuteAccessRightsManager] Failed to establish ongoing connection (non-critical):', connectionError);
                 }
                 
                 console.log('✅ [LeuteAccessRightsManager] Key trust established successfully for:', remotePersonId);

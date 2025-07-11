@@ -381,22 +381,92 @@ export async function createProfileAndSomeoneForPerson(
   console.log(`[createProfileAndSomeoneForPerson] Starting for Person ${personId}`);
 
   try {
-    // CRITICAL FIX: During pairing, the remote Person object might not exist locally
-    // Instead of failing if Person doesn't exist, use LeuteModel.createSomeoneWithShallowIdentity
-    // which handles Person creation automatically
-    console.log(`[createProfileAndSomeoneForPerson] Using LeuteModel.createSomeoneWithShallowIdentity for Person ${personId}`);
+    // First check if Someone already exists for this Person ID
+    let someone;
+    try {
+      someone = await leuteModel.getSomeone(personId);
+      if (someone && someone.idHash) {
+        console.log(`[createProfileAndSomeoneForPerson] ✅ Someone already exists with ID: ${someone.idHash.toString().slice(0, 16)}...`);
+        
+        // Update display name if provided and not already set
+        if (profileOptions.displayName) {
+          try {
+            const profile = await someone.mainProfile();
+            if (profile && profile.personDescriptions) {
+              // Check if name already exists
+              const hasName = profile.personDescriptions.some((desc: any) => desc.$type$ === 'PersonName');
+              if (!hasName) {
+                const personNameDesc: PersonDescriptionTypes = {
+                  $type$: 'PersonName' as const,
+                  name: profileOptions.displayName
+                };
+                profile.personDescriptions.push(personNameDesc);
+                await profile.saveAndLoad();
+                console.log(`[createProfileAndSomeoneForPerson] Updated existing profile with name "${profileOptions.displayName}"`);
+              }
+            }
+          } catch (nameError) {
+            console.warn(`[createProfileAndSomeoneForPerson] Could not update existing profile name: ${nameError}. Continuing.`);
+          }
+        }
+        
+        return someone;
+      }
+    } catch (getSomeoneError) {
+      console.log(`[createProfileAndSomeoneForPerson] getSomeone failed, will create new Someone: ${getSomeoneError instanceof Error ? getSomeoneError.message : getSomeoneError}`);
+    }
+
+    // Create Someone using LeuteModel.createSomeoneWithShallowIdentity
+    console.log(`[createProfileAndSomeoneForPerson] Creating Someone for Person ${personId}`);
     
-    // Use the proper one.models method that handles missing Person objects
-    const someoneIdHash = await leuteModel.createSomeoneWithShallowIdentity(personId);
+    let someoneIdHash;
+    try {
+      someoneIdHash = await leuteModel.createSomeoneWithShallowIdentity(personId);
+      console.log(`[createProfileAndSomeoneForPerson] ✅ Someone created with ID: ${someoneIdHash.toString().slice(0, 16)}...`);
+    } catch (createError) {
+      // In content-addressed DB, "Person already exists" is normal and expected
+      if (createError instanceof Error && createError.message.includes('Person already exists')) {
+        console.log(`[createProfileAndSomeoneForPerson] ✅ Person already exists in content-addressed DB (normal condition)`);
+        
+        // Person exists but Someone doesn't - follow the correct ONE.core pattern:
+        // 1. Create Profile for the Person
+        // 2. Create Someone with the Profile
+        // 3. Add Someone to contacts
+        try {
+          console.log(`[createProfileAndSomeoneForPerson] Creating Profile and Someone manually for existing Person ${personId}`);
+          
+          // Import required models
+          const ProfileModel = require('@refinio/one.models/lib/models/ProfileModel.js');
+          const SomeoneModel = require('@refinio/one.models/lib/models/SomeoneModel.js');
+          
+          // Create Profile for the Person
+          const profileIdHash = await ProfileModel.constructWithNewProfile(personId);
+          console.log(`[createProfileAndSomeoneForPerson] Created Profile: ${profileIdHash.toString().slice(0, 16)}...`);
+          
+          // Create Someone with the Profile
+          someoneIdHash = await SomeoneModel.constructWithNewSomeone(personId, profileIdHash);
+          console.log(`[createProfileAndSomeoneForPerson] Created Someone: ${someoneIdHash.toString().slice(0, 16)}...`);
+          
+          // Add Someone to contacts
+          await leuteModel.addSomeoneElse(someoneIdHash);
+          console.log(`[createProfileAndSomeoneForPerson] Added Someone to contacts`);
+          
+        } catch (manualCreateError) {
+          console.error(`[createProfileAndSomeoneForPerson] Failed to manually create Profile/Someone for existing Person: ${manualCreateError}`);
+          throw manualCreateError;
+        }
+      } else {
+        // Re-throw genuine errors that aren't about Person existence
+        throw createError;
+      }
+    }
     
     if (!someoneIdHash) {
       throw new Error(`Failed to create Someone for Person ${personId} using createSomeoneWithShallowIdentity`);
     }
     
-    console.log(`[createProfileAndSomeoneForPerson] ✅ Someone created with ID: ${someoneIdHash.toString().slice(0, 16)}...`);
-    
     // Get the Someone object
-    const someone = await leuteModel.getSomeone(personId);
+    someone = await leuteModel.getSomeone(personId);
     if (!someone || !someone.idHash) {
       throw new Error(`Failed to retrieve Someone after creation for Person ${personId}`);
     }
@@ -423,7 +493,7 @@ export async function createProfileAndSomeoneForPerson(
       }
     }
     
-    console.log(`[createProfileAndSomeoneForPerson] Profile and Someone created successfully for Person ${personId}`);
+    console.log(`[createProfileAndSomeoneForPerson] ✅ Profile and Someone created successfully for Person ${personId}`);
     return someone;
   } catch (error) {
     console.error(`[createProfileAndSomeoneForPerson] Error creating Profile/Someone for Person ${personId}:`, error);

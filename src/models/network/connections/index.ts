@@ -18,6 +18,7 @@ export { default as ConnectionsModel } from '@refinio/one.models/lib/models/Conn
 import type { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import { createMessageBus } from '@refinio/one.core/lib/message-bus.js';
+import type Plugin from '@refinio/one.models/lib/misc/Connection/Connection';
 
 const MessageBus = createMessageBus('LamaConnectionsUtils');
 
@@ -64,7 +65,7 @@ export const LamaConnectionsPresets = {
     MINIMAL: {
         acceptIncomingConnections: false,
         establishOutgoingConnections: false,
-        allowPairing: false,
+        allowPairing: true, // Pairing module must exist for listeners, even if not used
         acceptUnknownInstances: false,
         acceptUnknownPersons: false,
         allowDebugRequests: true,

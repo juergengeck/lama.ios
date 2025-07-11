@@ -7,12 +7,13 @@
 import type { Person } from '@refinio/one.core/lib/recipes.js';
 import type { Recipe, OneObjectTypeNames } from '@refinio/one.core/lib/recipes.js';
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import type { License } from '@refinio/one.models/lib/recipes/Certificates/License.js';
-import { registerLicense } from '@refinio/one.models/lib/misc/Certificates/LicenseRegistry.js';
+// import type { License } from '@refinio/one.models/lib/recipes/Certificates/License.js';
+// import { registerLicense } from '@refinio/one.models/lib/misc/Certificates/LicenseRegistry.js';
 
 /**
  * License for assigning roles to users
  */
+/*
 export const RoleLicense: License = Object.freeze({
     $type$: 'License',
     name: 'Role',
@@ -20,6 +21,7 @@ export const RoleLicense: License = Object.freeze({
 });
 
 registerLicense(RoleLicense, 'RoleCertificate');
+*/
 
 /**
  * Role certificate interface
