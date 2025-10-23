@@ -4,7 +4,7 @@
     "slug": "lama",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./src/assets/images/uvc-icon-square-1024.png",
+    "icon": "./src/assets/images/lama-icon-square-1024.png",
     "userInterfaceStyle": "automatic",
     "splash": {
       "backgroundColor": "#ffffff",
@@ -24,7 +24,7 @@
       "bundleIdentifier": "one.lama.app",
       "buildNumber": "17",
       "newArchEnabled": true,
-      "icon": "./src/assets/images/uvc-icon-square-1024.png",
+      "icon": "./src/assets/images/lama-icon-square-1024.png",
       "infoPlist": {
         "NSLocalNetworkUsageDescription": "uvc.one uses local network for secure data processing and device discovery",
         "NSBonjourServices": [
@@ -53,7 +53,7 @@
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./src/assets/images/uvc-icon-square-1024.png",
+        "foregroundImage": "./src/assets/images/lama-icon-square-1024.png",
         "backgroundColor": "#F5F5F5"
       },
       "package": "one.lama.app",
@@ -76,7 +76,7 @@
       ]
     },
     "web": {
-      "favicon": "./src/assets/images/uvc-icon-square-1024.png"
+      "favicon": "./src/assets/images/lama-icon-square-1024.png"
     },
     "plugins": [
       "expo-router",

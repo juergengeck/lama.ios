@@ -1,8 +1,8 @@
 import React from 'react';
 import { View, StyleSheet, useWindowDimensions, Image } from 'react-native';
 
-// UVC logo from wonko.one
-const uvcLogoPath = require('@src/assets/images/uvc-logo.png');
+// Lama logo
+const lamaLogoPath = require('@src/assets/images/lama-logo.png');
 
 interface AuthLogoProps {
   size?: number;
@@ -11,18 +11,18 @@ interface AuthLogoProps {
 
 /**
  * AuthLogo Component
- * 
- * Displays the UVC logo on authentication screens.
+ *
+ * Displays the Lama logo on authentication screens.
  * The logo is rendered using a PNG image and maintains aspect ratio.
- * 
+ *
  * @param {number} size - The desired width of the logo (default: calculated from screen width)
  * @param {boolean} fillHeight - If true, the logo will fill the available height
  */
 export function AuthLogo({ size, fillHeight = false }: AuthLogoProps) {
   const { width: screenWidth, height: screenHeight } = useWindowDimensions();
-  const aspectRatio = 332 / 730; // UVC logo aspect ratio (height / width)
+  const aspectRatio = 332 / 730; // Lama logo aspect ratio (height / width)
 
-  // For the wide UVC logo, limit width to 50% of screen width, max 200px
+  // For the wide Lama logo, limit width to 50% of screen width, max 200px
   const defaultSize = Math.min(screenWidth * 0.5, 200);
   
   let logoWidth = size || defaultSize;
@@ -44,8 +44,8 @@ export function AuthLogo({ size, fillHeight = false }: AuthLogoProps) {
 
   return (
     <View style={styles.container}>
-      <Image 
-        source={uvcLogoPath} 
+      <Image
+        source={lamaLogoPath} 
         style={{ 
           width: logoWidth, 
           height: logoHeight,
