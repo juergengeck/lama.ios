@@ -1,7 +1,7 @@
 {
   "expo": {
-    "name": "uvc.one",
-    "slug": "uvcone",
+    "name": "Lama",
+    "slug": "lama",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./src/assets/images/uvc-icon-square-1024.png",
@@ -21,7 +21,7 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "one.uvc",
+      "bundleIdentifier": "one.lama.app",
       "buildNumber": "17",
       "newArchEnabled": true,
       "icon": "./src/assets/images/uvc-icon-square-1024.png",
@@ -56,7 +56,7 @@
         "foregroundImage": "./src/assets/images/uvc-icon-square-1024.png",
         "backgroundColor": "#F5F5F5"
       },
-      "package": "one.uvc",
+      "package": "one.lama.app",
       "newArchEnabled": true,
       "permissions": [
         "INTERNET",
@@ -104,7 +104,7 @@
       "expo-image-picker",
       "expo-localization"
     ],
-    "scheme": "uvc.one",
+    "scheme": "lama",
     "experiments": {
       "tsconfigPaths": true
     },
