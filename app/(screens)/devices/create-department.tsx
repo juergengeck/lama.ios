@@ -6,7 +6,7 @@ import { useTranslation } from 'react-i18next';
 import { useInstance } from '@src/providers/app';
 import { Namespaces } from '@src/i18n/namespaces';
 import type { Department, Organisation } from '@OneObjectInterfaces';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 
 export default function CreateDepartmentScreen() {
   const theme = useTheme();
@@ -17,15 +17,15 @@ export default function CreateDepartmentScreen() {
   
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [selectedOrgHash, setSelectedOrgHash] = useState<SHA256Hash | ''>((params.organisationHash as SHA256Hash) || '');
-  const [organisations, setOrganisations] = useState<Array<{ hash: SHA256Hash; org: Organisation }>>([]);
+  const [selectedOrgIdHash, setSelectedOrgIdHash] = useState<SHA256IdHash | ''>((params.organisationHash as SHA256IdHash) || '');
+  const [organisations, setOrganisations] = useState<Array<{ hash: SHA256Hash; idHash: SHA256IdHash; org: Organisation }>>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [loadingOrgs, setLoadingOrgs] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  
-  // Derive the selected organisation name from the selected hash
-  const selectedOrgName = selectedOrgHash 
-    ? organisations.find(item => item.hash === selectedOrgHash)?.org.name || params.organisationName
+
+  // Derive the selected organisation name from the selected idHash
+  const selectedOrgName = selectedOrgIdHash
+    ? organisations.find(item => item.idHash === selectedOrgIdHash)?.org.name || params.organisationName
     : null;
 
   // Load organisations from OrganisationModel
@@ -42,13 +42,14 @@ export default function CreateDepartmentScreen() {
         // Transform to the expected structure
         const orgList = orgs.map(item => ({
           hash: item.hash,
+          idHash: item.idHash,
           org: item.organisation
         }));
         setOrganisations(orgList);
-        
+
         // If we have a preselected organisation from params, ensure it's selected
         if (params.organisationHash) {
-          setSelectedOrgHash(params.organisationHash as SHA256Hash);
+          setSelectedOrgIdHash(params.organisationHash as SHA256IdHash);
         }
       } catch (error) {
         console.error('[CreateDepartment] Error loading organisations:', error);
@@ -68,7 +69,7 @@ export default function CreateDepartmentScreen() {
       return;
     }
 
-    if (!selectedOrgHash) {
+    if (!selectedOrgIdHash) {
       setError('Please select an organisation');
       return;
     }
@@ -83,7 +84,7 @@ export default function CreateDepartmentScreen() {
     try {
       // Use OrganisationModel to create the department
       const departmentHash = await models.appModel.organisationModel.createDepartment(
-        selectedOrgHash,
+        selectedOrgIdHash,
         name.trim(),
         description.trim() || undefined
       );
@@ -101,17 +102,6 @@ export default function CreateDepartmentScreen() {
   };
 
   return (
-    <>
-      <Stack.Screen
-        options={{
-          title: 'Create Department',
-          headerStyle: {
-            backgroundColor: theme.colors.surface,
-          },
-          headerTintColor: theme.colors.onSurface,
-        }}
-      />
-      
       <ScrollView 
         style={[styles.container, { backgroundColor: theme.colors.background }]}
         contentContainerStyle={styles.contentContainer}
@@ -153,15 +143,15 @@ export default function CreateDepartmentScreen() {
                   </Button>
                 </View>
               ) : (
-                <RadioButton.Group 
-                  onValueChange={setSelectedOrgHash} 
-                  value={selectedOrgHash}
+                <RadioButton.Group
+                  onValueChange={setSelectedOrgIdHash}
+                  value={selectedOrgIdHash}
                 >
                   {organisations.map((item) => (
                     <RadioButton.Item
-                      key={item.hash}
+                      key={item.idHash}
                       label={item.org.name}
-                      value={item.hash}
+                      value={item.idHash}
                       style={styles.radioItem}
                       labelStyle={{ color: theme.colors.onSurface }}
                     />
@@ -218,7 +208,7 @@ export default function CreateDepartmentScreen() {
                 mode="contained"
                 onPress={handleCreate}
                 loading={isLoading}
-                disabled={isLoading || !name.trim() || !selectedOrgHash || organisations.length === 0}
+                disabled={isLoading || !name.trim() || !selectedOrgIdHash || organisations.length === 0}
                 style={styles.button}
                 buttonColor={theme.colors.primary}
               >
@@ -228,7 +218,6 @@ export default function CreateDepartmentScreen() {
           </Card.Content>
         </Card>
       </ScrollView>
-    </>
   );
 }
 

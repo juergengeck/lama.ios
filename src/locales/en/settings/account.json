@@ -1,0 +1,13 @@
+{
+  "title": "Account",
+  "profile": {
+    "title": "Profile",
+    "edit": "Edit Profile"
+  },
+  "logout": "Logout",
+  "logoutDescription": "Sign out of your account",
+  "reset": "Reset Account",
+  "resetDescription": "Delete all data and start fresh",
+  "confirmLogout": "Are you sure you want to log out?",
+  "confirmReset": "Are you sure you want to reset? This will delete all your data!"
+}

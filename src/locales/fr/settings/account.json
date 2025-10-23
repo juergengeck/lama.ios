@@ -1,0 +1,13 @@
+{
+  "title": "Compte",
+  "profile": {
+    "title": "Profil",
+    "edit": "Modifier le profil"
+  },
+  "logout": "Déconnexion",
+  "logoutDescription": "Déconnectez-vous de votre compte",
+  "reset": "Réinitialiser le compte",
+  "resetDescription": "Supprimer toutes les données et repartir à zéro",
+  "confirmLogout": "Êtes-vous sûr de vouloir vous déconnecter ?",
+  "confirmReset": "Êtes-vous sûr de vouloir réinitialiser ? Cela supprimera toutes vos données !"
+}

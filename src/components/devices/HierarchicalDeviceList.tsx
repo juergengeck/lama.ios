@@ -13,21 +13,141 @@ import {
 } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import { useInstance } from '@src/providers/app';
-import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import { getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
 import type { Organisation, Department, Room, Device } from '@OneObjectInterfaces';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
-import { ESP32ConnectionManager } from '@src/models/network/esp32/ESP32ConnectionManager';
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
+import { DeviceItem, Device as DeviceItemType } from '@src/components/devices/DeviceItem';
+import { DeviceModel } from '@src/models/device/DeviceModel';
+import { DeviceDiscoveryModel } from '@src/models/network/DeviceDiscoveryModel';
+import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
+import { DeviceLEDService } from '@src/services/DeviceLEDService';
+import { useModelState } from '@src/hooks/useModelState';
 
 interface HierarchicalItem {
   id: SHA256Hash | string; // This will be the hash or device ID
+  idHash?: SHA256IdHash; // Identity hash (for versioned objects like organisations)
   type: 'organisation' | 'department' | 'room' | 'device';
   name: string;
   description?: string;
-  parentId?: SHA256Hash; // Parent's hash
+  parentId?: SHA256Hash; // Parent's content hash
+  parentIdHash?: SHA256IdHash; // Parent's identity hash (for versioned objects)
   expanded?: boolean;
   children?: HierarchicalItem[];
   data?: Organisation | Department | Room | Device;
 }
+
+// Wrapper component to handle async device conversion
+const DeviceItemWrapper: React.FC<{
+  item: HierarchicalItem;
+  level: number;
+  currentUserPersonId: string | undefined;
+  claimingDevices: Set<string>;
+  removingDevices: Set<string>;
+  pendingLEDCommands: string[];
+  handleToggleOwnership: (device: DeviceItemType) => void;
+  handleRemoveDevice: (device: DeviceItemType) => void;
+  handleViewDetails: (device: DeviceItemType) => void;
+  toggleBlueLED: (device: DeviceItemType) => void;
+  handleRetryAuth: (device: DeviceItemType) => void;
+  handleAddToRoom: (device: DeviceItemType) => void;
+}> = ({
+  item,
+  level,
+  currentUserPersonId,
+  claimingDevices,
+  removingDevices,
+  pendingLEDCommands,
+  handleToggleOwnership,
+  handleRemoveDevice,
+  handleViewDetails,
+  toggleBlueLED,
+  handleRetryAuth,
+  handleAddToRoom
+}) => {
+  const [device, setDevice] = React.useState<DeviceItemType | null>(null);
+
+  React.useEffect(() => {
+    const loadDevice = async () => {
+      const deviceData = item.data as Device;
+      const deviceId = deviceData.deviceId || item.id as string;
+
+      // Check if item.data has an LED status (from optimistic update)
+      // If it does, use that instead of reloading from model
+      const localLedStatus = (deviceData as any).blueLedStatus;
+
+      try {
+        const deviceModel = DeviceModel.getInstance();
+        const runtimeDevice = await deviceModel.getRuntimeDevice(deviceId);
+
+        if (runtimeDevice) {
+          setDevice({
+            id: runtimeDevice.deviceId,
+            name: runtimeDevice.name,
+            type: runtimeDevice.deviceType || 'ESP32',
+            address: runtimeDevice.address || 'Unknown',
+            port: runtimeDevice.port || 49497,
+            connected: runtimeDevice.connected || false,
+            online: runtimeDevice.online || false,
+            ownerId: ((runtimeDevice as any).ownerId || undefined) as string | undefined,
+            // Prefer local LED status from optimistic update over model status
+            blueLedStatus: localLedStatus || runtimeDevice.blueLedStatus || 'off',
+            lastSeen: runtimeDevice.lastSeen,
+            isAuthenticated: runtimeDevice.isAuthenticated || false,
+            hasValidCredential: runtimeDevice.hasValidCredential,
+            publicKey: (runtimeDevice as any).publicKey,
+          });
+        } else {
+          // Fallback
+          setDevice({
+            id: deviceId,
+            name: item.name,
+            type: deviceData.deviceType || 'ESP32',
+            address: deviceData.address || 'Unknown',
+            port: deviceData.port || 49497,
+            connected: false,
+            online: (deviceData as any).online || false,
+            ownerId: ((deviceData as any).ownerId || undefined) as string | undefined,
+            blueLedStatus: localLedStatus || 'off',
+            lastSeen: deviceData.lastSeen,
+            isAuthenticated: false,
+            hasValidCredential: deviceData.hasValidCredential,
+          });
+        }
+      } catch (error) {
+        console.warn('[DeviceItemWrapper] Error loading device:', error);
+      }
+    };
+
+    loadDevice();
+  }, [item]);
+
+  if (!device) return null;
+
+  const isOwnedByCurrentUser = device.ownerId === currentUserPersonId;
+  const isClaiming = claimingDevices.has(device.id);
+  const isRemoving = removingDevices.has(device.id);
+  const isOwnedBySomeoneElse = !!device.ownerId && !isOwnedByCurrentUser && !isClaiming;
+  const isDeviceLoading = isClaiming || isRemoving;
+  const isLEDPending = pendingLEDCommands?.includes(device.id) || false;
+
+  return (
+    <View style={[styles.itemContainer, { marginLeft: level * 20 }]}>
+      <DeviceItem
+        device={device}
+        isOwnedByCurrentUser={isOwnedByCurrentUser}
+        isOwnedBySomeoneElse={isOwnedBySomeoneElse}
+        isLoading={isDeviceLoading}
+        isLEDPending={isLEDPending}
+        onToggleOwnership={handleToggleOwnership}
+        onRemove={handleRemoveDevice}
+        onViewDetails={handleViewDetails}
+        onToggleLED={toggleBlueLED}
+        onRetryAuth={handleRetryAuth}
+        onAddToRoom={handleAddToRoom}
+      />
+    </View>
+  );
+};
 
 export const HierarchicalDeviceList: React.FC = () => {
   const theme = useTheme();
@@ -38,39 +158,21 @@ export const HierarchicalDeviceList: React.FC = () => {
   const [expandedItems, setExpandedItems] = useState<Set<string>>(new Set());
   const [isLoading, setIsLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  
-  // Track organisation model state
+
+  // Track organisation model state using the proper hook
   const organisationModel = models?.appModel?.organisationModel;
-  const [modelReady, setModelReady] = useState(false);
-  
-  // Check model state manually to avoid conditional hook usage
-  useEffect(() => {
-    console.log('[HierarchicalDeviceList] 🔥🔥🔥 CODE VERSION: NEW - ' + Date.now());
-    console.log('[HierarchicalDeviceList] Debug - models exists?', !!models);
-    console.log('[HierarchicalDeviceList] Debug - appModel exists?', !!models?.appModel);
-    console.log('[HierarchicalDeviceList] Debug - organisationModel exists?', !!organisationModel);
-    if (models) {
-      console.log('[HierarchicalDeviceList] Models keys:', Object.keys(models));
-    }
-    if (models?.appModel) {
-      console.log('[HierarchicalDeviceList] AppModel properties:', Object.keys(models.appModel));
-    }
-    
-    if (organisationModel) {
-      console.log('[HierarchicalDeviceList] 🔵 OrganisationModel currentState:', organisationModel.currentState);
-      const checkState = () => {
-        const state = organisationModel.currentState;
-        console.log('[HierarchicalDeviceList] 🔵 Checking state:', state);
-        const isReady = state === 'Initialised';
-        setModelReady(isReady);
-        if (!isReady && state !== 'Initialising' && state !== 'Uninitialised') {
-          // Check again in a moment
-          setTimeout(checkState, 100);
-        }
-      };
-      checkState();
-    }
-  }, [organisationModel, models]);
+  const { isReady: modelReady, error: modelError, isLoading: modelLoading } = useModelState(
+    organisationModel,
+    'OrganisationModel'
+  );
+
+  // Get current user ID
+  const currentUserPersonId = getInstanceOwnerIdHash();
+
+  // Track device operations
+  const [claimingDevices, setClaimingDevices] = useState<Set<string>>(new Set());
+  const [removingDevices, setRemovingDevices] = useState<Set<string>>(new Set());
+  const [pendingLEDCommands, setPendingLEDCommands] = useState<string[]>([]);
 
   const loadHierarchy = useCallback(async () => {
     if (!models?.appModel?.organisationModel) {
@@ -102,8 +204,8 @@ export const HierarchicalDeviceList: React.FC = () => {
       console.log('[HierarchicalDeviceList] Query results - Orgs:', orgs?.length || 0, 'Depts:', depts?.length || 0, 'Rooms:', rooms?.length || 0);
       
       // Create maps for quick lookup
-      const deptMap = new Map<string, Array<{ hash: SHA256Hash; department: Department }>>();
-      const roomMap = new Map<string, Array<{ hash: SHA256Hash; room: Room }>>();
+      const deptMap = new Map<string, Array<{ hash: SHA256Hash; idHash: SHA256IdHash; department: Department }>>();
+      const roomMap = new Map<string, Array<{ hash: SHA256Hash; idHash: SHA256IdHash; room: Room }>>();
       
       // Group departments by organisation
       depts.forEach(item => {
@@ -127,28 +229,31 @@ export const HierarchicalDeviceList: React.FC = () => {
       for (const orgData of orgs) {
         const orgItem: HierarchicalItem = {
           id: orgData.hash,
+          idHash: orgData.idHash,
           type: 'organisation',
           name: orgData.organisation.name,
           description: orgData.organisation.description,
           children: [],
           data: orgData.organisation
         };
-        
-        // Add departments for this organisation
-        const orgDepts = deptMap.get(orgData.hash) || [];
+
+        // Add departments for this organisation (use idHash for lookup, as departments reference org by idHash)
+        const orgDepts = deptMap.get(orgData.idHash) || [];
         for (const deptData of orgDepts) {
           const deptItem: HierarchicalItem = {
             id: deptData.hash,
+            idHash: deptData.idHash,
             type: 'department',
             name: deptData.department.name,
             description: deptData.department.description,
             parentId: orgData.hash,
+            parentIdHash: orgData.idHash,
             children: [],
             data: deptData.department
           };
-          
-          // Add rooms for this department
-          const deptRooms = roomMap.get(deptData.hash) || [];
+
+          // Add rooms for this department (use idHash for lookup, as rooms reference dept by idHash)
+          const deptRooms = roomMap.get(deptData.idHash) || [];
           for (const roomData of deptRooms) {
             const roomItem: HierarchicalItem = {
               id: roomData.hash,
@@ -162,53 +267,53 @@ export const HierarchicalDeviceList: React.FC = () => {
             
             // Load devices for this room
             if (roomData.room.devices && Array.isArray(roomData.room.devices)) {
-              // Get ESP32 devices to match against
-              let connectedDevices: any[] = [];
-              try {
-                const esp32Manager = ESP32ConnectionManager.getInstance();
-                connectedDevices = esp32Manager ? esp32Manager.getDevices() : [];
-              } catch (error) {
-                // ESP32ConnectionManager not initialized yet - no devices available
-                console.log('[HierarchicalDeviceList] ESP32ConnectionManager not initialized yet');
-              }
+              // Get devices from DeviceModel
+              const deviceModel = DeviceModel.getInstance();
 
-              for (const deviceIdOrHash of roomData.room.devices) {
-                // First check if it's a device ID (string) from ESP32
-                const esp32Device = connectedDevices.find(d => d.id === deviceIdOrHash);
-                if (esp32Device) {
-                  const deviceItem: HierarchicalItem = {
-                    id: deviceIdOrHash,
-                    type: 'device',
-                    name: esp32Device.name || esp32Device.id,
-                    description: `${esp32Device.type} - ${esp32Device.address || 'No address'}${esp32Device.isAuthenticated ? ' (Connected)' : ' (Not connected)'}`,
-                    parentId: roomData.hash,
-                    data: {
-                      $type$: 'Device',
-                      deviceId: esp32Device.id,
-                      deviceType: esp32Device.type,
-                      address: esp32Device.address
-                    } as Device
-                  };
-                  roomItem.children!.push(deviceItem);
-                } else {
-                  // Try to load as a Device object hash (for future compatibility)
-                  try {
-                    const device = await getObject<Device>(deviceIdOrHash as unknown as SHA256Hash<Device>);
-                    if (device && device.$type$ === 'Device') {
+              for (const deviceIdHash of roomData.room.devices) {
+                try {
+                  // Room.devices stores SHA256IdHash<Device> references (identity hashes)
+                  // Use getObjectByIdHash for versioned objects, not getObject
+                  const versionedDevice = await getObjectByIdHash<Device>(deviceIdHash as SHA256IdHash<Device>, 'Device');
+                  const device = versionedDevice?.obj;
+
+                  if (device && device.$type$ === 'Device') {
+                    console.log('[HierarchicalDeviceList] Loaded device from room:', {
+                      deviceId: device.deviceId,
+                      deviceIdHash,
+                      name: device.name
+                    });
+
+                    // Get runtime device from DeviceModel (combines stored + discovery state)
+                    const runtimeDevice = await deviceModel.getRuntimeDevice(device.deviceId);
+
+                    if (runtimeDevice) {
                       const deviceItem: HierarchicalItem = {
-                        id: deviceIdOrHash as unknown as SHA256Hash,
+                        id: runtimeDevice.deviceId,
                         type: 'device',
-                        name: device.deviceId || 'Unknown Device',
+                        name: runtimeDevice.name || runtimeDevice.deviceId,
+                        description: `${runtimeDevice.deviceType} - ${runtimeDevice.address || 'No address'}${runtimeDevice.connected ? ' (Connected)' : ' (Not connected)'}`,
+                        parentId: roomData.hash,
+                        data: runtimeDevice as any as Device // RuntimeDevice extends Device, cast to satisfy type
+                      };
+                      roomItem.children!.push(deviceItem);
+                    } else {
+                      // Fallback to stored device data if no runtime data available
+                      const deviceItem: HierarchicalItem = {
+                        id: device.deviceId,
+                        type: 'device',
+                        name: device.name,
                         description: `${device.deviceType || 'Unknown'} - ${device.address || 'No address'}`,
                         parentId: roomData.hash,
                         data: device
                       };
                       roomItem.children!.push(deviceItem);
                     }
-                  } catch (error) {
-                    // Not a hash, probably just a device ID we don't have info for
-                    console.warn('[HierarchicalDeviceList] Device not found in ESP32 manager:', deviceIdOrHash);
+                  } else {
+                    console.warn('[HierarchicalDeviceList] Invalid device object:', deviceIdHash);
                   }
+                } catch (error) {
+                  console.warn('[HierarchicalDeviceList] Error loading device from hash:', deviceIdHash, error);
                 }
               }
             }
@@ -229,15 +334,9 @@ export const HierarchicalDeviceList: React.FC = () => {
         return bCreated - aCreated;
       });
 
-      // Get all connected ESP32 devices
-      let connectedDevices: any[] = [];
-      try {
-        const esp32Manager = ESP32ConnectionManager.getInstance();
-        connectedDevices = esp32Manager ? esp32Manager.getDevices() : [];
-      } catch (error) {
-        // ESP32ConnectionManager not initialized yet - no devices available
-        console.log('[HierarchicalDeviceList] ESP32ConnectionManager not initialized yet');
-      }
+      // Get all devices from DeviceModel
+      const deviceModel = DeviceModel.getInstance();
+      const allDevices = await deviceModel.getRuntimeDevices();
 
       // Find which devices are already assigned to rooms
       const assignedDeviceIds = new Set<string>();
@@ -255,19 +354,14 @@ export const HierarchicalDeviceList: React.FC = () => {
       }
 
       // Filter out unassigned devices
-      const unassignedList: HierarchicalItem[] = connectedDevices
-        .filter(device => !assignedDeviceIds.has(device.id))
+      const unassignedList: HierarchicalItem[] = allDevices
+        .filter(device => !assignedDeviceIds.has(device.deviceId))
         .map(device => ({
-          id: device.id,
+          id: device.deviceId,
           type: 'device' as const,
-          name: device.name || device.id,
-          description: `${device.type} - ${device.address || 'No address'}${device.isAuthenticated ? ' (Connected)' : ' (Not connected)'}`,
-          data: {
-            $type$: 'Device',
-            deviceId: device.id,
-            deviceType: device.type,
-            address: device.address
-          } as Device
+          name: device.name || device.deviceId,
+          description: `${device.deviceType} - ${device.address || 'No address'}${device.connected ? ' (Connected)' : ' (Not connected)'}`,
+          data: device as any as Device // RuntimeDevice extends Device, cast to satisfy type
         }));
 
       console.log('[HierarchicalDeviceList] Loaded hierarchy:', hierarchicalItems.length);
@@ -317,6 +411,39 @@ export const HierarchicalDeviceList: React.FC = () => {
     }, [modelReady]) // Remove loadHierarchy from dependencies
   );
 
+  // Listen for device updates to refresh the view
+  // ONLY listen to registration and ownership changes - not every update
+  useEffect(() => {
+    if (!modelReady) return;
+
+    let refreshTimer: NodeJS.Timeout | null = null;
+
+    // Debounced refresh
+    const debouncedRefresh = () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => loadHierarchy(), 500);
+    };
+
+    const deviceModel = DeviceModel.getInstance();
+    if (!deviceModel) return;
+
+    // Only listen to important events
+    const regListener = deviceModel.onDeviceRegistered?.listen(debouncedRefresh);
+    const ownListener = deviceModel.onDeviceOwnershipChanged?.listen(debouncedRefresh);
+
+    // Listen to room assignment events
+    const assignListener = organisationModel?.onDeviceAssigned?.listen(debouncedRefresh);
+    const removeListener = organisationModel?.onDeviceRemoved?.listen(debouncedRefresh);
+
+    return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+      regListener?.remove?.();
+      ownListener?.remove?.();
+      assignListener?.remove?.();
+      removeListener?.remove?.();
+    };
+  }, [modelReady, organisationModel]); // Add organisationModel to dependencies
+
   const handleRefresh = useCallback(() => {
     setRefreshing(true);
     loadHierarchy();
@@ -339,21 +466,21 @@ export const HierarchicalDeviceList: React.FC = () => {
       // Add organisation
       router.push('/(screens)/devices/create-organisation');
     } else if (parentItem.type === 'organisation') {
-      // Add department
+      // Add department (use idHash for organisation reference)
       router.push({
         pathname: '/(screens)/devices/create-department',
         params: {
-          organisationHash: parentItem.id
+          organisationHash: parentItem.idHash || parentItem.id
         }
       });
     } else if (parentItem.type === 'department') {
-      // Add room
+      // Add room (use idHash for department reference, parentIdHash for organisation reference)
       router.push({
         pathname: '/(screens)/devices/create-room',
         params: {
-          departmentHash: parentItem.id,
+          departmentHash: parentItem.idHash || parentItem.id,
           departmentName: parentItem.name,
-          organisationHash: parentItem.parentId
+          organisationHash: parentItem.parentIdHash || parentItem.parentId
         }
       });
     } else if (parentItem.type === 'room') {
@@ -389,12 +516,172 @@ export const HierarchicalDeviceList: React.FC = () => {
     }
   };
 
+  // Helper to update device LED status in hierarchy
+  const updateDeviceLEDStatus = useCallback((deviceId: string, status: 'on' | 'off' | 'blink') => {
+    const updateInHierarchy = (items: HierarchicalItem[]): HierarchicalItem[] => {
+      return items.map(item => {
+        if (item.type === 'device' && item.id === deviceId && item.data) {
+          return {
+            ...item,
+            data: { ...(item.data as Device), blueLedStatus: status }
+          };
+        }
+        if (item.children) {
+          return {
+            ...item,
+            children: updateInHierarchy(item.children)
+          };
+        }
+        return item;
+      });
+    };
+
+    setItems(prev => updateInHierarchy(prev));
+    setUnassignedDevices(prev => updateInHierarchy(prev));
+  }, []);
+
+  // LED toggle implementation - uses shared service with optimistic UI updates
+  const toggleBlueLED = useCallback(async (device: DeviceItemType) => {
+    setPendingLEDCommands(prev => [...prev, device.id]);
+
+    // Calculate next status
+    const currentStatus = device.blueLedStatus || 'off';
+    const nextStatus: 'on' | 'off' = currentStatus === 'on' ? 'off' : 'on';
+
+    // Optimistic UI update
+    updateDeviceLEDStatus(device.id, nextStatus);
+
+    try {
+      const result = await DeviceLEDService.toggleLED(device);
+      if (!result.success) {
+        console.warn('[HierarchicalDeviceList] LED toggle failed:', result.error);
+        // Revert optimistic update on failure
+        updateDeviceLEDStatus(device.id, currentStatus);
+      }
+    } finally {
+      setPendingLEDCommands(prev => prev.filter(id => id !== device.id));
+    }
+  }, [updateDeviceLEDStatus]);
+
+  // Device operation handlers
+  const handleToggleOwnership = useCallback(async (device: DeviceItemType) => {
+    console.log('[HierarchicalDeviceList] ===== TOGGLE OWNERSHIP START =====');
+    console.log('[HierarchicalDeviceList] Device:', {
+      id: device.id,
+      type: device.type,
+      address: device.address,
+      port: device.port,
+      ownerId: device.ownerId,
+      online: device.online,
+      connected: device.connected
+    });
+
+    try {
+      setClaimingDevices(prev => new Set([...prev, device.id]));
+
+      // Use shared ownership service
+      const { DeviceOwnershipService } = await import('@src/services/DeviceOwnershipService');
+      const result = await DeviceOwnershipService.toggleOwnership(device);
+
+      if (!result.success) {
+        console.error('[HierarchicalDeviceList] Ownership toggle failed:', result.error);
+        // Don't throw - keep UI in consistent state
+      } else {
+        console.log('[HierarchicalDeviceList] ===== TOGGLE OWNERSHIP SUCCESS =====');
+      }
+
+      // Reload hierarchy
+      console.log('[HierarchicalDeviceList] Reloading hierarchy...');
+      await loadHierarchy();
+    } catch (error) {
+      console.error('[HierarchicalDeviceList] ===== TOGGLE OWNERSHIP ERROR =====');
+      console.error('[HierarchicalDeviceList] Error:', error);
+      console.error('[HierarchicalDeviceList] Stack:', error instanceof Error ? error.stack : 'No stack');
+    } finally {
+      setClaimingDevices(prev => {
+        const next = new Set(prev);
+        next.delete(device.id);
+        return next;
+      });
+    }
+  }, [loadHierarchy]);
+
+  const handleRemoveDevice = useCallback(async (device: DeviceItemType) => {
+    console.log('[HierarchicalDeviceList] Remove device:', device.id);
+    setRemovingDevices(prev => new Set([...prev, device.id]));
+    try {
+      const deviceModel = DeviceModel.getInstance();
+      await deviceModel.removeDeviceOwnership(device.id);
+      // Reload hierarchy after removal
+      await loadHierarchy();
+    } catch (error) {
+      console.error('[HierarchicalDeviceList] Error removing device:', error);
+    } finally {
+      setRemovingDevices(prev => {
+        const next = new Set(prev);
+        next.delete(device.id);
+        return next;
+      });
+    }
+  }, [loadHierarchy]);
+
+  const handleViewDetails = useCallback((device: DeviceItemType) => {
+    console.log('[HierarchicalDeviceList] View device details:', device.id);
+  }, []);
+
+  const handleRetryAuth = useCallback(async (device: DeviceItemType) => {
+    console.log('[HierarchicalDeviceList] Retry authentication for:', device.id);
+    try {
+      const deviceModel = DeviceModel.getInstance();
+      const esp32Manager = await deviceModel['_deviceDiscoveryModel']?.getESP32ConnectionManager();
+
+      if (esp32Manager) {
+        await esp32Manager.authenticateDevice(device.id, device.address, device.port);
+      }
+    } catch (error) {
+      console.error('[HierarchicalDeviceList] Error retrying auth:', error);
+    }
+  }, []);
+
+  const handleAddToRoom = useCallback((device: DeviceItemType) => {
+    // Navigate to room assignment
+    router.push({
+      pathname: '/(screens)/devices/room-assignment',
+      params: {
+        deviceId: device.id,
+        deviceName: device.name,
+        deviceType: device.type
+      }
+    });
+  }, [router]);
+
   const renderItem = (item: HierarchicalItem, level: number = 0) => {
     const isExpanded = expandedItems.has(item.id);
     const hasChildren = item.children && item.children.length > 0;
     const canExpand = item.type !== 'device'; // Organizations, departments, and rooms can expand
     const canAddChildren = item.type !== 'device';
 
+    // Render devices using DeviceItem component
+    if (item.type === 'device') {
+      // Use a wrapper component to handle async conversion
+      return <DeviceItemWrapper
+        key={item.id}
+        item={item}
+        level={level}
+        currentUserPersonId={currentUserPersonId}
+        claimingDevices={claimingDevices}
+        removingDevices={removingDevices}
+        pendingLEDCommands={pendingLEDCommands}
+        handleToggleOwnership={handleToggleOwnership}
+        handleRemoveDevice={handleRemoveDevice}
+        handleViewDetails={handleViewDetails}
+        toggleBlueLED={toggleBlueLED}
+        handleRetryAuth={handleRetryAuth}
+        handleAddToRoom={handleAddToRoom}
+      />;
+    }
+
+    // Render organisations, departments, and rooms as before
     return (
       <View key={item.id} style={[styles.itemContainer, { marginLeft: level * 20 }]}>
         <Surface style={[styles.itemSurface, { elevation: level === 0 ? 2 : 1 }]}>
@@ -413,9 +700,9 @@ export const HierarchicalDeviceList: React.FC = () => {
                     onPress={() => toggleExpanded(item.id)}
                   />
                 )}
-                <List.Icon 
-                  {...props} 
-                  icon={getItemIcon(item.type)} 
+                <List.Icon
+                  {...props}
+                  icon={getItemIcon(item.type)}
                   color={getItemColor(item.type)}
                   style={!canExpand ? { marginLeft: 28 } : undefined}
                 />
@@ -449,7 +736,7 @@ export const HierarchicalDeviceList: React.FC = () => {
             )}
           />
         </Surface>
-        
+
         {isExpanded && canExpand && (
           <View style={styles.childrenContainer}>
             {hasChildren ? (
@@ -457,8 +744,8 @@ export const HierarchicalDeviceList: React.FC = () => {
             ) : (
               <View style={[styles.emptyChildrenContainer, { marginLeft: (level + 1) * 20 }]}>
                 <Text style={styles.emptyChildrenText}>
-                  {item.type === 'organisation' ? 'No departments yet' : 
-                   item.type === 'department' ? 'No rooms yet' : 
+                  {item.type === 'organisation' ? 'No departments yet' :
+                   item.type === 'department' ? 'No rooms yet' :
                    'No devices yet'}
                 </Text>
               </View>
@@ -470,16 +757,25 @@ export const HierarchicalDeviceList: React.FC = () => {
   };
 
   // Show loading state while model is initializing or data is loading
-  if (!modelReady || isLoading) {
+  if (modelLoading || !modelReady || isLoading) {
     return (
       <View style={styles.loadingContainer}>
         <ActivityIndicator size="large" />
         <Text style={styles.loadingText}>Loading device hierarchy...</Text>
         <Text style={[styles.loadingText, { fontSize: 12, marginTop: 8 }]}>
-          {!modelReady 
+          {modelLoading || !modelReady
             ? 'Initializing organization system...'
             : 'Loading organizations...'}
         </Text>
+      </View>
+    );
+  }
+
+  // Show error state if model failed to initialize
+  if (modelError) {
+    return (
+      <View style={styles.loadingContainer}>
+        <Text style={styles.loadingText}>{modelError}</Text>
       </View>
     );
   }
@@ -517,31 +813,33 @@ export const HierarchicalDeviceList: React.FC = () => {
             style={styles.emptyAddButton}
           />
           {/* Debug: Add test data button */}
-          <IconButton
-            icon="test-tube"
-            mode="contained"
-            size={24}
-            containerColor={theme.colors.secondary}
-            iconColor={theme.colors.onSecondary}
-            onPress={async () => {
-              if (models?.appModel?.organisationModel) {
-                console.log('[HierarchicalDeviceList] Creating test organisation...');
-                try {
-                  const orgHash = await models.appModel.organisationModel.createOrganisation(
-                    'Test Organisation',
-                    'A test organisation for debugging'
-                  );
-                  console.log('[HierarchicalDeviceList] Created test org:', orgHash);
-                  
-                  // Reload the hierarchy
-                  await loadHierarchy();
-                } catch (error) {
-                  console.error('[HierarchicalDeviceList] Error creating test org:', error);
+          {__DEV__ && (
+            <IconButton
+              icon="test-tube"
+              mode="contained"
+              size={24}
+              containerColor={theme.colors.secondary}
+              iconColor={theme.colors.onSecondary}
+              onPress={async () => {
+                if (models?.appModel?.organisationModel) {
+                  console.log('[HierarchicalDeviceList] Creating test organisation...');
+                  try {
+                    const orgHash = await models.appModel.organisationModel.createOrganisation(
+                      'Test Organisation',
+                      'A test organisation for debugging'
+                    );
+                    console.log('[HierarchicalDeviceList] Created test org:', orgHash);
+
+                    // Reload the hierarchy
+                    await loadHierarchy();
+                  } catch (error) {
+                    console.error('[HierarchicalDeviceList] Error creating test org:', error);
+                  }
                 }
-              }
-            }}
-            style={[styles.emptyAddButton, { marginTop: 16 }]}
-          />
+              }}
+              style={[styles.emptyAddButton, { marginTop: 16 }]}
+            />
+          )}
         </View>
       ) : (
         <>
@@ -562,50 +860,22 @@ export const HierarchicalDeviceList: React.FC = () => {
                 </View>
               </Surface>
 
-              {unassignedDevices.map(device => (
-                <View key={device.id} style={styles.unassignedDeviceItem}>
-                  <Surface style={styles.itemSurface}>
-                    <List.Item
-                      title={device.name}
-                      description={device.description}
-                      onPress={() => {
-                        // Navigate to room assignment screen
-                        router.push({
-                          pathname: '/(screens)/devices/room-assignment',
-                          params: {
-                            deviceId: device.id,
-                            deviceName: device.name,
-                            deviceType: (device.data as Device).deviceType || 'Unknown'
-                          }
-                        });
-                      }}
-                      left={(props) => (
-                        <List.Icon
-                          {...props}
-                          icon="devices"
-                          color={theme.colors.onSurfaceVariant}
-                          style={{ marginLeft: 28 }}
-                        />
-                      )}
-                      right={(props) => (
-                        <IconButton
-                          {...props}
-                          icon="arrow-right"
-                          size={20}
-                          onPress={() => {
-                            router.push({
-                              pathname: '/(screens)/devices/room-assignment',
-                              params: {
-                                deviceId: device.id,
-                                deviceName: device.name,
-                                deviceType: (device.data as Device).deviceType || 'Unknown'
-                              }
-                            });
-                          }}
-                        />
-                      )}
-                    />
-                  </Surface>
+              {unassignedDevices.map(deviceItem => (
+                <View key={deviceItem.id} style={styles.unassignedDeviceItem}>
+                  <DeviceItemWrapper
+                    item={deviceItem}
+                    level={0}
+                    currentUserPersonId={currentUserPersonId}
+                    claimingDevices={claimingDevices}
+                    removingDevices={removingDevices}
+                    pendingLEDCommands={pendingLEDCommands}
+                    handleToggleOwnership={handleToggleOwnership}
+                    handleRemoveDevice={handleRemoveDevice}
+                    handleViewDetails={handleViewDetails}
+                    toggleBlueLED={toggleBlueLED}
+                    handleRetryAuth={handleRetryAuth}
+                    handleAddToRoom={handleAddToRoom}
+                  />
                 </View>
               ))}
             </View>

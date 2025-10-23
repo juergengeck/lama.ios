@@ -14,11 +14,13 @@ import { useRouter } from 'expo-router';
 import { useInstance } from '@src/providers/app';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 import { getOrganisationHashes } from '@src/utils/organisationRegistry';
+import { calculateIdHashOfObj } from '@refinio/one.core/lib/util/object.js';
 import type { Organisation, Department } from '@OneObjectInterfaces';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 
 interface OrganisationWithHash extends Organisation {
   hash: SHA256Hash;
+  idHash: SHA256IdHash;
   departmentCount?: number;
 }
 
@@ -50,15 +52,22 @@ export const OrganisationList: React.FC = () => {
         try {
           const org = await getObject<Organisation>(hash);
           if (org && org.$type$ === 'Organisation') {
+            // Calculate idHash (based on $type$ and owner fields per OrganisationRecipe)
+            const idHash = await calculateIdHashOfObj({
+              $type$: 'Organisation',
+              owner: org.owner
+            }) as SHA256IdHash<Organisation>;
+
             // Count departments if they exist
             let departmentCount = 0;
             if (org.departments && Array.isArray(org.departments)) {
               departmentCount = org.departments.length;
             }
-            
+
             orgs.push({
               ...org,
               hash,
+              idHash,
               departmentCount
             });
           }
@@ -91,12 +100,12 @@ export const OrganisationList: React.FC = () => {
     loadOrganisations();
   }, [loadOrganisations]);
 
-  const handleCreateDepartment = useCallback((organisationHash: SHA256Hash, organisationName: string) => {
-    // Navigate to create department screen with organisation context
+  const handleCreateDepartment = useCallback((organisationIdHash: SHA256IdHash, organisationName: string) => {
+    // Navigate to create department screen with organisation context (pass idHash, not content hash)
     router.push({
       pathname: '/(screens)/devices/create-department',
       params: {
-        organisationHash: organisationHash,
+        organisationHash: organisationIdHash,
         organisationName: organisationName
       }
     });
@@ -136,7 +145,7 @@ export const OrganisationList: React.FC = () => {
               mode="contained"
               containerColor={theme.colors.primaryContainer}
               iconColor={theme.colors.onPrimaryContainer}
-              onPress={() => handleCreateDepartment(item.hash, item.name)}
+              onPress={() => handleCreateDepartment(item.idHash, item.name)}
               style={styles.addButton}
             />
           </View>

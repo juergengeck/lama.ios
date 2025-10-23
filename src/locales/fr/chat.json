@@ -24,6 +24,20 @@
   "create": "Créer",
   "you": "Vous",
   "currentUser": "Utilisateur actuel",
+  "topics": {
+    "loading": "Chargement du sujet...",
+    "error": "Erreur lors du chargement du sujet",
+    "loadingPhases": {
+      "entering": "Entrée dans le salon de discussion...",
+      "loadingInfo": "Chargement des informations du sujet...",
+      "initializingAI": "Initialisation de l'assistant IA...",
+      "loadingModel": "Chargement du modèle de langage...",
+      "calculatingHash": "Calcul du hash du modèle...",
+      "ensuringLoaded": "Vérification du chargement du modèle...",
+      "connecting": "Connexion au service de chat...",
+      "finalizing": "Finalisation de la configuration..."
+    }
+  },
   "error": {
     "failed": "Échec du chargement des chats",
     "unauthorized": "Veuillez vous connecter pour accéder au chat",
@@ -31,7 +45,10 @@
   },
   "input": {
     "placeholder": "Tapez un message...",
-    "send": "Envoyer"
+    "send": "Envoyer",
+    "chooseImage": "Choisir une image",
+    "takePhoto": "Prendre une photo",
+    "chooseFile": "Choisir un fichier"
   },
   "ai": {
     "status": {
@@ -43,5 +60,23 @@
       "local": "IA Locale",
       "cloud": "IA Cloud"
     }
+  },
+  "home": {
+    "topics": {
+      "title": "Sujets",
+      "loading": "Chargement des sujets",
+      "inviteContact": "Inviter un Contact"
+    },
+    "journal": {
+      "title": "Entrées de Journal Récentes",
+      "addEntry": "Ajouter une Entrée"
+    }
+  },
+  "topicList": {
+    "searchPlaceholder": "Rechercher des conversations",
+    "preparingModel": "Préparation du modèle...",
+    "noMessages": "Pas encore de messages",
+    "participant": "participant",
+    "participants": "participants"
   }
 } 

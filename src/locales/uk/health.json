@@ -1,0 +1,65 @@
+{
+  "title": "Дані здоров'я",
+  "appleHealth": {
+    "title": "Apple Health",
+    "enable": "Увімкнути Apple Health",
+    "sync": "Синхронізувати дані здоров'я з Apple Health",
+    "permissions": "Дозволи",
+    "permissionsCount": "{{count}} з {{total}} увімкнено"
+  },
+  "devices": {
+    "title": "Пристрої здоров'я",
+    "addNew": "Додати новий пристрій",
+    "connected": "Підключено",
+    "disconnected": "Відключено",
+    "battery": "Батарея: {{level}}%",
+    "noDevices": "Немає підключених пристроїв"
+  },
+  "sync": {
+    "title": "Налаштування синхронізації",
+    "autoSync": "Автосинхронізація",
+    "autoSyncDescription": "Автоматична синхронізація даних здоров'я",
+    "interval": "Інтервал синхронізації",
+    "hourly": "щогодини",
+    "daily": "щодня",
+    "weekly": "щотижня",
+    "manual": "вручну",
+    "syncNow": "Синхронізувати зараз",
+    "syncing": "Синхронізація...",
+    "lastSync": "Остання синхронізація: {{time}}"
+  },
+  "dataManagement": {
+    "title": "Управління даними",
+    "export": "Експортувати дані здоров'я",
+    "exportDescription": "Експортувати дані здоров'я у форматі FHIR",
+    "privacy": "Налаштування конфіденційності",
+    "privacyDescription": "Керування обміном даними здоров'я"
+  },
+  "permissions": {
+    "title": "Дозволи здоров'я",
+    "grantAll": "Надати всі",
+    "denyAll": "Відмовити всім",
+    "vitals": "Життєві показники",
+    "activity": "Активність",
+    "body": "Вимірювання тіла",
+    "nutrition": "Харчування",
+    "sleep": "Сон",
+    "heartRate": "Частота серцевих скорочень",
+    "steps": "Кроки",
+    "bloodOxygen": "Кисень у крові",
+    "sleepAnalysis": "Аналіз сну",
+    "bodyWeight": "Вага тіла"
+  },
+  "success": {
+    "permissionsGranted": "Дозволи здоров'я успішно надано",
+    "syncComplete": "Синхронізацію завершено успішно",
+    "deviceConnected": "Пристрій успішно підключено",
+    "dataExported": "Дані здоров'я успішно експортовано"
+  },
+  "error": {
+    "permissionsFailed": "Не вдалося надати дозволи",
+    "syncFailed": "Синхронізація не вдалася",
+    "deviceConnectionFailed": "Не вдалося підключити пристрій",
+    "exportFailed": "Не вдалося експортувати дані здоров'я"
+  }
+}

@@ -39,15 +39,22 @@ export interface Device {
   
   // Status flags
   hasValidCredential: boolean;
+  isAuthenticated: boolean;
   firmwareVersion?: string;
-  
+
   // Timestamps
   firstSeen: number;
   lastSeen: number;
-  
-  // Online status (for runtime use, not persisted)
+
+  // Runtime state (persisted for state recovery)
   online?: boolean;
-  
+  connected?: boolean;
+  discovering?: boolean;
+  blueLedStatus?: 'on' | 'off' | 'blink';
+  sessionId?: string;
+  discoverySource?: 'broadcast' | 'stored' | 'manual';
+  status?: string;
+
   // Additional metadata as a JSON string
   metadata?: string;
 }
@@ -192,10 +199,18 @@ export const DeviceRecipe: Recipe = {
     { itemprop: 'serialNumber', itemtype: { type: 'string' }, optional: true },
     { itemprop: 'credentialId', itemtype: { type: 'string' }, optional: true },
     { itemprop: 'hasValidCredential', itemtype: { type: 'boolean' } },
+    { itemprop: 'isAuthenticated', itemtype: { type: 'boolean' } },
     { itemprop: 'firmwareVersion', itemtype: { type: 'string' }, optional: true },
     { itemprop: 'firstSeen', itemtype: { type: 'number' } },
     { itemprop: 'lastSeen', itemtype: { type: 'number' } },
     { itemprop: 'online', itemtype: { type: 'boolean' }, optional: true },
+    { itemprop: 'connected', itemtype: { type: 'boolean' }, optional: true },
+    { itemprop: 'discovering', itemtype: { type: 'boolean' }, optional: true },
+    { itemprop: 'blueLedStatus', itemtype: { type: 'string' }, optional: true },
+    { itemprop: 'sessionId', itemtype: { type: 'string' }, optional: true },
+    { itemprop: 'discoverySource', itemtype: { type: 'string' }, optional: true },
+    { itemprop: 'status', itemtype: { type: 'string' }, optional: true },
+    { itemprop: 'ownerId', itemtype: { type: 'string' }, optional: true },
     { itemprop: 'metadata', itemtype: { type: 'string' }, optional: true }
   ]
 };

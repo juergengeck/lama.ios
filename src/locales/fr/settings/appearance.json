@@ -1,0 +1,12 @@
+{
+  "title": "Apparence",
+  "darkMode": {
+    "title": "Mode sombre",
+    "description": "Utiliser le thème sombre pour l'application"
+  },
+  "theme": {
+    "title": "Thème",
+    "dark": "Mode sombre",
+    "description": "Activer l'apparence sombre"
+  }
+}

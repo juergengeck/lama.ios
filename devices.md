@@ -2,217 +2,442 @@
 
 ## Overview
 
-The Lama application uses a sophisticated device management system built on the ONE platform's object storage architecture. Devices are stored as versioned ONE objects, not in application settings.
+The device management system in uvc.one handles discovery, ownership, persistence, and organization of IoT devices (primarily ESP32 devices). It follows ONE.core patterns for data persistence and uses a multi-layer architecture separating runtime state from stored state.
 
-## Key Components
+## Core Principles
 
-### 1. DeviceModel (`src/models/device/DeviceModel.ts`)
+1. **DeviceModel is Single Source of Truth** - All owned devices MUST be persisted through DeviceModel
+2. **ONE.core Versioned Objects** - No AsyncStorage or non-versioned storage for device data
+3. **Device ID Hash Pattern** - References use `SHA256IdHash({ $type$: 'Device', owner, name })` not plain strings
+4. **Runtime vs Stored State** - Merge stored device data with real-time discovery/connection state
+5. **VC-Exchange Protocol** - Device ownership uses Verifiable Credential exchange
 
-The central model for managing device instances and credentials. It handles:
+## Architecture Layers
 
-- **Device Registration**: Creating ESP32Device objects with proper ownership
-- **Credential Management**: Issuing and storing device ownership credentials
-- **Device Persistence**: Storing devices as versioned ONE objects
-- **Settings Management**: Device-specific settings stored separately as DeviceSettings objects
-
-**Key Methods:**
-- `persistDeviceOwnership(deviceId, ownerId)` - Register device ownership without sending credentials (for VC-Exchange flow)
-- `registerDeviceOwnership(deviceId)` - Register ownership and send credentials to device
-- `getDevice(deviceId)` - Retrieve a device by ID
-- `getDevices()` - Get all devices (owned and discovered)
-- `updateDeviceSettings(deviceId, settings)` - Update device configuration
-- `removeDeviceOwnership(deviceId)` - Remove device ownership
-
-### 2. DeviceDiscoveryModel (`src/models/network/DeviceDiscoveryModel.ts`)
-
-Manages device discovery using UDP broadcasts and attestation-based discovery protocol:
-
-- **Discovery Protocol**: Uses AttestationDiscovery for secure device discovery
-- **VC Exchange**: Integrates with VCManager for credential exchange
-- **ESP32 Support**: Special handling for ESP32 devices via ESP32ConnectionManager
-- **Ownership Flow**: Delegates device persistence to DeviceModel
-
-**Key Features:**
-- Attestation-based discovery with compact binary format
-- Credential verification via CredentialVerifier
-- Journal-based synchronization for ESP32 devices
-- Automatic ownership detection and validation
-
-### 3. Device Storage
-
-Devices are stored as ONE objects with proper relationships:
-
-#### ESP32Device Object
-```typescript
-interface ESP32Device {
-  $type$: 'ESP32Device';
-  owner: SHA256IdHash<Person>;  // isID field - device owner
-  name: string;                  // isID field - device name
-  deviceId: string;              // Original discovery ID
-  deviceType: string;            // Device classification
-  address: string;               // Network address
-  port: number;                  // Network port
-  capabilities: string[];        // Device capabilities
-  hasValidCredential: boolean;   // Credential status
-  // ... other fields
-}
+```
+┌─────────────────────────────────────────────────────────────┐
+│                     UI Layer (React Components)              │
+│  - HierarchicalDeviceList.tsx                               │
+│  - DeviceItem.tsx                                           │
+│  - room-assignment.tsx                                      │
+└─────────────────────────────────────────────────────────────┘
+                              ↕
+┌─────────────────────────────────────────────────────────────┐
+│                   Model Layer (Business Logic)               │
+│  ┌──────────────────┐  ┌─────────────────┐  ┌─────────────┐│
+│  │ DeviceDiscovery  │  │  DeviceModel    │  │ Organisation││
+│  │     Model        │  │                 │  │    Model    ││
+│  │ (Runtime State)  │  │ (Persistence)   │  │ (Hierarchy) ││
+│  └──────────────────┘  └─────────────────┘  └─────────────┘│
+└─────────────────────────────────────────────────────────────┘
+                              ↕
+┌─────────────────────────────────────────────────────────────┐
+│              ONE.core Storage Layer (Versioned Objects)      │
+│  - Device (versioned)                                       │
+│  - DeviceSettings (versioned)                               │
+│  - DeviceList (versioned)                                   │
+│  - Room (unversioned with Device ID hash references)        │
+└─────────────────────────────────────────────────────────────┘
 ```
 
-#### DeviceSettings Object
-```typescript
-interface DeviceSettings {
-  $type$: 'DeviceSettings';
-  forDevice: SHA256IdHash<ESP32Device>;  // isID field - reference to device
-  displayName: string;                   // User-defined name
-  isConnected: boolean;                  // Connection state
-  autoConnect: boolean;                  // Auto-connect preference
-  permissions: string[];                 // Granted permissions
-  // ... other preferences
-}
-```
+## Core Models
 
-#### DeviceList Object
-```typescript
-interface DeviceList {
-  $type$: 'DeviceList';
-  owner: SHA256IdHash<Person>;           // isID field - list owner
-  devices: SHA256IdHash<ESP32Device>[];  // Array of device references
-}
-```
+### DeviceDiscoveryModel
+**Location**: `src/models/network/DeviceDiscoveryModel.ts`
 
-### 4. Settings Service (Deprecated for Device Storage)
+**Purpose**: Real-time device discovery and runtime state management
 
-The DeviceSettingsService (`src/services/DeviceSettingsService.ts`) previously stored devices in settings but this is now deprecated. Device-related methods are marked with `@deprecated` tags directing to use DeviceModel instead.
+**Key Responsibilities**:
+- UDP/BTLE device discovery
+- Device heartbeat monitoring
+- Online/offline status tracking
+- VC-Exchange protocol for ownership claiming
+- Integration with ESP32ConnectionManager
+- Emit device update events
 
-**Settings should only store:**
-- Discovery preferences (enabled/disabled, port)
-- Default data presentation format
-- Auto-connect preferences
-- UI preferences
+**Key Methods**:
+- `claimDeviceOwnership(deviceId)` - Line 1619 - Initiates VC-Exchange protocol
+- `registerDeviceOwner(deviceId, ownerPersonId)` - Line 1889 - Completes ownership claim
+- `getDevice(deviceId)` - Returns runtime device state
+- `emitDeviceUpdate(deviceId)` - Triggers UI updates
 
-## Device Ownership Flow
+**Important**: Does NOT persist devices directly - delegates to DeviceModel
+
+### DeviceModel
+**Location**: `src/models/device/DeviceModel.ts`
+
+**Purpose**: Single source of truth for device persistence using ONE.core objects
+
+**Key Responsibilities**:
+- Create/store Device versioned objects
+- Create/store DeviceSettings versioned objects
+- Maintain DeviceList versioned object
+- Merge stored data with runtime discovery state
+- Emit ownership and settings change events
+
+**Key Methods**:
+- `persistDeviceOwnership(deviceId, ownerId)` - Line 413 - Creates ONE.core objects
+- `getDevice(deviceId)` - Returns stored Device object
+- `getRuntimeDevice(deviceId)` - Merges stored + discovery state
+- `_addToDeviceList(deviceIdHash)` - Maintains ownership list
+
+**Important**: Always use this for device persistence, never AsyncStorage
+
+### OrganisationModel
+**Location**: `src/models/OrganisationModel.ts`
+
+**Purpose**: Organizational hierarchy and room assignments
+
+**Key Responsibilities**:
+- Create/manage Organisation, Department, Room objects
+- Assign devices to rooms using Device ID hashes
+- Query device location in hierarchy
+- Remove devices from rooms
+
+**Key Methods**:
+- `addDeviceToRoom(roomHash, deviceId)` - Line 390 - Stores deviceIdHash in Room.devices[]
+- `removeDeviceFromRoom(roomHash, deviceId)` - Line 455 - Removes by deviceIdHash
+- `getDeviceOrganisationPath(deviceId)` - Line 512 - Returns "Org - Dept - Room"
+- `getDeviceRooms(deviceId)` - Line 587 - Returns all rooms containing device
+
+**Important**: Must calculate deviceIdHash before storing/searching
+
+### ESP32ConnectionManager
+**Location**: `src/models/network/ESP32ConnectionManager.ts`
+
+**Purpose**: ESP32-specific protocol handling
+
+**Key Responsibilities**:
+- Manage QUIC/UDP connections to ESP32 devices
+- LED control commands (on/off/blink)
+- Device-specific authentication
+- Heartbeat monitoring
+
+## Device Lifecycle
 
 ### 1. Discovery Phase
-1. Device broadcasts discovery packets (UDP)
-2. DeviceDiscoveryModel receives and validates packets
-3. Device added to discovery list with basic info
-
-### 2. Ownership Claim
-1. User initiates ownership claim via UI
-2. DeviceDiscoveryModel triggers VC exchange
-3. Device validates credentials and accepts ownership
-4. DeviceModel persists device as ESP32Device object
-
-### 3. Credential Storage
-1. DeviceModel creates VerifiableCredential
-2. Credential references the ESP32Device object
-3. Both stored in ONE object storage
-4. Device receives and stores credential
-
-### 4. Ongoing Management
-1. DeviceSettings track user preferences
-2. Connection state managed by ESP32ConnectionManager
-3. Journal sync maintains device state
-4. Discovery continues for unowned devices
-
-## Best Practices
-
-### DO:
-- Store devices as ONE objects via DeviceModel
-- Use DeviceSettings for user preferences only
-- Reference devices by SHA256IdHash when needed
-- Handle device lifecycle through proper models
-
-### DON'T:
-- Store device objects in settings
-- Create devices without proper ownership
-- Bypass the credential verification flow
-- Mix discovery state with persistent storage
-
-## Migration Notes
-
-If upgrading from older versions where devices were stored in settings:
-
-1. Devices in settings are ignored (marked deprecated)
-2. Owned devices should be re-registered via UI
-3. Device ownership must be re-established via VC exchange
-4. Settings now only store discovery preferences
-
-## Security Considerations
-
-1. **Ownership Verification**: All device ownership claims go through VC exchange
-2. **Credential Validation**: Devices verify credentials before accepting commands
-3. **Attestation Discovery**: Discovery packets include attestations for authenticity
-4. **Journal Integrity**: Device state changes tracked in signed journal entries
-
-## API Examples
-
-### Register Device Ownership
 ```typescript
-// Get DeviceModel instance
+// DeviceDiscoveryModel discovers device via UDP/BTLE
+const device = {
+  id: 'esp32-abc123',
+  name: 'ESP32 Device',
+  type: 'ESP32',
+  address: '192.168.1.100',
+  port: 49152,
+  online: true,
+  connected: false,
+  ownerId: undefined
+};
+```
+
+### 2. Ownership Claim Phase
+```typescript
+// User initiates claim
+await deviceDiscoveryModel.claimDeviceOwnership(deviceId);
+
+// VC-Exchange protocol runs (automatic)
+// - Device signs challenge
+// - Credential exchange
+// - Ownership verification
+
+// On success: registerDeviceOwner is called
+await deviceDiscoveryModel.registerDeviceOwner(deviceId, currentPersonId);
+```
+
+### 3. Persistence Phase
+```typescript
+// DeviceDiscoveryModel.registerDeviceOwner (Line 1889-1930)
 const deviceModel = DeviceModel.getInstance();
+const result = await deviceModel.persistDeviceOwnership(deviceId, ownerPersonId);
 
-// Persist ownership (after VC exchange)
-const result = await deviceModel.persistDeviceOwnership(
-  deviceId,
-  ownerPersonId
-);
+// Creates THREE ONE.core objects:
+// 1. Device (versioned) - with owner as isID field
+// 2. DeviceSettings (versioned) - references Device by idHash
+// 3. DeviceList (versioned) - updated to include deviceIdHash
+```
 
-if (result.success) {
-  console.log('Device registered successfully');
+**Device Object Created**:
+```typescript
+const newDevice: Device = {
+  $type$: 'Device',
+  owner: personId,  // isID field - makes this a person-specific object
+  name: 'ESP32 Device',
+  deviceId: 'esp32-abc123',
+  deviceType: 'ESP32',
+  address: '192.168.1.100',
+  port: 49152,
+  capabilities: ['led_control'],
+  hasValidCredential: true,
+  firstSeen: 1234567890,
+  lastSeen: 1234567890
+};
+await storeVersionedObject(newDevice);
+```
+
+**Device ID Hash Calculation**:
+```typescript
+const deviceIdObject = {
+  $type$: 'Device',
+  owner: personId,
+  name: 'ESP32 Device'
+};
+const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash<Device>;
+// Result: "sha256:abc123..." - stable identifier based on owner + name
+```
+
+### 4. Room Assignment Phase
+```typescript
+// User assigns device to room
+await organisationModel.addDeviceToRoom(roomHash, deviceId);
+
+// OrganisationModel.addDeviceToRoom (Line 390-450):
+// 1. Load Device from DeviceModel
+const device = await deviceModel.getDevice(deviceId);
+
+// 2. Calculate deviceIdHash
+const deviceIdHash = await calculateIdHashOfObj({
+  $type$: 'Device',
+  owner: device.owner,
+  name: device.name
+}) as SHA256IdHash<Device>;
+
+// 3. Add to Room.devices[]
+room.devices = [...room.devices, deviceIdHash];
+await storeUnversionedObject(room);
+```
+
+**Room Object Updated**:
+```typescript
+const room: Room = {
+  $type$: 'Room',
+  name: 'Conference Room A',
+  description: 'Main meeting space',
+  owner: personId,
+  department: departmentHash,
+  created: 1234567890,
+  modified: 1234567891,
+  devices: [
+    'sha256:abc123...',  // deviceIdHash, NOT plain deviceId!
+    'sha256:def456...'
+  ]
+};
+```
+
+### 5. Display Phase
+```typescript
+// HierarchicalDeviceList.loadHierarchy (Line 281-331)
+
+// 1. Load Device object from hash
+const device = await getObject<Device>(deviceIdHash as unknown as SHA256Hash<Device>);
+
+// 2. Get runtime state using deviceId
+const runtimeDevice = await deviceModel.getRuntimeDevice(device.deviceId);
+
+// 3. Merge stored + runtime state
+const displayDevice = {
+  ...device,              // Stored: owner, name, deviceType
+  ...runtimeDevice,       // Runtime: online, connected, lastSeen
+  organisationPath: path  // From OrganisationModel
+};
+```
+
+## Critical Hash Calculation Pattern
+
+**ALWAYS use this pattern when working with Device references:**
+
+```typescript
+// Calculate Device ID Hash
+const deviceIdHash = await calculateIdHashOfObj({
+  $type$: 'Device',
+  owner: device.owner,    // MUST be the Person ID who owns the device
+  name: device.name        // MUST be the device name (isID field)
+}) as SHA256IdHash<Device>;
+```
+
+**Why This Matters**:
+- Device ID hash is based on owner + name (isID fields)
+- This makes it stable and predictable
+- Room.devices[] MUST store these hashes, not plain deviceId strings
+- deviceId (runtime identifier) ≠ deviceIdHash (ONE.core object reference)
+
+## Data Flow Diagram
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                         Discovery                                │
+│  DeviceDiscoveryModel discovers device via UDP/BTLE             │
+│  Device appears in UI as "Available for Claiming"               │
+└──────────────────────────┬──────────────────────────────────────┘
+                           ↓
+┌─────────────────────────────────────────────────────────────────┐
+│                    Ownership Claim                               │
+│  1. User taps "Take Ownership"                                  │
+│  2. claimDeviceOwnership() initiates VC-Exchange                │
+│  3. Device signs challenge, exchanges credentials               │
+│  4. registerDeviceOwner() called on success                     │
+└──────────────────────────┬──────────────────────────────────────┘
+                           ↓
+┌─────────────────────────────────────────────────────────────────┐
+│                       Persistence                                │
+│  1. DeviceModel.persistDeviceOwnership() creates:               │
+│     - Device (versioned object)                                 │
+│     - DeviceSettings (versioned object)                         │
+│     - DeviceList updated with deviceIdHash                      │
+│  2. Events emitted: onDeviceOwnershipChanged                    │
+└──────────────────────────┬──────────────────────────────────────┘
+                           ↓
+┌─────────────────────────────────────────────────────────────────┐
+│                    Room Assignment                               │
+│  1. User navigates to room-assignment screen                    │
+│  2. Selects room from hierarchy                                 │
+│  3. OrganisationModel.addDeviceToRoom():                        │
+│     - Calculates deviceIdHash                                   │
+│     - Adds to Room.devices[]                                    │
+│     - Posts update to organisations channel                     │
+└──────────────────────────┬──────────────────────────────────────┘
+                           ↓
+┌─────────────────────────────────────────────────────────────────┐
+│                         Display                                  │
+│  1. HierarchicalDeviceList loads hierarchy                      │
+│  2. For each room, load devices by deviceIdHash                 │
+│  3. Merge stored Device + runtime discovery state               │
+│  4. Add organisationPath for display                            │
+│  5. Render in hierarchical UI                                   │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+## Important Patterns
+
+### ✅ CORRECT: Storing Device References in Rooms
+
+```typescript
+// OrganisationModel.addDeviceToRoom
+const device = await deviceModel.getDevice(deviceId);
+const deviceIdHash = await calculateIdHashOfObj({
+  $type$: 'Device',
+  owner: device.owner,
+  name: device.name
+}) as SHA256IdHash<Device>;
+
+room.devices = [...room.devices, deviceIdHash];
+```
+
+### ❌ INCORRECT: Storing Plain Device IDs
+
+```typescript
+// DON'T DO THIS!
+room.devices = [...room.devices, deviceId];  // Wrong! This is a plain string
+```
+
+### ✅ CORRECT: Loading Devices from Rooms
+
+```typescript
+// HierarchicalDeviceList.loadHierarchy
+for (const deviceIdHash of room.devices) {
+  const device = await getObject<Device>(deviceIdHash as unknown as SHA256Hash<Device>);
+  const runtimeDevice = await deviceModel.getRuntimeDevice(device.deviceId);
+  // Use merged data
 }
 ```
 
-### Get All Devices
-```typescript
-// Get all devices (owned and discovered)
-const devices = await deviceModel.getDevices();
+### ❌ INCORRECT: Using Hash as Device ID
 
-// Filter owned devices
-const ownedDevices = devices.filter(d => 
-  d.owner === currentPersonId
-);
+```typescript
+// DON'T DO THIS!
+for (const deviceIdHash of room.devices) {
+  const device = deviceModel.getDevice(deviceIdHash);  // Wrong! Hash ≠ deviceId
+}
 ```
 
-### Update Device Settings
+### ✅ CORRECT: Persisting Device Ownership
+
 ```typescript
-// Update device settings
-await deviceModel.updateDeviceSettings(deviceId, {
-  displayName: 'Living Room Light',
-  autoConnect: true,
-  notifications: false
+// DeviceDiscoveryModel.registerDeviceOwner
+const deviceModel = DeviceModel.getInstance();
+await deviceModel.persistDeviceOwnership(deviceId, ownerPersonId);
+```
+
+### ❌ INCORRECT: Using AsyncStorage
+
+```typescript
+// DON'T DO THIS!
+await AsyncStorage.setItem('device_' + deviceId, JSON.stringify(device));
+```
+
+## Testing Checklist
+
+- [ ] Device discovered via UDP/BTLE appears in device list
+- [ ] "Take Ownership" initiates VC-Exchange protocol
+- [ ] Device persisted as ONE.core versioned object after claim
+- [ ] DeviceSettings created with correct forDevice reference
+- [ ] DeviceList updated with deviceIdHash
+- [ ] Room assignment stores deviceIdHash not plain deviceId
+- [ ] HierarchicalDeviceList loads devices correctly from rooms
+- [ ] Device shows correct organisationPath ("Org - Dept - Room")
+- [ ] Removing device from room works correctly
+- [ ] Multiple rooms can contain same device
+- [ ] Runtime state (online/connected) merges with stored data
+- [ ] LED control works for ESP32 devices after authentication
+- [ ] Device persists across app restarts
+- [ ] Room assignments persist across app restarts
+
+## File Locations
+
+| Component | File Path | Key Lines |
+|-----------|-----------|-----------|
+| Device Discovery | `src/models/network/DeviceDiscoveryModel.ts` | 1619, 1889 |
+| Device Persistence | `src/models/device/DeviceModel.ts` | 413-514 |
+| Room Assignment | `src/models/OrganisationModel.ts` | 390-621 |
+| Device Display | `src/components/devices/HierarchicalDeviceList.tsx` | 281-331 |
+| Device UI Item | `src/components/devices/DeviceItem.tsx` | 169-194 |
+| Room Assignment Screen | `app/(screens)/devices/room-assignment.tsx` | 87-114 |
+| ESP32 Protocol | `src/models/network/ESP32ConnectionManager.ts` | - |
+
+## Debugging Tips
+
+### Check Device Ownership Status
+```typescript
+const deviceModel = DeviceModel.getInstance();
+const device = await deviceModel.getDevice(deviceId);
+console.log('Device owner:', device?.owner);
+console.log('Has credential:', device?.hasValidCredential);
+```
+
+### Calculate Device ID Hash Manually
+```typescript
+const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+const hash = await calculateIdHashOfObj({
+  $type$: 'Device',
+  owner: device.owner,
+  name: device.name
 });
+console.log('Device ID Hash:', hash);
 ```
 
-### Remove Device Ownership
+### Check Room Device References
 ```typescript
-// Remove device ownership
-await deviceModel.removeDeviceOwnership(deviceId);
+const room = await getObject<Room>(roomHash);
+console.log('Room devices:', room.devices);
+// Should see: ['sha256:abc123...', 'sha256:def456...']
+// NOT: ['esp32-abc123', 'esp32-def456']
 ```
 
-## Troubleshooting
-
-### Device Not Appearing
-1. Check discovery is enabled in settings
-2. Verify device is broadcasting on correct port
-3. Check network connectivity
-4. Review discovery logs
-
-### Ownership Claim Fails
-1. Verify device supports VC exchange
-2. Check credential generation logs
-3. Ensure device firmware is updated
-4. Try manual credential flash via UI
-
-### Settings Not Persisting
-1. Ensure using DeviceModel, not settings service
-2. Check ONE object storage is initialized
-3. Verify proper permissions for storage
-4. Review DeviceModel initialization logs
+### Verify Device in Room
+```typescript
+const organisationModel = OrganisationModel.getInstance();
+const path = await organisationModel.getDeviceOrganisationPath(deviceId);
+console.log('Device location:', path);
+// Should see: "My Organisation - Engineering - Lab A"
+```
 
 ## Related Documentation
 
-- [Network Architecture](docs/network.md) - Network layer details
-- [CHUM Protocol](docs/chum.md) - Message synchronization
-- [ONE Platform](CLAUDE.md) - Platform architecture
-- [Device Discovery](src/models/network/discovery/README.md) - Discovery protocol details
+- [CLAUDE.md](./CLAUDE.md) - Main project documentation
+- [ONE Platform Docs](https://github.com/refinio/one) - Core platform concepts
+- [Device Types](./src/models/network/deviceTypes.ts) - Device type definitions
+- [Object Interfaces](./src/@OneObjectInterfaces.d.ts) - ONE.core object schemas
+
+---
+
+**Last Updated**: 2025-10-18  
+**Maintainer**: uvc.one team

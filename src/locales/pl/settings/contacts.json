@@ -1,0 +1,9 @@
+{
+  "title": "Kontakty",
+  "syncDeviceContacts": "Synchronizuj kontakty urządzenia",
+  "syncDescription": "Importuj kontakty z książki adresowej urządzenia",
+  "permissionDenied": "Odmówiono dostępu do kontaktów",
+  "syncSuccess": "Pomyślnie zaimportowano {{count}} kontaktów",
+  "syncError": "Błąd podczas synchronizacji kontaktów",
+  "noLeuteModel": "System kontaktów jest niedostępny"
+}

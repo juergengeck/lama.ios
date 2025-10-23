@@ -29,6 +29,15 @@ export enum AppUsageEventType {
   SETTING_CHANGED = 'SETTING_CHANGED'
 }
 
+// Device event types
+export enum DeviceEventType {
+  DEVICE_DISCOVERED = 'DEVICE_DISCOVERED',
+  DEVICE_OWNERSHIP_CLAIMED = 'DEVICE_OWNERSHIP_CLAIMED',
+  DEVICE_OWNERSHIP_RELEASED = 'DEVICE_OWNERSHIP_RELEASED',
+  DEVICE_LED_ON = 'DEVICE_LED_ON',
+  DEVICE_LED_OFF = 'DEVICE_LED_OFF'
+}
+
 interface AppJournalContext {
   channelManager: any;
   journalChannelId: string;
@@ -177,6 +186,48 @@ export async function createAppUsageJournalEntry(
 }
 
 /**
+ * Create a device event journal entry
+ */
+export async function createDeviceEventJournalEntry(
+  eventType: DeviceEventType,
+  data: Record<string, any> = {}
+): Promise<void> {
+  queueJournalEntry('usage', eventType, data);
+}
+
+/**
+ * Retrieve journal entries from the channel
+ */
+export async function getJournalEntries(limit?: number): Promise<JournalEntry[]> {
+  if (!appJournalContext) {
+    console.warn('[AppJournal] Not initialized, cannot retrieve entries');
+    return [];
+  }
+
+  try {
+    const { channelManager, journalChannelId, personId } = appJournalContext;
+
+    // Use ChannelManager's getObjectsWithType to retrieve journal entries
+    const objectDataList = await channelManager.getObjectsWithType('JournalEntry', {
+      channelId: journalChannelId,
+      owner: personId,
+      count: limit,
+      orderBy: 2 // Order.Descending - newest first
+    });
+
+    console.log(`[AppJournal] Retrieved ${objectDataList.length} journal entries from channel`);
+
+    // Extract the actual JournalEntry objects from the ObjectData wrapper
+    const journalEntries: JournalEntry[] = objectDataList.map(objData => objData.data);
+
+    return journalEntries;
+  } catch (error) {
+    console.error('[AppJournal] Error retrieving journal entries:', error);
+    return [];
+  }
+}
+
+/**
  * Clear the app journal context during logout/reset
  */
 export function clearAppJournalContext(): void {
@@ -269,6 +320,67 @@ export async function logSettingChange(settingName: string, oldValue: any, newVa
     settingName,
     oldValue,
     newValue
+  });
+}
+
+/**
+ * Log device discovery
+ */
+export async function logDeviceDiscovered(deviceId: string, deviceData: Record<string, any>): Promise<void> {
+  await createDeviceEventJournalEntry(DeviceEventType.DEVICE_DISCOVERED, {
+    deviceId,
+    deviceType: deviceData.deviceType,
+    address: deviceData.address,
+    port: deviceData.port,
+    name: deviceData.name
+  });
+}
+
+/**
+ * Log device ownership claimed
+ */
+export async function logDeviceOwnershipClaimed(deviceId: string, deviceData: Record<string, any>): Promise<void> {
+  await createDeviceEventJournalEntry(DeviceEventType.DEVICE_OWNERSHIP_CLAIMED, {
+    deviceId,
+    deviceType: deviceData.deviceType,
+    address: deviceData.address,
+    name: deviceData.name
+  });
+}
+
+/**
+ * Log device ownership released
+ */
+export async function logDeviceOwnershipReleased(deviceId: string, deviceData: Record<string, any>): Promise<void> {
+  await createDeviceEventJournalEntry(DeviceEventType.DEVICE_OWNERSHIP_RELEASED, {
+    deviceId,
+    deviceType: deviceData.deviceType,
+    address: deviceData.address,
+    name: deviceData.name
+  });
+}
+
+/**
+ * Log LED turned on
+ */
+export async function logDeviceLEDOn(deviceId: string, deviceData: Record<string, any>): Promise<void> {
+  await createDeviceEventJournalEntry(DeviceEventType.DEVICE_LED_ON, {
+    deviceId,
+    deviceType: deviceData.deviceType,
+    address: deviceData.address,
+    name: deviceData.name
+  });
+}
+
+/**
+ * Log LED turned off
+ */
+export async function logDeviceLEDOff(deviceId: string, deviceData: Record<string, any>): Promise<void> {
+  await createDeviceEventJournalEntry(DeviceEventType.DEVICE_LED_OFF, {
+    deviceId,
+    deviceType: deviceData.deviceType,
+    address: deviceData.address,
+    name: deviceData.name
   });
 }
 

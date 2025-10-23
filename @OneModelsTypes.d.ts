@@ -12,6 +12,16 @@ import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel';
 declare module '@OneObjectInterfaces' {
     interface OneUnversionedObjectInterfaces {
         OEvent: OEvent;
+        JournalEntry: JournalEntry;
+    }
+
+    interface JournalEntry {
+        $type$: 'JournalEntry';
+        id: string;
+        timestamp: number;
+        type: string;
+        data: Record<string, any>;
+        userId?: string;
     }
 }
 

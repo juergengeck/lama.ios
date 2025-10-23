@@ -358,6 +358,31 @@ export async function createInstance(): Promise<MultiUser> {
     // when we have user context and are ready to start networking
     
     // Create auth instance using standard MultiUser (fixed upstream)
+    console.log('[Initialization] Creating MultiUser with', ALL_RECIPES.length, 'custom recipes');
+
+    // Debug: Check if OrganisationRegistry recipe exists and is valid
+    const orgRegistryRecipe = ALL_RECIPES.find(r => r.name === 'OrganisationRegistry');
+    console.log('[Initialization] OrganisationRegistry recipe found:', !!orgRegistryRecipe);
+    if (orgRegistryRecipe) {
+      console.log('[Initialization] OrganisationRegistry recipe:', JSON.stringify(orgRegistryRecipe, null, 2));
+    }
+
+    // Check all org-related recipes
+    const orgRecipes = ALL_RECIPES.filter(r => r.name && r.name.toLowerCase().includes('organ'));
+    console.log('[Initialization] Found', orgRecipes.length, 'organisation-related recipes:', orgRecipes.map(r => r.name));
+
+    // Compare with Organisation recipe (which works)
+    const orgRecipe = ALL_RECIPES.find(r => r.name === 'Organisation');
+    if (orgRecipe) {
+      console.log('[Initialization] Organisation recipe (working):', JSON.stringify(orgRecipe, null, 2));
+    }
+
+    // Compare with Device recipe (which works)
+    const deviceRecipe = ALL_RECIPES.find(r => r.name === 'Device');
+    if (deviceRecipe) {
+      console.log('[Initialization] Device recipe (working):', JSON.stringify(deviceRecipe, null, 2));
+    }
+
     authInstance = new MultiUser({
       directory: APP_CONFIG.name,
       recipes: [
@@ -373,7 +398,30 @@ export async function createInstance(): Promise<MultiUser> {
         ['AIMetadata', new Set(['filename'])]
       ]) as unknown as Map<keyof OneVersionedObjectInterfaces, Set<string>>
     });
-    
+
+    // CRITICAL: Explicitly register organizational recipes to runtime
+    // MultiUser passes recipes to the instance but they may not be immediately available in runtime
+    const { OrganisationRegistryRecipe, OrganisationRecipe, DepartmentRecipe, RoomRecipe } = await import('../recipes/OrganisationalRecipes');
+    console.log('[Initialization] Explicitly registering organizational recipes to runtime...');
+    addRecipeToRuntime(OrganisationRecipe);
+    addRecipeToRuntime(DepartmentRecipe);
+    addRecipeToRuntime(RoomRecipe);
+    addRecipeToRuntime(OrganisationRegistryRecipe); // Register this last since it depends on Organisation
+
+    // Verify registration
+    const orgRegistryRegistered = hasRecipe('OrganisationRegistry');
+    const orgRegistered = hasRecipe('Organisation');
+    console.log('[Initialization] Recipe registration check:', {
+      OrganisationRegistry: orgRegistryRegistered,
+      Organisation: orgRegistered,
+      Department: hasRecipe('Department'),
+      Room: hasRecipe('Room')
+    });
+
+    if (!orgRegistryRegistered) {
+      console.error('[Initialization] ❌ OrganisationRegistry recipe failed to register!');
+    }
+
     // Attach handlers once - only the first time we create the instance
     await attachAuthHandlers(authInstance);
     return authInstance;
@@ -565,8 +613,6 @@ export async function initModel(auth?: MultiUser, secret?: string): Promise<AppM
   if (!instanceId) {
     throw new Error('Instance ID hash not available after login');
   }
-
-  // Recipes are already registered via MultiUser constructor - no need to duplicate
 
   const storageOptions: InitStorageOptions = {
     instanceIdHash: instanceId,

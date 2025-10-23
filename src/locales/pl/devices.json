@@ -1,0 +1,57 @@
+{
+  "devices": {
+    "title": "Lista urządzeń",
+    "discoveryActive": "Wykrywanie aktywne",
+    "discoveryInactive": "Wykrywanie nieaktywne",
+    "startingDiscovery": "Uruchamianie wykrywania...",
+    "stoppingDiscovery": "Zatrzymywanie wykrywania...",
+    "discoveryProtocols": "Protokoły wykrywania",
+    "searchPlaceholder": "Szukaj urządzeń",
+    "allDevices": "Wszystkie urządzenia",
+    "online": "Online",
+    "offline": "Offline",
+    "neverSeen": "Nigdy",
+    "lastSeen": "Ostatnio widziane",
+    "noDevicesFound": "Nie znaleziono urządzeń",
+    "noMatchingDevices": "Brak urządzeń pasujących do wyszukiwania",
+    "discoveringDevices": "Wyszukiwanie urządzeń...",
+    "enableDiscovery": "Włącz wykrywanie",
+    "error": {
+      "title": "Błąd urządzenia",
+      "toggleEnabled": "Nie udało się przełączyć urządzenia",
+      "remove": "Nie udało się usunąć urządzenia",
+      "toggleDiscovery": "Nie udało się przełączyć wykrywania",
+      "ledToggleFailed": "Nie udało się przełączyć LED",
+      "btleToggleFailed": "Nie udało się przełączyć wykrywania Bluetooth"
+    },
+    "remove": {
+      "title": "Usuń urządzenie",
+      "confirm": "Czy na pewno chcesz usunąć {{name}}?"
+    },
+    "connect": {
+      "title": "Połącz z urządzeniem",
+      "inProgress": "Łączenie z {{name}}..."
+    },
+    "details": {
+      "title": "Szczegóły urządzenia"
+    },
+    "credential": {
+      "title": "Dane uwierzytelniające urządzenia",
+      "confirm": "Wysłać dane uwierzytelniające do {{name}}?"
+    },
+    "owner": "Właściciel",
+    "type": "Typ",
+    "removeOwnership": {
+      "title": "Usuń własność",
+      "confirm": "Usunąć własność z {{name}}?",
+      "success": "Własność usunięta. Urządzenie zostanie zrestartowane."
+    },
+    "success": {
+      "title": "Sukces"
+    },
+    "warning": {
+      "title": "Ostrzeżenie",
+      "deviceNoResponse": "{{name}} nie odpowiedziało na polecenie usunięcia własności. Urządzenie może nadal być wyświetlane jako posiadane, dopóki nie przetworzy polecenia."
+    }
+  }
+} 

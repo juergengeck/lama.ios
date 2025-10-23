@@ -1,0 +1,82 @@
+{
+  "title": "Чат",
+  "newTopic": "Новий чат",
+  "topicName": "Назва чату",
+  "noTopics": "Поки немає чатів",
+  "participantCount": "{{count}} учасників",
+  "participantCount_one": "{{count}} учасник",
+  "participants": "Учасники",
+  "loading": "Завантаження чатів...",
+  "groupInfo": "Інформація про групу",
+  "contactInfo": "Інформація про контакт",
+  "conversationDetails": "Деталі розмови",
+  "addParticipant": "Додати учасника",
+  "mediaDocsLinks": "Медіа, документи та посилання",
+  "notifications": "Сповіщення",
+  "notificationsOn": "Увімкнено",
+  "encryption": "Шифрування",
+  "messagesEncrypted": "Повідомлення захищені наскрізним шифруванням",
+  "leaveGroup": "Покинути групу",
+  "selectContact": "Виберіть контакт",
+  "createGroupChat": "Створити груповий чат",
+  "selectedParticipants": "Вибрані учасники",
+  "selectContacts": "Виберіть контакти",
+  "create": "Створити",
+  "you": "Ви",
+  "currentUser": "Поточний користувач",
+  "topics": {
+    "loading": "Завантаження теми...",
+    "error": "Помилка завантаження теми",
+    "loadingPhases": {
+      "entering": "Вхід у кімнату теми...",
+      "loadingInfo": "Завантаження інформації про тему...",
+      "initializingAI": "Ініціалізація AI-асистента...",
+      "loadingModel": "Завантаження мовної моделі...",
+      "calculatingHash": "Обчислення хешу моделі...",
+      "ensuringLoaded": "Перевірка завантаження моделі...",
+      "connecting": "Підключення до служби чату...",
+      "finalizing": "Завершення налаштування..."
+    }
+  },
+  "error": {
+    "failed": "Не вдалося завантажити чати",
+    "unauthorized": "Будь ласка, увійдіть для доступу до чату",
+    "modelsNotAvailable": "Необхідні моделі недоступні"
+  },
+  "input": {
+    "placeholder": "Введіть повідомлення...",
+    "send": "Надіслати",
+    "chooseImage": "Вибрати зображення",
+    "takePhoto": "Зробити фото",
+    "chooseFile": "Вибрати файл"
+  },
+  "ai": {
+    "status": {
+      "connected": "AI підключено",
+      "connecting": "Підключення AI...",
+      "disconnected": "AI відключено"
+    },
+    "models": {
+      "local": "Локальний AI",
+      "cloud": "Хмарний AI"
+    }
+  },
+  "home": {
+    "topics": {
+      "title": "Теми",
+      "loading": "Завантаження тем",
+      "inviteContact": "Запросити контакт"
+    },
+    "journal": {
+      "title": "Останні записи журналу",
+      "addEntry": "Додати запис"
+    }
+  },
+  "topicList": {
+    "searchPlaceholder": "Пошук розмов",
+    "preparingModel": "Підготовка моделі...",
+    "noMessages": "Поки немає повідомлень",
+    "participant": "учасник",
+    "participants": "учасників"
+  }
+}

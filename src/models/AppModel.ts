@@ -81,10 +81,10 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     public transportManager: TransportManager;
     public deviceDiscoveryModel?: DeviceDiscoveryModel;
     public deviceModel?: DeviceModel;
-    
-    // Organisation management
-    public organisationModel?: OrganisationModel;
-    
+
+    // Organisation management (lazy-loaded to avoid recipe timing issues)
+    private _organisationModel?: OrganisationModel;
+
     private isInitialized = false;
 
     constructor(options: AppModelOptions) {
@@ -135,6 +135,23 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         this.addTransition('shutdown', 'ShuttingDown', 'Uninitialised');
 
         console.log("[AppModel] Constructor: Basic setup complete.");
+    }
+
+    /**
+     * Lazy getter for OrganisationModel
+     * Initializes on first access to avoid recipe timing issues during app startup
+     */
+    public get organisationModel(): OrganisationModel {
+        if (!this._organisationModel) {
+            console.log('[AppModel] Lazy-initializing OrganisationModel...');
+            this._organisationModel = new OrganisationModel();
+            // Init asynchronously without blocking
+            this._organisationModel.init().catch(error => {
+                console.error('[AppModel] Failed to initialize OrganisationModel:', error);
+                this._organisationModel = undefined; // Clear on error
+            });
+        }
+        return this._organisationModel;
     }
 
     /**
@@ -190,11 +207,8 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             this.deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
             // DeviceDiscoveryModel will be fully configured later in initModel() after TrustModel is available
 
-            // Initialize OrganisationModel
-            const orgStartTime = Date.now();
-            this.organisationModel = new OrganisationModel(this._channelManager);
-            await this.organisationModel.init();
-            console.log(`[PERF] OrganisationModel.init: ${Date.now() - orgStartTime}ms`);
+            // OrganisationModel initialization is now lazy-loaded via getter
+            // This avoids recipe registration timing issues during app startup
             
             // Create system topics
             const systemTopicsStartTime = Date.now();
@@ -292,11 +306,11 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
         }
         
         // Stop organisation model if it exists
-        if (this.organisationModel) {
+        if (this._organisationModel) {
             console.log('[AppModel] Stopping Organisation Model...');
             try {
                 // Just clear the reference, no specific shutdown needed
-                this.organisationModel = undefined;
+                this._organisationModel = undefined;
             } catch (error) {
                 console.error('[AppModel] Error clearing Organisation Model:', error);
             }

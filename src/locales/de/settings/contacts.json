@@ -1,0 +1,9 @@
+{
+  "title": "Kontakte",
+  "syncDeviceContacts": "Gerätekontakte synchronisieren",
+  "syncDescription": "Kontakte aus dem Adressbuch Ihres Geräts importieren",
+  "permissionDenied": "Die Berechtigung für den Zugriff auf Kontakte wurde verweigert",
+  "syncSuccess": "{{count}} Kontakte erfolgreich importiert",
+  "syncError": "Fehler beim Synchronisieren der Kontakte",
+  "noLeuteModel": "Kontaktsystem ist nicht verfügbar"
+}

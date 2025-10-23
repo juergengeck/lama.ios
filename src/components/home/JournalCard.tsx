@@ -3,6 +3,8 @@ import { View, StyleSheet, TouchableOpacity } from 'react-native';
 import { Text, IconButton, useTheme } from 'react-native-paper';
 import { router } from 'expo-router';
 import { useTheme as useAppTheme } from '@src/providers/app/AppTheme';
+import { useTranslation } from 'react-i18next';
+import { Namespaces } from '@src/i18n/namespaces';
 import type { JournalEntry } from '@OneObjectInterfaces';
 import { ActionButton } from '@src/components/common/ActionButton';
 
@@ -10,6 +12,7 @@ import { ActionButton } from '@src/components/common/ActionButton';
  * Component for displaying recent journal entries in a collapsible card on the home screen
  */
 export function JournalCard() {
+  const { t } = useTranslation(Namespaces.CHAT);
   const [expanded, setExpanded] = useState(true);
   const theme = useTheme();
   const { styles: themedStyles } = useAppTheme();
@@ -27,7 +30,9 @@ export function JournalCard() {
   return (
     <View style={themedStyles.collapsibleSection}>
       <TouchableOpacity onPress={() => setExpanded(!expanded)} style={themedStyles.collapsibleHeader}>
-        <Text style={themedStyles.collapsibleHeaderText}>Recent Journal Entries</Text>
+        <Text style={themedStyles.collapsibleHeaderText}>
+          {t('home.journal.title', { defaultValue: 'Recent Journal Entries' })}
+        </Text>
         <IconButton
           icon={expanded ? 'chevron-up' : 'chevron-down'}
           onPress={() => setExpanded(!expanded)}
@@ -39,7 +44,7 @@ export function JournalCard() {
         <View style={themedStyles.collapsibleContent}>
           {entries.length === 0 ? (
             <ActionButton
-              title="Add Entry"
+              title={t('home.journal.addEntry', { defaultValue: 'Add Entry' })}
               onPress={handleAddEntry}
             />
           ) : (
@@ -67,7 +72,7 @@ export function JournalCard() {
                 </TouchableOpacity>
               ))}
               <ActionButton
-                title="Add Entry"
+                title={t('home.journal.addEntry', { defaultValue: 'Add Entry' })}
                 onPress={handleAddEntry}
               />
             </View>

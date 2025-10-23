@@ -1,0 +1,65 @@
+{
+  "title": "Dane zdrowotne",
+  "appleHealth": {
+    "title": "Apple Health",
+    "enable": "Włącz Apple Health",
+    "sync": "Synchronizuj dane zdrowotne z Apple Health",
+    "permissions": "Uprawnienia",
+    "permissionsCount": "{{count}} z {{total}} włączonych"
+  },
+  "devices": {
+    "title": "Urządzenia zdrowotne",
+    "addNew": "Dodaj nowe urządzenie",
+    "connected": "Połączone",
+    "disconnected": "Rozłączone",
+    "battery": "Bateria: {{level}}%",
+    "noDevices": "Brak podłączonych urządzeń"
+  },
+  "sync": {
+    "title": "Ustawienia synchronizacji",
+    "autoSync": "Automatyczna synchronizacja",
+    "autoSyncDescription": "Automatycznie synchronizuj dane zdrowotne",
+    "interval": "Interwał synchronizacji",
+    "hourly": "co godzinę",
+    "daily": "codziennie",
+    "weekly": "co tydzień",
+    "manual": "ręcznie",
+    "syncNow": "Synchronizuj teraz",
+    "syncing": "Synchronizowanie...",
+    "lastSync": "Ostatnia synchronizacja: {{time}}"
+  },
+  "dataManagement": {
+    "title": "Zarządzanie danymi",
+    "export": "Eksportuj dane zdrowotne",
+    "exportDescription": "Wyeksportuj swoje dane zdrowotne jako FHIR",
+    "privacy": "Ustawienia prywatności",
+    "privacyDescription": "Kontroluj udostępnianie danych zdrowotnych"
+  },
+  "permissions": {
+    "title": "Uprawnienia zdrowotne",
+    "grantAll": "Przyznaj wszystkie",
+    "denyAll": "Odmów wszystkich",
+    "vitals": "Parametry życiowe",
+    "activity": "Aktywność",
+    "body": "Pomiary ciała",
+    "nutrition": "Odżywianie",
+    "sleep": "Sen",
+    "heartRate": "Tętno",
+    "steps": "Kroki",
+    "bloodOxygen": "Tlen we krwi",
+    "sleepAnalysis": "Analiza snu",
+    "bodyWeight": "Masa ciała"
+  },
+  "success": {
+    "permissionsGranted": "Uprawnienia zdrowotne przyznane pomyślnie",
+    "syncComplete": "Synchronizacja zakończona pomyślnie",
+    "deviceConnected": "Urządzenie połączone pomyślnie",
+    "dataExported": "Dane zdrowotne wyeksportowane pomyślnie"
+  },
+  "error": {
+    "permissionsFailed": "Nie udało się przyznać uprawnień",
+    "syncFailed": "Synchronizacja nie powiodła się",
+    "deviceConnectionFailed": "Nie udało się połączyć urządzenia",
+    "exportFailed": "Nie udało się wyeksportować danych zdrowotnych"
+  }
+}

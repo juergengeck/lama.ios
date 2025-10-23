@@ -1,0 +1,50 @@
+{
+  "title": "Zadania",
+  "noTasks": "Brak dostępnych zadań",
+  "loading": "Ładowanie zadań...",
+  "error": "Błąd podczas ładowania zadań",
+  "create": {
+    "title": "Utwórz zadanie",
+    "button": "Nowe zadanie"
+  },
+  "edit": {
+    "title": "Edytuj zadanie",
+    "button": "Edytuj"
+  },
+  "delete": {
+    "title": "Usuń zadanie",
+    "button": "Usuń",
+    "confirm": "Czy na pewno chcesz usunąć to zadanie?",
+    "success": "Zadanie usunięte pomyślnie"
+  },
+  "fields": {
+    "title": {
+      "label": "Tytuł",
+      "placeholder": "Wprowadź tytuł zadania"
+    },
+    "description": {
+      "label": "Opis",
+      "placeholder": "Wprowadź opis zadania"
+    },
+    "dueDate": {
+      "label": "Termin wykonania",
+      "placeholder": "Wybierz termin wykonania"
+    },
+    "priority": {
+      "label": "Priorytet",
+      "options": {
+        "low": "Niski",
+        "medium": "Średni",
+        "high": "Wysoki"
+      }
+    },
+    "status": {
+      "label": "Status",
+      "options": {
+        "pending": "Oczekujące",
+        "inProgress": "W trakcie",
+        "completed": "Zakończone"
+      }
+    }
+  }
+} 

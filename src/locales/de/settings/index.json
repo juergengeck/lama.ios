@@ -1,0 +1,31 @@
+{
+  "title": "Einstellungen",
+  "welcome": "Willkommen",
+  "organisations": {
+    "title": "Organisationen",
+    "create": "Organisation erstellen",
+    "createDescription": "Organisieren Sie Ihre Geräte in Gruppen"
+  },
+  "health": {
+    "title": "Gesundheit",
+    "description": "Apple Health und Geräteintegrationen"
+  },
+  "network": {
+    "title": "Netzwerk",
+    "description": "Verbindungs- und Erkennungseinstellungen"
+  },
+  "user": {
+    "title": "Konto"
+  },
+  "resetTitle": "Konto zurücksetzen",
+  "resetMessage": "Dadurch werden alle Ihre Daten gelöscht. Zur Bestätigung geben Sie bitte die PIN ein: {{pin}}",
+  "resetInProgress": "Setze App-Daten zurück...",
+  "resetComplete": "Bitte schließen und starten Sie die App neu, um das Zurücksetzen abzuschließen.",
+  "resetFailed": "Zurücksetzen fehlgeschlagen. Bitte versuchen Sie es erneut.",
+  "wrongPin": "Falsche PIN",
+  "resetPin": {
+    "title": "Zurücksetzen bestätigen",
+    "enterPinMessage": "Bitte geben Sie die oben angezeigte PIN ein",
+    "enterPin": "PIN eingeben"
+  }
+}

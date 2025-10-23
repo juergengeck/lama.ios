@@ -65,7 +65,7 @@ export default function ScreensLayout() {
                             fontWeight: '600',
                         },
                         headerShadowVisible: false,
-                        headerBackVisible: true,
+                        headerBackVisible: false,
                         contentStyle: {
                             backgroundColor: theme.colors.background,
                         },
@@ -85,7 +85,7 @@ export default function ScreensLayout() {
                     <Stack.Screen
                         name="settings"
                         options={{
-                            headerTitle: t('settings:settings.title'),
+                            headerTitle: t('settings:index:title', { defaultValue: 'Settings' }),
                         }}
                     />
                     

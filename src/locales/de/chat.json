@@ -24,6 +24,20 @@
   "create": "Erstellen",
   "you": "Du",
   "currentUser": "Aktueller Benutzer",
+  "topics": {
+    "loading": "Thema wird geladen...",
+    "error": "Fehler beim Laden des Themas",
+    "loadingPhases": {
+      "entering": "Themenraum wird betreten...",
+      "loadingInfo": "Themeninformationen werden geladen...",
+      "initializingAI": "KI-Assistent wird initialisiert...",
+      "loadingModel": "Sprachmodell wird geladen...",
+      "calculatingHash": "Modell-Hash wird berechnet...",
+      "ensuringLoaded": "Modell wird sichergestellt...",
+      "connecting": "Verbindung zum Chat-Dienst wird hergestellt...",
+      "finalizing": "Setup wird abgeschlossen..."
+    }
+  },
   "error": {
     "failed": "Fehler beim Laden der Chats",
     "unauthorized": "Bitte melden Sie sich an, um den Chat zu nutzen",
@@ -31,7 +45,10 @@
   },
   "input": {
     "placeholder": "Nachricht eingeben...",
-    "send": "Senden"
+    "send": "Senden",
+    "chooseImage": "Bild auswählen",
+    "takePhoto": "Foto aufnehmen",
+    "chooseFile": "Datei auswählen"
   },
   "ai": {
     "status": {
@@ -43,5 +60,23 @@
       "local": "Lokale KI",
       "cloud": "Cloud KI"
     }
+  },
+  "home": {
+    "topics": {
+      "title": "Themen",
+      "loading": "Themen werden geladen",
+      "inviteContact": "Kontakt einladen"
+    },
+    "journal": {
+      "title": "Letzte Journaleinträge",
+      "addEntry": "Eintrag hinzufügen"
+    }
+  },
+  "topicList": {
+    "searchPlaceholder": "Gespräche durchsuchen",
+    "preparingModel": "Modell wird vorbereitet...",
+    "noMessages": "Noch keine Nachrichten",
+    "participant": "Teilnehmer",
+    "participants": "Teilnehmer"
   }
 } 

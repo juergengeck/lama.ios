@@ -1,0 +1,94 @@
+{
+  "app": {
+    "name": "Lama",
+    "tagline": "Twój osobisty asystent"
+  },
+  "common": {
+    "back": "Wstecz",
+    "cancel": "Anuluj",
+    "confirm": "Potwierdź",
+    "save": "Zapisz",
+    "delete": "Usuń",
+    "edit": "Edytuj",
+    "loading": "Ładowanie...",
+    "loadingData": "Ładowanie danych...",
+    "retry": "Spróbuj ponownie",
+    "search": "Szukaj",
+    "settings": "Ustawienia",
+    "submit": "Wyślij",
+    "next": "Dalej",
+    "previous": "Wstecz",
+    "success": "Sukces",
+    "error": "Błąd",
+    "ok": "OK"
+  },
+  "errors": {
+    "generic": "Coś poszło nie tak",
+    "network": "Błąd sieci",
+    "unauthorized": "Nie masz autoryzacji",
+    "notFound": "Nie znaleziono"
+  },
+  "status": {
+    "connecting": "Łączenie...",
+    "connected": "Połączono",
+    "disconnected": "Rozłączono",
+    "redirecting": "Przekierowywanie..."
+  },
+  "actions": {
+    "backToHome": "Powrót do strony głównej",
+    "backToChat": "Powrót do czatu",
+    "seeAll": "Zobacz wszystko"
+  },
+  "buttons": {
+    "submit": "Wyślij",
+    "cancel": "Anuluj",
+    "save": "Zapisz",
+    "delete": "Usuń",
+    "edit": "Edytuj",
+    "close": "Zamknij",
+    "back": "Wstecz",
+    "next": "Dalej",
+    "finish": "Zakończ",
+    "import": "Importuj"
+  },
+  "messages": {
+    "loading": "Ładowanie...",
+    "error": "Wystąpił błąd",
+    "success": "Operacja udana",
+    "confirmDelete": "Czy na pewno chcesz to usunąć?",
+    "required": "To pole jest wymagane",
+    "invalidInput": "Nieprawidłowe dane"
+  },
+  "dates": {
+    "today": "Dziś",
+    "yesterday": "Wczoraj",
+    "tomorrow": "Jutro"
+  },
+  "screens": {
+    "journal": {
+      "title": "Dziennik",
+      "tab": "Dziennik",
+      "noEntries": "Jeszcze brak wpisów",
+      "loading": "Ładowanie dziennika...",
+      "notAuthenticated": "Zaloguj się, aby wyświetlić swój dziennik"
+    },
+    "settings": {
+      "title": "Ustawienia",
+      "tab": "Ustawienia"
+    }
+  },
+  "validation": {
+    "required": "To pole jest wymagane",
+    "minLength": "Musi mieć co najmniej {{length}} znaków",
+    "maxLength": "Nie może mieć więcej niż {{length}} znaków",
+    "email": "Musi być prawidłowym adresem e-mail",
+    "match": "Pola muszą się zgadzać"
+  },
+  "success": {
+    "title": "Sukces",
+    "saved": "Zapisano pomyślnie",
+    "deleted": "Usunięto pomyślnie",
+    "created": "Utworzono pomyślnie",
+    "updated": "Zaktualizowano pomyślnie"
+  }
+} 

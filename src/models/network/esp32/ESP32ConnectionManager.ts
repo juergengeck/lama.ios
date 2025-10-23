@@ -25,6 +25,7 @@ import { createCryptoApiFromDefaultKeys, getDefaultKeys } from '@refinio/one.cor
 import { DeviceDiscoveryModel } from '../DeviceDiscoveryModel';
 import { convertToMicrodata } from '@src/utils/microdataHelpers';
 import type { LEDControlCommand } from '@src/types/device-control-recipes';
+import { logDeviceLEDOn, logDeviceLEDOff } from '@src/utils/appJournal';
 
 const debug = Debug('one:esp32:connection');
 
@@ -392,61 +393,71 @@ export class ESP32ConnectionManager {
       console.log(`[ESP32ConnectionManager] Initiating QUIC-VC handshake with ${deviceId} at ${address}:${quicvcPort}`);
       debug(`Initiating QUIC-VC handshake for ${deviceId} at ${address}:${quicvcPort}`);
       
-      // Set up event listeners for QUIC-VC connection events
-      let authenticationCompleted = false;
-      let isDeviceUnclaimed = false;
-      
-      // Listen for successful connection establishment
-      const connectionListener = (connectedDeviceId: string, vcInfo: any) => {
-        if (connectedDeviceId === deviceId) {
-          console.log(`[ESP32ConnectionManager] QUIC-VC connection established with ${deviceId}`);
-          authenticationCompleted = true;
-          
-          // Update device state
-          const device = this.connectedDevices.get(deviceId);
-          if (device) {
-            device.isAuthenticated = true;
-            device.vcInfo = vcInfo;
-            this.emitDeviceAuthenticated(device);
-          }
-        }
-      };
-      
-      // Listen for connection errors
-      const errorListener = (errorDeviceId: string, error: Error) => {
-        if (errorDeviceId === deviceId) {
-          console.error(`[ESP32ConnectionManager] QUIC-VC connection error for ${deviceId}:`, error);
-          authenticationCompleted = true;
-          
-          // Check if device is unclaimed
-          if (error.message.includes('unclaimed') || error.message.includes('no_owner')) {
-            isDeviceUnclaimed = true;
-            this.onDeviceUnclaimed.emit(deviceId, 'Device is unclaimed');
-          } else {
-            this.onAuthenticationFailed.emit(deviceId, error.message);
-          }
-        }
-      };
-      
-      const connectionUnsubscribe = this.quicVCManager.onConnectionEstablished.listen(connectionListener);
-      const errorUnsubscribe = this.quicVCManager.onError.listen(errorListener);
-      
       // Initiate QUIC-VC handshake with app credential
       const appCredential = await this.createAppCredential();
       await this.quicVCManager.initiateHandshake(deviceId, address, quicvcPort, appCredential);
-      
-      // Set timeout for authentication
-      setTimeout(() => {
-        connectionUnsubscribe();
-        errorUnsubscribe();
-        
-        if (!authenticationCompleted) {
-          console.warn(`[ESP32ConnectionManager] QUIC-VC authentication timeout for device ${deviceId}`);
-          this.onAuthenticationFailed.emit(deviceId, 'QUIC-VC authentication timeout');
-        }
-      }, 10000); // 10 second timeout
-      
-      return true;
+
+      // Wait for authentication to complete or timeout
+      return new Promise<boolean>((resolve) => {
+        let resolved = false;
+
+        const cleanup = (unsubscribe1: () => void, unsubscribe2: () => void, timer: NodeJS.Timeout) => {
+          if (!resolved) {
+            resolved = true;
+            unsubscribe1();
+            unsubscribe2();
+            clearTimeout(timer);
+          }
+        };
+
+        // Listen for successful connection establishment
+        const connectionListener = (connectedDeviceId: string, vcInfo: any) => {
+          if (connectedDeviceId === deviceId && !resolved) {
+            console.log(`[ESP32ConnectionManager] QUIC-VC connection established with ${deviceId}`);
+
+            // Update device state
+            const device = this.connectedDevices.get(deviceId);
+            if (device) {
+              device.isAuthenticated = true;
+              device.vcInfo = vcInfo;
+              this.emitDeviceAuthenticated(device);
+            }
+
+            cleanup(connectionUnsubscribe, errorUnsubscribe, timeout);
+            resolve(true);
+          }
+        };
+
+        // Listen for connection errors
+        const errorListener = (errorDeviceId: string, error: Error) => {
+          if (errorDeviceId === deviceId && !resolved) {
+            console.error(`[ESP32ConnectionManager] QUIC-VC connection error for ${deviceId}:`, error);
+
+            // Check if device is unclaimed
+            if (error.message.includes('unclaimed') || error.message.includes('no_owner')) {
+              this.onDeviceUnclaimed.emit(deviceId, 'Device is unclaimed');
+            } else {
+              this.onAuthenticationFailed.emit(deviceId, error.message);
+            }
+
+            cleanup(connectionUnsubscribe, errorUnsubscribe, timeout);
+            resolve(false);
+          }
+        };
+
+        const connectionUnsubscribe = this.quicVCManager.onConnectionEstablished.listen(connectionListener);
+        const errorUnsubscribe = this.quicVCManager.onError.listen(errorListener);
+
+        // Set timeout for authentication
+        const timeout = setTimeout(() => {
+          if (!resolved) {
+            console.warn(`[ESP32ConnectionManager] QUIC-VC authentication timeout for device ${deviceId}`);
+            this.onAuthenticationFailed.emit(deviceId, 'QUIC-VC authentication timeout');
+            cleanup(connectionUnsubscribe, errorUnsubscribe, timeout);
+            resolve(false);
+          }
+        }, 10000); // 10 second timeout
+      });
     } catch (error) {
       console.error(`[ESP32ConnectionManager] Failed to initiate QUIC-VC authentication with ${deviceId}:`, error);
       debug(`Failed to initiate QUIC-VC authentication with ${deviceId}:`, error);
@@ -481,6 +492,7 @@ export class ESP32ConnectionManager {
       const credStart = Date.now();
       const ownershipCredential = await this.createOwnershipCredential(deviceId);
       console.log(`[ESP32ConnectionManager] [T+${Date.now() - claimStart}ms] Created signed ownership credential for device ${deviceId} (took ${Date.now() - credStart}ms)`);
+      console.log(`[ESP32ConnectionManager] Ownership credential subject ID: ${ownershipCredential.credentialSubject.id}`);
 
       // Establish QUIC-VC connection first, then send ownership credential over it
       console.log(`[ESP32ConnectionManager] [T+${Date.now() - claimStart}ms] Establishing QUIC-VC connection with ${deviceId}`);
@@ -500,11 +512,12 @@ export class ESP32ConnectionManager {
             authUnsubscribe();
             closedUnsubscribe();
             clearTimeout(timeout);
-            // Keep device in pendingClaims for 2 more seconds to ignore stale discovery broadcasts
+            // Keep device in pendingClaims for 5 seconds to ignore stale discovery broadcasts
+            // ESP32 discovery task needs time to stop after receiving ownership credential
             setTimeout(() => {
               this.pendingClaims.delete(deviceId);
               console.log(`[ESP32ConnectionManager] Removed ${deviceId} from pendingClaims - accepting discovery broadcasts again`);
-            }, 2000);
+            }, 5000);
             resolve(true);
           }
         };
@@ -759,7 +772,11 @@ export class ESP32ConnectionManager {
         frame[0] = 0x08; // STREAM frame type
         frame[1] = 0x03; // Stream ID 3 as varint (single byte for values < 64)
         frame.set(microdataBytes, 2); // Microdata HTML starts at byte 2
-        
+
+        console.log(`[ESP32ConnectionManager] Constructed STREAM frame (first 20 bytes):`,
+          Array.from(frame.slice(0, Math.min(20, frame.length))).map(b => '0x' + b.toString(16).padStart(2, '0')).join(' '));
+        console.log(`[ESP32ConnectionManager] Frame type: 0x${frame[0].toString(16)}, Stream ID: ${frame[1]}, Data length: ${microdataBytes.length}`);
+
         // Send through QuicVCConnectionManager
         await this.quicVCManager.sendProtectedFrame?.(deviceId, frame);
         
@@ -923,19 +940,25 @@ export class ESP32ConnectionManager {
     // Check if we are the owner
     if (ownerPersonId === this.ownPersonId) {
       debug(`We are the owner of ESP32 device ${deviceId}. Full control enabled.`);
-      
-      // Persist device ownership when we authenticate a device we own
-      // This ensures owned devices are recovered after app restart
-      try {
-        // Use dynamic import to avoid circular dependency
-        const { DeviceDiscoveryModel } = await import('../DeviceDiscoveryModel');
-        const discoveryModel = DeviceDiscoveryModel.getInstance();
-        await discoveryModel.registerDeviceOwner(deviceId, ownerPersonId);
-        console.log(`[ESP32ConnectionManager] Persisted ownership for device ${deviceId}`);
-      } catch (error) {
-        console.error(`[ESP32ConnectionManager] Failed to persist device ownership:`, error);
+
+      // Only persist ownership if this is NOT an initial claim operation
+      // For initial claims, we wait for provisioning_ack which confirms NVS save succeeded
+      if (!this.pendingClaims.has(deviceId)) {
+        // This is re-authentication of an already-owned device
+        // Safe to persist since device already has ownership in its NVS
+        try {
+          // Use dynamic import to avoid circular dependency
+          const { DeviceDiscoveryModel } = await import('../DeviceDiscoveryModel');
+          const discoveryModel = DeviceDiscoveryModel.getInstance();
+          await discoveryModel.registerDeviceOwner(deviceId, ownerPersonId);
+          console.log(`[ESP32ConnectionManager] Persisted ownership for device ${deviceId} (re-authentication)`);
+        } catch (error) {
+          console.error(`[ESP32ConnectionManager] Failed to persist device ownership:`, error);
+        }
+      } else {
+        console.log(`[ESP32ConnectionManager] Skipping ownership persistence for ${deviceId} - waiting for provisioning_ack`);
       }
-      
+
       // For ESP32 devices, we use simple UDP messaging instead of full QUIC
       // The VC exchange has already authenticated the device
       debug(`ESP32 device ${deviceId} ready for UDP-based commands`);
@@ -1027,7 +1050,7 @@ export class ESP32ConnectionManager {
         const ownerId = message.owner || message.owner_id; // Support both field names
 
         debug(`Received provisioning acknowledgment for device ${deviceId}, owner: ${ownerId}`);
-        
+
         // Update device in our connected devices map IMMEDIATELY
         let device = this.connectedDevices.get(deviceId);
         if (!device) {
@@ -1051,10 +1074,10 @@ export class ESP32ConnectionManager {
           device.isAuthenticated = true;
           debug(`Updated device ${deviceId} with owner ${ownerId}`);
         }
-        
+
         // Emit device authenticated event IMMEDIATELY to trigger UI updates
         this.emitDeviceAuthenticated(device);
-        
+
         // Do discovery model updates in parallel, not blocking the UI update
         Promise.resolve().then(async () => {
           try {
@@ -1064,9 +1087,12 @@ export class ESP32ConnectionManager {
               // Do these operations in parallel for speed
               await Promise.all([
                 discoveryModel.trackDeviceActivity(deviceId, 'provisioning_ack'),
+                // CRITICAL: This is the ONLY place where ownership is persisted for initial claims
+                // The ESP32 has confirmed it successfully saved ownership to NVS flash
                 discoveryModel.registerDeviceOwner(deviceId, ownerId)
               ]);
-              
+
+              console.log(`[ESP32ConnectionManager] ✅ Persisted ownership for ${deviceId} after provisioning_ack confirmation`);
               debug(`Registered device owner in discovery model`);
               
               // The device has just confirmed ownership via provisioning_ack

@@ -3,6 +3,9 @@
     "title": "Geräteliste",
     "discoveryActive": "Geräteerkennung aktiv",
     "discoveryInactive": "Geräteerkennung inaktiv",
+    "startingDiscovery": "Geräteerkennung wird gestartet...",
+    "stoppingDiscovery": "Geräteerkennung wird gestoppt...",
+    "discoveryProtocols": "Erkennungsprotokolle",
     "searchPlaceholder": "Geräte suchen",
     "allDevices": "Alle Geräte",
     "online": "Online",
@@ -18,7 +21,8 @@
       "toggleEnabled": "Gerätestatus konnte nicht geändert werden",
       "remove": "Gerät konnte nicht entfernt werden",
       "toggleDiscovery": "Geräteerkennung konnte nicht umgeschaltet werden",
-      "ledToggleFailed": "LED konnte nicht umgeschaltet werden"
+      "ledToggleFailed": "LED konnte nicht umgeschaltet werden",
+      "btleToggleFailed": "Bluetooth-Erkennung konnte nicht umgeschaltet werden"
     },
     "remove": {
       "title": "Gerät entfernen",
@@ -30,6 +34,20 @@
     },
     "details": {
       "title": "Gerätedetails"
+    },
+    "credential": {
+      "title": "Gerät authentifizieren",
+      "confirm": "Anmeldedaten an {{name}} senden?"
+    },
+    "owner": "Eigentümer",
+    "type": "Typ",
+    "removeOwnership": {
+      "title": "Eigentümerschaft entfernen",
+      "confirm": "Eigentümerschaft von {{name}} entfernen?",
+      "success": "Eigentümerschaft entfernt. Das Gerät wird neu gestartet."
+    },
+    "success": {
+      "title": "Erfolg"
     },
     "warning": {
       "title": "Warnung",

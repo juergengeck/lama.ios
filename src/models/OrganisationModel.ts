@@ -1,11 +1,10 @@
 import { StateMachine } from '@refinio/one.models/lib/misc/StateMachine.js';
+import { OEvent } from '@refinio/one.models/lib/misc/OEvent.js';
 import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
-import { storeUnversionedObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
-import type { Organisation, Department, Room } from '@OneObjectInterfaces';
-import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
+import { storeVersionedObject, getObjectByIdHash } from '@refinio/one.core/lib/storage-versioned-objects.js';
+import { getObjectWithType } from '@refinio/one.core/lib/storage-unversioned-objects.js';
+import type { OrganisationRegistry, Organisation, Department, Room } from '@OneObjectInterfaces';
 import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
-
-const ORGANISATIONS_CHANNEL_NAME = 'organisations-registry';
 
 // Define state and event types for consistency with AppModel pattern
 export type OrganisationModelState = 'Uninitialised' | 'Initialising' | 'Initialised';
@@ -13,33 +12,34 @@ export type OrganisationModelEvent = 'init' | 'ready' | 'error';
 
 /**
  * Model for managing organizations, departments, and rooms
- * Uses ONE.core channels to store and query organizational structure
+ * Maintains a root list of organisations and traverses the object graph
  */
 export default class OrganisationModel extends StateMachine<OrganisationModelState, OrganisationModelEvent> {
-  private channelManager: ChannelManager;
-  private organisationsChannelId?: string;
-  private channelOwner?: SHA256IdHash;
+  private registryHash?: SHA256Hash<OrganisationRegistry>;
+  private organisationIds: Set<SHA256IdHash<Organisation>> = new Set();
 
-  constructor(channelManager: ChannelManager) {
+  // Events for UI updates
+  public readonly onDeviceAssigned = new OEvent<(deviceId: string, roomHash: SHA256Hash) => void>();
+  public readonly onDeviceRemoved = new OEvent<(deviceId: string, roomHash: SHA256Hash) => void>();
+
+  constructor() {
     super();
-    
+
     // Set up states properly following AppModel pattern
     this.addState('Uninitialised');
     this.addState('Initialising');
     this.addState('Initialised');
     this.setInitialState('Uninitialised');
-    
+
     // Set up events
     this.addEvent('init');
     this.addEvent('ready');
     this.addEvent('error');
-    
+
     // Set up transitions
     this.addTransition('init', 'Uninitialised', 'Initialising');
     this.addTransition('ready', 'Initialising', 'Initialised');
     this.addTransition('error', 'Initialising', 'Uninitialised');
-    
-    this.channelManager = channelManager;
   }
 
   async init(): Promise<void> {
@@ -52,37 +52,47 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
     this.triggerEvent('init'); // Uninitialised -> Initialising
 
     try {
-      // Wait for channel manager to be ready
-      if (!this.channelManager) {
-        throw new Error('ChannelManager not provided');
+      // Check if recipes are available
+      const { hasRecipe, getKnownTypes } = await import('@refinio/one.core/lib/object-recipes.js');
+      const hasOrgRegistry = hasRecipe('OrganisationRegistry');
+      console.log('[OrganisationModel] OrganisationRegistry recipe available:', hasOrgRegistry);
+      if (!hasOrgRegistry) {
+        console.error('[OrganisationModel] OrganisationRegistry recipe NOT registered - this should not happen!');
+        // List all registered recipes for debugging
+        const knownTypes = getKnownTypes();
+        console.log('[OrganisationModel] 📋 Total registered recipes:', knownTypes.length);
+        console.log('[OrganisationModel] 📋 All registered recipe types:', knownTypes.sort().join(', '));
+
+        // Check for similar names
+        const orgRelated = knownTypes.filter(t => t.toLowerCase().includes('organ'));
+        console.log('[OrganisationModel] 🔍 Organisation-related types:', orgRelated);
       }
-      
-      console.log('[OrganisationModel] Creating/getting organisations channel...');
-      // Create or get the organisations channel
-      const owner = await getInstanceOwnerIdHash();
-      if (!owner) {
-        throw new Error('Could not get instance owner ID');
-      }
-      this.channelOwner = owner; // Store for later use in postToChannel
-      console.log('[OrganisationModel] Owner for channel:', owner);
-      
-      // Use the channel name directly as the channel ID (like appJournal does)
-      this.organisationsChannelId = ORGANISATIONS_CHANNEL_NAME;
-      
+
+      const owner = getInstanceOwnerIdHash();
+
+      // Calculate the registry idHash based on owner (ID field)
+      const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+      const registryIdObject = {
+        $type$: 'OrganisationRegistry' as const,
+        owner
+      };
+      const registryIdHash = await calculateIdHashOfObj(registryIdObject) as SHA256IdHash<OrganisationRegistry>;
+
+      // Try to load existing registry
       try {
-        // Create the channel
-        await this.channelManager.createChannel(this.organisationsChannelId, owner);
-        console.log('[OrganisationModel] Channel created successfully:', this.organisationsChannelId);
-      } catch (channelError) {
-        if (!channelError.message?.includes('already exists')) {
-          console.error('[OrganisationModel] Error creating channel:', channelError);
-          throw channelError;
+        const versionedRegistry = await getObjectByIdHash<OrganisationRegistry>(registryIdHash);
+        if (versionedRegistry?.obj) {
+          this.registryHash = versionedRegistry.hash;
+          this.organisationIds = new Set(versionedRegistry.obj.organisations || []);
+          console.log('[OrganisationModel] Loaded registry with', this.organisationIds.size, 'organisations');
         }
-        console.log('[OrganisationModel] Channel already exists:', this.organisationsChannelId);
+      } catch (error) {
+        // Registry doesn't exist yet - create it
+        console.log('[OrganisationModel] No existing registry, creating new one');
+        await this.saveRegistry();
       }
-      
-      console.log('[OrganisationModel] ✅ Initialized with channel ID:', this.organisationsChannelId);
-      
+
+      console.log('[OrganisationModel] ✅ Initialized');
       this.triggerEvent('ready'); // Initialising -> Initialised
     } catch (error) {
       console.error('[OrganisationModel] ❌ Failed to initialize:', error);
@@ -92,9 +102,24 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
   }
 
   /**
-   * Create a new organization and store it in the channel
+   * Save the registry to storage
    */
-  async createOrganisation(name: string, description?: string, owner?: SHA256IdHash): Promise<SHA256Hash> {
+  private async saveRegistry(): Promise<void> {
+    const registry: OrganisationRegistry = {
+      $type$: 'OrganisationRegistry',
+      owner: getInstanceOwnerIdHash(),
+      organisations: Array.from(this.organisationIds)
+    };
+
+    const result = await storeVersionedObject(registry);
+    this.registryHash = result.hash;
+    console.log('[OrganisationModel] Saved registry with', this.organisationIds.size, 'organisations');
+  }
+
+  /**
+   * Create a new organization
+   */
+  async createOrganisation(name: string, description?: string, owner?: SHA256IdHash): Promise<SHA256IdHash> {
     if (this.currentState !== 'Initialised') {
       throw new Error('OrganisationModel not initialized');
     }
@@ -106,98 +131,66 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
       owner: owner || getInstanceOwnerIdHash(),
       created: Date.now(),
       modified: Date.now(),
-      departments: [],
-      settings: {}
+      departments: []
     };
 
-    const result = await storeUnversionedObject(organisation);
-    
-    // Post to channel so we can query it later
-    if (this.organisationsChannelId && this.channelOwner) {
-      console.log('[OrganisationModel] About to post to channel:', {
-        channelId: this.organisationsChannelId,
-        channelIdType: typeof this.organisationsChannelId,
-        expectedChannelId: ORGANISATIONS_CHANNEL_NAME,
-        hash: result.hash,
-        owner: this.channelOwner
-      });
-      await this.channelManager.postToChannel(this.organisationsChannelId, result.hash, this.channelOwner);
-    }
-    
-    console.log('[OrganisationModel] Created organisation:', name, 'with hash:', result.hash);
-    return result.hash;
+    const result = await storeVersionedObject(organisation);
+
+    // Add to registry
+    this.organisationIds.add(result.idHash);
+    await this.saveRegistry();
+
+    console.log('[OrganisationModel] Created organisation:', name, 'with idHash:', result.idHash);
+    return result.idHash;
   }
 
   /**
-   * Get all organizations from the channel with their hashes
+   * Get all organizations (latest versions)
    */
-  async getAllOrganisations(): Promise<Array<{ hash: SHA256Hash; organisation: Organisation }>> {
-    console.log('[OrganisationModel] getAllOrganisations called, state:', this.currentState, 'channelId:', this.organisationsChannelId);
-    
+  async getAllOrganisations(): Promise<Array<{ hash: SHA256Hash; idHash: SHA256IdHash; organisation: Organisation }>> {
     if (this.currentState !== 'Initialised') {
       console.warn('[OrganisationModel] Not initialized, current state:', this.currentState);
       return [];
     }
-    
-    if (!this.organisationsChannelId) {
-      console.warn('[OrganisationModel] No channel ID available');
-      return [];
+
+    const orgsWithHashes: Array<{ hash: SHA256Hash; idHash: SHA256IdHash; organisation: Organisation }> = [];
+
+    // Read each organisation from storage by idHash (gets latest version)
+    for (const idHash of this.organisationIds) {
+      try {
+        const versionedOrg = await getObjectByIdHash<Organisation>(idHash);
+        if (versionedOrg?.obj) {
+          orgsWithHashes.push({
+            hash: versionedOrg.hash,
+            idHash: versionedOrg.idHash,
+            organisation: versionedOrg.obj
+          });
+        }
+      } catch (error) {
+        console.warn('[OrganisationModel] Failed to load organisation:', idHash, error);
+      }
     }
 
-    try {
-      console.log('[OrganisationModel] Querying organisations from channel...');
-      // Use getObjects instead of getObjectsWithType
-      const results = await this.channelManager.getObjects({ 
-        channelId: this.organisationsChannelId,
-        type: 'Organisation'
-      });
-      
-      console.log('[OrganisationModel] Found', results?.length || 0, 'organisations');
-      
-      if (results && results.length > 0) {
-        console.log('[OrganisationModel] First result keys:', Object.keys(results[0]));
-        console.log('[OrganisationModel] First result data:', typeof results[0].data, results[0].dataHash);
-      }
-      
-      // getObjects returns channel entries with data field containing the hash
-      const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-      
-      const orgsWithHashes = [];
-      for (const entry of results || []) {
-        try {
-          // The data field contains the hash of the actual object
-          const orgHash = entry.dataHash || entry.data;
-          const org = await getObject<Organisation>(orgHash);
-          
-          if (org && org.$type$ === 'Organisation') {
-            orgsWithHashes.push({
-              hash: orgHash,
-              organisation: org
-            });
-          }
-        } catch (error) {
-          console.warn('[OrganisationModel] Error loading organisation:', error);
-        }
-      }
-      
-      console.log('[OrganisationModel] Loaded', orgsWithHashes.length, 'organisations');
-      return orgsWithHashes;
-    } catch (error) {
-      console.error('[OrganisationModel] ❌ Error getting organisations:', error);
-      return [];
-    }
+    console.log('[OrganisationModel] Loaded', orgsWithHashes.length, 'organisations');
+    return orgsWithHashes;
   }
 
   /**
    * Create a department within an organization
    */
   async createDepartment(
-    organisationHash: SHA256Hash,
+    organisationIdHash: SHA256IdHash,
     name: string,
     description?: string
-  ): Promise<SHA256Hash> {
+  ): Promise<SHA256IdHash> {
     if (this.currentState !== 'Initialised') {
       throw new Error('OrganisationModel not initialized');
+    }
+
+    // Get the parent organisation
+    const versionedOrg = await getObjectByIdHash<Organisation>(organisationIdHash);
+    if (!versionedOrg?.obj) {
+      throw new Error('Organisation not found');
     }
 
     const department: Department = {
@@ -205,77 +198,72 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
       name,
       description,
       owner: getInstanceOwnerIdHash(),
-      organisation: organisationHash,
+      organisation: organisationIdHash,
       created: Date.now(),
       modified: Date.now(),
-      rooms: [],
-      settings: {}
+      rooms: []
     };
 
-    const deptResult = await storeUnversionedObject(department);
-    
-    // Post the department to channel
-    if (this.organisationsChannelId && this.channelOwner) {
-      await this.channelManager.postToChannel(this.organisationsChannelId, deptResult.hash, this.channelOwner);
-    }
-    
-    console.log('[OrganisationModel] Created department:', name);
-    return deptResult.hash;
+    const deptResult = await storeVersionedObject(department);
+
+    // Add department to organisation's departments array
+    const org = versionedOrg.obj;
+    const updatedOrg: Organisation = {
+      ...org,
+      modified: Date.now(),
+      departments: [...(org.departments || []), deptResult.idHash]
+    };
+
+    await storeVersionedObject(updatedOrg);
+
+    console.log('[OrganisationModel] Created department:', name, 'with idHash:', deptResult.idHash);
+    return deptResult.idHash;
   }
 
   /**
-   * Get all departments across all organizations with their hashes
+   * Get all departments by traversing from organizations
    */
-  async getAllDepartments(): Promise<Array<{ hash: SHA256Hash; department: Department }>> {
-    console.log('[OrganisationModel] getAllDepartments called, state:', this.currentState);
-    
-    if (this.currentState !== 'Initialised' || !this.organisationsChannelId) {
+  async getAllDepartments(): Promise<Array<{ hash: SHA256Hash; idHash: SHA256IdHash; department: Department }>> {
+    if (this.currentState !== 'Initialised') {
       console.warn('[OrganisationModel] Not ready for departments query');
       return [];
     }
 
-    try {
-      const results = await this.channelManager.getObjects({
-        channelId: this.organisationsChannelId,
-        type: 'Department'
-      });
-      
-      console.log('[OrganisationModel] Found', results?.length || 0, 'departments');
-      
-      // getObjects returns channel entries with data field containing the hash
-      const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-      
-      const deptsWithHashes = [];
-      for (const entry of results || []) {
+    const deptsWithHashes: Array<{ hash: SHA256Hash; idHash: SHA256IdHash; department: Department }> = [];
+
+    // Get all organisations and traverse to departments
+    const orgs = await this.getAllOrganisations();
+
+    for (const { organisation } of orgs) {
+      if (!organisation.departments) continue;
+
+      for (const deptIdHash of organisation.departments) {
         try {
-          const deptHash = entry.dataHash || entry.data;
-          const dept = await getObject<Department>(deptHash);
-          
-          if (dept && dept.$type$ === 'Department') {
+          const versionedDept = await getObjectByIdHash<Department>(deptIdHash);
+          if (versionedDept?.obj) {
             deptsWithHashes.push({
-              hash: deptHash,
-              department: dept
+              hash: versionedDept.hash,
+              idHash: versionedDept.idHash,
+              department: versionedDept.obj
             });
           }
         } catch (error) {
-          console.warn('[OrganisationModel] Error loading department:', error);
+          console.warn('[OrganisationModel] Failed to load department:', deptIdHash, error);
         }
       }
-      
-      return deptsWithHashes;
-    } catch (error) {
-      console.error('[OrganisationModel] ❌ Error getting departments:', error);
-      return [];
     }
+
+    console.log('[OrganisationModel] Loaded', deptsWithHashes.length, 'departments');
+    return deptsWithHashes;
   }
 
   /**
-   * Get a specific organization by hash
+   * Get a specific organization by idHash
    */
-  private async getOrganisation(hash: SHA256Hash): Promise<Organisation | null> {
+  private async getOrganisation(idHash: SHA256IdHash): Promise<Organisation | null> {
     try {
-      const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-      return await getObject<Organisation>(hash);
+      const versionedOrg = await getObjectByIdHash<Organisation>(idHash);
+      return versionedOrg?.obj || null;
     } catch (error) {
       console.error('[OrganisationModel] Error getting organisation:', error);
       return null;
@@ -286,12 +274,18 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
    * Create a room within a department
    */
   async createRoom(
-    departmentHash: SHA256Hash,
+    departmentIdHash: SHA256IdHash,
     name: string,
     description?: string
-  ): Promise<SHA256Hash> {
+  ): Promise<SHA256IdHash> {
     if (this.currentState !== 'Initialised') {
       throw new Error('OrganisationModel not initialized');
+    }
+
+    // Get the parent department
+    const versionedDept = await getObjectByIdHash<Department>(departmentIdHash);
+    if (!versionedDept?.obj) {
+      throw new Error('Department not found');
     }
 
     const room: Room = {
@@ -299,89 +293,63 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
       name,
       description,
       owner: getInstanceOwnerIdHash(),
-      department: departmentHash,
+      department: departmentIdHash,
       created: Date.now(),
       modified: Date.now(),
-      devices: [],
-      settings: {}
+      devices: []
     };
 
-    const roomResult = await storeUnversionedObject(room);
-    
-    // Post the room to channel
-    if (this.organisationsChannelId && this.channelOwner) {
-      await this.channelManager.postToChannel(this.organisationsChannelId, roomResult.hash, this.channelOwner);
-    }
-    
-    console.log('[OrganisationModel] Created room:', name);
-    return roomResult.hash;
+    const roomResult = await storeVersionedObject(room);
+
+    // Add room to department's rooms array
+    const dept = versionedDept.obj;
+    const updatedDept: Department = {
+      ...dept,
+      modified: Date.now(),
+      rooms: [...(dept.rooms || []), roomResult.idHash]
+    };
+
+    await storeVersionedObject(updatedDept);
+
+    console.log('[OrganisationModel] Created room:', name, 'with idHash:', roomResult.idHash);
+    return roomResult.idHash;
   }
 
   /**
-   * Get all rooms across all departments with their hashes
+   * Get all rooms by traversing from departments
    */
-  async getAllRooms(): Promise<Array<{ hash: SHA256Hash; room: Room }>> {
-    console.log('[OrganisationModel] getAllRooms called, state:', this.currentState);
-
-    if (this.currentState !== 'Initialised' || !this.organisationsChannelId) {
+  async getAllRooms(): Promise<Array<{ hash: SHA256Hash; idHash: SHA256IdHash; room: Room }>> {
+    if (this.currentState !== 'Initialised') {
       console.warn('[OrganisationModel] Not ready for rooms query');
       return [];
     }
 
-    try {
-      const results = await this.channelManager.getObjects({
-        channelId: this.organisationsChannelId,
-        type: 'Room'
-      });
+    const roomsWithHashes: Array<{ hash: SHA256Hash; idHash: SHA256IdHash; room: Room }> = [];
 
-      console.log('[OrganisationModel] Found', results?.length || 0, 'rooms from channel');
+    // Get all departments and traverse to rooms
+    const depts = await this.getAllDepartments();
 
-      // getObjects returns channel entries with data field containing the hash
-      const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
+    for (const { department } of depts) {
+      if (!department.rooms) continue;
 
-      const roomsWithHashes = [];
-      const seenRooms = new Map<string, { hash: SHA256Hash; room: Room; timestamp: number }>();
-
-      for (const entry of results || []) {
+      for (const roomIdHash of department.rooms) {
         try {
-          const roomHash = entry.dataHash || entry.data;
-          const room = await getObject<Room>(roomHash);
-
-          if (room && room.$type$ === 'Room') {
-            console.log('[OrganisationModel] Loaded room:', room.name, 'department:', room.department);
-
-            // Use name+department as unique key (or add a unique ID field to Room if needed)
-            const uniqueKey = `${room.name}|${room.department}`;
-
-            // Keep only the most recent version (highest modified timestamp)
-            const existing = seenRooms.get(uniqueKey);
-            if (!existing || room.modified > existing.timestamp) {
-              seenRooms.set(uniqueKey, {
-                hash: roomHash,
-                room: room,
-                timestamp: room.modified
-              });
-            }
+          const versionedRoom = await getObjectByIdHash<Room>(roomIdHash);
+          if (versionedRoom?.obj) {
+            roomsWithHashes.push({
+              hash: versionedRoom.hash,
+              idHash: versionedRoom.idHash,
+              room: versionedRoom.obj
+            });
           }
         } catch (error) {
-          console.warn('[OrganisationModel] Error loading room:', error);
+          console.warn('[OrganisationModel] Failed to load room:', roomIdHash, error);
         }
       }
-
-      // Convert map to array
-      for (const entry of seenRooms.values()) {
-        roomsWithHashes.push({
-          hash: entry.hash,
-          room: entry.room
-        });
-      }
-
-      console.log('[OrganisationModel] Returning', roomsWithHashes.length, 'unique rooms (deduplicated from', results?.length || 0, 'channel entries)');
-      return roomsWithHashes;
-    } catch (error) {
-      console.error('[OrganisationModel] ❌ Error getting rooms:', error);
-      return [];
     }
+
+    console.log('[OrganisationModel] Loaded', roomsWithHashes.length, 'rooms');
+    return roomsWithHashes;
   }
 
   /**
@@ -392,29 +360,141 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
       throw new Error('OrganisationModel not initialized');
     }
 
-    const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-    const room = await getObject<Room>(roomHash);
-    
+    console.log('[OrganisationModel] addDeviceToRoom called - roomHash:', roomHash, 'deviceId:', deviceId);
+
+    // Get the room using getObjectWithType (takes content hash) not getObjectByIdHash (takes idHash)
+    // getAllRooms() returns content hashes (dataHash), not identity hashes (idHash)
+    const room = await getObjectWithType(roomHash, 'Room') as Room;
+
+    console.log('[OrganisationModel] Room retrieved:', room ? room.name : 'NOT FOUND');
+    console.log('[OrganisationModel] Room object:', JSON.stringify(room, null, 2));
+
     if (!room || room.$type$ !== 'Room') {
+      console.error('[OrganisationModel] ❌ Room not found for hash:', roomHash);
       throw new Error('Room not found');
     }
 
-    // Add device to room if not already present
-    const devices = room.devices || [];
-    if (!devices.includes(deviceId)) {
-      room.devices = [...devices, deviceId];
-      room.modified = Date.now();
-      
-      // Store updated room
-      const updatedResult = await storeUnversionedObject(room);
-      
-      // Post update to channel
-      if (this.organisationsChannelId && this.channelOwner) {
-        await this.channelManager.postToChannel(this.organisationsChannelId, updatedResult.hash, this.channelOwner);
-      }
-      
-      console.log('[OrganisationModel] Added device', deviceId, 'to room', room.name);
+    if (!room.department) {
+      console.error('[OrganisationModel] ❌ Room missing department field:', roomHash);
+      throw new Error('Room missing department field');
     }
+
+    // Get the Device ONE.core object from DeviceModel
+    const { DeviceModel } = await import('./device/DeviceModel');
+    const deviceModel = DeviceModel.getInstance();
+
+    if (!deviceModel || !deviceModel.isInitialized()) {
+      throw new Error('DeviceModel not initialized');
+    }
+
+    // Get the device to ensure it exists and get its idHash
+    const device = await deviceModel.getDevice(deviceId);
+    if (!device) {
+      throw new Error(`Device ${deviceId} not found in DeviceModel`);
+    }
+
+    // Device is already a versioned object, so we can use its idHash directly
+    // The Device ID is based on: owner + name (see DeviceRecipe)
+    const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+    const deviceIdObject = {
+      $type$: 'Device',
+      owner: device.owner,
+      name: device.name
+    } as const;
+    const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash;
+
+    console.log('[OrganisationModel] Adding device to room:', {
+      deviceId,
+      deviceIdHash,
+      deviceOwner: device.owner,
+      deviceName: device.name,
+      roomName: room.name,
+      roomHash
+    });
+
+    // Add device idHash to room if not already present
+    const devices = room.devices || [];
+
+    // Check if device is already in room
+    if (devices.includes(deviceIdHash)) {
+      console.log('[OrganisationModel] Device', deviceId, 'already in room', room.name);
+
+      // Verify the device can actually be loaded by this idHash
+      try {
+        const testLoad = await getObjectByIdHash(deviceIdHash);
+        if (!testLoad || !testLoad.obj) {
+          console.warn('[OrganisationModel] Device idHash exists in room but cannot be loaded - removing and re-adding');
+          // Remove broken reference and re-add below
+          const filteredDevices = devices.filter(id => id !== deviceIdHash);
+          const cleanedRoom: Room = {
+            $type$: 'Room',
+            name: room.name,
+            ...(room.description !== undefined && { description: room.description }),
+            owner: room.owner,
+            department: room.department,
+            created: room.created,
+            modified: Date.now(),
+            devices: [...filteredDevices, deviceIdHash]
+          };
+          await storeVersionedObject(cleanedRoom);
+          console.log('[OrganisationModel] ✅ Cleaned and re-added device', deviceId, 'to room', room.name);
+          this.onDeviceAssigned.emit(deviceId, roomHash);
+          return;
+        }
+      } catch (err) {
+        console.error('[OrganisationModel] Error verifying device in room:', err);
+      }
+
+      // Device is valid, emit event anyway for UI refresh
+      this.onDeviceAssigned.emit(deviceId, roomHash);
+      return;
+    }
+
+    // Create updated room object (new version)
+    const updatedRoom: Room = {
+      $type$: 'Room',
+      name: room.name,
+      ...(room.description !== undefined && { description: room.description }),
+      owner: room.owner,
+      department: room.department,
+      created: room.created,
+      modified: Date.now(),
+      devices: [...devices, deviceIdHash]
+    };
+
+    // Store new version of the room
+    const updatedResult = await storeVersionedObject(updatedRoom);
+    console.log('[OrganisationModel] Created new room version with hash:', updatedResult.hash);
+    console.log('[OrganisationModel] ✅ Added device', deviceId, '(idHash:', deviceIdHash, ') to room', room.name);
+
+    // Issue organizational ownership credential
+    try {
+      // Get organisation and department hashes
+      const departmentObj = await getObjectWithType(room.department, 'Department');
+      if (!departmentObj) {
+        throw new Error('Department not found');
+      }
+
+      const organisationIdHash = (departmentObj as any).organisation as SHA256Hash;
+      const departmentIdHash = room.department;
+      const roomIdHash = updatedResult.idHash as SHA256IdHash;
+
+      // Issue the credential documenting ownership and organizational assignment
+      await deviceModel.issueOrganizationalOwnershipCredential(
+        deviceId,
+        organisationIdHash,
+        departmentIdHash,
+        roomIdHash
+      );
+
+      console.log('[OrganisationModel] ✅ Issued organizational ownership credential for device', deviceId);
+    } catch (error) {
+      console.error('[OrganisationModel] ❌ Failed to issue organizational ownership credential:', error);
+      // Don't fail the room assignment if credential issuance fails
+    }
+
+    // Emit event for UI refresh
+    this.onDeviceAssigned.emit(deviceId, roomHash);
   }
 
   /**
@@ -425,27 +505,66 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
       throw new Error('OrganisationModel not initialized');
     }
 
-    const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-    const room = await getObject<Room>(roomHash);
-    
+    // Get the room using getObjectWithType (for versioned objects)
+    const room = await getObjectWithType(roomHash, 'Room') as Room;
+
     if (!room || room.$type$ !== 'Room') {
       throw new Error('Room not found');
     }
 
-    // Remove device from room
-    if (room.devices && room.devices.includes(deviceId)) {
-      room.devices = room.devices.filter(id => id !== deviceId);
-      room.modified = Date.now();
-      
-      // Store updated room
-      const updatedResult = await storeUnversionedObject(room);
-      
-      // Post update to channel
-      if (this.organisationsChannelId && this.channelOwner) {
-        await this.channelManager.postToChannel(this.organisationsChannelId, updatedResult.hash, this.channelOwner);
-      }
-      
-      console.log('[OrganisationModel] Removed device', deviceId, 'from room', room.name);
+    if (!room.department) {
+      throw new Error('Room missing department field');
+    }
+
+    // Get the Device ONE.core object from DeviceModel
+    const { DeviceModel } = await import('./device/DeviceModel');
+    const deviceModel = DeviceModel.getInstance();
+
+    if (!deviceModel || !deviceModel.isInitialized()) {
+      throw new Error('DeviceModel not initialized');
+    }
+
+    // Get the device to get its idHash
+    const device = await deviceModel.getDevice(deviceId);
+    if (!device) {
+      console.warn('[OrganisationModel] Device', deviceId, 'not found in DeviceModel');
+      return;
+    }
+
+    // Calculate the device's idHash (based on owner + name)
+    const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+    const deviceIdObject = {
+      $type$: 'Device',
+      owner: device.owner,
+      name: device.name
+    } as const;
+    const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash;
+
+    // Remove device idHash from room
+    if (room.devices && room.devices.includes(deviceIdHash)) {
+      // Create updated room object (new version)
+      // Explicitly include all required fields, omit optional fields if undefined
+      const updatedRoom: Room = {
+        $type$: 'Room',
+        name: room.name,
+        ...(room.description !== undefined && { description: room.description }),
+        owner: room.owner,
+        department: room.department,
+        created: room.created,
+        modified: Date.now(),
+        devices: room.devices.filter(id => id !== deviceIdHash)
+      };
+
+      // Store new version of the room
+      const updatedResult = await storeVersionedObject(updatedRoom);
+
+      // No need to post to channel again - idHash is already there from creation
+      // storeVersionedObject updates the version graph, getObjectByIdHash will return latest version
+
+      console.log('[OrganisationModel] ✅ Removed device', deviceId, '(hash:', deviceIdHash, ') from room', room.name);
+
+      // Emit event for UI refresh
+      this.onDeviceRemoved.emit(deviceId, roomHash);
     }
   }
 
@@ -464,33 +583,56 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
     }
 
     try {
-      // Find room containing the device
+      // Get the Device ONE.core object from DeviceModel to get its idHash
+      const { DeviceModel } = await import('./device/DeviceModel');
+      const deviceModel = DeviceModel.getInstance();
+
+      if (!deviceModel || !deviceModel.isInitialized()) {
+        return null;
+      }
+
+      const device = await deviceModel.getDevice(deviceId);
+      if (!device) {
+        return null;
+      }
+
+      // Calculate the device's idHash
+      const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+      const deviceIdObject = {
+        $type$: 'Device',
+        owner: device.owner,
+        name: device.name
+      } as const;
+      const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash;
+
+      // Find room containing the device idHash
       const rooms = await this.getAllRooms();
-      const roomEntry = rooms.find(r => r.room.devices?.includes(deviceId));
-      
+      const roomEntry = rooms.find(r => r.room.devices?.includes(deviceIdHash));
+
       if (!roomEntry) {
         return null;
       }
 
       const room = roomEntry.room;
-      
-      // Get department
-      const { getObject } = await import('@refinio/one.core/lib/storage-unversioned-objects.js');
-      const department = await getObject<Department>(room.department);
-      
+
+      // Get department (versioned object)
+      const versionedDept = await getObjectByIdHash<Department>(room.department);
+      const department = versionedDept?.obj;
+
       if (!department || department.$type$ !== 'Department') {
         return null;
       }
 
-      // Get organisation
-      const organisation = await getObject<Organisation>(department.organisation);
-      
+      // Get organisation (versioned object)
+      const versionedOrg = await getObjectByIdHash<Organisation>(department.organisation);
+      const organisation = versionedOrg?.obj;
+
       if (!organisation || organisation.$type$ !== 'Organisation') {
         return null;
       }
 
       const path = `${organisation.name} - ${department.name} - ${room.name}`;
-      
+
       return {
         organisation,
         department,
@@ -511,7 +653,34 @@ export default class OrganisationModel extends StateMachine<OrganisationModelSta
       return [];
     }
 
-    const rooms = await this.getAllRooms();
-    return rooms.filter(r => r.room.devices?.includes(deviceId));
+    try {
+      // Get the Device ONE.core object from DeviceModel to get its idHash
+      const { DeviceModel } = await import('./device/DeviceModel');
+      const deviceModel = DeviceModel.getInstance();
+
+      if (!deviceModel || !deviceModel.isInitialized()) {
+        return [];
+      }
+
+      const device = await deviceModel.getDevice(deviceId);
+      if (!device) {
+        return [];
+      }
+
+      // Calculate the device's idHash
+      const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+      const deviceIdObject = {
+        $type$: 'Device',
+        owner: device.owner,
+        name: device.name
+      } as const;
+      const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash;
+
+      const rooms = await this.getAllRooms();
+      return rooms.filter(r => r.room.devices?.includes(deviceIdHash));
+    } catch (error) {
+      console.error('[OrganisationModel] Error getting device rooms:', error);
+      return [];
+    }
   }
 }

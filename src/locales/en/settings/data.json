@@ -1,0 +1,36 @@
+{
+  "title": "Data Management",
+  "import": {
+    "title": "Import Data",
+    "description": "Import your data from a backup file",
+    "placeholder": "Select a file to import",
+    "success": "Data imported successfully",
+    "error": {
+      "failed": "Failed to import data",
+      "invalidFile": "Invalid backup file",
+      "noFile": "No file selected"
+    }
+  },
+  "export": {
+    "title": "Export Data",
+    "description": "Save your data to a backup file",
+    "success": "Data exported successfully",
+    "error": {
+      "failed": "Failed to export data"
+    }
+  },
+  "backup": {
+    "title": "Backup",
+    "export": {
+      "title": "Export Settings",
+      "description": "Save your settings to a file"
+    },
+    "import": {
+      "title": "Import Settings",
+      "description": "Load settings from a file"
+    }
+  },
+  "backupRestore": {
+    "title": "Backup & Restore"
+  }
+}

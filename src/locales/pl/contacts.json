@@ -1,0 +1,126 @@
+{
+  "add_contact": {
+    "title": "Dodaj kontakt",
+    "identifier": "ID kontaktu",
+    "add": "Dodaj kontakt",
+    "share_my_contact": "Udostępnij mój kontakt",
+    "addFailed": "Nie udało się dodać kontaktu",
+    "standard_title": "Informacje kontaktowe",
+    "advanced_title": "Opcje zaawansowane",
+    "name": "Imię i nazwisko",
+    "email": "Adres e-mail",
+    "hash_identifier": "Identyfikator hash",
+    "hash_placeholder": "Tylko dla zaawansowanych użytkowników",
+    "errors": {
+      "system_unavailable": "System kontaktów jest niedostępny",
+      "email_required": "Adres e-mail jest wymagany",
+      "failed": "Nie udało się dodać kontaktu",
+      "invalid_hash": "Nieprawidłowy identyfikator hash",
+      "not_retrievable": "Kontakt został dodany, ale nie można go pobrać. Może to wskazywać na problem z systemem kontaktów.",
+      "invalid_qr": "Nieprawidłowe dane kodu QR",
+      "processing_failed": "Nie udało się przetworzyć kodu QR"
+    }
+  },
+  "share_contact": {
+    "title": "Udostępnij kontakt",
+    "description": "Pozwól innym zeskanować ten kod QR, aby dodać Cię jako kontakt.",
+    "share_message": "Dodaj mnie jako kontakt w LAMA.ONE:",
+    "share_link": "Udostępnij link",
+    "share_text": "Udostępnij jako tekst"
+  },
+  "scanner": {
+    "requesting_permission": "Żądanie uprawnień do kamery...",
+    "no_access": "Brak dostępu do kamery. Uprawnienia do kamery są wymagane do skanowania kodów QR.",
+    "instructions": "Skieruj kamerę na kod QR kontaktu"
+  },
+  "invite": {
+    "title": "Zaproś",
+    "description": "Udostępnij swoje dane kontaktowe innym.",
+    "generating": "Generowanie kodu QR...",
+    "generation_error": "Nie udało się wygenerować kodu QR",
+    "no_data": "Brak dostępnych danych",
+    "scan_to_connect": "Zeskanuj, aby się połączyć",
+    "scan_qr_code": "Zeskanuj ten kod QR, aby się ze mną połączyć",
+    "copy_link": "Kopiuj link",
+    "regenerate_code": "Wygeneruj ponownie kod",
+    "share_message": "Zeskanuj ten kod QR, aby się ze mną połączyć"
+  },
+  "list": {
+    "title": "Kontakty",
+    "search": "Szukaj kontaktów...",
+    "unnamed": "Kontakt bez nazwy",
+    "loading": "Ładowanie kontaktów...",
+    "no_contacts": "Brak kontaktów",
+    "no_connected": "Brak połączonych kontaktów",
+    "no_ai": "Brak asystentów AI",
+    "no_people": "Brak kontaktów osobowych",
+    "empty": "Twoja lista kontaktów jest pusta",
+    "no_search_results": "Brak kontaktów pasujących do wyszukiwania",
+    "connections_count": "{{active}}/{{total}} połączonych",
+    "no_connections": "Brak połączeń",
+    "available_operations": "Dostępne operacje",
+    "open_editor": "Otwórz edytor",
+    "editing_error": "Nie udało się załadować opcji edycji"
+  },
+  "details": {
+    "title": "Szczegóły kontaktu",
+    "loading": "Ładowanie szczegółów kontaktu...",
+    "loading_title": "Ładowanie kontaktu",
+    "error": "Błąd",
+    "error_title": "Błąd kontaktu",
+    "not_found": "Nie znaleziono kontaktu",
+    "not_found_title": "Nie znaleziono kontaktu",
+    "info": "Informacje kontaktowe",
+    "contact_info": "Informacje kontaktowe",
+    "connection_info": "Szczegóły połączenia",
+    "technical_info": "Informacje techniczne",
+    "contact_id": "ID kontaktu",
+    "person_id": "ID osoby",
+    "someone_id": "ID użytkownika",
+    "profile_count": "Liczba profili",
+    "active_connections": "Aktywne połączenia",
+    "last_seen": "Ostatnio widziany",
+    "you_badge": "TY",
+    "ai_badge": "AI",
+    "edit": "Edytuj",
+    "delete": "Usuń",
+    "connect": "Połącz",
+    "errors": {
+      "not_available": "System kontaktów jest niedostępny",
+      "not_found": "Nie znaleziono kontaktu",
+      "no_profile": "Nie znaleziono profilu kontaktu",
+      "loading": "Błąd podczas ładowania szczegółów kontaktu",
+      "delete": "Błąd podczas usuwania kontaktu"
+    }
+  },
+  "contextMenu": {
+    "createTopic": "Utwórz temat"
+  },
+  "me": "Twój kontakt",
+  "others": "Inne kontakty",
+  "noContacts": "Brak dostępnych kontaktów",
+  "noResults": "Brak kontaktów pasujących do wyszukiwania",
+  "unnamed": "Kontakt bez nazwy",
+  "error": "Nie można załadować kontaktów",
+  "initializeChannel": "Napraw kontakty",
+  "settings": {
+    "title": "Kontakty",
+    "syncDeviceContacts": "Synchronizuj kontakty urządzenia",
+    "syncDescription": "Importuj i synchronizuj kontakty z urządzenia",
+    "syncError": "Błąd podczas synchronizacji kontaktów",
+    "syncSuccess": "Pomyślnie zaimportowano {{count}} kontaktów",
+    "permissionDenied": "Odmówiono dostępu do kontaktów",
+    "noLeuteModel": "System kontaktów jest niedostępny"
+  },
+  "verifiableCredentials": {
+    "export": "Eksportuj dane uwierzytelniające urządzenia",
+    "title": "Eksportuj dane uwierzytelniające własności urządzenia",
+    "noDevices": "Nie znaleziono urządzeń ESP32 w sieci. Upewnij się, że urządzenia są włączone i podłączone do tej samej sieci.",
+    "selectDevice": "Wybierz urządzenie, do którego wyeksportować dane uwierzytelniające:",
+    "refresh": "Odśwież urządzenia",
+    "selectedDevice": "Wybrane urządzenie: {{device}}",
+    "export": "Eksportuj dane uwierzytelniające",
+    "exportSuccess": "Dane uwierzytelniające wyeksportowane pomyślnie!",
+    "exportFailed": "Nie udało się wyeksportować danych uwierzytelniających do urządzenia. Spróbuj ponownie."
+  }
+} 

@@ -1,0 +1,13 @@
+{
+  "title": "Konto",
+  "profile": {
+    "title": "Profil",
+    "edit": "Edytuj profil"
+  },
+  "logout": "Wyloguj się",
+  "logoutDescription": "Wyloguj się ze swojego konta",
+  "reset": "Zresetuj konto",
+  "resetDescription": "Usuń wszystkie dane i rozpocznij od nowa",
+  "confirmLogout": "Czy na pewno chcesz się wylogować?",
+  "confirmReset": "Czy na pewno chcesz zresetować? To usunie wszystkie Twoje dane!"
+}

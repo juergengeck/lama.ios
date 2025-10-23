@@ -40,6 +40,9 @@
     "generation_error": "Impossible de générer le code QR",
     "no_data": "Aucune donnée disponible",
     "scan_to_connect": "Scanner pour se connecter",
+    "scan_qr_code": "Scannez ce code QR pour vous connecter avec moi",
+    "copy_link": "Copier le lien",
+    "regenerate_code": "Régénérer le code",
     "share_message": "Scannez ce code QR pour vous connecter avec moi"
   },
   "list": {
@@ -98,6 +101,8 @@
   "noContacts": "Aucun contact disponible",
   "noResults": "Aucun contact ne correspond à votre recherche",
   "unnamed": "Contact sans nom",
+  "error": "Impossible de charger les contacts",
+  "initializeChannel": "Réparer les contacts",
   "settings": {
     "title": "Contacts",
     "syncDeviceContacts": "Synchroniser les contacts de l'appareil",
@@ -106,5 +111,15 @@
     "syncSuccess": "{{count}} contacts importés avec succès",
     "permissionDenied": "L'autorisation d'accès aux contacts a été refusée",
     "noLeuteModel": "Le système de contacts n'est pas disponible"
+  },
+  "verifiableCredentials": {
+    "export": "Exporter les identifiants de l'appareil",
+    "title": "Exporter les identifiants de propriété de l'appareil",
+    "noDevices": "Aucun appareil ESP32 trouvé sur le réseau. Assurez-vous que les appareils sont allumés et connectés au même réseau.",
+    "selectDevice": "Sélectionnez un appareil vers lequel exporter les identifiants :",
+    "refresh": "Actualiser les appareils",
+    "selectedDevice": "Appareil sélectionné : {{device}}",
+    "exportSuccess": "Identifiants exportés avec succès !",
+    "exportFailed": "Échec de l'export des identifiants vers l'appareil. Veuillez réessayer."
   }
 } 

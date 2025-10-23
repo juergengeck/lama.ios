@@ -1,0 +1,9 @@
+{
+  "title": "Contacts",
+  "syncDeviceContacts": "Synchroniser les contacts de l'appareil",
+  "syncDescription": "Importer les contacts depuis le carnet d'adresses de votre appareil",
+  "permissionDenied": "L'autorisation d'accès aux contacts a été refusée",
+  "syncSuccess": "{{count}} contacts importés avec succès",
+  "syncError": "Erreur lors de la synchronisation des contacts",
+  "noLeuteModel": "Le système de contacts n'est pas disponible"
+}

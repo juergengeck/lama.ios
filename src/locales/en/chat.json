@@ -60,5 +60,23 @@
       "local": "Local AI",
       "cloud": "Cloud AI"
     }
+  },
+  "home": {
+    "topics": {
+      "title": "Topics",
+      "loading": "Loading Topics",
+      "inviteContact": "Invite Contact"
+    },
+    "journal": {
+      "title": "Recent Journal Entries",
+      "addEntry": "Add Entry"
+    }
+  },
+  "topicList": {
+    "searchPlaceholder": "Search conversations",
+    "preparingModel": "Preparing model...",
+    "noMessages": "No messages yet",
+    "participant": "participant",
+    "participants": "participants"
   }
 } 

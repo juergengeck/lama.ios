@@ -19,43 +19,36 @@ interface LanguageSelectorProps {
  * 
  * @component
  */
-export function LanguageSelector({ 
-  selectedLanguage, 
+export function LanguageSelector({
+  selectedLanguage,
   onLanguageChange,
   isLoading = false,
   error = null
 }: LanguageSelectorProps) {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation('settings:language');
   const theme = useTheme();
   const { styles } = useAppTheme();
 
-  // Debug output
-  console.log('[LanguageSelector] Translation namespace:', 'settings');
-  console.log('[LanguageSelector] Raw keys:', {
-    current: t('settings.language.current'),
-    en: t('settings.language.en'),
-    de: t('settings.language.de'),
-    fr: t('settings.language.fr')
-  });
-
   const languages = [
-    { code: 'en', name: t('settings.language.en'), icon: '🇬🇧' },
-    { code: 'de', name: t('settings.language.de'), icon: '🇩🇪' },
-    { code: 'fr', name: t('settings.language.fr'), icon: '🇫🇷' }
+    { code: 'en', name: t('en'), icon: '🇬🇧' },
+    { code: 'de', name: t('de'), icon: '🇩🇪' },
+    { code: 'fr', name: t('fr'), icon: '🇫🇷' },
+    { code: 'pl', name: t('pl'), icon: '🇵🇱' },
+    { code: 'uk', name: t('uk'), icon: '🇺🇦' }
   ];
 
   return (
     <>
       <List.Item
-        title={t('settings.language.current')}
+        title={t('current')}
         description={error || languages.find(l => l.code === selectedLanguage)?.name}
         descriptionStyle={error ? { color: theme.colors.error } : undefined}
         left={props => <List.Icon {...props} icon="translate" />}
         style={styles.settingsItem}
-        right={props => 
+        right={props =>
           isLoading ? (
-            <ActivityIndicator 
-              size={20} 
+            <ActivityIndicator
+              size={20}
               color={theme.colors.primary}
               style={{ marginRight: 8 }}
             />

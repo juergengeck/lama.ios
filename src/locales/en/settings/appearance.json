@@ -1,0 +1,12 @@
+{
+  "title": "Appearance",
+  "darkMode": {
+    "title": "Dark Mode",
+    "description": "Use dark theme for the app"
+  },
+  "theme": {
+    "title": "Theme",
+    "dark": "Dark Mode",
+    "description": "Enable dark appearance"
+  }
+}

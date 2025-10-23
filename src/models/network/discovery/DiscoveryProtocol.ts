@@ -574,20 +574,20 @@ export class DiscoveryProtocol {
       lastSeen: Date.now(),
       capabilities: request.capabilities || [],
       online: true,
-      blueLedStatus: request.deviceStatus?.blue_led === 'on' ? 'on' :
-                     request.deviceStatus?.blue_led === 'blink' ? 'blink' :
-                     request.deviceStatus?.blue_led === 'off' ? 'off' : (request.deviceType === 'ESP32' ? 'off' : undefined),
+      // LED status is set only on initial discovery, never updated from broadcasts
+      // LED control is manual only
+      blueLedStatus: (request.deviceType === 'ESP32' ? 'off' : undefined),
       status: request.deviceStatus,
       // Transport status - discovered via WiFi (UDP), so WiFi is active
       wifiStatus: 'active' as const,
       btleStatus: 'inactive' as const
     };
-    
+
     // Check if device already exists
     const existingDevice = this.devices.get(device.id);
-    
+
     if (existingDevice) {
-      // Update existing device, preserving ownership and credential status
+      // Update existing device, preserving ownership, credential status, AND LED status
       this.devices.set(device.id, {
         ...existingDevice,
         ...device,
@@ -595,8 +595,8 @@ export class DiscoveryProtocol {
         // Preserve ownership and credential status from existing device
         ownerId: existingDevice.ownerId,
         hasValidCredential: existingDevice.hasValidCredential,
-        // Update LED status if provided, otherwise keep existing
-        blueLedStatus: device.blueLedStatus || existingDevice.blueLedStatus || (device.deviceType === 'ESP32' ? 'off' : undefined)
+        // ALWAYS preserve LED status - LED control is manual only, never updated from broadcasts
+        blueLedStatus: existingDevice.blueLedStatus
       });
       debug(`Updated device from discovery broadcast: ${device.id} (${device.name})`);
       this.onDeviceUpdated.emit(this.devices.get(device.id)!);
@@ -685,20 +685,20 @@ export class DiscoveryProtocol {
       lastSeen: Date.now(),
       capabilities: response.capabilities || [],
       online: true,
-      blueLedStatus: response.deviceStatus?.blue_led === 'on' ? 'on' :
-                     response.deviceStatus?.blue_led === 'blink' ? 'blink' :
-                     response.deviceStatus?.blue_led === 'off' ? 'off' : (response.deviceType === 'ESP32' ? 'off' : undefined),
+      // LED status is set only on initial discovery, never updated from responses
+      // LED control is manual only
+      blueLedStatus: (response.deviceType === 'ESP32' ? 'off' : undefined),
       status: response.deviceStatus,
       // Transport status - discovered via WiFi (UDP), so WiFi is active
       wifiStatus: 'active' as const,
       btleStatus: 'inactive' as const
     };
-    
+
     // Check if device already exists
     const existingDevice = this.devices.get(device.id);
-    
+
     if (existingDevice) {
-      // Update existing device, preserving ownership and credential status
+      // Update existing device, preserving ownership, credential status, AND LED status
       this.devices.set(device.id, {
         ...existingDevice,
         ...device,
@@ -706,17 +706,17 @@ export class DiscoveryProtocol {
         // Preserve ownership and credential status from existing device
         ownerId: existingDevice.ownerId,
         hasValidCredential: existingDevice.hasValidCredential,
-        // Update LED status if provided, otherwise keep existing
-        blueLedStatus: device.blueLedStatus || existingDevice.blueLedStatus || (device.deviceType === 'ESP32' ? 'off' : undefined)
+        // ALWAYS preserve LED status - LED control is manual only, never updated from responses
+        blueLedStatus: existingDevice.blueLedStatus
       });
-      
+
       debug(`Updated device: ${device.id} (${device.name})`);
       debug(`Updated existing device: ${device.id} (${device.name}), type=${device.type}, capabilities=${device.capabilities.join(',')}`);
       this.onDeviceUpdated.emit(this.devices.get(device.id)!);
     } else {
       // Add new device
       this.devices.set(device.id, device);
-      
+
       debug(`Discovered new device: ${device.id} (${device.name})`);
       debug(`Discovered NEW device: ${device.id} (${device.name}), type=${device.type}, capabilities=${device.capabilities.join(',')}`);
       this.onDeviceDiscovered.emit(device);

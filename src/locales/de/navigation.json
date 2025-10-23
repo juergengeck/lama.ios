@@ -1,10 +1,33 @@
 {
-  "home": "Home",
-  "journal": "Journal",
-  "messages": "Messages",
-  "settings": "Settings",
-  "contacts": "Contacts",
-  "chat": "Chat",
-  "profile": "Profile",
-  "calendar": "Calendar"
+  "tabs": {
+    "home": "Startseite",
+    "contacts": "Kontakte",
+    "journal": "Tagebuch",
+    "messages": "Nachrichten",
+    "devices": "Geräte"
+  },
+  "home": {
+    "title": "Startseite"
+  },
+  "messages": {
+    "title": "Nachrichten",
+    "empty": "Noch keine Nachrichten",
+    "loading": "Nachrichten werden geladen...",
+    "error": "Fehler beim Laden der Nachrichten"
+  },
+  "journal": {
+    "title": "Tagebuch",
+    "noEntries": "Noch keine Einträge",
+    "addEntry": "Eintrag hinzufügen",
+    "loading": "Einträge werden geladen...",
+    "notAuthenticated": "Bitte melden Sie sich an, um Ihr Journal zu sehen"
+  },
+  "devices": {
+    "title": "Geräte"
+  },
+  "questionnaires": {
+    "noQuestionnaires": "Keine Fragebögen verfügbar",
+    "loading": "Fragebögen werden geladen...",
+    "error": "Fehler beim Laden der Fragebögen"
+  }
 } 

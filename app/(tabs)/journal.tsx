@@ -1,6 +1,6 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { View, FlatList, StyleSheet } from 'react-native';
-import { Text, useTheme, IconButton, Button, Card } from 'react-native-paper';
+import React, { useCallback, useEffect, useState, useRef } from 'react';
+import { View, FlatList, StyleSheet, TouchableOpacity } from 'react-native';
+import { Text, useTheme, IconButton, Button, Card, FAB, Chip } from 'react-native-paper';
 import { useInstance } from '@src/providers/app';
 import { useTranslation } from 'react-i18next';
 import { useRouter, Stack } from 'expo-router';
@@ -11,7 +11,11 @@ import CalendarScreen from '../(screens)/calendar';
 import { LoadingSpinner } from '@src/components/LoadingSpinner';
 import { Namespaces } from '@src/i18n/namespaces';
 import { routes } from '@src/config/routes';
-import { ActionButton } from '@src/components/common/ActionButton';
+import { getJournalEntries } from '@src/utils/appJournal';
+import { DeviceModel } from '@src/models/device/DeviceModel';
+import { DeviceLEDService, type LEDDevice } from '@src/services/DeviceLEDService';
+import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
+import { DeviceType } from '@src/models/network/deviceTypes';
 
 export default function JournalScreen() {
     const { instance, isAuthenticated } = useInstance();
@@ -26,6 +30,18 @@ export default function JournalScreen() {
     const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
     const [modelState, setModelState] = useState<'initializing' | 'ready' | 'error'>('initializing');
     const [isLoadingEntries, setIsLoadingEntries] = useState(false);
+    const [showScrollToTop, setShowScrollToTop] = useState(false);
+    const [activeFilters, setActiveFilters] = useState<Set<string>>(new Set());
+    const [ownedDevices, setOwnedDevices] = useState<LEDDevice[]>([]);
+    const [pendingLEDCommands, setPendingLEDCommands] = useState<Set<string>>(new Set());
+    const flatListRef = useRef<FlatList>(null);
+
+    // Define available filter types
+    const filterTypes = [
+        { key: 'device', label: tJournal('filters.device', { defaultValue: 'Device Logs' }), icon: 'devices' },
+        { key: 'screen', label: tJournal('filters.screen', { defaultValue: 'Screen Views' }), icon: 'monitor' },
+        { key: 'app', label: tJournal('filters.app', { defaultValue: 'App Events' }), icon: 'application' },
+    ];
 
     // Handle errors
     const handleError = useCallback((error: Error) => {
@@ -37,63 +53,21 @@ export default function JournalScreen() {
     // Single function to load journal data
     const loadJournalData = useCallback(async () => {
         try {
-            if (!instance?.journalModel?.retrieveLatestDayEvents) {
-                console.log('[JournalScreen] Journal model or retrieveLatestDayEvents not available');
-                return;
-            }
-
-            console.log('[JournalScreen] Loading journal data');
+            console.log('[JournalScreen] Loading journal data from app journal channel');
             setIsLoadingEntries(true);
-            
-            // Fetch the latest journal entries from JournalModel (includes all registered inputs)
-            const latestEvents = await instance.journalModel.retrieveLatestDayEvents();
-            console.log('[JournalScreen] Retrieved latest journal events:', latestEvents?.length || 0);
-            
+
+            // Fetch journal entries from the app journal channel
+            const journalEntries = await getJournalEntries(100); // Limit to 100 most recent entries
+            console.log('[JournalScreen] Retrieved journal entries:', journalEntries?.length || 0);
+
             // Handle empty case gracefully
-            if (!latestEvents || !latestEvents.length) {
+            if (!journalEntries || journalEntries.length === 0) {
                 console.log('[JournalScreen] No journal entries found');
                 setEntries([]);
                 setIsLoadingEntries(false);
                 return;
             }
-            
-            // Convert to the expected format and update state
-            const journalEntries = latestEvents.map(event => {
-                // Safely handle the timestamp using creationTime
-                let timestamp: number;
-                try {
-                    // Access the timestamp via event.data.creationTime
-                    const eventCreationTime = (event as any)?.data?.creationTime;
-                    
-                    if (eventCreationTime) {
-                        // Handle string or Date objects for creationTime
-                        timestamp = typeof eventCreationTime === 'string' 
-                            ? new Date(eventCreationTime).getTime() 
-                            : eventCreationTime instanceof Date 
-                                ? eventCreationTime.getTime() 
-                                : typeof eventCreationTime === 'number' // Also handle if it's already a number
-                                    ? eventCreationTime
-                                    : Date.now(); // Fallback if type is unexpected
-                    } else {
-                        // Fallback if creationTime is missing
-                        console.warn('[JournalScreen] Missing creationTime in event data, using current time.');
-                        timestamp = Date.now();
-                    }
-                } catch (err) {
-                    console.warn('[JournalScreen] Error processing creationTime:', err);
-                    timestamp = Date.now(); // Fallback on error
-                }
 
-                const entry: JournalEntry = {
-                    id: (event as any).id || `entry-${Date.now()}-${Math.random().toString(36).substring(2, 9)}`,
-                    timestamp, // Keep the processed numeric timestamp
-                    data: (event as any).data || event, // Keep the original data object
-                    $type$: 'JournalEntry',
-                    type: (event as any).type || 'unknown' // Use the type from the event itself
-                };
-                return entry;
-            });
-            
             setEntries(journalEntries);
         } catch (error) {
             console.error('[JournalScreen] Error loading journal data:', error);
@@ -101,7 +75,7 @@ export default function JournalScreen() {
         } finally {
             setIsLoadingEntries(false);
         }
-    }, [instance?.journalModel, handleError]);
+    }, [handleError]);
 
     // Set up event handlers when model is available
     useEffect(() => {
@@ -199,47 +173,69 @@ export default function JournalScreen() {
     const renderItem = useCallback(({ item }: { item: JournalEntry }) => {
         // Extract text or create a summary from the data object
         let titleText = 'Journal Entry';
+        let subtitleText = '';
         let dataObj = item.data;
+
+        // Handle different event types with better formatting
+        const eventType = item.type;
 
         // Check if data is a string or object
         if (typeof dataObj === 'string') {
             titleText = dataObj;
         } else if (typeof dataObj === 'object' && dataObj !== null) {
-            // If it's an object, look for common text properties or stringify
-            if ('text' in dataObj && typeof dataObj.text === 'string') {
+            // Handle device events specifically
+            if (eventType === 'DEVICE_DISCOVERED') {
+                titleText = `Device Discovered: ${dataObj.name || dataObj.deviceId || 'Unknown'}`;
+                subtitleText = `Type: ${dataObj.deviceType || 'Unknown'} • ${dataObj.address || ''}`;
+            } else if (eventType === 'DEVICE_OWNERSHIP_CLAIMED') {
+                titleText = `Device Claimed: ${dataObj.name || dataObj.deviceId || 'Unknown'}`;
+                subtitleText = `Type: ${dataObj.deviceType || 'Unknown'}`;
+            } else if (eventType === 'DEVICE_OWNERSHIP_RELEASED') {
+                titleText = `Device Released: ${dataObj.name || dataObj.deviceId || 'Unknown'}`;
+                subtitleText = `Type: ${dataObj.deviceType || 'Unknown'}`;
+            } else if (eventType === 'DEVICE_LED_ON') {
+                titleText = `LED Turned On: ${dataObj.name || dataObj.deviceId || 'Unknown'}`;
+                subtitleText = `Device: ${dataObj.deviceType || 'Unknown'}`;
+            } else if (eventType === 'DEVICE_LED_OFF') {
+                titleText = `LED Turned Off: ${dataObj.name || dataObj.deviceId || 'Unknown'}`;
+                subtitleText = `Device: ${dataObj.deviceType || 'Unknown'}`;
+            } else if (eventType === 'APP_STARTED') {
+                titleText = 'App Started';
+                subtitleText = dataObj.startupTimeMs ? `Startup time: ${dataObj.startupTimeMs}ms` : '';
+            } else if (eventType === 'SCREEN_VIEWED') {
+                titleText = `Screen: ${dataObj.screenName || 'Unknown'}`;
+                subtitleText = 'Screen Viewed';
+            } else if ('text' in dataObj && typeof dataObj.text === 'string') {
                 titleText = dataObj.text;
             } else if ('title' in dataObj && typeof dataObj.title === 'string') {
                 titleText = dataObj.title;
             } else if ('summary' in dataObj && typeof dataObj.summary === 'string') {
                 titleText = dataObj.summary;
             } else {
-                // Fallback to stringifying the object, but keep it concise
-                try {
-                    titleText = JSON.stringify(dataObj);
-                    // Limit length to avoid huge strings
-                    if (titleText.length > 100) {
-                        titleText = titleText.substring(0, 97) + '...';
-                    }
-                } catch {
-                    titleText = '[Complex Object]';
-                }
+                // Fallback to event type
+                titleText = eventType || 'Journal Entry';
+                subtitleText = `Entry ID: ${item.id.substring(0, 12)}...`;
             }
         } else {
             // Fallback for other types (null, undefined, etc.)
-            titleText = `Entry Type: ${item.type || 'Unknown'}`;
+            titleText = eventType || 'Unknown Event';
         }
-        
+
         // Ensure titleText is never empty
         if (!titleText) {
           titleText = `Entry ID: ${item.id.substring(0, 8)}...`;
         }
 
+        const timeText = new Date(item.timestamp).toLocaleString();
+        const fullSubtitle = subtitleText ? `${timeText} • ${subtitleText}` : timeText;
+
         return (
             <Card style={styles.card}>
-                <Card.Title 
+                <Card.Title
                     title={titleText}
-                    titleNumberOfLines={2} // Allow title to wrap
-                    subtitle={new Date(item.timestamp).toLocaleString()}
+                    titleNumberOfLines={2}
+                    subtitle={fullSubtitle}
+                    subtitleNumberOfLines={2}
                 />
             </Card>
         );
@@ -253,9 +249,115 @@ export default function JournalScreen() {
             $type$: 'JournalEntry',
             type: 'note'
         } as JournalEntry;
-        
+
         setEntries(current => [...current, newEntry].sort((a, b) => b.timestamp - a.timestamp));
     }, []);
+
+    const handleScrollToTop = useCallback(() => {
+        flatListRef.current?.scrollToOffset({ offset: 0, animated: true });
+    }, []);
+
+    const handleScroll = useCallback((event: any) => {
+        const offsetY = event.nativeEvent.contentOffset.y;
+        setShowScrollToTop(offsetY > 200);
+    }, []);
+
+    const toggleFilter = useCallback((filterKey: string) => {
+        setActiveFilters(current => {
+            const newFilters = new Set(current);
+            if (newFilters.has(filterKey)) {
+                newFilters.delete(filterKey);
+            } else {
+                newFilters.add(filterKey);
+            }
+            return newFilters;
+        });
+    }, []);
+
+    // Load owned devices
+    const loadOwnedDevices = useCallback(async () => {
+        try {
+            const deviceModel = DeviceModel.getInstance();
+            const currentUserId = getInstanceOwnerIdHash();
+            const allDevices = await deviceModel.getRuntimeDevices();
+
+            const owned = allDevices
+                .filter(device => device.owner === currentUserId && device.deviceType === DeviceType.ESP32)
+                .map(device => ({
+                    id: device.deviceId,
+                    type: device.deviceType,
+                    ownerId: device.owner,
+                    blueLedStatus: device.blueLedStatus || 'off'
+                } as LEDDevice));
+
+            setOwnedDevices(owned);
+        } catch (error) {
+            console.error('[JournalScreen] Error loading owned devices:', error);
+        }
+    }, []);
+
+    // Load owned devices on mount and when device state changes
+    useEffect(() => {
+        loadOwnedDevices();
+
+        // Set up interval to refresh device list
+        const intervalId = setInterval(loadOwnedDevices, 5000);
+
+        return () => clearInterval(intervalId);
+    }, [loadOwnedDevices]);
+
+    // Toggle LED for a device
+    const handleToggleLED = useCallback(async (device: LEDDevice) => {
+        if (pendingLEDCommands.has(device.id)) {
+            console.log('[JournalScreen] LED command already in progress for device:', device.id);
+            return;
+        }
+
+        setPendingLEDCommands(prev => new Set(prev).add(device.id));
+
+        try {
+            const result = await DeviceLEDService.toggleLED(device);
+            if (!result.success) {
+                console.error('[JournalScreen] LED toggle failed:', result.error);
+            }
+            // Refresh devices to get updated LED status
+            await loadOwnedDevices();
+        } catch (error) {
+            console.error('[JournalScreen] Error toggling LED:', error);
+        } finally {
+            setPendingLEDCommands(prev => {
+                const next = new Set(prev);
+                next.delete(device.id);
+                return next;
+            });
+        }
+    }, [pendingLEDCommands, loadOwnedDevices]);
+
+    // Filter entries based on active filters
+    const filteredEntries = React.useMemo(() => {
+        if (activeFilters.size === 0) {
+            return entries;
+        }
+
+        return entries.filter(entry => {
+            if (activeFilters.has('device')) {
+                if (entry.type.startsWith('DEVICE_')) {
+                    return true;
+                }
+            }
+            if (activeFilters.has('screen')) {
+                if (entry.type === 'SCREEN_VIEWED') {
+                    return true;
+                }
+            }
+            if (activeFilters.has('app')) {
+                if (entry.type.startsWith('APP_')) {
+                    return true;
+                }
+            }
+            return false;
+        });
+    }, [entries, activeFilters]);
 
     // Check if we can access the model
     if (!isAuthenticated || !instance) {
@@ -313,11 +415,59 @@ export default function JournalScreen() {
             
             {viewMode === 'list' ? (
                 <>
-                    <ActionButton
-                        title={tJournal('addEntry', { defaultValue: 'Add Entry' })}
-                        onPress={handleAddEntry}
-                        style={styles.addButton}
-                    />
+                    {/* Device LED Control Dots */}
+                    {ownedDevices.length > 0 && (
+                        <View style={styles.deviceDotsContainer}>
+                            {ownedDevices.map(device => {
+                                const isOn = device.blueLedStatus === 'on';
+                                const isPending = pendingLEDCommands.has(device.id);
+                                return (
+                                    <TouchableOpacity
+                                        key={device.id}
+                                        onPress={() => handleToggleLED(device)}
+                                        disabled={isPending}
+                                        style={styles.deviceDotTouchable}
+                                    >
+                                        <View
+                                            style={[
+                                                styles.deviceDot,
+                                                {
+                                                    backgroundColor: isOn ? '#2196F3' : '#E0E0E0',
+                                                    opacity: isPending ? 0.5 : 1,
+                                                }
+                                            ]}
+                                        />
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
+                    )}
+
+                    <View style={styles.headerRow}>
+                        <View style={styles.filterChips}>
+                            {filterTypes.map(filter => {
+                                const isActive = activeFilters.has(filter.key);
+                                return (
+                                    <Chip
+                                        key={filter.key}
+                                        selected={isActive}
+                                        onPress={() => toggleFilter(filter.key)}
+                                        style={styles.filterChip}
+                                        mode={isActive ? 'flat' : 'outlined'}
+                                        icon={filter.icon}
+                                    >
+                                        {filter.label}
+                                    </Chip>
+                                );
+                            })}
+                        </View>
+                        <IconButton
+                            icon="plus"
+                            size={24}
+                            onPress={handleAddEntry}
+                            mode="contained"
+                        />
+                    </View>
                     {isLoadingEntries ? (
                         <View style={styles.centerContent}>
                             <LoadingSpinner
@@ -328,15 +478,29 @@ export default function JournalScreen() {
                         </View>
                     ) : entries.length === 0 ? (
                         <View style={styles.emptyState}>
-                            <Text>{tJournal('no_entries')}</Text>
+                            <Text>{tJournal('noEntries', { defaultValue: 'No entries yet' })}</Text>
                         </View>
                     ) : (
-                        <FlatList
-                            data={entries}
-                            keyExtractor={item => item.id}
-                            renderItem={renderItem}
-                            contentContainerStyle={styles.list}
-                        />
+                        <>
+                            <FlatList
+                                ref={flatListRef}
+                                data={filteredEntries}
+                                keyExtractor={item => item.id}
+                                renderItem={renderItem}
+                                contentContainerStyle={styles.list}
+                                inverted={true}
+                                onScroll={handleScroll}
+                                scrollEventThrottle={16}
+                            />
+                            {showScrollToTop && (
+                                <FAB
+                                    icon="chevron-up"
+                                    style={[styles.fab, { backgroundColor: theme.colors.primary }]}
+                                    onPress={handleScrollToTop}
+                                    size="small"
+                                />
+                            )}
+                        </>
                     )}
                 </>
             ) : (
@@ -362,14 +526,49 @@ const styles = StyleSheet.create({
         justifyContent: 'center',
         alignItems: 'center',
     },
-    addButton: {
-        marginHorizontal: 16,
-        marginTop: 16,
-    },
     centerContent: {
         flex: 1,
         justifyContent: 'center',
         alignItems: 'center',
         padding: 20,
+    },
+    headerRow: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        paddingHorizontal: 8,
+        paddingTop: 8,
+        paddingBottom: 8,
+    },
+    filterChips: {
+        flex: 1,
+        flexDirection: 'row',
+        flexWrap: 'wrap',
+        gap: 8,
+    },
+    filterChip: {
+        marginRight: 4,
+    },
+    fab: {
+        position: 'absolute',
+        margin: 16,
+        right: 0,
+        bottom: 0,
+    },
+    deviceDotsContainer: {
+        flexDirection: 'row',
+        paddingHorizontal: 16,
+        paddingVertical: 8,
+        gap: 12,
+        alignItems: 'center',
+    },
+    deviceDotTouchable: {
+        padding: 4,
+    },
+    deviceDot: {
+        width: 16,
+        height: 16,
+        borderRadius: 8,
+        borderWidth: 1,
+        borderColor: '#BDBDBD',
     },
 }); 

@@ -12,8 +12,8 @@ console.log('=== LOADING TABS HOME PAGE ===');
 
 export default function TabsHome() {
   const { styles: themedStyles, theme, isDarkMode } = useAppTheme();
-  const { t } = useTranslation(Namespaces.NAVIGATION);
-  
+  const { t } = useTranslation(Namespaces.COMMON);
+
   // Use same hook as Messages tab for consistency and reactivity
   const { instance, isAuthenticated, models } = useInstance();
   
@@ -31,7 +31,9 @@ export default function TabsHome() {
       {(!isAuthenticated || !models) ? (
         <View style={[themedStyles.screenContainer, styles.centered, { backgroundColor }]}>
           <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={[styles.loadingText, { color: theme.colors.onBackground }]}>Loading data...</Text>
+          <Text style={[styles.loadingText, { color: theme.colors.onBackground }]}>
+            {t('common.loadingData', { defaultValue: 'Loading data...' })}
+          </Text>
         </View>
       ) : (
         <ScrollView style={[themedStyles.screenContainer, { backgroundColor }]}>

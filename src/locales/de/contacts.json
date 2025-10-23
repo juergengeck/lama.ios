@@ -40,6 +40,9 @@
     "generation_error": "QR-Code konnte nicht generiert werden",
     "no_data": "Keine Daten verfügbar",
     "scan_to_connect": "Scannen, um zu verbinden",
+    "scan_qr_code": "Scanne diesen QR-Code, um dich mit mir zu verbinden",
+    "copy_link": "Link kopieren",
+    "regenerate_code": "Code neu generieren",
     "share_message": "Scanne diesen QR-Code, um dich mit mir zu verbinden"
   },
   "list": {
@@ -98,6 +101,8 @@
   "noContacts": "Keine Kontakte verfügbar",
   "noResults": "Keine Kontakte entsprechen deiner Suche",
   "unnamed": "Unbenannter Kontakt",
+  "error": "Kontakte konnten nicht geladen werden",
+  "initializeChannel": "Kontakte reparieren",
   "settings": {
     "title": "Kontakte",
     "syncDeviceContacts": "Gerätekontakte synchronisieren",
@@ -106,5 +111,15 @@
     "syncSuccess": "{{count}} Kontakte erfolgreich importiert",
     "permissionDenied": "Die Berechtigung für den Zugriff auf Kontakte wurde verweigert",
     "noLeuteModel": "Kontaktsystem ist nicht verfügbar"
+  },
+  "verifiableCredentials": {
+    "export": "Geräteanmeldedaten exportieren",
+    "title": "Gerätezugehörigkeitsnachweise exportieren",
+    "noDevices": "Keine ESP32-Geräte im Netzwerk gefunden. Stellen Sie sicher, dass die Geräte eingeschaltet und mit demselben Netzwerk verbunden sind.",
+    "selectDevice": "Wählen Sie ein Gerät aus, zu dem Anmeldedaten exportiert werden sollen:",
+    "refresh": "Geräte aktualisieren",
+    "selectedDevice": "Ausgewähltes Gerät: {{device}}",
+    "exportSuccess": "Anmeldedaten erfolgreich exportiert!",
+    "exportFailed": "Export der Anmeldedaten zum Gerät fehlgeschlagen. Bitte versuchen Sie es erneut."
   }
 } 

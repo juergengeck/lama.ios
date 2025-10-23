@@ -9,6 +9,8 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
 import { View, StyleSheet, FlatList, ScrollView } from 'react-native';
 import { Searchbar, List, Text, useTheme, ActivityIndicator, Avatar } from 'react-native-paper';
+import { useTranslation } from 'react-i18next';
+import { Namespaces } from '@src/i18n/namespaces';
 import type TopicModel from '@refinio/one.models/lib/models/Chat/TopicModel.js';
 import type TopicRoom from '@refinio/one.models/lib/models/Chat/TopicRoom.js';
 import type ChannelManager from '@refinio/one.models/lib/models/ChannelManager.js';
@@ -78,6 +80,7 @@ const getInitials = (name: string): string => {
 };
 
 export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicListProps) {
+  const { t } = useTranslation(Namespaces.CHAT);
   const [searchQuery, setSearchQuery] = useState('');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('desc');
   const [topics, setTopics] = useState<TopicListItem[]>([]);
@@ -85,7 +88,7 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
   const theme = useTheme();
   const oneContext = useModel();
   const appModel = oneContext?.model;
-  
+
   // Cache for resolved names to avoid repeated lookups
   const nameCache = useRef<Map<string, string>>(new Map());
 
@@ -624,7 +627,7 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
   return (
     <View style={styles.container}>
       <Searchbar
-        placeholder="Search conversations"
+        placeholder={t('topicList.searchPlaceholder', { defaultValue: 'Search conversations' })}
         onChangeText={setSearchQuery}
         value={searchQuery}
         style={styles.searchBar}
@@ -636,23 +639,26 @@ export function TopicList({ topicModel, channelManager, onTopicSelect }: TopicLi
             title={item.displayName}
       description={
         item.isAITopic && isTopicLoading(item.id)
-          ? "Preparing model..."
-          : item.lastMessage || "No messages yet"
+          ? t('topicList.preparingModel', { defaultValue: 'Preparing model...' })
+          : item.lastMessage || t('topicList.noMessages', { defaultValue: 'No messages yet' })
       }
       onPress={() => handleTopicSelect(item.id)}
             left={() => renderAvatar(item)}
       right={props => (
         <View style={styles.rightContent}>
           {item.isAITopic && isTopicLoading(item.id) && (
-            <ActivityIndicator 
-              animating={true} 
-              size="small" 
+            <ActivityIndicator
+              animating={true}
+              size="small"
               color={theme.colors.primary}
-              style={styles.loadingIndicator} 
+              style={styles.loadingIndicator}
             />
           )}
           <Text style={styles.participantCount}>
-            {item.participantCount} {item.participantCount === 1 ? 'participant' : 'participants'}
+            {item.participantCount} {item.participantCount === 1
+              ? t('topicList.participant', { defaultValue: 'participant' })
+              : t('topicList.participants', { defaultValue: 'participants' })
+            }
           </Text>
         </View>
       )}

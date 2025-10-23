@@ -3,9 +3,23 @@
   "topics": {
     "title": "Themen",
     "empty": "Noch keine Themen",
-    "add": "Thema hinzufügen"
+    "add": "Thema hinzufügen",
+    "participantCount_one": "{{count}} Teilnehmer",
+    "participantCount_other": "{{count}} Teilnehmer",
+    "menu": {
+      "signatures": "Signaturen"
+    }
+  },
+  "signatures": {
+    "title": "Nachrichtensignaturen",
+    "loading": "Signaturen werden geladen...",
+    "noSignatures": "Keine Signaturen gefunden",
+    "messageNotFound": "Nachricht nicht gefunden",
+    "loadError": "Fehler beim Laden der Signaturen"
   },
   "empty": "Noch keine Nachrichten",
   "loading": "Nachrichten werden geladen...",
+  "generating": "Antwort wird generiert...",
+  "creatingMessage": "Nachricht wird erstellt",
   "error": "Fehler beim Laden der Nachrichten"
 } 

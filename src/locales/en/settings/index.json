@@ -1,0 +1,31 @@
+{
+  "title": "Settings",
+  "welcome": "Welcome",
+  "organisations": {
+    "title": "Organisations",
+    "create": "Create Organisation",
+    "createDescription": "Organise your devices into groups"
+  },
+  "health": {
+    "title": "Health",
+    "description": "Apple Health and device integrations"
+  },
+  "network": {
+    "title": "Network",
+    "description": "Connection and discovery settings"
+  },
+  "user": {
+    "title": "Account"
+  },
+  "resetTitle": "Reset Account",
+  "resetMessage": "This will delete all your data. To confirm, please enter the PIN: {{pin}}",
+  "resetInProgress": "Resetting app data...",
+  "resetComplete": "Please close and restart the app to complete the reset.",
+  "resetFailed": "Reset failed. Please try again.",
+  "wrongPin": "Incorrect PIN",
+  "resetPin": {
+    "title": "Confirm Reset",
+    "enterPinMessage": "Please enter the PIN shown above",
+    "enterPin": "Enter PIN"
+  }
+}

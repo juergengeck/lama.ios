@@ -1,0 +1,19 @@
+{
+  "home": "Головна",
+  "tasks": "Завдання",
+  "settings": "Налаштування",
+  "profile": "Профіль",
+  "notifications": "Сповіщення",
+  "logout": "Вийти",
+  "navigation": {
+    "back": "Назад",
+    "close": "Закрити"
+  },
+  "sidebar": {
+    "dashboard": "Панель керування",
+    "reports": "Звіти",
+    "analytics": "Аналітика",
+    "help": "Допомога",
+    "support": "Підтримка"
+  }
+}

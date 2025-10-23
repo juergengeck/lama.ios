@@ -12,6 +12,7 @@ import { ESP32ConnectionManager } from '@src/models/network/esp32/ESP32Connectio
 import { ModelService } from '@src/services/ModelService';
 import profiler from '@src/utils/performanceProfiler';
 import { debugLog } from '@src/utils/debugLogger';
+import { DeviceLEDService } from '@src/services/DeviceLEDService';
 
 const DEVICE_TIMEOUT_MS = 60000; // 60 seconds
 
@@ -309,13 +310,11 @@ export function useDeviceDiscovery() {
   
   // LED status requests removed - should be handled by QUICVC connection layer
   
-  // Toggle the blue-LED on an ESP32.
-  // All fast-failing validations are done up-front; the happy path is
-  // therefore straight-line and side-effect free until we actually send.
+  // Toggle the blue-LED on an ESP32 - using shared service
   const toggleBlueLED = useCallback(async (device: Device) => {
     const operationId = `led_toggle_${device.id}_${Date.now()}`;
     profiler.startOperation(operationId, { deviceId: device.id, deviceType: device.type });
-    
+
     // Check if already processing a command for this device
     if (processingLEDCommands.current.has(device.id)) {
       console.log('[toggleBlueLED] Already processing LED command for device:', device.id);
@@ -323,104 +322,38 @@ export function useDeviceDiscovery() {
       return;
     }
 
-    profiler.checkpoint('Validation checks starting');
-
-    // 1. Type guard – we only support ESP32
-    if (device.type !== DeviceType.ESP32) {
-      profiler.endOperation(operationId, { error: 'not_esp32' });
-      console.warn('[toggleBlueLED] LED control is only available for ESP32 devices');
-      return; // Fail silently - not a critical error
-    }
-
-    const discoveryModel = discoveryModelRef.current;
-    if (!discoveryModel) {
-      profiler.endOperation(operationId, { error: 'no_discovery_model' });
-      console.warn('[toggleBlueLED] Discovery model not available yet');
-      return; // Fail silently - initialization still in progress
-    }
-    const currentUserId = getInstanceOwnerIdHash();
-
-    profiler.checkpoint('Got models and user ID');
-
-    // 2. Ownership & authentication validations (fail fast)
-    if (!device.ownerId) {
-      profiler.endOperation(operationId, { error: 'not_owned' });
-      console.warn(`[toggleBlueLED] Device ${device.id} is not owned - cannot control LED`);
-      return; // Fail silently - user can see device isn't owned in UI
-    }
-    if (device.ownerId !== currentUserId) {
-      console.warn(`[toggleBlueLED] Ownership mismatch - device owner: ${device.ownerId}, current user: ${currentUserId}`);
-      profiler.endOperation(operationId, { error: 'not_owner' });
-      return; // Fail silently - user can see they don't own it in UI
-    }
-
-    profiler.checkpoint('Ownership validated');
-
-    // Prefer the authoritative ESP32ConnectionManager view for connection state
-    profiler.startOperation('get_esp32_manager', { deviceId: device.id });
-    const esp32ConnectionManager = await discoveryModel.getESP32ConnectionManager();
-    profiler.endOperation('get_esp32_manager');
-
-    if (!esp32ConnectionManager) {
-      profiler.endOperation(operationId, { error: 'no_connection_manager' });
-      console.warn('[toggleBlueLED] ESP32ConnectionManager not available yet');
-      return; // Fail silently - initialization issue
-    }
-
-    const esp32Device = esp32ConnectionManager.getDevice(device.id);
-    if (!esp32Device || !esp32Device.isAuthenticated) {
-      console.warn(`[toggleBlueLED] Device ${device.id} is not authenticated yet`);
-      profiler.endOperation(operationId, { error: 'not_authenticated' });
-      return; // Fail silently - device not ready
-    }
-
     // Mark as processing
     processingLEDCommands.current.add(device.id);
 
-    // 3. Determine next LED status for UI and corresponding command for ESP32
     const originalStatus = device.blueLedStatus;
     const nextStatus: 'on' | 'off' = (originalStatus === 'on') ? 'off' : 'on';
 
     try {
-      
-      // Optimistic UI update - update immediately for better UX
-      setDevices(prev => prev.map(d => 
+      // Optimistic UI update
+      setDevices(prev => prev.map(d =>
         d.id === device.id ? { ...d, blueLedStatus: nextStatus } : d
       ));
-      
+
       // Mark LED command as pending
       setPendingLEDCommands(prev => ({
         ...prev,
         [device.id]: true
       }));
-      
-      // ESP32ConnectionManager was already fetched above, no need to get it again
-      
-      const esp32Command = {
-        type: 'led_control' as const,
-        action: nextStatus,
-        timestamp: Date.now()
-      };
 
-      // Send command through ESP32ConnectionManager which handles authentication
       profiler.startOperation('send_led_command', { deviceId: device.id, action: nextStatus });
-      const response = await esp32ConnectionManager.sendCommand(device.id, esp32Command);
-      profiler.endOperation('send_led_command', { status: response.status });
+      const result = await DeviceLEDService.toggleLED(device);
+      profiler.endOperation('send_led_command', { success: result.success });
 
-      // Handle command response
-      if (response.status === 'success' || response.status === 'sent') {
-        // State was optimistically updated above - device events may also update
-        // Both updates are idempotent so no conflict
-        
-        // Clear pending state on success
+      if (result.success) {
+        // Clear pending state
         setPendingLEDCommands(prev => {
           const { [device.id]: _, ...rest } = prev;
           return rest;
         });
         profiler.endOperation(operationId, { success: true });
       } else {
-        console.error('[toggleBlueLED] LED command failed:', response.error || response.message);
-        // Revert optimistic update on failure - restore original status
+        console.error('[toggleBlueLED] LED command failed:', result.error);
+        // Revert optimistic update on failure
         setDevices(prev => prev.map(d =>
           d.id === device.id ? { ...d, blueLedStatus: originalStatus } : d
         ));
@@ -429,18 +362,12 @@ export function useDeviceDiscovery() {
           const { [device.id]: _, ...rest } = prev;
           return rest;
         });
-        profiler.endOperation(operationId, { success: false, error: response.error || response.message });
-        // Don't throw - just log the error
-        return;
+        profiler.endOperation(operationId, { success: false, error: result.error });
       }
     } catch (err) {
       profiler.endOperation(operationId, { success: false, error: String(err) });
       console.error('[toggleBlueLED] LED command failed with error:', err);
-      console.error('[toggleBlueLED] Error details:', {
-        message: err instanceof Error ? err.message : String(err),
-        stack: err instanceof Error ? err.stack : undefined
-      });
-      // Revert optimistic update on error - restore original status
+      // Revert optimistic update on error
       setDevices(prev => prev.map(d =>
         d.id === device.id ? { ...d, blueLedStatus: originalStatus } : d
       ));
@@ -449,13 +376,11 @@ export function useDeviceDiscovery() {
         const { [device.id]: _, ...rest } = prev;
         return rest;
       });
-      // Don't throw - external device failure shouldn't crash the app
-      return;
     } finally {
       // Always clear processing state
       processingLEDCommands.current.delete(device.id);
     }
-  }, [discoveryModelRef, setDevices]);
+  }, [setDevices]);
   
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);

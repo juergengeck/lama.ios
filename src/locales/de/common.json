@@ -1,92 +1,94 @@
 {
   "app": {
     "name": "Lama",
-    "tagline": "Your personal assistant"
+    "tagline": "Dein persönlicher Assistent"
   },
   "common": {
-    "back": "Back",
-    "cancel": "Cancel",
-    "save": "Save",
-    "delete": "Delete",
-    "edit": "Edit",
-    "loading": "Loading...",
-    "retry": "Retry",
-    "search": "Search",
-    "settings": "Settings",
-    "submit": "Submit",
-    "next": "Next",
-    "previous": "Previous",
-    "success": "Success",
-    "error": "Error",
+    "back": "Zurück",
+    "cancel": "Abbrechen",
+    "confirm": "Bestätigen",
+    "save": "Speichern",
+    "delete": "Löschen",
+    "edit": "Bearbeiten",
+    "loading": "Wird geladen...",
+    "loadingData": "Daten werden geladen...",
+    "retry": "Wiederholen",
+    "search": "Suchen",
+    "settings": "Einstellungen",
+    "submit": "Absenden",
+    "next": "Weiter",
+    "previous": "Zurück",
+    "success": "Erfolg",
+    "error": "Fehler",
     "ok": "OK"
   },
   "errors": {
-    "generic": "Something went wrong",
-    "network": "Network error",
-    "unauthorized": "You are not authorized",
-    "notFound": "Not found"
+    "generic": "Etwas ist schiefgelaufen",
+    "network": "Netzwerkfehler",
+    "unauthorized": "Sie sind nicht autorisiert",
+    "notFound": "Nicht gefunden"
   },
   "status": {
-    "connecting": "Connecting...",
-    "connected": "Connected",
-    "disconnected": "Disconnected",
-    "redirecting": "Redirecting..."
+    "connecting": "Verbinden...",
+    "connected": "Verbunden",
+    "disconnected": "Getrennt",
+    "redirecting": "Weiterleiten..."
   },
   "actions": {
-    "backToHome": "Back to Home",
-    "backToChat": "Back to Chat",
-    "seeAll": "See All"
+    "backToHome": "Zurück zur Startseite",
+    "backToChat": "Zurück zum Chat",
+    "seeAll": "Alle anzeigen"
   },
   "buttons": {
-    "submit": "Submit",
-    "cancel": "Cancel",
-    "save": "Save",
-    "delete": "Delete",
-    "edit": "Edit",
-    "close": "Close",
-    "back": "Back",
-    "next": "Next",
-    "finish": "Finish",
-    "import": "Import"
+    "submit": "Absenden",
+    "cancel": "Abbrechen",
+    "save": "Speichern",
+    "delete": "Löschen",
+    "edit": "Bearbeiten",
+    "close": "Schließen",
+    "back": "Zurück",
+    "next": "Weiter",
+    "finish": "Fertig",
+    "import": "Importieren"
   },
   "messages": {
-    "loading": "Loading...",
-    "error": "An error occurred",
-    "success": "Operation successful",
-    "confirmDelete": "Are you sure you want to delete this?",
-    "required": "This field is required",
-    "invalidInput": "Invalid input"
+    "loading": "Wird geladen...",
+    "error": "Ein Fehler ist aufgetreten",
+    "success": "Vorgang erfolgreich",
+    "confirmDelete": "Sind Sie sicher, dass Sie dies löschen möchten?",
+    "required": "Dieses Feld ist erforderlich",
+    "invalidInput": "Ungültige Eingabe"
   },
   "dates": {
-    "today": "Today",
-    "yesterday": "Yesterday",
-    "tomorrow": "Tomorrow"
+    "today": "Heute",
+    "yesterday": "Gestern",
+    "tomorrow": "Morgen"
   },
   "screens": {
     "journal": {
-      "title": "Journal",
-      "tab": "Journal",
-      "noEntries": "No entries yet",
-      "loading": "Loading journal...",
-      "notAuthenticated": "Please sign in to view your journal"
+      "title": "Tagebuch",
+      "tab": "Tagebuch",
+      "noEntries": "Noch keine Einträge",
+      "loading": "Tagebuch wird geladen...",
+      "notAuthenticated": "Bitte melden Sie sich an, um Ihr Tagebuch anzuzeigen"
     },
     "settings": {
-      "title": "Settings",
-      "tab": "Settings"
+      "title": "Einstellungen",
+      "tab": "Einstellungen"
     }
   },
   "validation": {
-    "required": "This field is required",
-    "minLength": "Must be at least {{length}} characters",
-    "maxLength": "Must be no more than {{length}} characters",
-    "email": "Must be a valid email address",
-    "match": "Fields must match"
+    "required": "Dieses Feld ist erforderlich",
+    "minLength": "Muss mindestens {{length}} Zeichen lang sein",
+    "maxLength": "Darf höchstens {{length}} Zeichen lang sein",
+    "email": "Muss eine gültige E-Mail-Adresse sein",
+    "match": "Felder müssen übereinstimmen"
   },
   "success": {
-    "title": "Success",
-    "saved": "Saved successfully",
-    "deleted": "Deleted successfully",
-    "created": "Created successfully",
-    "updated": "Updated successfully"
+    "title": "Erfolg",
+    "saved": "Erfolgreich gespeichert",
+    "deleted": "Erfolgreich gelöscht",
+    "created": "Erfolgreich erstellt",
+    "updated": "Erfolgreich aktualisiert"
   }
 } 

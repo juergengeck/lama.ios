@@ -1,0 +1,328 @@
+{
+  "settings": {
+    "title": "Ustawienia",
+    "welcome": "Witaj",
+    "user": {
+      "title": "Konto",
+      "profile": {
+        "title": "Profil",
+        "edit": "Edytuj profil"
+      },
+      "logout": "Wyloguj się",
+      "logoutDescription": "Wyloguj się ze swojego konta",
+      "reset": "Zresetuj konto",
+      "resetDescription": "Usuń wszystkie dane i rozpocznij od nowa",
+      "confirmLogout": "Czy na pewno chcesz się wylogować?",
+      "confirmReset": "Czy na pewno chcesz zresetować? To usunie wszystkie Twoje dane!"
+    },
+    "appearance": {
+      "title": "Wygląd",
+      "darkMode": {
+        "title": "Tryb ciemny",
+        "description": "Użyj ciemnego motywu dla aplikacji"
+      }
+    },
+    "language": {
+      "title": "Język",
+      "current": "Bieżący język",
+      "en": "Angielski",
+      "de": "Niemiecki",
+      "fr": "Francuski",
+      "description": "Ustaw język wyświetlania aplikacji"
+    },
+    "dataManagement": {
+      "title": "Zarządzanie danymi",
+      "import": {
+        "title": "Importuj dane",
+        "description": "Importuj swoje dane z pliku kopii zapasowej",
+        "placeholder": "Wybierz plik do importu",
+        "success": "Dane zaimportowane pomyślnie",
+        "error": {
+          "failed": "Nie udało się zaimportować danych",
+          "invalidFile": "Nieprawidłowy plik kopii zapasowej",
+          "noFile": "Nie wybrano pliku"
+        }
+      },
+      "export": {
+        "title": "Eksportuj dane",
+        "description": "Zapisz swoje dane do pliku kopii zapasowej",
+        "success": "Dane wyeksportowane pomyślnie",
+        "error": {
+          "failed": "Nie udało się wyeksportować danych"
+        }
+      }
+    },
+    "ai": {
+      "title": "Ustawienia AI",
+      "importSuccess": "Model zaimportowany",
+      "importSuccessMessage": "Model {{name}} został pomyślnie zaimportowany i jest teraz dostępny do użycia.",
+      "globalSettings": "Ustawienia globalne",
+      "temperatureTitle": "Temperatura",
+      "maxTokensTitle": "Maksymalna liczba tokenów",
+      "autoSummary": "Automatyczne podsumowanie",
+      "autoResponse": "Automatyczna odpowiedź",
+      "defaultPrompt": {
+        "title": "Domyślny prompt systemowy",
+        "description": "Instrukcje systemowe używane do kierowania odpowiedziami AI w rozmowach"
+      },
+      "provider": "Dostawca",
+      "architecture": "Architektura",
+      "parametersTitle": "Parametry",
+      "lastUsed": "Ostatnio używany",
+      "modelSpecificSettings": "Ustawienia specyficzne dla modelu",
+      "threadsTitle": "Wątki",
+      "importError": "Błąd importu",
+      "setupError": "Model został zaimportowany, ale nie udało się skonfigurować asystenta AI: ",
+      "importErrorMessage": "Nie udało się zaimportować modelu: ",
+      "models": {
+        "title": "Modele AI",
+        "available": "Dostępne modele",
+        "stored": "Zapisane modele",
+        "hash": "Hash",
+        "size": "Rozmiar",
+        "parameters": "Parametry",
+        "created": "Utworzony",
+        "deleteAction": "Usuń",
+        "status": "Status modelu AI",
+        "details": "Szczegóły modelu",
+        "noModelManager": "Modele AI nie są skonfigurowane",
+        "needsConfiguration": "Funkcje AI wymagają konfiguracji. Może to być spowodowane ograniczeniami sprzętowymi, problemami z siecią lub niekompletną konfiguracją.",
+        "noModel": "Brak dostępnych modeli AI",
+        "noModels": "Brak dostępnych modeli",
+        "loading": "Ładowanie modeli...",
+        "installed": "Zainstalowane modele",
+        "recommended": "Zalecane modele",
+        "delete": {
+          "title": "Usuń model",
+          "confirmation": "Czy na pewno chcesz usunąć ten model? Ta czynność nie może być cofnięta."
+        },
+        "error": {
+          "listFailed": "Nie udało się wyświetlić listy modeli",
+          "loadFailed": "Nie udało się załadować modelu",
+          "deleteFailed": "Nie udało się usunąć modelu",
+          "importFailed": "Nie udało się zaimportować modelu",
+          "noAIModelsDescription": "Obecnie nie ma zainstalowanych modeli AI. Zaimportuj model, aby rozpocząć.",
+          "noAIModelManager": "Menedżer modeli AI nie jest dostępny",
+          "noAIModelManagerDescription": "Menedżer modeli AI nie jest zainicjalizowany. Spróbuj ponownie później."
+        },
+        "download": {
+          "title": "Pobierz model",
+          "url": "URL modelu",
+          "button": "Pobierz",
+          "progress": "Pobieranie: {{progress}}%"
+        },
+        "import": {
+          "title": "Importuj model",
+          "fromFile": "Importuj z pliku",
+          "fromUrl": "Importuj z URL",
+          "success": "Model zaimportowany pomyślnie",
+          "error": {
+            "failed": "Nie udało się zaimportować modelu",
+            "invalidFile": "Nieprawidłowy plik modelu",
+            "noFile": "Nie wybrano pliku"
+          }
+        },
+        "importFromFile": "Importuj z pliku",
+        "importFromFileDescription": "Wybierz lokalny plik, aby zaimportować model",
+        "importFromUrl": "Importuj z URL",
+        "importFromUrlDescription": "Pobierz model ze zdalnej lokalizacji",
+        "modelUrl": "URL modelu",
+        "noModelsTitle": "Brak modeli AI",
+        "noModelsDescription": "Nie masz zainstalowanych modeli AI. Zaimportuj model, aby rozpocząć.",
+        "deleteConfirmTitle": "Usuń model",
+        "deleteConfirmMessage": "Czy na pewno chcesz usunąć ten model? Ta czynność nie może być cofnięta."
+      },
+      "recommended": "Zalecane modele",
+      "contact": {
+        "created": "Kontakt AI został utworzony. Możesz teraz rozmawiać z tym modelem w zakładce Wiadomości."
+      },
+      "providers": {
+        "title": "Dostawcy AI",
+        "status": {
+          "connected": "Połączono",
+          "connecting": "Łączenie...",
+          "disconnected": "Rozłączono"
+        },
+        "local": {
+          "title": "Lokalne AI",
+          "description": "Lokalny model AI do użytku offline",
+          "supported": "Lokalne AI obsługiwane",
+          "configure": "Dotknij, aby skonfigurować",
+          "noModel": "Brak dostępnego modelu",
+          "threads": {
+            "title": "Wątki CPU",
+            "description": "Liczba wątków CPU używanych do wnioskowania"
+          },
+          "enabled": "Włącz lokalne AI"
+        },
+        "cloud": {
+          "title": "Chmurowe AI",
+          "description": "Model AI oparty na chmurze",
+          "configure": "Dotknij, aby skonfigurować",
+          "apiKey": {
+            "title": "Klucz API",
+            "description": "Twój klucz API do usług chmurowych"
+          },
+          "endpoint": {
+            "title": "Punkt końcowy API",
+            "description": "Punkt końcowy usługi (np. https://api.anthropic.com/v1/messages)"
+          },
+          "maxTokens": {
+            "title": "Maksymalna liczba tokenów",
+            "description": "Maksymalna liczba tokenów do wygenerowania"
+          },
+          "temperature": {
+            "title": "Temperatura",
+            "description": "Kontroluje losowość (0.0 - 1.0, niższe wartości są bardziej deterministyczne)"
+          },
+          "enabled": "Włącz chmurowe AI"
+        },
+        "error": {
+          "updateFailed": "Nie udało się zaktualizować ustawień dostawcy"
+        }
+      }
+    },
+    "summarySettings": {
+      "title": "Ustawienia podsumowań",
+      "description": "Skonfiguruj sposób generowania podsumowań przez AI",
+      "enable": "Włącz podsumowania",
+      "maxTokens": {
+        "title": "Maksymalna liczba tokenów",
+        "description": "Maksymalna długość generowanych podsumowań"
+      },
+      "temperature": {
+        "title": "Temperatura",
+        "description": "Kreatywność AI (0.0 - 1.0)"
+      },
+      "topP": {
+        "title": "Top P",
+        "description": "Próg próbkowania jądrowego"
+      },
+      "frequencyPenalty": {
+        "title": "Kara za częstotliwość",
+        "description": "Karanie często używanych tokenów (-2.0 do 2.0)"
+      },
+      "presencePenalty": {
+        "title": "Kara za obecność",
+        "description": "Karanie tokenów na podstawie obecności (-2.0 do 2.0)"
+      },
+      "error": {
+        "updateFailed": "Nie udało się zaktualizować ustawień podsumowań"
+      }
+    },
+    "device": {
+      "title": "Ustawienia urządzenia",
+      "discovery": "Wykrywanie urządzeń",
+      "discoveryDescription": "Wyszukaj inne urządzenia w sieci",
+      "discoverySettings": "Ustawienia wykrywania",
+      "discoveryEnabled": "Wykrywanie urządzeń",
+      "discoveryEnabledDesc": "Wyszukuj inne urządzenia w sieci",
+      "autoConnect": "Automatyczne łączenie",
+      "autoConnectDesc": "Automatycznie łącz się ze znanymi urządzeniami",
+      "port": "Port wykrywania",
+      "portDescription": "Port do wykrywania urządzeń (1024-65535)",
+      "discoveryPort": "Port wykrywania",
+      "addOnlyConnected": "Dodawaj tylko połączone urządzenia",
+      "addOnlyConnectedDesc": "Dodawaj urządzenia do ustawień tylko po nawiązaniu połączenia",
+      "testESP32Connectivity": "Testuj łączność ESP32",
+      "testResults": "Wyniki testu",
+      "update": "Aktualizuj",
+      "devices": "Połączone urządzenia",
+      "discoveredDevices": "Wykryte urządzenia",
+      "connectedDevices": "Połączone urządzenia",
+      "noDevices": "Nie znaleziono urządzeń. Włącz wykrywanie, aby znaleźć pobliskie urządzenia.",
+      "noDevicesWithDiscoveryEnabled": "Nie znaleziono urządzeń. Upewnij się, że urządzenia ESP32 są włączone i podłączone do tej samej sieci.",
+      "noDevicesWithDiscoveryDisabled": "Nie znaleziono urządzeń. Włącz wykrywanie urządzeń, aby znaleźć pobliskie urządzenia.",
+      "noConnectedDevices": "Brak połączonych urządzeń. Wykryte urządzenia pojawią się tutaj po połączeniu.",
+      "discoveryDisabled": "Wykrywanie urządzeń jest wyłączone. Włącz je, aby znaleźć pobliskie urządzenia.",
+      "error": "Błąd urządzenia",
+      "toggleError": "Nie udało się zaktualizować ustawienia urządzenia",
+      "portError": "Port musi być między 1024 a 65535",
+      "removeTitle": "Usuń urządzenie",
+      "removeConfirm": "Czy na pewno chcesz usunąć to urządzenie?",
+      "removeError": "Nie udało się usunąć urządzenia",
+      "discoveryToggleError": "Nie udało się przełączyć wykrywania urządzeń"
+    },
+    "contacts": {
+      "title": "Kontakty",
+      "syncDeviceContacts": "Synchronizuj kontakty urządzenia",
+      "syncDescription": "Importuj kontakty z książki adresowej urządzenia",
+      "permissionDenied": "Odmówiono dostępu do kontaktów",
+      "syncSuccess": "Pomyślnie zaimportowano {{count}} kontaktów",
+      "syncError": "Błąd podczas synchronizacji kontaktów",
+      "noLeuteModel": "System kontaktów jest niedostępny"
+    },
+    "backupRestore": {
+      "title": "Kopia zapasowa i przywracanie"
+    },
+    "instances": {
+      "title": "Instancje"
+    }
+  },
+  "common": {
+    "back": "Wstecz",
+    "cancel": "Anuluj",
+    "confirm": "Potwierdź",
+    "error": "Błąd",
+    "success": "Sukces",
+    "save": "Zapisz",
+    "delete": "Usuń",
+    "edit": "Edytuj",
+    "loading": "Ładowanie...",
+    "sync": "Synchronizuj"
+  },
+  "modelManagement": "Modele AI",
+  "addModel": "Dodaj model",
+  "modelName": "Nazwa modelu",
+  "modelUrl": "URL modelu",
+  "modelDescription": "Pobieraj i zarządzaj lokalnymi modelami AI",
+  "modelUrlPlaceholder": "Wprowadź URL modelu",
+  "modelNamePlaceholder": "Wprowadź nazwę modelu",
+  "downloading": "Pobieranie...",
+  "invalidModelInput": "Wprowadź nazwę i URL modelu",
+  "downloadFailed": "Nie udało się pobrać modelu",
+  "deleteFailed": "Nie udało się usunąć modelu",
+  "accountActions": "Akcje konta",
+  "logout": "Wyloguj się",
+  "reset": "Zresetuj aplikację",
+  "resetTitle": "Potwierdź resetowanie",
+  "resetMessage": "Aby zresetować aplikację, wprowadź ten PIN: {{pin}}\nTo usunie wszystkie Twoje dane!",
+  "enterPin": "Wprowadź PIN",
+  "enterPinMessage": "Wprowadź PIN z poprzedniego okna dialogowego",
+  "wrongPin": "Nieprawidłowy PIN. Resetowanie anulowane.",
+  "theme": {
+    "title": "Motyw",
+    "dark": "Tryb ciemny",
+    "description": "Włącz ciemny wygląd"
+  },
+  "backup": {
+    "title": "Kopia zapasowa",
+    "export": {
+      "title": "Eksportuj ustawienia",
+      "description": "Zapisz swoje ustawienia do pliku"
+    },
+    "import": {
+      "title": "Importuj ustawienia",
+      "description": "Wczytaj ustawienia z pliku"
+    }
+  },
+  "account": {
+    "title": "Konto",
+    "logout": "Wyloguj się",
+    "reset": "Zresetuj aplikację"
+  },
+  "resetPin": {
+    "title": "Potwierdź resetowanie",
+    "message": "Aby zresetować aplikację, wprowadź ten PIN: {{pin}}\nTo usunie wszystkie Twoje dane!",
+    "enterPin": "Wprowadź PIN",
+    "enterPinMessage": "Wprowadź PIN pokazany powyżej",
+    "wrongPin": "Nieprawidłowy PIN. Resetowanie anulowane."
+  },
+  "topic": {
+    "title": "Temat",
+    "new": "Nowy temat",
+    "edit": "Edytuj temat",
+    "delete": "Usuń temat"
+  },
+  "noLLMManager": "Menedżer LLM nie jest dostępny"
+}

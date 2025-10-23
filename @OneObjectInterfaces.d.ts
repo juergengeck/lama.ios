@@ -289,6 +289,12 @@ declare module '@OneObjectInterfaces' {
      }
 
      // Organizational structure type declarations
+     export interface OrganisationRegistry {
+         $type$: 'OrganisationRegistry';
+         owner: SHA256IdHash; // Person ID (isId field)
+         organisations: SHA256IdHash[]; // Organisation IDs (required field)
+     }
+
      export interface Organisation {
          $type$: 'Organisation';
          name: string;
@@ -332,12 +338,9 @@ declare module '@OneObjectInterfaces' {
          LocalAIConfig: LocalAIConfig;
          ESP32DataPresentation: ESP32DataPresentation;
          DeviceSettingsGroup: DeviceSettingsGroup;
-         AIMetadata: AIMetadata;
-         AICapability: AICapability;
-         JournalEntry: JournalEntry;
-         Organisation: Organisation;
-         Department: Department;
-         Room: Room;
+        AICapability: AICapability;
+        JournalEntry: JournalEntry;
+        // Note: Organisation, Department, Room, and AIMetadata are versioned objects only (declared in OneVersionedObjectInterfaces)
      }
      
      interface OneCertificateInterfaces {
@@ -348,11 +351,12 @@ declare module '@OneObjectInterfaces' {
          GlobalLLMSettings: Pick<GlobalLLMSettings, '$type$'>;
          LLM: Pick<LLM, '$type$' | 'name'>;
          LLMSettings: Pick<LLMSettings, '$type$' | 'name' | 'llm'>;
-         Device: Pick<Device, '$type$' | 'instance'>;
+         Device: Pick<Device, '$type$' | 'owner' | 'name'>;
          DeviceSettings: Pick<DeviceSettings, '$type$' | 'forDevice'>;
          AIMetadata: Pick<AIMetadata, '$type$' | 'id'>;
          TransportConfig: Pick<TransportConfig, '$type$' | 'name'>;
          ConnectionInstance: Pick<ConnectionInstance, '$type$' | 'connectionId'>;
+         OrganisationRegistry: Pick<OrganisationRegistry, '$type$' | 'owner'>;
          Organisation: Pick<Organisation, '$type$' | 'name'>;
          Department: Pick<Department, '$type$' | 'name' | 'organisation'>;
          Room: Pick<Room, '$type$' | 'name' | 'department'>;
@@ -367,6 +371,7 @@ declare module '@OneObjectInterfaces' {
          AIMetadata: AIMetadata;
          TransportConfig: TransportConfig;
          ConnectionInstance: ConnectionInstance;
+        OrganisationRegistry: OrganisationRegistry;
          Organisation: Organisation;
          Department: Department;
          Room: Room;
@@ -378,7 +383,7 @@ export type { LLM, LLMSettings, GlobalLLMSettings };
 export type { AIProviderConfig, AIProcessingStatus, AIResponse, LocalAIConfig };
 export type { Device, DeviceSettings, VerifiableCredential, ESP32DataPresentation, DeviceSettingsGroup };
 export type { JournalEntry };
-export type { Organisation, Department, Room };
+export type { OrganisationRegistry, Organisation, Department, Room };
 
 // NOTE: The export statement for specific types has been removed.
 //       Types should be imported directly from their defining modules.

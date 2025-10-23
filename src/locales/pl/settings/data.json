@@ -1,0 +1,36 @@
+{
+  "title": "Zarządzanie danymi",
+  "import": {
+    "title": "Importuj dane",
+    "description": "Importuj swoje dane z pliku kopii zapasowej",
+    "placeholder": "Wybierz plik do importu",
+    "success": "Dane zaimportowane pomyślnie",
+    "error": {
+      "failed": "Nie udało się zaimportować danych",
+      "invalidFile": "Nieprawidłowy plik kopii zapasowej",
+      "noFile": "Nie wybrano pliku"
+    }
+  },
+  "export": {
+    "title": "Eksportuj dane",
+    "description": "Zapisz swoje dane do pliku kopii zapasowej",
+    "success": "Dane wyeksportowane pomyślnie",
+    "error": {
+      "failed": "Nie udało się wyeksportować danych"
+    }
+  },
+  "backup": {
+    "title": "Kopia zapasowa",
+    "export": {
+      "title": "Eksportuj ustawienia",
+      "description": "Zapisz swoje ustawienia do pliku"
+    },
+    "import": {
+      "title": "Importuj ustawienia",
+      "description": "Wczytaj ustawienia z pliku"
+    }
+  },
+  "backupRestore": {
+    "title": "Kopia zapasowa i przywracanie"
+  }
+}

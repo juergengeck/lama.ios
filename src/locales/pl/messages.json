@@ -1,0 +1,25 @@
+{
+  "title": "Wiadomości",
+  "topics": {
+    "title": "Tematy",
+    "empty": "Jeszcze brak tematów",
+    "add": "Dodaj temat",
+    "participantCount_one": "{{count}} uczestnik",
+    "participantCount_other": "{{count}} uczestników",
+    "menu": {
+      "signatures": "Podpisy"
+    }
+  },
+  "signatures": {
+    "title": "Podpisy wiadomości",
+    "loading": "Ładowanie podpisów...",
+    "noSignatures": "Nie znaleziono podpisów",
+    "messageNotFound": "Nie znaleziono wiadomości",
+    "loadError": "Nie udało się załadować podpisów"
+  },
+  "empty": "Jeszcze brak wiadomości",
+  "loading": "Ładowanie wiadomości...",
+  "generating": "Generowanie odpowiedzi...",
+  "creatingMessage": "Tworzenie wiadomości",
+  "error": "Nie udało się załadować wiadomości"
+} 

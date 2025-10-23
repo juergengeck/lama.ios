@@ -2,11 +2,14 @@ import React, { useState } from 'react';
 import { View, StyleSheet } from 'react-native';
 import { Searchbar, useTheme, IconButton } from 'react-native-paper';
 import { router } from 'expo-router';
+import { useTranslation } from 'react-i18next';
+import { Namespaces } from '@src/i18n/namespaces';
 import { useInstance } from '@src/providers/app';
 import { HierarchicalDeviceList } from '@src/components/devices/HierarchicalDeviceList';
 import { EntitySelectionModal, type EntityType } from '@src/components/devices/EntitySelectionModal';
 
 export default function DevicesScreen() {
+  const { t } = useTranslation(Namespaces.DEVICES);
   const { instance } = useInstance();
   const theme = useTheme();
   const [searchQuery, setSearchQuery] = useState('');
@@ -38,7 +41,7 @@ export default function DevicesScreen() {
       <View style={styles.searchContainer}>
         <View style={styles.searchRow}>
           <Searchbar
-            placeholder="Search devices..."
+            placeholder={t('devices.searchPlaceholder', { defaultValue: 'Search devices' })}
             onChangeText={setSearchQuery}
             value={searchQuery}
             style={[styles.searchBar, { backgroundColor: theme.colors.surface }]}
@@ -46,7 +49,7 @@ export default function DevicesScreen() {
           <IconButton
             icon="plus"
             size={24}
-            onPress={() => router.push('/(screens)/devices/create-organisation')}
+            onPress={() => router.push('/(screens)/network/devices')}
             iconColor={theme.colors.primary}
             style={styles.addButton}
           />

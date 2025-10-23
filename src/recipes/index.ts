@@ -26,7 +26,7 @@ import {
 import { DiscoveryIDRecipe } from './DiscoveryID';
 import { VerifiableCredentialRecipe } from './VerifiableCredential';
 import { DeviceRecipe, DeviceSettingsRecipe, DeviceListRecipe } from './device';
-import { OrganisationRecipe, DepartmentRecipe, RoomRecipe } from './OrganisationalRecipes';
+import { OrganisationRegistryRecipe, OrganisationRecipe, DepartmentRecipe, RoomRecipe } from './OrganisationalRecipes';
 import {
   DeviceIdentityCredentialRecipe,
   LEDControlCommandRecipe,
@@ -84,10 +84,11 @@ export const ALL_RECIPES: Recipe[] = [
   DeviceDiscoveryInfoRecipe,
   OwnershipRemovalCommandRecipe,
 
-  // Organisational hierarchy
+  // Organisational hierarchy (base types first, then registry that references them)
   OrganisationRecipe,
   DepartmentRecipe,
   RoomRecipe,
+  OrganisationRegistryRecipe,
 ];
 
 // Log all registered recipes for diagnostics
@@ -135,5 +136,6 @@ export {
   OwnershipRemovalCommandRecipe,
   OrganisationRecipe,
   DepartmentRecipe,
-  RoomRecipe
+  RoomRecipe,
+  OrganisationRegistryRecipe
 }; 

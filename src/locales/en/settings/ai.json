@@ -1,0 +1,159 @@
+{
+  "title": "AI Settings",
+  "description": "AI providers and models",
+  "importSuccess": "Model Imported",
+  "importSuccessMessage": "The model {{name}} was successfully imported and is now available for use.",
+  "globalSettings": "Global Settings",
+  "temperatureTitle": "Temperature",
+  "maxTokensTitle": "Max Tokens",
+  "autoSummary": "Auto Summary",
+  "autoResponse": "Auto Response",
+  "defaultPrompt": {
+    "title": "Default System Prompt",
+    "description": "System instructions used to guide AI responses in conversations"
+  },
+  "provider": "Provider",
+  "architecture": "Architecture",
+  "parametersTitle": "Parameters",
+  "lastUsed": "Last Used",
+  "modelSpecificSettings": "Model-Specific Settings",
+  "threadsTitle": "Threads",
+  "importError": "Import Error",
+  "setupError": "Model was imported but failed to set up AI assistant: ",
+  "importErrorMessage": "Failed to import model: ",
+  "models": {
+    "title": "AI Models",
+    "available": "Available Models",
+    "stored": "Stored Models",
+    "hash": "Hash",
+    "size": "Size",
+    "parameters": "Parameters",
+    "created": "Created",
+    "deleteAction": "Delete",
+    "status": "AI Model Status",
+    "details": "Model Details",
+    "noModelManager": "AI models are not configured",
+    "needsConfiguration": "AI features need to be configured. This could be due to hardware limitations, network issues, or incomplete setup.",
+    "noModel": "No AI models available",
+    "noModels": "No models available",
+    "loading": "Loading models...",
+    "installed": "Installed Models",
+    "recommended": "Recommended Models",
+    "delete": {
+      "title": "Delete Model",
+      "confirmation": "Are you sure you want to delete this model? This action cannot be undone."
+    },
+    "error": {
+      "listFailed": "Failed to list models",
+      "loadFailed": "Failed to load model",
+      "deleteFailed": "Failed to delete model",
+      "importFailed": "Failed to import model",
+      "noAIModelsDescription": "No AI models are currently installed. Import a model to get started.",
+      "noAIModelManager": "AI model manager not available",
+      "noAIModelManagerDescription": "The AI model manager is not initialized. Please try again later."
+    },
+    "download": {
+      "title": "Download Model",
+      "url": "Model URL",
+      "button": "Download",
+      "progress": "Downloading: {{progress}}%"
+    },
+    "import": {
+      "title": "Import Model",
+      "fromFile": "Import from File",
+      "fromUrl": "Import from URL",
+      "success": "Model imported successfully",
+      "error": {
+        "failed": "Failed to import model",
+        "invalidFile": "Invalid model file",
+        "noFile": "No file selected"
+      }
+    },
+    "importFromFile": "Import from File",
+    "importFromFileDescription": "Select a local file to import the model",
+    "importFromUrl": "Import from URL",
+    "importFromUrlDescription": "Download a model from a remote location",
+    "modelUrl": "Model URL",
+    "noModelsTitle": "No AI Models",
+    "noModelsDescription": "You have no AI models installed. Import a model to get started.",
+    "deleteConfirmTitle": "Delete Model",
+    "deleteConfirmMessage": "Are you sure you want to delete this model? This action cannot be undone."
+  },
+  "recommended": "Recommended Models",
+  "contact": {
+    "created": "AI Contact created. You can now chat with this model in the Messages tab."
+  },
+  "providers": {
+    "title": "AI Providers",
+    "status": {
+      "connected": "Connected",
+      "connecting": "Connecting...",
+      "disconnected": "Disconnected"
+    },
+    "local": {
+      "title": "Local AI",
+      "description": "Local AI model for offline use",
+      "supported": "Local AI supported",
+      "configure": "Tap to configure",
+      "noModel": "No model available",
+      "threads": {
+        "title": "CPU Threads",
+        "description": "Number of CPU threads to use for inference"
+      },
+      "enabled": "Enable Local AI"
+    },
+    "cloud": {
+      "title": "Cloud AI",
+      "description": "Cloud-based AI model",
+      "configure": "Tap to configure",
+      "apiKey": {
+        "title": "API Key",
+        "description": "Your API key for cloud services"
+      },
+      "endpoint": {
+        "title": "API Endpoint",
+        "description": "Service endpoint (e.g., https://api.anthropic.com/v1/messages)"
+      },
+      "maxTokens": {
+        "title": "Max Tokens",
+        "description": "Maximum number of tokens to generate"
+      },
+      "temperature": {
+        "title": "Temperature",
+        "description": "Controls randomness (0.0 - 1.0, lower is more deterministic)"
+      },
+      "enabled": "Enable Cloud AI"
+    },
+    "error": {
+      "updateFailed": "Failed to update provider settings"
+    }
+  },
+  "summarySettings": {
+    "title": "Summary Settings",
+    "description": "Configure how AI generates summaries",
+    "enable": "Enable summaries",
+    "maxTokens": {
+      "title": "Maximum Tokens",
+      "description": "Maximum length of generated summaries"
+    },
+    "temperature": {
+      "title": "Temperature",
+      "description": "AI creativity (0.0 - 1.0)"
+    },
+    "topP": {
+      "title": "Top P",
+      "description": "Nucleus sampling threshold"
+    },
+    "frequencyPenalty": {
+      "title": "Frequency Penalty",
+      "description": "Penalize frequently used tokens (-2.0 to 2.0)"
+    },
+    "presencePenalty": {
+      "title": "Presence Penalty",
+      "description": "Penalize tokens based on presence (-2.0 to 2.0)"
+    },
+    "error": {
+      "updateFailed": "Failed to update summary settings"
+    }
+  }
+}

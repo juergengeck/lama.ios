@@ -1,0 +1,10 @@
+{
+  "title": "Langue",
+  "current": "Langue actuelle",
+  "en": "Anglais",
+  "de": "Allemand",
+  "fr": "Français",
+  "pl": "Polonais",
+  "uk": "Ukrainien",
+  "description": "Définir la langue d'affichage de l'application"
+}

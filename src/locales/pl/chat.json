@@ -1,0 +1,82 @@
+{
+  "title": "Czat",
+  "newTopic": "Nowy czat",
+  "topicName": "Nazwa czatu",
+  "noTopics": "Jeszcze brak czatów",
+  "participantCount": "{{count}} uczestników",
+  "participantCount_one": "{{count}} uczestnik",
+  "participants": "Uczestnicy",
+  "loading": "Ładowanie czatów...",
+  "groupInfo": "Informacje o grupie",
+  "contactInfo": "Informacje o kontakcie",
+  "conversationDetails": "Szczegóły rozmowy",
+  "addParticipant": "Dodaj uczestnika",
+  "mediaDocsLinks": "Media, dokumenty i linki",
+  "notifications": "Powiadomienia",
+  "notificationsOn": "Włączone",
+  "encryption": "Szyfrowanie",
+  "messagesEncrypted": "Wiadomości są szyfrowane end-to-end",
+  "leaveGroup": "Opuść grupę",
+  "selectContact": "Wybierz kontakt",
+  "createGroupChat": "Utwórz czat grupowy",
+  "selectedParticipants": "Wybrani uczestnicy",
+  "selectContacts": "Wybierz kontakty",
+  "create": "Utwórz",
+  "you": "Ty",
+  "currentUser": "Bieżący użytkownik",
+  "topics": {
+    "loading": "Ładowanie tematu...",
+    "error": "Błąd podczas ładowania tematu",
+    "loadingPhases": {
+      "entering": "Wchodzenie do pokoju tematu...",
+      "loadingInfo": "Ładowanie informacji o temacie...",
+      "initializingAI": "Inicjalizacja asystenta AI...",
+      "loadingModel": "Ładowanie modelu językowego...",
+      "calculatingHash": "Obliczanie hash modelu...",
+      "ensuringLoaded": "Upewnianie się, że model jest załadowany...",
+      "connecting": "Łączenie z usługą czatu...",
+      "finalizing": "Finalizowanie konfiguracji..."
+    }
+  },
+  "error": {
+    "failed": "Nie udało się załadować czatów",
+    "unauthorized": "Zaloguj się, aby uzyskać dostęp do czatu",
+    "modelsNotAvailable": "Wymagane modele są niedostępne"
+  },
+  "input": {
+    "placeholder": "Wpisz wiadomość...",
+    "send": "Wyślij",
+    "chooseImage": "Wybierz obraz",
+    "takePhoto": "Zrób zdjęcie",
+    "chooseFile": "Wybierz plik"
+  },
+  "ai": {
+    "status": {
+      "connected": "AI Połączono",
+      "connecting": "Łączenie AI...",
+      "disconnected": "AI Rozłączono"
+    },
+    "models": {
+      "local": "Lokalne AI",
+      "cloud": "Chmurowe AI"
+    }
+  },
+  "home": {
+    "topics": {
+      "title": "Tematy",
+      "loading": "Ładowanie tematów",
+      "inviteContact": "Zaproś kontakt"
+    },
+    "journal": {
+      "title": "Ostatnie wpisy w dzienniku",
+      "addEntry": "Dodaj wpis"
+    }
+  },
+  "topicList": {
+    "searchPlaceholder": "Szukaj rozmów",
+    "preparingModel": "Przygotowywanie modelu...",
+    "noMessages": "Jeszcze brak wiadomości",
+    "participant": "uczestnik",
+    "participants": "uczestników"
+  }
+} 

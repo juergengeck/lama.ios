@@ -1,0 +1,36 @@
+{
+  "title": "Datenverwaltung",
+  "import": {
+    "title": "Daten importieren",
+    "description": "Importieren Sie Ihre Daten aus einer Sicherungsdatei",
+    "placeholder": "Wählen Sie eine Datei zum Importieren",
+    "success": "Daten erfolgreich importiert",
+    "error": {
+      "failed": "Fehler beim Importieren der Daten",
+      "invalidFile": "Ungültige Sicherungsdatei",
+      "noFile": "Keine Datei ausgewählt"
+    }
+  },
+  "export": {
+    "title": "Daten exportieren",
+    "description": "Speichern Sie Ihre Daten in einer Sicherungsdatei",
+    "success": "Daten erfolgreich exportiert",
+    "error": {
+      "failed": "Fehler beim Exportieren der Daten"
+    }
+  },
+  "backup": {
+    "title": "Sicherung",
+    "export": {
+      "title": "Einstellungen exportieren",
+      "description": "Speichern Sie Ihre Einstellungen in einer Datei"
+    },
+    "import": {
+      "title": "Einstellungen importieren",
+      "description": "Laden Sie Einstellungen aus einer Datei"
+    }
+  },
+  "backupRestore": {
+    "title": "Sichern & Wiederherstellen"
+  }
+}

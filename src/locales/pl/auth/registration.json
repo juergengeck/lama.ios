@@ -1,0 +1,26 @@
+{
+  "title": "Rejestracja",
+  "subtitle": "Utwórz swoje konto",
+  "email": {
+    "label": "E-mail",
+    "placeholder": "Wprowadź swój e-mail"
+  },
+  "password": {
+    "label": "Hasło",
+    "placeholder": "Wprowadź swoje hasło"
+  },
+  "confirmPassword": {
+    "label": "Potwierdź hasło",
+    "placeholder": "Potwierdź swoje hasło"
+  },
+  "submit": "Zarejestruj się",
+  "errors": {
+    "emailRequired": "E-mail jest wymagany",
+    "emailInvalid": "Nieprawidłowy adres e-mail",
+    "passwordRequired": "Hasło jest wymagane",
+    "passwordTooShort": "Hasło musi mieć co najmniej 8 znaków",
+    "passwordMismatch": "Hasła nie pasują do siebie"
+  },
+  "success": "Rejestracja zakończona pomyślnie",
+  "alreadyRegistered": "Masz już konto? Zaloguj się"
+} 

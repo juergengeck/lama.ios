@@ -1,0 +1,13 @@
+{
+  "common": {
+    "start": "Start",
+    "login": "Zaloguj się",
+    "register": "Zarejestruj się",
+    "next": "Dalej",
+    "back": "Wstecz",
+    "cancel": "Anuluj",
+    "save": "Zapisz",
+    "delete": "Usuń",
+    "confirm": "Potwierdź"
+  }
+} 

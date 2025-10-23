@@ -1,0 +1,31 @@
+{
+  "title": "Paramètres",
+  "welcome": "Bienvenue",
+  "organisations": {
+    "title": "Organisations",
+    "create": "Créer une organisation",
+    "createDescription": "Organisez vos appareils en groupes"
+  },
+  "health": {
+    "title": "Santé",
+    "description": "Apple Health et intégrations d'appareils"
+  },
+  "network": {
+    "title": "Réseau",
+    "description": "Paramètres de connexion et de découverte"
+  },
+  "user": {
+    "title": "Compte"
+  },
+  "resetTitle": "Réinitialiser le compte",
+  "resetMessage": "Cela supprimera toutes vos données. Pour confirmer, veuillez entrer le code PIN : {{pin}}",
+  "resetInProgress": "Réinitialisation des données de l'application...",
+  "resetComplete": "Veuillez fermer et redémarrer l'application pour terminer la réinitialisation.",
+  "resetFailed": "Échec de la réinitialisation. Veuillez réessayer.",
+  "wrongPin": "Code PIN incorrect",
+  "resetPin": {
+    "title": "Confirmer la réinitialisation",
+    "enterPinMessage": "Veuillez entrer le code PIN affiché ci-dessus",
+    "enterPin": "Entrer le code PIN"
+  }
+}

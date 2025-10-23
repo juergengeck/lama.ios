@@ -1,0 +1,12 @@
+{
+  "title": "Wygląd",
+  "darkMode": {
+    "title": "Tryb ciemny",
+    "description": "Użyj ciemnego motywu dla aplikacji"
+  },
+  "theme": {
+    "title": "Motyw",
+    "dark": "Tryb ciemny",
+    "description": "Włącz ciemny wygląd"
+  }
+}

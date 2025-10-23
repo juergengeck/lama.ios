@@ -1,0 +1,12 @@
+{
+  "title": "Erscheinungsbild",
+  "darkMode": {
+    "title": "Dunkelmodus",
+    "description": "Dunkles Design für die App verwenden"
+  },
+  "theme": {
+    "title": "Design",
+    "dark": "Dunkelmodus",
+    "description": "Dunkles Erscheinungsbild aktivieren"
+  }
+}

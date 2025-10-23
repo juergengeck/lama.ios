@@ -1,0 +1,9 @@
+{
+  "title": "Contacts",
+  "syncDeviceContacts": "Sync Device Contacts",
+  "syncDescription": "Import contacts from your device's address book",
+  "permissionDenied": "Permission to access contacts was denied",
+  "syncSuccess": "Successfully imported {{count}} contacts",
+  "syncError": "Error syncing contacts",
+  "noLeuteModel": "Contact system is not available"
+}

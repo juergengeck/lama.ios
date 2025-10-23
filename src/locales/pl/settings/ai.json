@@ -1,0 +1,159 @@
+{
+  "title": "Ustawienia AI",
+  "description": "Dostawcy i modele AI",
+  "importSuccess": "Model zaimportowany",
+  "importSuccessMessage": "Model {{name}} został pomyślnie zaimportowany i jest teraz dostępny do użycia.",
+  "globalSettings": "Ustawienia globalne",
+  "temperatureTitle": "Temperatura",
+  "maxTokensTitle": "Maksymalna liczba tokenów",
+  "autoSummary": "Automatyczne podsumowanie",
+  "autoResponse": "Automatyczna odpowiedź",
+  "defaultPrompt": {
+    "title": "Domyślny prompt systemowy",
+    "description": "Instrukcje systemowe używane do kierowania odpowiedziami AI w rozmowach"
+  },
+  "provider": "Dostawca",
+  "architecture": "Architektura",
+  "parametersTitle": "Parametry",
+  "lastUsed": "Ostatnio używany",
+  "modelSpecificSettings": "Ustawienia specyficzne dla modelu",
+  "threadsTitle": "Wątki",
+  "importError": "Błąd importu",
+  "setupError": "Model został zaimportowany, ale nie udało się skonfigurować asystenta AI: ",
+  "importErrorMessage": "Nie udało się zaimportować modelu: ",
+  "models": {
+    "title": "Modele AI",
+    "available": "Dostępne modele",
+    "stored": "Zapisane modele",
+    "hash": "Hash",
+    "size": "Rozmiar",
+    "parameters": "Parametry",
+    "created": "Utworzony",
+    "deleteAction": "Usuń",
+    "status": "Status modelu AI",
+    "details": "Szczegóły modelu",
+    "noModelManager": "Modele AI nie są skonfigurowane",
+    "needsConfiguration": "Funkcje AI wymagają konfiguracji. Może to być spowodowane ograniczeniami sprzętowymi, problemami z siecią lub niekompletną konfiguracją.",
+    "noModel": "Brak dostępnych modeli AI",
+    "noModels": "Brak dostępnych modeli",
+    "loading": "Ładowanie modeli...",
+    "installed": "Zainstalowane modele",
+    "recommended": "Zalecane modele",
+    "delete": {
+      "title": "Usuń model",
+      "confirmation": "Czy na pewno chcesz usunąć ten model? Ta czynność nie może być cofnięta."
+    },
+    "error": {
+      "listFailed": "Nie udało się wyświetlić listy modeli",
+      "loadFailed": "Nie udało się załadować modelu",
+      "deleteFailed": "Nie udało się usunąć modelu",
+      "importFailed": "Nie udało się zaimportować modelu",
+      "noAIModelsDescription": "Obecnie nie ma zainstalowanych modeli AI. Zaimportuj model, aby rozpocząć.",
+      "noAIModelManager": "Menedżer modeli AI nie jest dostępny",
+      "noAIModelManagerDescription": "Menedżer modeli AI nie jest zainicjalizowany. Spróbuj ponownie później."
+    },
+    "download": {
+      "title": "Pobierz model",
+      "url": "URL modelu",
+      "button": "Pobierz",
+      "progress": "Pobieranie: {{progress}}%"
+    },
+    "import": {
+      "title": "Importuj model",
+      "fromFile": "Importuj z pliku",
+      "fromUrl": "Importuj z URL",
+      "success": "Model zaimportowany pomyślnie",
+      "error": {
+        "failed": "Nie udało się zaimportować modelu",
+        "invalidFile": "Nieprawidłowy plik modelu",
+        "noFile": "Nie wybrano pliku"
+      }
+    },
+    "importFromFile": "Importuj z pliku",
+    "importFromFileDescription": "Wybierz lokalny plik, aby zaimportować model",
+    "importFromUrl": "Importuj z URL",
+    "importFromUrlDescription": "Pobierz model ze zdalnej lokalizacji",
+    "modelUrl": "URL modelu",
+    "noModelsTitle": "Brak modeli AI",
+    "noModelsDescription": "Nie masz zainstalowanych modeli AI. Zaimportuj model, aby rozpocząć.",
+    "deleteConfirmTitle": "Usuń model",
+    "deleteConfirmMessage": "Czy na pewno chcesz usunąć ten model? Ta czynność nie może być cofnięta."
+  },
+  "recommended": "Zalecane modele",
+  "contact": {
+    "created": "Kontakt AI został utworzony. Możesz teraz rozmawiać z tym modelem w zakładce Wiadomości."
+  },
+  "providers": {
+    "title": "Dostawcy AI",
+    "status": {
+      "connected": "Połączono",
+      "connecting": "Łączenie...",
+      "disconnected": "Rozłączono"
+    },
+    "local": {
+      "title": "Lokalne AI",
+      "description": "Lokalny model AI do użytku offline",
+      "supported": "Lokalne AI obsługiwane",
+      "configure": "Dotknij, aby skonfigurować",
+      "noModel": "Brak dostępnego modelu",
+      "threads": {
+        "title": "Wątki CPU",
+        "description": "Liczba wątków CPU używanych do wnioskowania"
+      },
+      "enabled": "Włącz lokalne AI"
+    },
+    "cloud": {
+      "title": "Chmurowe AI",
+      "description": "Model AI oparty na chmurze",
+      "configure": "Dotknij, aby skonfigurować",
+      "apiKey": {
+        "title": "Klucz API",
+        "description": "Twój klucz API do usług chmurowych"
+      },
+      "endpoint": {
+        "title": "Punkt końcowy API",
+        "description": "Punkt końcowy usługi (np. https://api.anthropic.com/v1/messages)"
+      },
+      "maxTokens": {
+        "title": "Maksymalna liczba tokenów",
+        "description": "Maksymalna liczba tokenów do wygenerowania"
+      },
+      "temperature": {
+        "title": "Temperatura",
+        "description": "Kontroluje losowość (0.0 - 1.0, niższe wartości są bardziej deterministyczne)"
+      },
+      "enabled": "Włącz chmurowe AI"
+    },
+    "error": {
+      "updateFailed": "Nie udało się zaktualizować ustawień dostawcy"
+    }
+  },
+  "summarySettings": {
+    "title": "Ustawienia podsumowań",
+    "description": "Skonfiguruj sposób generowania podsumowań przez AI",
+    "enable": "Włącz podsumowania",
+    "maxTokens": {
+      "title": "Maksymalna liczba tokenów",
+      "description": "Maksymalna długość generowanych podsumowań"
+    },
+    "temperature": {
+      "title": "Temperatura",
+      "description": "Kreatywność AI (0.0 - 1.0)"
+    },
+    "topP": {
+      "title": "Top P",
+      "description": "Próg próbkowania jądrowego"
+    },
+    "frequencyPenalty": {
+      "title": "Kara za częstotliwość",
+      "description": "Karanie często używanych tokenów (-2.0 do 2.0)"
+    },
+    "presencePenalty": {
+      "title": "Kara za obecność",
+      "description": "Karanie tokenów na podstawie obecności (-2.0 do 2.0)"
+    },
+    "error": {
+      "updateFailed": "Nie udało się zaktualizować ustawień podsumowań"
+    }
+  }
+}

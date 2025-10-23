@@ -49,8 +49,15 @@ import { useSettings } from '@src/providers/app/SettingsProvider';
  * @returns {JSX.Element} Settings screen component
  */
 export default function SettingsScreen() {
-  const { t } = useTranslation('settings');
-  const tCommon = useTranslation('common').t;
+  const { t } = useTranslation('settings:index');
+  const { t: tCommon } = useTranslation('common');
+  const { t: tContacts } = useTranslation('contacts');
+  const { t: tAppearance } = useTranslation('settings:appearance');
+  const { t: tLanguage } = useTranslation('settings:language');
+  const { t: tAccount } = useTranslation('settings:account');
+  const { t: tAI } = useTranslation('settings:ai');
+  const { t: tData } = useTranslation('settings:data');
+  const { t: tSettingsContacts } = useTranslation('settings:contacts');
   const router = useRouter();
   const { theme, styles: themedStyles, isDarkMode, toggleTheme } = useAppTheme();
   const { language, setLanguage, isLoading, error } = useSettings();
@@ -101,8 +108,8 @@ export default function SettingsScreen() {
     } catch (error) {
       console.error('[Settings] Logout failed:', error);
       Alert.alert(
-        t('settings.user.logout'),
-        t('settings.user.logout')
+        tAccount('logout'),
+        'Logout failed. Please try again.'
       );
     }
   }, [t]);
@@ -110,22 +117,22 @@ export default function SettingsScreen() {
   const handlePinConfirm = useCallback(async () => {
     if (pinInput === currentPin) {
       setPinDialogVisible(false);
-      
+
       // Show progress alert
       Alert.alert(
-        t('settings.user.reset', { defaultValue: 'Reset Account' }),
-        t('resetInProgress', { defaultValue: 'Resetting app data...' }),
+        tAccount('reset'),
+        t('resetInProgress'),
         [],
         { cancelable: false }
       );
-      
+
       // Small delay to show the alert
       await new Promise(resolve => setTimeout(resolve, 500));
-      
+
       try {
         // Use the comprehensive data deletion function
         await deleteAllAppData();
-        
+
         // Reload the app after a brief delay
         setTimeout(() => {
           if (NativeModules.DevSettings) {
@@ -133,22 +140,22 @@ export default function SettingsScreen() {
           } else {
             // Fallback: show manual restart message
             Alert.alert(
-              t('settings.user.reset', { defaultValue: 'Reset Complete' }),
-              t('resetComplete', { defaultValue: 'Please close and restart the app to complete the reset.' })
+              tAccount('reset'),
+              t('resetComplete')
             );
           }
         }, 100);
       } catch (error) {
         console.error('[Settings] Reset had errors:', error);
         Alert.alert(
-          t('settings.user.reset', { defaultValue: 'Reset Account' }),
-          t('resetFailed', { defaultValue: 'Reset failed. Please try again.' })
+          tAccount('reset'),
+          t('resetFailed')
         );
       }
     } else {
       Alert.alert(
-        t('settings.user.reset', { defaultValue: 'Reset Account' }),
-        t('wrongPin', { defaultValue: 'Incorrect PIN' })
+        tAccount('reset'),
+        t('wrongPin')
       );
     }
   }, [currentPin, pinInput, t]);
@@ -171,12 +178,12 @@ export default function SettingsScreen() {
 
         {/* Appearance Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.appearance.title').toUpperCase()}
+          {tAppearance('title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
-            title={t('settings.appearance.darkMode.title')}
-            description={t('settings.appearance.darkMode.description')}
+            title={tAppearance('darkMode.title')}
+            description={tAppearance('darkMode.description')}
             style={themedStyles.settingsItem}
             right={() => (
               <Switch
@@ -191,7 +198,7 @@ export default function SettingsScreen() {
 
         {/* Language Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.language.title').toUpperCase()}
+          {tLanguage('title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <LanguageSelector
@@ -203,26 +210,40 @@ export default function SettingsScreen() {
 
         {/* Contacts Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('contacts:settings.title').toUpperCase()}
+          {tContacts('title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
-            title={t('contacts:settings.syncContacts', { defaultValue: 'Device Contact Sync' })}
-            description={t('contacts:settings.syncDescription', { defaultValue: 'Sync contacts from your device' })}
+            title={tSettingsContacts('syncDeviceContacts')}
+            description={tSettingsContacts('syncDescription')}
             onPress={() => {/* TODO: Implement contact sync settings */}}
             left={props => <List.Icon {...props} icon="sync" />}
             right={props => <List.Icon {...props} icon="chevron-right" />}
           />
         </View>
 
-        {/* Health Settings */}
+        {/* Organisation Management */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.health.title', { defaultValue: 'HEALTH' }).toUpperCase()}
+          {t('organisations.title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
-            title={t('settings.health.title', { defaultValue: 'Health Data' })}
-            description={t('settings.health.description', { defaultValue: 'Apple Health and device integrations' })}
+            title={t('organisations.create')}
+            description={t('organisations.createDescription')}
+            onPress={() => router.push('/(screens)/devices/create-organisation')}
+            left={props => <List.Icon {...props} icon="office-building" />}
+            right={props => <List.Icon {...props} icon="plus" />}
+          />
+        </View>
+
+        {/* Health Settings */}
+        <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
+          {t('health.title').toUpperCase()}
+        </Text>
+        <View style={themedStyles.settingsSection}>
+          <List.Item
+            title={t('health.title')}
+            description={t('health.description')}
             onPress={() => router.push('/(screens)/health-settings')}
             left={props => <List.Icon {...props} icon="heart-pulse" />}
             right={props => <List.Icon {...props} icon="chevron-right" />}
@@ -231,12 +252,12 @@ export default function SettingsScreen() {
 
         {/* Network Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.network.title', { defaultValue: 'NETWORK' }).toUpperCase()}
+          {t('network.title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
-            title={t('settings.network.title', { defaultValue: 'Network' })}
-            description={t('settings.network.description', { defaultValue: 'Connection and discovery settings' })}
+            title={t('network.title')}
+            description={t('network.description')}
             onPress={() => router.push('/(screens)/network')}
             left={props => <List.Icon {...props} icon="wifi" />}
             right={props => <List.Icon {...props} icon="chevron-right" />}
@@ -245,12 +266,12 @@ export default function SettingsScreen() {
 
         {/* AI Settings */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.ai.title').toUpperCase()}
+          {tAI('title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
-            title={t('settings.ai.title')}
-            description={t('settings.ai.description', { defaultValue: 'AI providers and models' })}
+            title={tAI('title')}
+            description={tAI('description')}
             onPress={() => router.push('/(screens)/ai-settings')}
             left={props => <List.Icon {...props} icon="robot" />}
             right={props => <List.Icon {...props} icon="chevron-right" />}
@@ -259,12 +280,12 @@ export default function SettingsScreen() {
 
         {/* Data Management */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.dataManagement.title').toUpperCase()}
+          {tData('title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
-            title={t('settings.dataManagement.export.title')}
-            description={t('settings.dataManagement.export.description')}
+            title={tData('export.title')}
+            description={tData('export.description')}
             onPress={() => router.push('/(screens)/data-management')}
             left={props => <List.Icon {...props} icon="database-export" />}
             right={props => <List.Icon {...props} icon="chevron-right" />}
@@ -291,18 +312,18 @@ export default function SettingsScreen() {
 
         {/* User Actions */}
         <Text variant="bodySmall" style={themedStyles.settingsSectionTitle}>
-          {t('settings.user.title').toUpperCase()}
+          {t('user.title').toUpperCase()}
         </Text>
         <View style={themedStyles.settingsSection}>
           <List.Item
-            title={t('settings.user.logout')}
-            description={t('settings.user.logoutDescription', { defaultValue: 'Sign out of your account' })}
+            title={tAccount('logout')}
+            description={tAccount('logoutDescription')}
             onPress={handleLogout}
             left={props => <List.Icon {...props} icon="logout" />}
           />
           <List.Item
-            title={t('settings.user.reset')}
-            description={t('settings.user.resetDescription', { defaultValue: 'Delete all data and start fresh' })}
+            title={tAccount('reset')}
+            description={tAccount('resetDescription')}
             onPress={handleReset}
             left={props => <List.Icon {...props} icon="delete" />}
           />
@@ -311,14 +332,14 @@ export default function SettingsScreen() {
         {/* Reset PIN Dialog */}
         <Portal>
           <Dialog visible={pinDialogVisible} onDismiss={() => setPinDialogVisible(false)}>
-            <Dialog.Title>{t('resetPin.title', { defaultValue: 'Confirm Reset' })}</Dialog.Title>
+            <Dialog.Title>{t('resetPin.title')}</Dialog.Title>
             <Dialog.Content>
               <Text style={{ marginBottom: 16 }}>
-                {t('resetPin.enterPinMessage', { defaultValue: 'Please enter the PIN shown above' })}
+                {t('resetPin.enterPinMessage')}
               </Text>
               <TextInput
                 mode="outlined"
-                label={t('resetPin.enterPin', { defaultValue: 'Enter PIN' })}
+                label={t('resetPin.enterPin')}
                 value={pinInput}
                 onChangeText={setPinInput}
                 autoCapitalize="characters"
@@ -327,8 +348,8 @@ export default function SettingsScreen() {
               />
             </Dialog.Content>
             <Dialog.Actions>
-              <Button onPress={() => setPinDialogVisible(false)}>{tCommon('cancel', { defaultValue: 'Cancel' })}</Button>
-              <Button onPress={handlePinConfirm}>{tCommon('confirm', { defaultValue: 'Confirm' })}</Button>
+              <Button onPress={() => setPinDialogVisible(false)}>{tCommon('cancel')}</Button>
+              <Button onPress={handlePinConfirm}>{tCommon('confirm')}</Button>
             </Dialog.Actions>
           </Dialog>
         </Portal>

@@ -1,0 +1,19 @@
+{
+  "home": "Accueil",
+  "tasks": "Tâches",
+  "settings": "Paramètres",
+  "profile": "Profil",
+  "notifications": "Notifications",
+  "logout": "Déconnexion",
+  "navigation": {
+    "back": "Retour",
+    "close": "Fermer"
+  },
+  "sidebar": {
+    "dashboard": "Tableau de bord",
+    "reports": "Rapports",
+    "analytics": "Analyses",
+    "help": "Aide",
+    "support": "Assistance"
+  }
+}

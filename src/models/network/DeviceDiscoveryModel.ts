@@ -24,6 +24,7 @@ import { SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { Person } from '@refinio/one.core/lib/recipes.js';
 import { getInstanceOwnerIdHash } from '@refinio/one.core/lib/instance.js';
 import { NetworkServiceType } from './interfaces';
+import { logDeviceDiscovered, logDeviceOwnershipClaimed, logDeviceOwnershipReleased, logDeviceLEDOn, logDeviceLEDOff } from '@src/utils/appJournal';
 import type { 
   DiscoveryDevice, 
   DiscoveryMessage, 
@@ -96,7 +97,7 @@ export class DeviceDiscoveryModel {
   private _cryptoApi?: any; // Crypto API for signing operations
   
   // Device operations are deferred to avoid blocking UI
-  
+
   // Monitor for owned devices
   private _ownedDeviceMonitor?: OwnedDeviceMonitor;
   
@@ -693,9 +694,9 @@ export class DeviceDiscoveryModel {
       const isBeingClaimed = this._esp32ConnectionManager?.isDeviceBeingClaimed(deviceId);
       const isBeingReleased = this._esp32ConnectionManager?.isDeviceBeingReleased?.(deviceId);
 
-      // Ignore "unclaimed" broadcasts when device is being claimed
+      // SCENARIO 1: Ignore "unclaimed" broadcasts when device is being claimed
       if (isBeingClaimed && discoveryData.ownership === 'unclaimed') {
-        console.warn(`[DeviceDiscoveryModel] Ignoring "unclaimed" discovery broadcast for ${deviceId} - device is currently being claimed`);
+        console.log(`[DeviceDiscoveryModel] ⚠️  Ignoring "unclaimed" discovery broadcast for ${deviceId} - device is currently being claimed (Scenario 1)`);
         return;
       }
 
@@ -720,18 +721,47 @@ export class DeviceDiscoveryModel {
         existing.lastSeen = Date.now();
         existing.online = true;
 
-        // CRITICAL: Clear ownership if device broadcasts as "unclaimed"
-        // This is the implicit ACK for ownership removal
-        if (discoveryData.ownership === 'unclaimed' && existing.ownerId) {
-          console.log(`[DeviceDiscoveryModel] ✅ Device ${deviceId} now broadcasting as unclaimed - clearing ownership`);
+        // SCENARIO 2: Detect ownership loss
+        // If device was owned but now broadcasts as "unclaimed" (and not during release), this is a critical security event
+        if (discoveryData.ownership === 'unclaimed' && existing.ownerId && !isBeingReleased && !isBeingClaimed) {
+          console.error(`[DeviceDiscoveryModel] 🚨 OWNERSHIP LOSS DETECTED for ${deviceId} (Scenario 2)`);
+          console.error(`[DeviceDiscoveryModel] Device was owned by ${existing.ownerId} but is now broadcasting as unclaimed!`);
+          console.error(`[DeviceDiscoveryModel] Possible causes: factory reset, NVS corruption, theft, or compromise`);
+
+          // Record ownership loss event
+          this.createDeviceOwnershipJournalEntry(
+            deviceId,
+            'ownership_lost',
+            existing.ownerId,
+            {
+              deviceType: existing.deviceType,
+              deviceName: existing.name || deviceId,
+              reason: 'Device broadcasting as unclaimed while we had ownership',
+              previousOwner: existing.ownerId,
+              detectedAt: Date.now()
+            }
+          ).catch(err => console.error('[DeviceDiscoveryModel] Error logging ownership loss:', err));
+
+          // Clear ownership state
           existing.ownerId = undefined;
           existing.hasValidCredential = false;
+          existing.isAuthenticated = false;
+          existing.connected = false;
+
+          console.log(`[DeviceDiscoveryModel] ✅ Cleared ownership for ${deviceId}, setting to unclaimed state`);
+        } else if (discoveryData.ownership === 'unclaimed' && existing.ownerId && isBeingReleased) {
+          // Normal ownership removal during release - not a security event
+          console.log(`[DeviceDiscoveryModel] ✅ Device ${deviceId} now broadcasting as unclaimed after release - expected behavior`);
+          existing.ownerId = undefined;
+          existing.hasValidCredential = false;
+          existing.isAuthenticated = false;
+          existing.connected = false;
         }
 
         // Emit update
         this.onDeviceDiscovered.emit(existing);
 
-        // Also emit onDeviceUpdated for ownership removal watchers
+        // Also emit onDeviceUpdated for ownership changes
         if (discoveryData.ownership === 'unclaimed') {
           this.onDeviceUpdated.emit(deviceId);
         }
@@ -755,6 +785,14 @@ export class DeviceDiscoveryModel {
         // Add to device list
         this._deviceList.set(deviceId, device);
         // console.log(`[DeviceDiscoveryModel] Added ESP32 device ${deviceId} to device list`);
+
+        // Log device discovery to journal
+        logDeviceDiscovered(deviceId, {
+          deviceType: device.deviceType,
+          address: device.address,
+          port: device.port,
+          name: device.name || deviceId
+        }).catch(err => console.error('[DeviceDiscoveryModel] Error logging device discovery:', err));
 
         // Emit discovery event
         this.onDeviceDiscovered.emit(device);
@@ -917,7 +955,7 @@ export class DeviceDiscoveryModel {
       });
 
       // Listen for device discovery events
-      const unsubscribe = this._quicVCManager.onDeviceDiscovered.listen((event) => {
+      const unsubscribe = this._quicVCManager.onDeviceDiscovered.listen(async (event) => {
         console.log('[DeviceDiscoveryModel] *** onDeviceDiscovered listener fired! Event:', event);
         if (event.deviceInfo) {
           console.log('[DeviceDiscoveryModel] Event has deviceInfo, calling handleDiscoveredDevice');
@@ -927,7 +965,7 @@ export class DeviceDiscoveryModel {
             address: event.address,
             port: event.port
           };
-          this.handleDiscoveredDevice(deviceInfoWithNetwork);
+          await this.handleDiscoveredDevice(deviceInfoWithNetwork);
         } else {
           console.log('[DeviceDiscoveryModel] WARNING: Event has no deviceInfo!', event);
         }
@@ -948,7 +986,7 @@ export class DeviceDiscoveryModel {
   /**
    * Handle discovered device from QUICVC
    */
-  private handleDiscoveredDevice(deviceInfo: any): void {
+  private async handleDiscoveredDevice(deviceInfo: any): Promise<void> {
     const deviceId = deviceInfo.deviceId;
     if (!deviceId) {
       console.warn('[DeviceDiscoveryModel] Discovered device missing deviceId');
@@ -956,30 +994,110 @@ export class DeviceDiscoveryModel {
     }
 
     console.log(`[DeviceDiscoveryModel] handleDiscoveredDevice for ${deviceId}`);
+    console.log(`[DeviceDiscoveryModel] deviceInfo:`, JSON.stringify(deviceInfo, null, 2));
 
     // Check if device already exists
     const existing = this._deviceList.get(deviceId);
 
     if (existing) {
-      // Update existing device network information
+      console.log(`[DeviceDiscoveryModel] Existing device found:`, {
+        deviceId: existing.deviceId,
+        ownerId: existing.ownerId,
+        hasValidCredential: existing.hasValidCredential,
+        isAuthenticated: existing.isAuthenticated,
+        connected: existing.connected
+      });
+
+      // If existing device has no ownerId but device is in DeviceList, populate it
+      // DeviceList is the authoritative source - ignore orphaned cached devices
+      if (!existing.ownerId) {
+        try {
+          const { DeviceModel } = await import('../device/DeviceModel');
+          const deviceModel = DeviceModel.getInstance();
+          if (deviceModel && deviceModel.isInitialized()) {
+            // Check if device is in the DeviceList (authoritative)
+            const deviceList = (deviceModel as any)._deviceList;
+            if (deviceList && deviceList.devices && deviceList.devices.length > 0) {
+              // Device is in the list, load its ownership
+              const { getObjectByIdHash } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
+              const { calculateIdHashOfObj } = await import('@refinio/one.core/lib/util/object.js');
+
+              for (const deviceIdHash of deviceList.devices) {
+                try {
+                  const result = await getObjectByIdHash(deviceIdHash);
+                  if (result?.obj && result.obj.$type$ === 'Device') {
+                    const device = result.obj as any;
+                    if (device.deviceId === deviceId && device.owner) {
+                      existing.ownerId = device.owner;
+                      console.log(`[DeviceDiscoveryModel] Populated ownerId ${device.owner} from DeviceList for existing device ${deviceId}`);
+                      break;
+                    }
+                  }
+                } catch (err) {
+                  console.warn('[DeviceDiscoveryModel] Could not load device from DeviceList:', err);
+                }
+              }
+            }
+          }
+        } catch (err) {
+          console.warn('[DeviceDiscoveryModel] Could not check DeviceList for existing device:', err);
+        }
+      }
+
+      // Update existing device network information ONLY
+      // Discovery broadcasts update presence, not ownership/security state
       existing.address = deviceInfo.address;
       existing.port = deviceInfo.port;
       existing.lastSeen = Date.now();
       existing.online = true;
       existing.status = deviceInfo.status || 'online';
 
-      // Do NOT update ownership from discovery packets
-      // Discovery packets are unreliable for ownership state - they can be stale or out of sync
-      // Ownership is ONLY established through QUICVC handshake (VC_INIT/VC_RESPONSE exchange)
-      // and ONLY revoked through explicit revocation commands
-      // This prevents race conditions where discovery broadcasts override authenticated state
+      // OWNERSHIP PRINCIPLE: Discovery broadcasts do NOT control ownership
+      // - Ownership is established by QUIC-VC authentication (onConnectionEstablished)
+      // - Ownership is removed by explicit commands or connection loss
+      // - Discovery "ownership" field is unreliable (stale, race conditions)
+      // - Never use discovery to clear authenticated state
 
       this._deviceList.set(deviceId, existing);
 
       // Emit update - listeners will call getDevice() for full authoritative state
       this.emitDeviceUpdate(deviceId);
     } else {
-      // New device - create and emit
+      // New device - check if it's in the DeviceList (authoritative source)
+      // This allows ownership loss detection to work correctly after app restart
+      let storedOwnerId: string | undefined = undefined;
+
+      try {
+        const { DeviceModel } = await import('../device/DeviceModel');
+        const deviceModel = DeviceModel.getInstance();
+        if (deviceModel && deviceModel.isInitialized()) {
+          // Check if device is in the DeviceList (authoritative)
+          const deviceList = (deviceModel as any)._deviceList;
+          if (deviceList && deviceList.devices && deviceList.devices.length > 0) {
+            // Device might be in the list, check each entry
+            const { getObjectByIdHash } = await import('@refinio/one.core/lib/storage-versioned-objects.js');
+
+            for (const deviceIdHash of deviceList.devices) {
+              try {
+                const result = await getObjectByIdHash(deviceIdHash);
+                if (result?.obj && result.obj.$type$ === 'Device') {
+                  const device = result.obj as any;
+                  if (device.deviceId === deviceId && device.owner) {
+                    storedOwnerId = device.owner;
+                    console.log(`[DeviceDiscoveryModel] Found device ${deviceId} in DeviceList with owner ${storedOwnerId}`);
+                    break;
+                  }
+                }
+              } catch (err) {
+                console.warn('[DeviceDiscoveryModel] Could not load device from DeviceList:', err);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('[DeviceDiscoveryModel] Could not check DeviceList:', err);
+      }
+
       const device: DiscoveryDevice = {
         deviceId,
         name: deviceInfo.deviceId || deviceInfo.deviceType || 'ESP32 Device',
@@ -991,7 +1109,7 @@ export class DeviceDiscoveryModel {
         capabilities: deviceInfo.capabilities || [],
         lastSeen: Date.now(),
         transport: 'quicvc',
-        ownerId: undefined,
+        ownerId: storedOwnerId,  // Use stored ownership if available
         hasValidCredential: false,
         online: true,
         connected: false,
@@ -999,6 +1117,12 @@ export class DeviceDiscoveryModel {
       };
 
       this._deviceList.set(deviceId, device);
+
+      // If device has stored ownership but is broadcasting as unclaimed, trigger ownership loss on next packet
+      if (storedOwnerId && deviceInfo.ownership === 'unclaimed') {
+        console.log(`[DeviceDiscoveryModel] 🔄 Device ${deviceId} has stored ownership but broadcasting as unclaimed - ownership loss will be detected on next packet`);
+      }
+
       this.onDeviceDiscovered.emit(device);
     }
 
@@ -1345,15 +1469,15 @@ export class DeviceDiscoveryModel {
         const existingDevice = this._deviceList.get(deviceId);
         if (existingDevice) {
           existingDevice.hasValidCredential = true;
+          existingDevice.isAuthenticated = true;
+          existingDevice.connected = true; // Mark as connected when authenticated with VC
           // Only update ownerId if it's provided and not already set
           // onConnectionEstablished already handles ownership updates
           if (device.ownerPersonId && !existingDevice.ownerId) {
             existingDevice.ownerId = device.ownerPersonId;
           }
-          // Emit device update to trigger UI refresh - only if we actually changed something
-          if (device.ownerPersonId && !existingDevice.ownerId) {
-            this.emitDeviceUpdate(deviceId);
-          }
+          // Always emit device update when authentication state changes
+          this.emitDeviceUpdate(deviceId);
         }
       });
       
@@ -1575,11 +1699,21 @@ export class DeviceDiscoveryModel {
   }
   
   /**
-   * Emit device update - listeners should call getDevice(deviceId) for full state
-   * We only emit the deviceId to avoid partial update hell
+   * Emit device update with full device object
+   * Event signature requires DiscoveryDevice, not deviceId string
    */
   private emitDeviceUpdate(deviceId: string): void {
-    this.onDeviceUpdated.emit(deviceId);
+    const device = this._deviceList.get(deviceId);
+    if (device) {
+      console.log(`[DeviceDiscoveryModel] emitDeviceUpdate for ${deviceId}:`, {
+        ownerId: device.ownerId,
+        isAuthenticated: device.isAuthenticated,
+        hasValidCredential: device.hasValidCredential
+      });
+      this.onDeviceUpdated.emit(device);
+    } else {
+      console.warn(`[DeviceDiscoveryModel] Cannot emit update for unknown device: ${deviceId}`);
+    }
   }
 
   /**
@@ -1594,13 +1728,32 @@ export class DeviceDiscoveryModel {
   }
 
   /**
-   * Update a device's LED status
+   * Update a device's LED status (manual control only)
+   * LED status is NOT updated from heartbeats - only from explicit user commands
    */
   public updateDeviceLEDStatus(deviceId: string, status: 'on' | 'off'): void {
     const device = this.getDevice(deviceId);
     if (device) {
       device.blueLedStatus = status;
-      console.log(`[DeviceDiscoveryModel] Updated LED status for ${deviceId} to ${status}`);
+      console.log(`[DeviceDiscoveryModel] Updated LED status for ${deviceId} to ${status} (manual control)`);
+
+      // Log LED status change to journal
+      const deviceData = {
+        deviceType: device.deviceType,
+        address: device.address,
+        name: device.name || deviceId
+      };
+
+      if (status === 'on') {
+        logDeviceLEDOn(deviceId, deviceData).catch(err =>
+          console.error('[DeviceDiscoveryModel] Error logging LED on:', err)
+        );
+      } else if (status === 'off') {
+        logDeviceLEDOff(deviceId, deviceData).catch(err =>
+          console.error('[DeviceDiscoveryModel] Error logging LED off:', err)
+        );
+      }
+
       // Only emit the changed fields, not the entire device object
       // This allows the UI to properly detect what changed
       this.onDeviceUpdated.emit({
@@ -1620,21 +1773,32 @@ export class DeviceDiscoveryModel {
     try {
       console.log(`[DeviceDiscoveryModel] 🔐 Claiming ownership of device ${deviceId}`);
       const device = this.getDevice(deviceId);
-      
+
       if (!device) {
         console.error(`[DeviceDiscoveryModel] Device ${deviceId} not found in discovery list`);
         return false;
       }
-      
+
       if (!this._personId) {
         console.error('[DeviceDiscoveryModel] Cannot claim ownership - no person ID set');
         return false;
       }
-      
+
       // Log the claim attempt
       console.log(`[DeviceDiscoveryModel] Ownership claim attempt for ${deviceId}`);
-      
-      // For ESP32 devices, use ESP32ConnectionManager
+
+      // For ESP32 devices, ensure ESP32ConnectionManager is initialized first
+      if (device.deviceType === 'ESP32') {
+        const esp32Manager = await this.getESP32ConnectionManager();
+        if (!esp32Manager) {
+          console.error('[DeviceDiscoveryModel] Failed to initialize ESP32ConnectionManager');
+          return false;
+        }
+
+        console.log(`[DeviceDiscoveryModel] ESP32ConnectionManager initialized, claiming device ${deviceId}`);
+      }
+
+      // Use ESP32ConnectionManager for ESP32 devices
       if (device.deviceType === 'ESP32' && this._esp32ConnectionManager) {
         console.log(`[DeviceDiscoveryModel] Using ESP32ConnectionManager to claim device ${deviceId}`);
         
@@ -1647,19 +1811,24 @@ export class DeviceDiscoveryModel {
         
         if (success) {
           console.log(`[DeviceDiscoveryModel] ✅ Successfully claimed ESP32 device ${deviceId}`);
-          
-          // Update device ownership locally
+
+          // NOTE: Do NOT persist ownership here!
+          // Ownership is only persisted when we receive provisioning_ack from the ESP32
+          // (see ESP32ConnectionManager.handleCommandResponse line 1069)
+          // This ensures the ESP32 has successfully saved ownership to NVS before we persist it
+
+          // Update device ownership locally (in-memory only, not persisted)
           device.ownerId = this._personId.toString();
           device.hasValidCredential = true;
           console.log(`[DeviceDiscoveryModel] Setting device ${deviceId} ownerId to:`, device.ownerId);
           this._deviceList.set(deviceId, device);
 
-          // Device record updated in internal device list
-          console.log(`[DeviceDiscoveryModel] Device ownership updated for ${deviceId}`);
+          // Device record updated in internal device list (in-memory)
+          console.log(`[DeviceDiscoveryModel] Device ownership updated in-memory for ${deviceId}`);
           console.log(`[DeviceDiscoveryModel] Device in _deviceList:`, this._deviceList.get(deviceId));
 
-          // Register ownership
-          await this.registerDeviceOwner(deviceId, this._personId.toString());
+          // DO NOT call registerDeviceOwner here - it will be called by provisioning_ack handler
+          // await this.registerDeviceOwner(deviceId, this._personId.toString());
 
           console.log(`[DeviceDiscoveryModel] About to emit device update with ownerId:`, device.ownerId);
           this.emitDeviceUpdate(deviceId);
@@ -1725,22 +1894,55 @@ export class DeviceDiscoveryModel {
 
   /**
    * Remove ownership of a device
+   * @param deviceId - The device to remove ownership from
+   * @param force - If true, removes ownership locally even if device is offline (doesn't send removal command to device)
    */
-  public async removeDeviceOwnership(deviceId: string): Promise<boolean> {
+  public async removeDeviceOwnership(deviceId: string, force: boolean = false): Promise<boolean> {
     try {
-      console.log(`[DeviceDiscoveryModel] 🔓 Removing ownership of device ${deviceId}`);
-      const device = this.getDevice(deviceId);
-      
+      console.log(`[DeviceDiscoveryModel] 🔓 Removing ownership of device ${deviceId} (force=${force})`);
+      let device = this.getDevice(deviceId);
+
+      // If device not in discovery list, try to get it from DeviceModel
       if (!device) {
-        console.error(`[DeviceDiscoveryModel] Device ${deviceId} not found`);
+        console.warn(`[DeviceDiscoveryModel] Device ${deviceId} not in discovery list, checking DeviceModel...`);
+        const { DeviceModel } = await import('../device/DeviceModel');
+        const deviceModel = DeviceModel.getInstance();
+        if (deviceModel && deviceModel.isInitialized()) {
+          const storedDevice = await deviceModel.getDevice(deviceId);
+          if (storedDevice) {
+            console.log(`[DeviceDiscoveryModel] Found device ${deviceId} in DeviceModel, using it for removal`);
+            // Create a discovery device entry from stored device
+            device = {
+              deviceId: storedDevice.deviceId,
+              name: storedDevice.name,
+              deviceType: storedDevice.deviceType,
+              address: storedDevice.address,
+              port: storedDevice.port,
+              status: 'offline',
+              protocol: 'quicvc/1.0',
+              capabilities: storedDevice.capabilities || [],
+              lastSeen: storedDevice.lastSeen,
+              transport: 'quicvc',
+              ownerId: storedDevice.owner,
+              hasValidCredential: storedDevice.hasValidCredential,
+              online: false,
+              connected: false,
+              isAuthenticated: false
+            };
+          }
+        }
+      }
+
+      if (!device) {
+        console.error(`[DeviceDiscoveryModel] Device ${deviceId} not found in discovery list or DeviceModel`);
         return false;
       }
-      
+
       if (!this._personId) {
         console.error('[DeviceDiscoveryModel] Cannot remove ownership - no person ID set');
         return false;
       }
-      
+
       // Log the removal attempt
       await this.createDeviceOwnershipJournalEntry(
         deviceId,
@@ -1750,10 +1952,52 @@ export class DeviceDiscoveryModel {
           deviceType: device.deviceType,
           deviceName: device.name,
           previousOwner: device.ownerId,
-          initiatedBy: 'user'
+          initiatedBy: 'user',
+          forced: force
         }
       );
-      
+
+      // Force removal: clear locally without contacting device (for offline/lost devices)
+      if (force) {
+        console.log(`[DeviceDiscoveryModel] Force removing ownership (device is offline/unreachable)`);
+
+        // Clear ownership locally
+        device.ownerId = undefined;
+        device.hasValidCredential = false;
+        device.isAuthenticated = false;
+        device.connected = false;
+        this._deviceList.set(deviceId, device);
+
+        // Emit update immediately
+        this.emitDeviceUpdate(deviceId);
+
+        // Remove from persistent storage
+        await this.removeOwnedDeviceFromStorage(deviceId);
+
+        // Remove from DeviceModel (ONE.core storage)
+        const deviceModel = DeviceModel.getInstance();
+        if (deviceModel.isInitialized()) {
+          console.log(`[DeviceDiscoveryModel] Removing device from ONE.core storage`);
+          await deviceModel.removeDeviceOwnership(deviceId);
+        }
+
+        // Log successful force removal
+        await this.createDeviceOwnershipJournalEntry(
+          deviceId,
+          'ownership_removed',
+          this._personId.toString(),
+          {
+            deviceType: device.deviceType,
+            deviceName: device.name,
+            removedBy: 'user-force-remove',
+            reason: 'Device offline or unreachable'
+          }
+        );
+
+        console.log(`[DeviceDiscoveryModel] ✅ Force removed ownership of ${deviceId}`);
+        return true;
+      }
+
       // For ESP32 devices, use ESP32ConnectionManager
       if (device.deviceType === 'ESP32' && this._esp32ConnectionManager) {
         console.log(`[DeviceDiscoveryModel] Using ESP32ConnectionManager to remove ownership of ${deviceId}`);
@@ -1893,23 +2137,9 @@ export class DeviceDiscoveryModel {
       device.ownerId = ownerPersonId;
       device.hasValidCredential = true;
       device.isAuthenticated = true; // Mark as authenticated since we just registered ownership
+      device.connected = true; // Mark as connected when authenticated with VC
       this._deviceList.set(deviceId, device);
-      
-      // Persist owned device to storage - convert DiscoveryDevice to Device format
-      const deviceToStore: Device = {
-        id: device.deviceId,
-        name: device.name,
-        type: device.deviceType,
-        deviceType: device.deviceType,
-        address: device.address,
-        port: device.port,
-        ownerId: device.ownerId,
-        hasValidCredential: device.hasValidCredential,
-        isAuthenticated: device.isAuthenticated,
-        lastSeen: typeof device.lastSeen === 'number' ? new Date(device.lastSeen).toISOString() : device.lastSeen
-      };
-      await this.persistOwnedDevice(deviceToStore);
-      
+
       // Update ESP32ConnectionManager if this is an ESP32 device
       if (device.deviceType === 'ESP32' && this._esp32ConnectionManager) {
         const esp32Device = this._esp32ConnectionManager.getDevice(deviceId);
@@ -1919,10 +2149,25 @@ export class DeviceDiscoveryModel {
           console.log(`[DeviceDiscoveryModel] Synchronized authentication state for ${deviceId} after ownership registration`);
         }
       }
-      
-      // Persist to DeviceModel - defer to avoid blocking UI
-      // Skip this for now to avoid circular dependency - DeviceModel will pick it up from discovery
-      
+
+      // Persist to DeviceModel as ONE.core versioned object
+      try {
+        const deviceModel = DeviceModel.getInstance();
+        if (deviceModel && deviceModel.isInitialized()) {
+          console.log(`[DeviceDiscoveryModel] Persisting device ownership to DeviceModel for ${deviceId}`);
+          const result = await deviceModel.persistDeviceOwnership(deviceId, ownerPersonId);
+          if (result.success) {
+            console.log(`[DeviceDiscoveryModel] ✅ Successfully persisted device ${deviceId} as ONE.core object`);
+          } else {
+            console.error(`[DeviceDiscoveryModel] ❌ Failed to persist device to DeviceModel:`, result.error);
+          }
+        } else {
+          console.warn(`[DeviceDiscoveryModel] DeviceModel not initialized, device ${deviceId} not persisted as ONE.core object`);
+        }
+      } catch (error) {
+        console.error(`[DeviceDiscoveryModel] Error persisting device to DeviceModel:`, error);
+      }
+
       this.emitDeviceUpdate(deviceId);
     } else {
       console.warn(`[DeviceDiscoveryModel] Device ${deviceId} not found for owner registration`);
@@ -2298,8 +2543,26 @@ export class DeviceDiscoveryModel {
     ownerPersonId: string,
     metadata?: any
   ): Promise<void> {
-    // Journal functionality temporarily disabled
-    return;
+    try {
+      const device = this.getDevice(deviceId);
+      if (!device) return;
+
+      const deviceData = {
+        deviceType: device.deviceType || metadata?.deviceType,
+        address: device.address,
+        name: device.name || metadata?.deviceName || deviceId,
+        ...metadata
+      };
+
+      // Map event types to journal functions
+      if (event === 'ownership_established') {
+        await logDeviceOwnershipClaimed(deviceId, deviceData);
+      } else if (event === 'ownership_removal_initiated' || event === 'ownership_removed') {
+        await logDeviceOwnershipReleased(deviceId, deviceData);
+      }
+    } catch (error) {
+      console.error('[DeviceDiscoveryModel] Error creating journal entry:', error);
+    }
   }
 
   /**
@@ -2606,24 +2869,14 @@ export class DeviceDiscoveryModel {
         device.port = rinfo.port;
         device.lastSeen = Date.now();
         device.online = true;
-        
+
         // Update device status if available
         if (message.device_status) {
           device.status = message.device_status;
-          
-          // Update LED status if provided
-          if (message.device_status.blue_led !== undefined) {
-            const ledStatus = message.device_status.blue_led;
-            device.blueLedStatus = ledStatus === 'on' ? 'on' : 
-                                  ledStatus === 'blink' ? 'blink' : 
-                                  ledStatus === 'off' ? 'off' : 'unknown';
-            // Only log if status actually changed
-            const previousDevice = this.getDevice(deviceId);
-            const previousStatus = previousDevice?.blueLedStatus;
-            if (previousStatus !== device.blueLedStatus) {
-              console.log(`[DeviceDiscoveryModel] LED status changed for ${deviceId}: ${previousStatus} -> ${device.blueLedStatus}`);
-            }
-          }
+
+          // LED status is NOT updated from heartbeats
+          // LED control is manual only - heartbeats are ignored for LED status
+          // This prevents automatic state changes and ensures user has full control
         }
         
         // Calculate latency if device sent its IP info
@@ -3014,69 +3267,74 @@ export class DeviceDiscoveryModel {
   public async loadOwnedDevices(): Promise<void> {
     console.log('[DeviceDiscoveryModel] loadOwnedDevices() called');
     console.log('[DeviceDiscoveryModel] Current personId:', this._personId?.toString());
-    
-    try {
-      const AsyncStorage = require('@react-native-async-storage/async-storage').default;
-      const storedDevices = await AsyncStorage.getItem('owned_devices');
-      console.log('[DeviceDiscoveryModel] AsyncStorage query completed, found data:', !!storedDevices);
-      
-      if (storedDevices) {
-        console.log(`[DeviceDiscoveryModel] Raw stored devices data:`, storedDevices);
-        const ownedDevices: Record<string, Device> = JSON.parse(storedDevices);
-        let loadedCount = 0;
-        console.log(`[DeviceDiscoveryModel] Loading owned devices, current personId: ${this._personId?.toString()}`);
-        console.log(`[DeviceDiscoveryModel] Found ${Object.keys(ownedDevices).length} stored devices`);
-        console.log(`[DeviceDiscoveryModel] Device keys:`, Object.keys(ownedDevices));
-        
-        for (const deviceKey in ownedDevices) {
-          const storedDevice = ownedDevices[deviceKey];
-          console.log(`[DeviceDiscoveryModel] Checking stored device ${deviceKey}: ownerId=${storedDevice.ownerId}`);
-          
-          // Only load devices we own - compare as strings
-          if (storedDevice.ownerId && this._personId && storedDevice.ownerId === this._personId.toString()) {
-            // Convert stored Device back to DiscoveryDevice format
-            const discoveryDevice: DiscoveryDevice = {
-              deviceId: storedDevice.id,
-              name: storedDevice.name,
-              deviceType: storedDevice.deviceType || storedDevice.type,
-              address: storedDevice.address,
-              port: storedDevice.port,
-              ownerId: storedDevice.ownerId,
-              hasValidCredential: storedDevice.hasValidCredential !== false, // Default to true for owned devices
-              isAuthenticated: false, // Will be updated when device comes online
-              connected: false, // Will be updated when device connects
-              online: false, // Will be updated when device is discovered
-              lastSeen: typeof storedDevice.lastSeen === 'string' ? new Date(storedDevice.lastSeen).getTime() : storedDevice.lastSeen || Date.now(),
-              firstSeen: Date.now(),
-              capabilities: storedDevice.capabilities || []
-            };
-            
-            // Add to device list using the deviceId
-            this._deviceList.set(discoveryDevice.deviceId, discoveryDevice);
-            loadedCount++;
 
-            // Emit discovery event so UI updates - emit the full device object, not just the ID
-            this.onDeviceDiscovered.emit(discoveryDevice);
-            console.log(`[DeviceDiscoveryModel] Loaded owned device: ${discoveryDevice.deviceId} with ownerId: ${discoveryDevice.ownerId}`);
-            
-            // For ESP32 devices, mark them as needing authentication
-            if (discoveryDevice.deviceType === 'ESP32') {
-              console.log(`[DeviceDiscoveryModel] ESP32 device ${discoveryDevice.deviceId} loaded from storage - will authenticate when discovered`);
-            }
+    if (!this._personId) {
+      console.warn('[DeviceDiscoveryModel] Cannot load owned devices - personId not set');
+      return;
+    }
+
+    try {
+      // Load devices from DeviceModel (ONE.core storage) - single source of truth
+      const deviceModel = DeviceModel.getInstance();
+      if (!deviceModel || !deviceModel.isInitialized()) {
+        console.warn('[DeviceDiscoveryModel] DeviceModel not initialized, cannot load owned devices');
+        return;
+      }
+
+      console.log('[DeviceDiscoveryModel] Loading owned devices from DeviceModel (ONE.core storage)...');
+      const storedDevices = await deviceModel.getDevices();
+      console.log(`[DeviceDiscoveryModel] Found ${storedDevices.length} devices in ONE.core storage`);
+
+      let loadedCount = 0;
+
+      for (const storedDevice of storedDevices) {
+        console.log(`[DeviceDiscoveryModel] Checking device ${storedDevice.deviceId}: owner=${storedDevice.owner?.toString()}`);
+
+        // Only load devices we own - compare as strings
+        if (storedDevice.owner && storedDevice.owner === this._personId.toString()) {
+          // Convert Device to DiscoveryDevice format
+          const discoveryDevice: DiscoveryDevice = {
+            deviceId: storedDevice.deviceId,
+            name: storedDevice.name,
+            deviceType: storedDevice.deviceType,
+            address: storedDevice.address,
+            port: storedDevice.port,
+            ownerId: storedDevice.owner, // ✅ CRITICAL: Set ownerId from stored device
+            hasValidCredential: true, // We own it, so we have credentials
+            isAuthenticated: false, // Will be updated when device comes online
+            connected: false, // Will be updated when device connects
+            online: false, // Will be updated when device is discovered
+            lastSeen: typeof storedDevice.lastSeen === 'string' ? new Date(storedDevice.lastSeen).getTime() : storedDevice.lastSeen || Date.now(),
+            firstSeen: Date.now(),
+            capabilities: storedDevice.capabilities || []
+          };
+
+          // Add to device list using the deviceId
+          this._deviceList.set(discoveryDevice.deviceId, discoveryDevice);
+          loadedCount++;
+
+          // Emit discovery event so UI updates - emit the full device object, not just the ID
+          this.onDeviceDiscovered.emit(discoveryDevice);
+          console.log(`[DeviceDiscoveryModel] ✅ Loaded owned device: ${discoveryDevice.deviceId} with ownerId: ${discoveryDevice.ownerId}`);
+
+          // For ESP32 devices, mark them as needing authentication
+          if (discoveryDevice.deviceType === 'ESP32') {
+            console.log(`[DeviceDiscoveryModel] ESP32 device ${discoveryDevice.deviceId} loaded from ONE.core storage - will authenticate when discovered`);
           }
         }
-        
-        if (loadedCount > 0) {
-          console.log(`[DeviceDiscoveryModel] Loaded ${loadedCount} owned devices from storage`);
-        } else if (Object.keys(ownedDevices).length > 0) {
-          console.log(`[DeviceDiscoveryModel] Found ${Object.keys(ownedDevices).length} devices in storage but none matched current personId`);
-          console.log(`[DeviceDiscoveryModel] Stored device owners:`, Object.values(ownedDevices).map(d => d.ownerId));
-        }
+      }
+
+      if (loadedCount > 0) {
+        console.log(`[DeviceDiscoveryModel] ✅ Loaded ${loadedCount} owned devices from ONE.core storage`);
+      } else if (storedDevices.length > 0) {
+        console.log(`[DeviceDiscoveryModel] Found ${storedDevices.length} devices in ONE.core storage but none matched current personId`);
+        console.log(`[DeviceDiscoveryModel] Stored device owners:`, storedDevices.map(d => d.owner?.toString()));
       } else {
-        console.log('[DeviceDiscoveryModel] No owned devices found in storage');
+        console.log('[DeviceDiscoveryModel] No devices found in ONE.core storage');
       }
     } catch (error) {
-      console.error(`[DeviceDiscoveryModel] Failed to load owned devices:`, error);
+      console.error(`[DeviceDiscoveryModel] Failed to load owned devices from ONE.core:`, error);
+      console.error(`[DeviceDiscoveryModel] Error stack:`, error instanceof Error ? error.stack : 'No stack');
     }
   }
 }

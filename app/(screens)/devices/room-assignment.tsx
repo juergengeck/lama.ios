@@ -92,15 +92,12 @@ export default function RoomAssignmentScreen() {
     try {
       await organisationModel.addDeviceToRoom(selectedRoom, deviceId);
       
+      // Navigate to network devices to show the hierarchical view with assigned device
+      router.push('/network/devices');
+
       Alert.alert(
         'Success',
-        `${deviceName} has been assigned to the selected room.`,
-        [
-          {
-            text: 'OK',
-            onPress: () => router.back()
-          }
-        ]
+        `${deviceName} has been assigned to the selected room.`
       );
     } catch (error) {
       console.error('[RoomAssignment] Error assigning device:', error);

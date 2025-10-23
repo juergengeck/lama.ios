@@ -1,0 +1,31 @@
+{
+  "title": "Ustawienia",
+  "welcome": "Witaj",
+  "organisations": {
+    "title": "Organizacje",
+    "create": "Utwórz organizację",
+    "createDescription": "Organizuj swoje urządzenia w grupy"
+  },
+  "health": {
+    "title": "Zdrowie",
+    "description": "Apple Health i integracje z urządzeniami"
+  },
+  "network": {
+    "title": "Sieć",
+    "description": "Ustawienia połączenia i wykrywania"
+  },
+  "user": {
+    "title": "Konto"
+  },
+  "resetTitle": "Zresetuj konto",
+  "resetMessage": "To usunie wszystkie Twoje dane. Aby potwierdzić, wprowadź PIN: {{pin}}",
+  "resetInProgress": "Resetowanie danych aplikacji...",
+  "resetComplete": "Zamknij i uruchom ponownie aplikację, aby zakończyć resetowanie.",
+  "resetFailed": "Resetowanie nie powiodło się. Spróbuj ponownie.",
+  "wrongPin": "Nieprawidłowy PIN",
+  "resetPin": {
+    "title": "Potwierdź resetowanie",
+    "enterPinMessage": "Wprowadź PIN pokazany powyżej",
+    "enterPin": "Wprowadź PIN"
+  }
+}

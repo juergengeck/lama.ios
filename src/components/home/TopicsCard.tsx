@@ -17,7 +17,7 @@ import { ActionButton } from '@src/components/common/ActionButton';
  * with Messages tab, ensuring topic updates are properly reflected on Home tab.
  */
 export function TopicsCard() {
-  const { t } = useTranslation();
+  const { t } = useTranslation('chat');
   const [isExpanded, setIsExpanded] = useState(true);
   const theme = useTheme();
   const { styles: themedStyles } = useAppTheme();
@@ -48,11 +48,13 @@ export function TopicsCard() {
     return (
       <View style={themedStyles.collapsibleSection}>
         <View style={themedStyles.collapsibleHeader}>
-          <Text style={themedStyles.collapsibleHeaderText}>Topics</Text>
+          <Text style={themedStyles.collapsibleHeaderText}>
+            {t('home.topics.title', { defaultValue: 'Topics' })}
+          </Text>
         </View>
         <View style={[themedStyles.collapsibleContent, styles.loadingContainer]}>
-          <LoadingSpinner 
-            message="Loading Topics" 
+          <LoadingSpinner
+            message={t('home.topics.loading', { defaultValue: 'Loading Topics' })}
             size="small"
           />
         </View>
@@ -64,7 +66,7 @@ export function TopicsCard() {
     <View style={themedStyles.collapsibleSection}>
       <TouchableOpacity onPress={toggleExpanded} style={themedStyles.collapsibleHeader}>
         <Text style={themedStyles.collapsibleHeaderText}>
-          {t('topics.title', { defaultValue: 'Topics' })}
+          {t('home.topics.title', { defaultValue: 'Topics' })}
         </Text>
         <IconButton
           icon={isExpanded ? 'chevron-up' : 'chevron-down'}
@@ -88,14 +90,14 @@ export function TopicsCard() {
               </View>
               {/* Invite Contact button after the list */}
               <ActionButton
-                title={t('home:invite_contact', { defaultValue: 'Invite Contact' })}
+                title={t('home.topics.inviteContact', { defaultValue: 'Invite Contact' })}
                 onPress={() => router.push('/(screens)/contacts/invite')}
                 style={styles.addButton}
               />
             </View>
           ) : (
             <ActionButton
-              title={t('home:invite_contact', { defaultValue: 'Invite Contact' })}
+              title={t('home.topics.inviteContact', { defaultValue: 'Invite Contact' })}
               onPress={() => router.push('/(screens)/contacts/invite')}
               style={styles.addButton}
             />

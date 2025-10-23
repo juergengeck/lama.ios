@@ -1,0 +1,33 @@
+{
+  "tabs": {
+    "home": "Strona główna",
+    "contacts": "Kontakty",
+    "journal": "Dziennik",
+    "messages": "Wiadomości",
+    "devices": "Urządzenia"
+  },
+  "home": {
+    "title": "Strona główna"
+  },
+  "messages": {
+    "title": "Wiadomości",
+    "empty": "Nie ma jeszcze wiadomości",
+    "loading": "Ładowanie wiadomości...",
+    "error": "Nie udało się załadować wiadomości"
+  },
+  "journal": {
+    "title": "Dziennik",
+    "noEntries": "Nie ma jeszcze wpisów",
+    "addEntry": "Dodaj wpis",
+    "loading": "Ładowanie wpisów...",
+    "notAuthenticated": "Zaloguj się, aby zobaczyć swój dziennik"
+  },
+  "devices": {
+    "title": "Urządzenia"
+  },
+  "questionnaires": {
+    "noQuestionnaires": "Brak dostępnych ankiet",
+    "loading": "Ładowanie ankiet...",
+    "error": "Nie udało się załadować ankiet"
+  }
+} 

@@ -1,0 +1,10 @@
+{
+  "title": "Sprache",
+  "current": "Aktuelle Sprache",
+  "en": "Englisch",
+  "de": "Deutsch",
+  "fr": "Französisch",
+  "pl": "Polnisch",
+  "uk": "Ukrainisch",
+  "description": "Anzeigesprache der App festlegen"
+}

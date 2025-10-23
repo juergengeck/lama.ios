@@ -1,0 +1,159 @@
+{
+  "title": "Paramètres IA",
+  "description": "Fournisseurs et modèles IA",
+  "importSuccess": "Modèle importé",
+  "importSuccessMessage": "Le modèle {{name}} a été importé avec succès et est maintenant disponible.",
+  "globalSettings": "Paramètres globaux",
+  "temperatureTitle": "Température",
+  "maxTokensTitle": "Tokens maximum",
+  "autoSummary": "Résumé automatique",
+  "autoResponse": "Réponse automatique",
+  "defaultPrompt": {
+    "title": "Invite système par défaut",
+    "description": "Instructions système utilisées pour guider les réponses de l'IA dans les conversations"
+  },
+  "provider": "Fournisseur",
+  "architecture": "Architecture",
+  "parametersTitle": "Paramètres",
+  "lastUsed": "Dernière utilisation",
+  "modelSpecificSettings": "Paramètres spécifiques au modèle",
+  "threadsTitle": "Threads",
+  "importError": "Erreur d'importation",
+  "setupError": "Le modèle a été importé mais la configuration de l'assistant IA a échoué : ",
+  "importErrorMessage": "Échec de l'importation du modèle : ",
+  "models": {
+    "title": "Modèles IA",
+    "available": "Modèles disponibles",
+    "stored": "Modèles stockés",
+    "hash": "Hash",
+    "size": "Taille",
+    "parameters": "Paramètres",
+    "created": "Créé",
+    "deleteAction": "Supprimer",
+    "status": "Statut du modèle IA",
+    "details": "Détails du modèle",
+    "noModelManager": "Les modèles IA ne sont pas configurés",
+    "needsConfiguration": "Les fonctionnalités IA doivent être configurées. Cela peut être dû à des limitations matérielles, des problèmes de réseau ou une configuration incomplète.",
+    "noModel": "Aucun modèle IA disponible",
+    "noModels": "Aucun modèle disponible",
+    "loading": "Chargement des modèles...",
+    "installed": "Modèles installés",
+    "recommended": "Modèles recommandés",
+    "delete": {
+      "title": "Supprimer le modèle",
+      "confirmation": "Êtes-vous sûr de vouloir supprimer ce modèle ? Cette action ne peut pas être annulée."
+    },
+    "error": {
+      "listFailed": "Échec de la liste des modèles",
+      "loadFailed": "Échec du chargement du modèle",
+      "deleteFailed": "Échec de la suppression du modèle",
+      "importFailed": "Échec de l'importation du modèle",
+      "noAIModelsDescription": "Aucun modèle IA n'est actuellement installé. Importez un modèle pour commencer.",
+      "noAIModelManager": "Gestionnaire de modèles IA non disponible",
+      "noAIModelManagerDescription": "Le gestionnaire de modèles IA n'est pas initialisé. Veuillez réessayer plus tard."
+    },
+    "download": {
+      "title": "Télécharger le modèle",
+      "url": "URL du modèle",
+      "button": "Télécharger",
+      "progress": "Téléchargement : {{progress}}%"
+    },
+    "import": {
+      "title": "Importer le modèle",
+      "fromFile": "Importer depuis un fichier",
+      "fromUrl": "Importer depuis une URL",
+      "success": "Modèle importé avec succès",
+      "error": {
+        "failed": "Échec de l'importation du modèle",
+        "invalidFile": "Fichier de modèle invalide",
+        "noFile": "Aucun fichier sélectionné"
+      }
+    },
+    "importFromFile": "Importer depuis un fichier",
+    "importFromFileDescription": "Sélectionnez un fichier local pour importer le modèle",
+    "importFromUrl": "Importer depuis une URL",
+    "importFromUrlDescription": "Téléchargez un modèle depuis un emplacement distant",
+    "modelUrl": "URL du modèle",
+    "noModelsTitle": "Aucun modèle IA",
+    "noModelsDescription": "Vous n'avez aucun modèle IA installé. Importez un modèle pour commencer.",
+    "deleteConfirmTitle": "Supprimer le modèle",
+    "deleteConfirmMessage": "Êtes-vous sûr de vouloir supprimer ce modèle ? Cette action ne peut pas être annulée."
+  },
+  "recommended": "Modèles recommandés",
+  "contact": {
+    "created": "Contact IA créé. Vous pouvez maintenant discuter avec ce modèle dans l'onglet Messages."
+  },
+  "providers": {
+    "title": "Fournisseurs IA",
+    "status": {
+      "connected": "Connecté",
+      "connecting": "Connexion...",
+      "disconnected": "Déconnecté"
+    },
+    "local": {
+      "title": "IA locale",
+      "description": "Modèle IA local pour une utilisation hors ligne",
+      "supported": "IA locale supportée",
+      "configure": "Appuyez pour configurer",
+      "noModel": "Aucun modèle disponible",
+      "threads": {
+        "title": "Threads CPU",
+        "description": "Nombre de threads CPU à utiliser pour l'inférence"
+      },
+      "enabled": "Activer l'IA locale"
+    },
+    "cloud": {
+      "title": "IA Cloud",
+      "description": "Modèle IA basé sur le cloud",
+      "configure": "Appuyez pour configurer",
+      "apiKey": {
+        "title": "Clé API",
+        "description": "Votre clé API pour les services cloud"
+      },
+      "endpoint": {
+        "title": "Point de terminaison API",
+        "description": "Point de terminaison du service (ex: https://api.anthropic.com/v1/messages)"
+      },
+      "maxTokens": {
+        "title": "Tokens maximum",
+        "description": "Nombre maximum de tokens à générer"
+      },
+      "temperature": {
+        "title": "Température",
+        "description": "Contrôle l'aléatoire (0.0 - 1.0, plus bas est plus déterministe)"
+      },
+      "enabled": "Activer l'IA Cloud"
+    },
+    "error": {
+      "updateFailed": "Échec de la mise à jour des paramètres du fournisseur"
+    }
+  },
+  "summarySettings": {
+    "title": "Paramètres de résumé",
+    "description": "Configurez comment l'IA génère les résumés",
+    "enable": "Activer les résumés",
+    "maxTokens": {
+      "title": "Tokens maximum",
+      "description": "Longueur maximale des résumés générés"
+    },
+    "temperature": {
+      "title": "Température",
+      "description": "Créativité de l'IA (0.0 - 1.0)"
+    },
+    "topP": {
+      "title": "Top P",
+      "description": "Seuil d'échantillonnage par noyau"
+    },
+    "frequencyPenalty": {
+      "title": "Pénalité de fréquence",
+      "description": "Pénaliser les tokens fréquemment utilisés (-2.0 à 2.0)"
+    },
+    "presencePenalty": {
+      "title": "Pénalité de présence",
+      "description": "Pénaliser les tokens en fonction de leur présence (-2.0 à 2.0)"
+    },
+    "error": {
+      "updateFailed": "Échec de la mise à jour des paramètres de résumé"
+    }
+  }
+}

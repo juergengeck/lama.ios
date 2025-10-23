@@ -11,6 +11,7 @@ import { SHA256IdHash, SHA256Hash } from '@refinio/one.core/lib/util/type-checks
 import { Person } from '@refinio/one.core/lib/recipes.js';
 import { DeviceDiscoveryModel } from '../network/DeviceDiscoveryModel';
 import { QuicModel } from '../network/QuicModel';
+import type { DiscoveryDevice } from '../network/interfaces';
 import Debug from 'debug';
 import { createCryptoHash } from '@refinio/one.core/lib/system/crypto-helpers.js';
 import type LeuteModel from '@refinio/one.models/lib/models/Leute/LeuteModel.js';
@@ -21,28 +22,20 @@ import { getObjectByIdHash, storeVersionedObject } from '@refinio/one.core/lib/s
 import { Device, DeviceSettings, DeviceRegistrationResult, DeviceList } from '../../recipes/device';
 import type { VerifiableCredential } from '@OneObjectInterfaces';
 import { addRecipeToRuntime, hasRecipe } from '@refinio/one.core/lib/object-recipes.js';
-import { DeviceOwnershipLicense } from '@src/recipes/VerifiableCredential';
+import { DeviceOwnershipLicense, createVerifiableCredential } from '@src/recipes/VerifiableCredential';
 import type { License } from '@refinio/one.models/lib/recipes/Certificates/License.js';
+import { createSignature } from '@refinio/one.core/lib/keychain.js';
+import { calculateHashOfObj } from '@refinio/one.core/lib/util/object.js';
 
 // Initialize debug logger
 const debugLogger = Debug('one:device:model');
 
-/**
- * Runtime device type combining stored device with runtime state
- */
-interface RuntimeDevice extends Device {
-  // Runtime state fields
-  online: boolean;
-  connected: boolean;
-  discovering: boolean;
-  blueLedStatus?: 'on' | 'off' | 'blink';
-  sessionId?: string;
-  isAuthenticated: boolean;
-  discoverySource: 'broadcast' | 'stored' | 'manual';
-  status?: string;
+// Store singleton in global to survive hot reload
+declare global {
+  var __DeviceModel_instance: DeviceModel | undefined;
 }
 
-// DiscoveredDevice interface removed - we now use DiscoveryDevice from interfaces.ts
+// RuntimeDevice consolidated into Device - all state is now persisted
 
 /**
  * Type guard for DeviceList
@@ -52,15 +45,73 @@ function isDeviceList(obj: any): obj is DeviceList {
 }
 
 /**
+ * Factory to create valid Device objects with all required fields.
+ * This is the ONLY way to create Device objects - no more spread operators.
+ */
+function createDevice(params: {
+  owner: SHA256IdHash<Person>;
+  name: string;
+  deviceId: string;
+  deviceType: string;
+  address: string;
+  port: number;
+  capabilities: string[];
+  hasValidCredential: boolean;
+  isAuthenticated: boolean;
+  firstSeen: number;
+  lastSeen: number;
+  macAddress?: string;
+  serialNumber?: string;
+  credentialId?: string;
+  firmwareVersion?: string;
+  online?: boolean;
+  connected?: boolean;
+  discovering?: boolean;
+  blueLedStatus?: 'on' | 'off' | 'blink';
+  sessionId?: string;
+  discoverySource?: 'broadcast' | 'stored' | 'manual';
+  status?: string;
+  metadata?: string;
+}): Device {
+  const device: Device = {
+    $type$: 'Device',
+    owner: params.owner,
+    name: params.name,
+    deviceId: params.deviceId,
+    deviceType: params.deviceType,
+    address: params.address,
+    port: params.port,
+    capabilities: params.capabilities,
+    hasValidCredential: params.hasValidCredential,
+    isAuthenticated: params.isAuthenticated,
+    firstSeen: params.firstSeen,
+    lastSeen: params.lastSeen
+  };
+
+  // Add optional fields only if provided
+  if (params.macAddress !== undefined) device.macAddress = params.macAddress;
+  if (params.serialNumber !== undefined) device.serialNumber = params.serialNumber;
+  if (params.credentialId !== undefined) device.credentialId = params.credentialId;
+  if (params.firmwareVersion !== undefined) device.firmwareVersion = params.firmwareVersion;
+  if (params.online !== undefined) device.online = params.online;
+  if (params.connected !== undefined) device.connected = params.connected;
+  if (params.discovering !== undefined) device.discovering = params.discovering;
+  if (params.blueLedStatus !== undefined) device.blueLedStatus = params.blueLedStatus;
+  if (params.sessionId !== undefined) device.sessionId = params.sessionId;
+  if (params.discoverySource !== undefined) device.discoverySource = params.discoverySource;
+  if (params.status !== undefined) device.status = params.status;
+  if (params.metadata !== undefined) device.metadata = params.metadata;
+
+  return device;
+}
+
+/**
  * Model for managing device instances and credentials
  * following ONE architecture patterns.
  */
 export class DeviceModel extends Model {
   // Cache of devices (keyed by deviceId)
   private _devices = new Map<string, Device>();
-  
-  // Cache of runtime state (keyed by deviceId)
-  private _runtimeState = new Map<string, Partial<RuntimeDevice>>();
   
   // Cache of device settings (keyed by deviceId)
   private _deviceSettings = new Map<string, DeviceSettings>();
@@ -89,17 +140,15 @@ export class DeviceModel extends Model {
   public readonly onDeviceOwnershipChanged = new OEvent<(device: Device, ownerId: SHA256IdHash<Person>) => void>();
   public readonly onDeviceSettingsChanged = new OEvent<(deviceId: string, settings: DeviceSettings) => void>();
   
-  // Singleton instance
-  private static _instance: DeviceModel | null = null;
-  
   /**
-   * Get the singleton instance
+   * Get the singleton instance (survives hot reload)
    */
   public static getInstance(): DeviceModel {
-    if (!DeviceModel._instance) {
-      DeviceModel._instance = new DeviceModel();
+    if (!global.__DeviceModel_instance) {
+      debugLogger('Creating new DeviceModel singleton instance');
+      global.__DeviceModel_instance = new DeviceModel();
     }
-    return DeviceModel._instance;
+    return global.__DeviceModel_instance;
   }
   
   /**
@@ -125,54 +174,80 @@ export class DeviceModel extends Model {
    * Initialize the device model
    */
   public async init(leuteModel: LeuteModel): Promise<void> {
+    console.log('[DeviceModel] init() called');
+
     // Check if already initialized
     if (this._initialized) {
+      console.log('[DeviceModel] Already initialized, skipping');
       debugLogger('Already initialized');
       return;
     }
-    
+
     // Check if already initializing
     if (this._initializing) {
+      console.log('[DeviceModel] Initialization already in progress, skipping');
       debugLogger('Initialization already in progress');
       return;
     }
-    
+
     this._initializing = true;
+    console.log('[DeviceModel] Starting initialization...');
     debugLogger('Initializing device model');
-    
+
     try {
       // Store the leute model
+      console.log('[DeviceModel] Storing LeuteModel reference');
       this._leuteModel = leuteModel;
-      
+
       // Generate anonymous owner ID hash
+      console.log('[DeviceModel] Generating anonymous owner ID hash...');
       this._anonymousOwnerIdHash = await this._getAnonymousOwnerIdHash();
-      
+      console.log('[DeviceModel] Anonymous owner ID hash:', this._anonymousOwnerIdHash);
+
       // Get the device discovery model
+      console.log('[DeviceModel] Getting DeviceDiscoveryModel instance...');
       try {
         this._deviceDiscoveryModel = DeviceDiscoveryModel.getInstance();
-        
+
         // Set up event listeners for device discovery
         this._deviceDiscoveryModel.onDeviceDiscovered.listen(this._handleDeviceDiscovered.bind(this));
         this._deviceDiscoveryModel.onDeviceUpdated.listen(this._handleDeviceUpdated.bind(this));
         this._deviceDiscoveryModel.onDeviceLost.listen(this._handleDeviceLost.bind(this));
+        console.log('[DeviceModel] ✅ DeviceDiscoveryModel connected');
       } catch (e) {
+        console.warn('[DeviceModel] DeviceDiscoveryModel not available:', e);
         debugLogger('DeviceDiscoveryModel not available: %o', e);
         // Continue initialization even without the device discovery model
       }
-      
+
       // Load or create device list
+      console.log('[DeviceModel] Loading or creating device list...');
       await this._loadOrCreateDeviceList();
-      
+      console.log('[DeviceModel] Device list loaded/created:', {
+        exists: !!this._deviceList,
+        count: this._deviceList?.devices?.length || 0
+      });
+
       // Load stored devices
+      console.log('[DeviceModel] Loading stored devices...');
       await this._loadStoredDevices();
-      
+      console.log('[DeviceModel] Stored devices loaded');
+
+      // Validate and clean cache - remove orphaned devices
+      console.log('[DeviceModel] Validating device cache...');
+      await this._validateCache();
+      console.log('[DeviceModel] Cache validation complete');
+
       // Mark as initialized
       this._initialized = true;
       this._initializing = false;
-      
+
+      console.log('[DeviceModel] ✅ Initialization complete');
       debugLogger('Device model initialized successfully');
     } catch (error) {
       this._initializing = false;
+      console.error('[DeviceModel] ❌ Initialization failed:', error);
+      console.error('[DeviceModel] Error stack:', error instanceof Error ? error.stack : 'No stack');
       debugLogger('Initialization failed: %o', error);
       throw error;
     }
@@ -224,25 +299,38 @@ export class DeviceModel extends Model {
         if (discoveredDevice) {
           // Get device name - use provided name or generate one from ID
           const deviceName = discoveredDevice.name || `Device-${deviceId.substring(0, 8)}`;
-          
-          // Get the owner - if unowned, use anonymous owner ID
-          // If it has an owner already, use that 
-          const owner = discoveredDevice.owner || this._anonymousOwnerIdHash;
-          
+
+          // Unclaimed devices (ownerId === undefined) should NOT be persisted as Device objects
+          // They only exist in discovery state until claimed
+          const owner = discoveredDevice.ownerId;
+
           if (!owner) {
-            debugLogger('Cannot create device without owner ID');
+            debugLogger('Device %s is unclaimed - not creating Device object', deviceId);
             return null;
           }
           
-          // Convert to our Device interface - discovered device already has correct properties
-          const device: Device = {
-            ...discoveredDevice,
+          // Create Device object using factory - ensures all required fields
+          const device = createDevice({
             owner,
             name: deviceName,
+            deviceId: discoveredDevice.deviceId,
+            deviceType: discoveredDevice.deviceType,
+            address: discoveredDevice.address,
+            port: discoveredDevice.port,
             capabilities: this._parseCapabilities(discoveredDevice.capabilities),
+            hasValidCredential: discoveredDevice.hasValidCredential,
+            isAuthenticated: discoveredDevice.isAuthenticated,
             firstSeen: discoveredDevice.firstSeen || Date.now(),
-            lastSeen: discoveredDevice.lastSeen || Date.now()
-          };
+            lastSeen: discoveredDevice.lastSeen || Date.now(),
+            macAddress: discoveredDevice.macAddress,
+            serialNumber: discoveredDevice.serialNumber,
+            firmwareVersion: discoveredDevice.firmwareVersion,
+            online: discoveredDevice.online,
+            connected: discoveredDevice.connected,
+            blueLedStatus: discoveredDevice.blueLedStatus,
+            sessionId: discoveredDevice.sessionId,
+            status: discoveredDevice.status
+          });
           
           // Store in cache and persistent storage
           this._devices.set(deviceId, device);
@@ -377,31 +465,55 @@ export class DeviceModel extends Model {
     if (!this._initialized) {
       throw new Error('DeviceModel not initialized');
     }
-    
+
     try {
+      console.log(`[DeviceModel] Removing device ownership for ${deviceId}`);
       debugLogger('Removing device ownership for %s', deviceId);
-      
-      // Remove from cache
-      this._devices.delete(deviceId);
-      this._deviceSettings.delete(deviceId);
-      
-      // Get the device to find its idHash
+
+      // Get the device FIRST to find its idHash (before removing from cache)
       const device = await this.getDevice(deviceId);
       if (device) {
         // Calculate the device's idHash
-        const deviceIdObject = { 
-          $type$: 'Device', 
+        const deviceIdObject = {
+          $type$: 'Device',
           owner: device.owner,
           name: device.name
         } as const;
         const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash<Device>;
-        
+
+        console.log(`[DeviceModel] Removing device ${deviceId} with idHash ${deviceIdHash} from device list`);
+        console.log(`[DeviceModel] Device list before removal: ${this._deviceList?.devices.length || 0} devices`);
+
         // Remove from device list
         await this._removeFromDeviceList(deviceIdHash);
+
+        console.log(`[DeviceModel] Device list after removal: ${this._deviceList?.devices.length || 0} devices`);
+      } else {
+        console.warn(`[DeviceModel] Device ${deviceId} not found, cannot calculate idHash for removal`);
       }
-      
+
+      // Now remove from cache
+      this._devices.delete(deviceId);
+      this._deviceSettings.delete(deviceId);
+
+      // CRITICAL: Invalidate ALL cached devices for this deviceId to prevent resurrection
+      // Orphaned Device objects might have been cached under different keys
+      console.log(`[DeviceModel] Invalidating cache entries for ${deviceId}`);
+      const toDelete: string[] = [];
+      for (const [key, cachedDevice] of this._devices.entries()) {
+        if (cachedDevice.deviceId === deviceId) {
+          toDelete.push(key);
+        }
+      }
+      for (const key of toDelete) {
+        this._devices.delete(key);
+        console.log(`[DeviceModel] Invalidated cache key: ${key}`);
+      }
+
+      console.log(`[DeviceModel] ✅ Removed device ownership for ${deviceId}`);
       debugLogger('Removed device ownership for %s', deviceId);
     } catch (error) {
+      console.error(`[DeviceModel] ❌ Error removing device ownership for ${deviceId}:`, error);
       debugLogger('Error removing device ownership: %o', error);
       throw error;
     }
@@ -411,66 +523,87 @@ export class DeviceModel extends Model {
    * Persist device ownership without sending credentials (for VC-Exchange flow)
    */
   public async persistDeviceOwnership(deviceId: string, ownerId: string): Promise<DeviceRegistrationResult> {
+    console.log('[DeviceModel] persistDeviceOwnership() called for device:', deviceId);
+
     if (!this._initialized) {
+      console.error('[DeviceModel] ❌ Cannot persist - DeviceModel not initialized');
       return {
         success: false,
         error: 'DeviceModel not initialized'
       };
     }
-    
+
     try {
+      console.log('[DeviceModel] Persisting device ownership for', deviceId, 'with owner', ownerId);
       debugLogger('Persisting device ownership for %s with owner %s', deviceId, ownerId);
-      
+
       // Get the device from discovery
       const discoveredDevice = this._deviceDiscoveryModel?.getDevice(deviceId);
       if (!discoveredDevice) {
+        console.error('[DeviceModel] ❌ Device not found in discovery');
         return {
           success: false,
           deviceId,
           error: 'Device not found in discovery'
         };
       }
-      
+
       const personId = ownerId as SHA256IdHash<Person>;
-      
+
+      console.log('[DeviceModel] Creating Device object with owner:', personId);
       debugLogger('Creating Device object with owner: %s', personId);
       
-      // Create a new Device ONE object with owner as the isID field
-      // Build the device object explicitly to ensure all required fields
-      const newDevice: Device = {
-        $type$: 'Device', // Required for ONE versioned object
-        owner: personId, // This is the isID field - MUST be SHA256IdHash<Person>
+      // Create Device object using factory - ensures all required fields
+      const newDevice = createDevice({
+        owner: personId,
         name: discoveredDevice.name || `Device-${deviceId.substring(0, 8)}`,
         deviceId: discoveredDevice.deviceId || deviceId,
         deviceType: discoveredDevice.deviceType || 'ESP32',
         address: discoveredDevice.address,
         port: discoveredDevice.port,
         capabilities: this._parseCapabilities(discoveredDevice.capabilities),
-        hasValidCredential: true, // VC-Exchange already handled this
+        hasValidCredential: true,
+        isAuthenticated: true,
         firstSeen: discoveredDevice.firstSeen || Date.now(),
-        lastSeen: discoveredDevice.lastSeen || Date.now()
-      };
+        lastSeen: discoveredDevice.lastSeen || Date.now(),
+        macAddress: discoveredDevice.macAddress,
+        serialNumber: discoveredDevice.serialNumber,
+        firmwareVersion: discoveredDevice.firmwareVersion,
+        online: discoveredDevice.online,
+        connected: discoveredDevice.connected,
+        blueLedStatus: discoveredDevice.blueLedStatus,
+        sessionId: discoveredDevice.sessionId,
+        status: discoveredDevice.status
+      });
       
+      console.log('[DeviceModel] Device object to store:', newDevice);
       debugLogger('Device object to store: %o', newDevice);
-      
+
       // Store the device to get its hash
+      console.log('[DeviceModel] Storing device to ONE.core storage...');
       const deviceResult = await storeVersionedObject(newDevice);
       const deviceHash = deviceResult.hash;
+      console.log('[DeviceModel] ✅ Stored device with hash:', deviceHash);
       debugLogger('Stored device with hash: %s', deviceHash);
-      
+
       // Update the cache with the new device
+      console.log('[DeviceModel] Adding device to cache');
       this._devices.set(deviceId, newDevice);
-      
+
       // Calculate the device's idHash for settings and device list
-      const deviceIdObject = { 
-        $type$: 'Device', 
+      console.log('[DeviceModel] Calculating device ID hash...');
+      const deviceIdObject = {
+        $type$: 'Device',
         owner: personId, // Use owner for ID calculation
         name: newDevice.name
       } as const;
       const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash<Device>;
-      
+      console.log('[DeviceModel] Device ID hash:', deviceIdHash);
+
       // Add to device list
+      console.log('[DeviceModel] Adding device to device list...');
       await this._addToDeviceList(deviceIdHash);
+      console.log('[DeviceModel] ✅ Device added to device list');
       
       // Create device settings
       const newSettings: DeviceSettings = {
@@ -494,16 +627,20 @@ export class DeviceModel extends Model {
       this._deviceSettings.set(deviceId, newSettings);
       
       // Emit events
+      console.log('[DeviceModel] Emitting ownership change events');
       this.onDeviceOwnershipChanged.emit(newDevice, personId);
       this.onDeviceSettingsChanged.emit(deviceId, newSettings);
-      
+
+      console.log('[DeviceModel] ✅ Device ownership persisted successfully');
       return {
         success: true,
         deviceId,
         credentialId: undefined // No credential sent, VC-Exchange handled it
       };
-      
+
     } catch (error) {
+      console.error('[DeviceModel] ❌ Error persisting device ownership:', error);
+      console.error('[DeviceModel] Error stack:', error instanceof Error ? error.stack : 'No stack');
       debugLogger('Error persisting device ownership: %o', error);
       return {
         success: false,
@@ -516,45 +653,111 @@ export class DeviceModel extends Model {
   /**
    * Get a runtime device with discovery state
    */
-  public async getRuntimeDevice(deviceId: string): Promise<RuntimeDevice | null> {
+  public async getRuntimeDevice(deviceId: string): Promise<Device | null> {
     const device = await this.getDevice(deviceId);
-    if (!device) return null;
-    
+
     // Get runtime state from discovery
     const discoveryDevice = this._deviceDiscoveryModel?.getDevice(deviceId);
-    const runtimeState = this._runtimeState.get(deviceId) || {};
-    
-    // Combine stored device with runtime state
-    const runtimeDevice: RuntimeDevice = {
-      ...device,
-      online: discoveryDevice?.online || runtimeState.online || false,
-      connected: discoveryDevice?.connected || runtimeState.connected || false,
-      discovering: this._deviceDiscoveryModel?.isDiscovering() || false,
-      blueLedStatus: discoveryDevice?.blueLedStatus || runtimeState.blueLedStatus,
-      sessionId: discoveryDevice?.sessionId || runtimeState.sessionId,
-      isAuthenticated: discoveryDevice?.isAuthenticated || runtimeState.isAuthenticated || false,
-      discoverySource: discoveryDevice ? 'broadcast' : 'stored',
-      status: discoveryDevice?.status || runtimeState.status
-    };
-    
-    return runtimeDevice;
+
+    // If no persisted device but we have discovery data (unclaimed device), return it
+    if (!device && discoveryDevice) {
+      return createDevice({
+        owner: this._anonymousOwnerIdHash!,
+        name: discoveryDevice.name || discoveryDevice.deviceId,
+        deviceId: discoveryDevice.deviceId,
+        deviceType: discoveryDevice.deviceType,
+        address: discoveryDevice.address,
+        port: discoveryDevice.port,
+        capabilities: this._parseCapabilities(discoveryDevice.capabilities),
+        hasValidCredential: false,
+        isAuthenticated: false,
+        firstSeen: discoveryDevice.firstSeen || Date.now(),
+        lastSeen: discoveryDevice.lastSeen || Date.now(),
+        online: discoveryDevice.online,
+        connected: discoveryDevice.connected,
+        discovering: this._deviceDiscoveryModel?.isDiscovering(),
+        blueLedStatus: discoveryDevice.blueLedStatus,
+        sessionId: discoveryDevice.sessionId,
+        discoverySource: 'broadcast',
+        status: discoveryDevice.status
+      });
+    }
+
+    if (!device) return null;
+
+    // Update device with current runtime state from discovery
+    device.online = discoveryDevice?.online || device.online || false;
+    device.connected = discoveryDevice?.connected || device.connected || false;
+    device.discovering = this._deviceDiscoveryModel?.isDiscovering() || false;
+    device.blueLedStatus = discoveryDevice?.blueLedStatus || device.blueLedStatus;
+    device.sessionId = discoveryDevice?.sessionId || device.sessionId;
+    device.isAuthenticated = discoveryDevice?.isAuthenticated || device.isAuthenticated;
+    device.discoverySource = discoveryDevice ? 'broadcast' : 'stored';
+    device.status = discoveryDevice?.status || device.status;
+
+    console.log(`[DeviceModel] getRuntimeDevice(${deviceId}) returning:`, {
+      deviceId: device.deviceId,
+      owner: device.owner,
+      isAuthenticated: device.isAuthenticated,
+      connected: device.connected,
+      blueLedStatus: device.blueLedStatus,
+      hasValidCredential: device.hasValidCredential
+    });
+
+    return device;
   }
   
   /**
-   * Get all devices as runtime devices
+   * Get all devices with current runtime state
    */
-  public async getRuntimeDevices(): Promise<RuntimeDevice[]> {
+  public async getRuntimeDevices(): Promise<Device[]> {
     const devices = await this.getDevices();
-    const runtimeDevices: RuntimeDevice[] = [];
-    
+    const allDevices: Device[] = [];
+    const seenDeviceIds = new Set<string>();
+
+    // Add persisted devices with runtime state
     for (const device of devices) {
-      const runtimeDevice = await this.getRuntimeDevice(device.deviceId);
-      if (runtimeDevice) {
-        runtimeDevices.push(runtimeDevice);
+      const deviceWithState = await this.getRuntimeDevice(device.deviceId);
+      if (deviceWithState) {
+        allDevices.push(deviceWithState);
+        seenDeviceIds.add(device.deviceId);
       }
     }
-    
-    return runtimeDevices;
+
+    // Add unclaimed discovered devices (not persisted)
+    if (this._deviceDiscoveryModel) {
+      const discoveredDevices = this._deviceDiscoveryModel.getDevices();
+      for (const discoveredDevice of discoveredDevices) {
+        if (seenDeviceIds.has(discoveredDevice.deviceId)) continue;
+
+        // Only include devices without ownership (unclaimed)
+        if (!discoveredDevice.ownerId) {
+          const unclaimedDevice = createDevice({
+            owner: this._anonymousOwnerIdHash!,
+            name: discoveredDevice.name || discoveredDevice.deviceId,
+            deviceId: discoveredDevice.deviceId,
+            deviceType: discoveredDevice.deviceType,
+            address: discoveredDevice.address,
+            port: discoveredDevice.port,
+            capabilities: this._parseCapabilities(discoveredDevice.capabilities),
+            hasValidCredential: false,
+            isAuthenticated: false,
+            firstSeen: discoveredDevice.firstSeen || Date.now(),
+            lastSeen: discoveredDevice.lastSeen || Date.now(),
+            online: discoveredDevice.online,
+            connected: discoveredDevice.connected,
+            discovering: this._deviceDiscoveryModel.isDiscovering(),
+            blueLedStatus: discoveredDevice.blueLedStatus,
+            sessionId: discoveredDevice.sessionId,
+            discoverySource: 'broadcast',
+            status: discoveredDevice.status
+          });
+          allDevices.push(unclaimedDevice);
+        }
+      }
+    }
+
+    return allDevices;
   }
 
   /**
@@ -628,10 +831,10 @@ export class DeviceModel extends Model {
           deviceId: discoveredDevice.deviceId,
           deviceType: discoveredDevice.deviceType,
           name: discoveredDevice.name,
-          hasDeviceId: 'deviceId' in discoveredDevice,
-          hasId: 'id' in discoveredDevice,
-          hasDeviceType: 'deviceType' in discoveredDevice,
-          hasType: 'type' in discoveredDevice
+          ownerId: discoveredDevice.ownerId,
+          isAuthenticated: discoveredDevice.isAuthenticated,
+          hasValidCredential: discoveredDevice.hasValidCredential,
+          online: discoveredDevice.online
         });
         
         // Check if we already have this device in cache
@@ -641,41 +844,73 @@ export class DeviceModel extends Model {
           const deviceId = discoveredDevice.deviceId;
           // Get device name - use provided name or generate one from ID
           const deviceName = discoveredDevice.name || `Device-${deviceId.substring(0, 8)}`;
-          
-          // For ONE storage, we need an owner ID
-          // Use actual owner if device is owned, otherwise use anonymous owner
-          const owner = discoveredDevice.ownerId || this._anonymousOwnerIdHash;
-          
+
+          // Only persist devices that have real ownership
+          // Unclaimed devices (ownerId === undefined) are returned but not persisted
+          const owner = discoveredDevice.ownerId;
+
           if (!owner) {
-            debugLogger('Cannot create device without owner ID');
-            continue;
+            console.log(`[DeviceModel] Unclaimed device ${deviceId} - returning from discovery only`);
+            // Return unclaimed device from discovery (don't persist)
+            device = createDevice({
+              owner: this._anonymousOwnerIdHash!,
+              name: deviceName,
+              deviceId: discoveredDevice.deviceId,
+              deviceType: discoveredDevice.deviceType,
+              address: discoveredDevice.address,
+              port: discoveredDevice.port,
+              capabilities: this._parseCapabilities(discoveredDevice.capabilities),
+              hasValidCredential: false,
+              isAuthenticated: false,
+              firstSeen: discoveredDevice.firstSeen || Date.now(),
+              lastSeen: discoveredDevice.lastSeen || Date.now(),
+              online: discoveredDevice.online,
+              connected: discoveredDevice.connected
+            });
+          } else {
+            console.log(`[DeviceModel] ✅ Device ${deviceId} has owner ${owner} - will persist`);
+
+            // Create Device object using factory
+            device = createDevice({
+              owner,
+              name: deviceName,
+              deviceId: discoveredDevice.deviceId,
+              deviceType: discoveredDevice.deviceType,
+              address: discoveredDevice.address,
+              port: discoveredDevice.port,
+              capabilities: this._parseCapabilities(discoveredDevice.capabilities),
+              hasValidCredential: discoveredDevice.hasValidCredential,
+              isAuthenticated: discoveredDevice.isAuthenticated,
+              firstSeen: discoveredDevice.firstSeen || Date.now(),
+              lastSeen: discoveredDevice.lastSeen || Date.now(),
+              macAddress: discoveredDevice.macAddress,
+              serialNumber: discoveredDevice.serialNumber,
+              firmwareVersion: discoveredDevice.firmwareVersion,
+              online: discoveredDevice.online,
+              connected: discoveredDevice.connected,
+              blueLedStatus: discoveredDevice.blueLedStatus,
+              sessionId: discoveredDevice.sessionId,
+              status: discoveredDevice.status
+            });
+
+            // Add ownerId for UI compatibility - this should match owner unless it's anonymous
+            (device as any).ownerId = (owner === this._anonymousOwnerIdHash) ? undefined : owner;
+
+            // Store in cache and persistent storage
+            this._devices.set(discoveredDevice.deviceId, device);
+            await this._storeDevice(device);
+
+            // Ensure default settings exist
+            await this._ensureDeviceSettings(discoveredDevice.deviceId, deviceName, false);
           }
-          
-          // Use the discovered device directly since it already matches Device interface
-          device = {
-            ...discoveredDevice,
-            owner, // Required for ONE storage
-            name: deviceName,
-            capabilities: this._parseCapabilities(discoveredDevice.capabilities),
-            firstSeen: discoveredDevice.firstSeen || Date.now(),
-            lastSeen: discoveredDevice.lastSeen || Date.now()
-          };
-          
-          // Add ownerId for UI compatibility - this should match owner unless it's anonymous
-          (device as any).ownerId = (owner === this._anonymousOwnerIdHash) ? undefined : owner;
-          
-          // Store in cache and persistent storage
-          this._devices.set(discoveredDevice.deviceId, device);
-          await this._storeDevice(device);
-          
-          // Ensure default settings exist
-          await this._ensureDeviceSettings(discoveredDevice.deviceId, deviceName, false);
         } else {
+          console.log(`[DeviceModel] getDevices: Device ${discoveredDevice.deviceId} exists in cache - updating from discovery`);
           // Update existing device with latest discovery information
           device.address = discoveredDevice.address;
           device.port = discoveredDevice.port;
           device.lastSeen = discoveredDevice.lastSeen;
           device.hasValidCredential = discoveredDevice.hasValidCredential;
+          device.isAuthenticated = discoveredDevice.isAuthenticated;
           device.capabilities = this._parseCapabilities(discoveredDevice.capabilities);
           device.online = discoveredDevice.online; // Update online status from discovery
           
@@ -692,10 +927,17 @@ export class DeviceModel extends Model {
           await this.updateDeviceConnectionState(discoveredDevice.deviceId, false);
         }
         
+        console.log(`[DeviceModel] Adding device ${device.deviceId} to devices array:`, {
+          deviceId: device.deviceId,
+          owner: device.owner,
+          ownerId: (device as any).ownerId,
+          isAuthenticated: device.isAuthenticated,
+          hasValidCredential: device.hasValidCredential
+        });
         devices.push(device);
       }
     }
-    
+
     // Add any cached devices not already included
     for (const [deviceId, device] of this._devices.entries()) {
       if (!devices.some(d => d.deviceId === deviceId)) {
@@ -707,11 +949,14 @@ export class DeviceModel extends Model {
       }
     }
     
-    console.log('[DeviceModel] Returning devices:', devices.map(d => ({ 
-      id: d.deviceId, 
+    console.log('[DeviceModel] Returning devices (FULL):',devices.map(d => ({
+      deviceId: d.deviceId,
       type: d.deviceType,
-      online: d.online,
-      source: 'getDevices'
+      owner: d.owner,
+      ownerId: (d as any).ownerId,
+      isAuthenticated: d.isAuthenticated,
+      hasValidCredential: d.hasValidCredential,
+      online: d.online
     })));
     
     // Debug: log full device objects if any have undefined deviceId
@@ -791,10 +1036,28 @@ export class DeviceModel extends Model {
       }
       
       // Create a new device with the current user as owner
-      const newDevice: Device = {
-        ...device,
-        owner: personId  // Change owner to current user
-      };
+      const newDevice = createDevice({
+        owner: personId,
+        name: device.name,
+        deviceId: device.deviceId,
+        deviceType: device.deviceType,
+        address: device.address,
+        port: device.port,
+        capabilities: device.capabilities,
+        hasValidCredential: device.hasValidCredential,
+        isAuthenticated: device.isAuthenticated,
+        firstSeen: device.firstSeen,
+        lastSeen: device.lastSeen,
+        macAddress: device.macAddress,
+        serialNumber: device.serialNumber,
+        credentialId: device.credentialId,
+        firmwareVersion: device.firmwareVersion,
+        online: device.online,
+        connected: device.connected,
+        blueLedStatus: device.blueLedStatus,
+        sessionId: device.sessionId,
+        status: device.status
+      });
       
       // Store the device first to get its hash
       const deviceResult = await storeVersionedObject(newDevice);
@@ -866,16 +1129,21 @@ export class DeviceModel extends Model {
       
       // Update cache
       this._deviceSettings.set(deviceId, newSettings);
-      
+
+      // Add device to DeviceList for persistence
+      console.log('[DeviceModel] Adding owned device to DeviceList:', newDeviceIdHash);
+      await this._addToDeviceList(newDeviceIdHash);
+      console.log('[DeviceModel] ✅ Device added to DeviceList');
+
       // Register with device discovery model
       if (this._deviceDiscoveryModel) {
         await this._deviceDiscoveryModel.registerDeviceOwner(deviceId, personId);
       }
-      
+
       // Emit events
       this.onDeviceOwnershipChanged.emit(newDevice, personId);
       this.onDeviceSettingsChanged.emit(deviceId, newSettings);
-      
+
       return {
         success: true,
         deviceId,
@@ -1051,6 +1319,77 @@ export class DeviceModel extends Model {
   }
   
   /**
+   * Issue organizational ownership credential for device
+   * Creates a VC documenting who owns the device and its organizational assignment
+   */
+  public async issueOrganizationalOwnershipCredential(
+    deviceId: string,
+    organisationIdHash: SHA256IdHash,
+    departmentIdHash: SHA256IdHash,
+    roomIdHash: SHA256IdHash
+  ): Promise<SHA256Hash<VerifiableCredential>> {
+    console.log('[DeviceModel] Issuing organizational ownership credential for', deviceId);
+
+    // Get device
+    const device = await this.getDevice(deviceId);
+    if (!device) {
+      throw new Error(`Device ${deviceId} not found`);
+    }
+
+    // Get current user as issuer
+    if (!this._leuteModel) {
+      throw new Error('LeuteModel not available');
+    }
+    const me = await this._leuteModel.me();
+    const profile = await me.mainProfile();
+    const issuerPersonId = profile.personId;
+
+    // Get device hash to use as subject
+    const deviceIdObject = {
+      $type$: 'Device',
+      owner: device.owner,
+      name: device.name
+    } as const;
+    const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash<Device>;
+
+    // Create claims about the ownership and organizational assignment
+    const claims = new Map<string, any>([
+      ['deviceId', deviceId],
+      ['owner', device.owner],
+      ['organisation', organisationIdHash],
+      ['department', departmentIdHash],
+      ['room', roomIdHash],
+      ['claimedAt', Date.now()]
+    ]);
+
+    // Get license hash
+    const licenseHash = await calculateHashOfObj(DeviceOwnershipLicense);
+
+    // Create proof (signature of the claims)
+    const claimsObj = Object.fromEntries(claims);
+    const proof = await createSignature(JSON.stringify(claimsObj));
+
+    // Create and store the credential
+    const credentialResult = await createVerifiableCredential(
+      issuerPersonId,
+      deviceIdHash as SHA256Hash,
+      'DeviceOrganizationalOwnership',
+      claims,
+      licenseHash as SHA256Hash<License>,
+      proof
+    );
+
+    console.log('[DeviceModel] ✅ Issued organizational ownership credential:', credentialResult.hash);
+
+    // Update device with credential reference
+    const updatedDevice = { ...device, credentialId: credentialResult.hash };
+    this._devices.set(deviceId, updatedDevice);
+    await this._storeDevice(updatedDevice);
+
+    return credentialResult.hash;
+  }
+
+  /**
    * Store a device in the ONE object store
    */
   private async _storeDevice(device: Device): Promise<void> {
@@ -1059,11 +1398,48 @@ export class DeviceModel extends Model {
       if (!Array.isArray(device.capabilities)) {
         device.capabilities = this._parseCapabilities(device.capabilities);
       }
-      
-      await storeVersionedObject(device);
+
+      console.log(`[DeviceModel] About to store device ${device.deviceId}:`, {
+        owner: device.owner,
+        name: device.name,
+        hasAllRequiredFields: !!(device.$type$ && device.owner && device.name && device.deviceId &&
+          device.deviceType && device.address && device.port && device.capabilities &&
+          device.hasValidCredential !== undefined && device.isAuthenticated !== undefined &&
+          device.firstSeen && device.lastSeen)
+      });
+
+      const result = await storeVersionedObject(device);
+      console.log(`[DeviceModel] ✅ Stored device ${device.deviceId}:`, {
+        hash: result.hash,
+        idHash: result.idHash
+      });
     } catch (error) {
+      console.error(`[DeviceModel] ❌ Error storing device ${device.deviceId}:`, error);
       debugLogger('Error storing device: %o', error);
+      throw error;
     }
+  }
+
+  /**
+   * Update device state and persist it
+   */
+  public async updateDeviceState(deviceId: string, updates: Partial<Device>): Promise<void> {
+    const device = await this.getDevice(deviceId);
+    if (!device) {
+      console.warn(`[DeviceModel] Cannot update state - device ${deviceId} not found`);
+      return;
+    }
+
+    // Apply updates
+    Object.assign(device, updates);
+
+    // Update cache
+    this._devices.set(deviceId, device);
+
+    // Persist to storage
+    await this._storeDevice(device);
+
+    console.log(`[DeviceModel] ✅ Updated device state: ${deviceId}`, updates);
   }
   
   /**
@@ -1170,47 +1546,68 @@ export class DeviceModel extends Model {
    * Load or create the device list
    */
   private async _loadOrCreateDeviceList(): Promise<void> {
+    console.log('[DeviceModel] _loadOrCreateDeviceList() called');
     try {
-      // Calculate the device list ID hash for current user
-      const personId = this._leuteModel!.getOwnInstance().personId;
+      if (!this._leuteModel) {
+        console.error('[DeviceModel] Cannot load device list - LeuteModel not set');
+        return;
+      }
+
+      // Get the current user's person ID
+      const personId = await this._leuteModel.myMainIdentity();
+      if (!personId) {
+        console.error('[DeviceModel] Cannot load device list - no person ID available');
+        return;
+      }
+
+      console.log('[DeviceModel] Loading device list for person:', personId);
       debugLogger('Loading device list for person: %s', personId);
-      
+
       const deviceListId = {
         $type$: 'DeviceList',
         owner: personId
       } as const;
-      
+
       const deviceListIdHash = await calculateIdHashOfObj(deviceListId) as SHA256IdHash<DeviceList>;
+      console.log('[DeviceModel] Device list ID hash:', deviceListIdHash);
       debugLogger('Device list ID hash: %s', deviceListIdHash);
-      
+
       try {
         // Try to load existing device list
+        console.log('[DeviceModel] Attempting to load existing device list...');
         const result = await getObjectByIdHash(deviceListIdHash);
         if (result?.obj && isDeviceList(result.obj)) {
           this._deviceList = result.obj;
           this._deviceListHash = result.hash;
+          console.log('[DeviceModel] ✅ Loaded existing device list with', this._deviceList.devices.length, 'devices');
           debugLogger('Loaded existing device list with %d devices', this._deviceList.devices.length);
           console.log('[DeviceModel] Loaded device list with devices:', this._deviceList.devices);
+          return; // Successfully loaded
         }
+        console.log('[DeviceModel] No existing device list found in result');
       } catch (error) {
         // Device list doesn't exist yet, create it
+        console.log('[DeviceModel] Device list not found, will create new one. Error:', error);
         debugLogger('Device list not found, creating new one: %o', error);
-        console.log('[DeviceModel] Device list not found, will create new one');
       }
-      
+
       if (!this._deviceList) {
         // Create new device list
+        console.log('[DeviceModel] Creating new empty device list...');
         this._deviceList = {
           $type$: 'DeviceList',
           owner: personId,
           devices: []
         };
-        
+
         const stored = await storeVersionedObject(this._deviceList);
         this._deviceListHash = stored.hash;
+        console.log('[DeviceModel] ✅ Created new device list with hash:', this._deviceListHash);
         debugLogger('Created new device list');
       }
     } catch (error) {
+      console.error('[DeviceModel] ❌ Error loading/creating device list:', error);
+      console.error('[DeviceModel] Error stack:', error instanceof Error ? error.stack : 'No stack');
       debugLogger('Error loading/creating device list: %o', error);
       // Continue without device list - devices will still work from discovery
     }
@@ -1220,21 +1617,37 @@ export class DeviceModel extends Model {
    * Add a device to the device list
    */
   private async _addToDeviceList(deviceIdHash: SHA256IdHash<Device>): Promise<void> {
-    if (!this._deviceList) return;
-    
+    console.log('[DeviceModel] _addToDeviceList() called with deviceIdHash:', deviceIdHash);
+
+    if (!this._deviceList) {
+      console.error('[DeviceModel] ❌ Cannot add device to list - device list not initialized!');
+      console.error('[DeviceModel] This should not happen - device list should be created in init()');
+      // Try to recover by creating a device list now
+      await this._loadOrCreateDeviceList();
+      if (!this._deviceList) {
+        console.error('[DeviceModel] ❌ Still no device list after recovery attempt');
+        return;
+      }
+    }
+
     // Check if already in list
-    if (this._deviceList.devices.includes(deviceIdHash)) return;
-    
+    if (this._deviceList.devices.includes(deviceIdHash)) {
+      console.log('[DeviceModel] Device already in list, skipping');
+      return;
+    }
+
     // Create new device list with added device
+    console.log('[DeviceModel] Adding device to list (current count:', this._deviceList.devices.length, ')');
     const newDeviceList: DeviceList = {
       ...this._deviceList,
       devices: [...this._deviceList.devices, deviceIdHash]
     };
-    
+
     const stored = await storeVersionedObject(newDeviceList);
     this._deviceList = newDeviceList;
     this._deviceListHash = stored.hash;
-    
+
+    console.log('[DeviceModel] ✅ Added device to device list, now', this._deviceList.devices.length, 'devices');
     debugLogger('Added device to device list, now %d devices', this._deviceList.devices.length);
   }
   
@@ -1266,33 +1679,85 @@ export class DeviceModel extends Model {
   private async _loadStoredDevices(): Promise<void> {
     // This is now handled by loading devices from the device list on demand
   }
+
+  /**
+   * Validate cache and remove orphaned devices not in DeviceList
+   */
+  private async _validateCache(): Promise<void> {
+    if (!this._deviceList || this._deviceList.devices.length === 0) {
+      // No devices in list, clear entire cache
+      const cachedCount = this._devices.size;
+      if (cachedCount > 0) {
+        console.log(`[DeviceModel] No devices in DeviceList, purging ${cachedCount} orphaned cache entries`);
+        this._devices.clear();
+      }
+      return;
+    }
+
+    // Build set of valid device IDs from DeviceList
+    const validDeviceIds = new Set<string>();
+    for (const deviceIdHash of this._deviceList.devices) {
+      try {
+        const result = await getObjectByIdHash(deviceIdHash);
+        if (result?.obj && result.obj.$type$ === 'Device') {
+          const device = result.obj as Device;
+          validDeviceIds.add(device.deviceId);
+        }
+      } catch (err) {
+        console.warn('[DeviceModel] Could not load device from DeviceList during validation:', err);
+      }
+    }
+
+    // Remove cached devices not in DeviceList (orphaned)
+    const toDelete: string[] = [];
+    for (const [key, cachedDevice] of this._devices.entries()) {
+      if (!validDeviceIds.has(cachedDevice.deviceId)) {
+        toDelete.push(key);
+      }
+    }
+
+    if (toDelete.length > 0) {
+      console.log(`[DeviceModel] Purging ${toDelete.length} orphaned devices from cache`);
+      for (const key of toDelete) {
+        const device = this._devices.get(key);
+        console.log(`[DeviceModel] Removing orphaned device: ${device?.deviceId} (key: ${key})`);
+        this._devices.delete(key);
+      }
+    }
+  }
   
   /**
    * Handle device discovered event from DeviceDiscoveryModel
    */
-  private async _handleDeviceDiscovered(discoveredDevice: any): Promise<void> {
+  private async _handleDeviceDiscovered(discoveredDevice: DiscoveryDevice): Promise<void> {
+    console.log(`[DeviceModel] _handleDeviceDiscovered called for ${discoveredDevice.deviceId}:`, {
+      ownerId: discoveredDevice.ownerId,
+      isAuthenticated: discoveredDevice.isAuthenticated,
+      hasValidCredential: discoveredDevice.hasValidCredential
+    });
     try {
       // Get existing device or create new one
       const deviceId = discoveredDevice.deviceId;
       let device = this._devices.get(deviceId);
-      
+
       if (!device) {
         // Get device name - use provided name or generate one from ID
         const deviceName = discoveredDevice.name || `Device-${deviceId.substring(0, 8)}`;
-        
-        // For ONE storage, we need an owner ID
-        // Use actual owner if device is owned, otherwise use anonymous owner
-        const owner = discoveredDevice.ownerId || this._anonymousOwnerIdHash;
-        
+
+        // Only persist devices with real ownership
+        // Unclaimed devices exist only in discovery state, not in storage
+        const owner = discoveredDevice.ownerId;
+
         if (!owner) {
-          debugLogger('Cannot create device without owner ID');
+          console.log(`[DeviceModel] ❌ _handleDeviceDiscovered: Device ${deviceId} is unclaimed (ownerId=${owner}) - not persisting`);
           return;
         }
-        
-        // Create a new Device object
-        device = {
-          $type$: 'Device',
-          owner, // Required for ONE storage
+
+        console.log(`[DeviceModel] ✅ _handleDeviceDiscovered: Device ${deviceId} has owner ${owner} - creating and storing device`);
+
+        // Create Device object using factory - ensures all required fields
+        device = createDevice({
+          owner,
           name: deviceName,
           deviceId: discoveredDevice.deviceId,
           deviceType: discoveredDevice.deviceType,
@@ -1300,10 +1765,18 @@ export class DeviceModel extends Model {
           port: discoveredDevice.port,
           capabilities: this._parseCapabilities(discoveredDevice.capabilities),
           hasValidCredential: discoveredDevice.hasValidCredential,
+          isAuthenticated: discoveredDevice.isAuthenticated,
           firstSeen: Date.now(),
           lastSeen: discoveredDevice.lastSeen,
-          online: discoveredDevice.online // Preserve online status from discovery
-        } as Device;
+          macAddress: discoveredDevice.macAddress,
+          serialNumber: discoveredDevice.serialNumber,
+          firmwareVersion: discoveredDevice.firmwareVersion,
+          online: discoveredDevice.online,
+          connected: discoveredDevice.connected,
+          blueLedStatus: discoveredDevice.blueLedStatus,
+          sessionId: discoveredDevice.sessionId,
+          status: discoveredDevice.status
+        });
         
         // Add ownerId for UI compatibility - this should match owner unless it's anonymous
         (device as any).ownerId = (owner === this._anonymousOwnerIdHash) ? undefined : owner;
@@ -1314,16 +1787,28 @@ export class DeviceModel extends Model {
         if (discoveredDevice.firmwareVersion) device.firmwareVersion = discoveredDevice.firmwareVersion;
         
         // Store in cache and persistent storage
+        console.log(`[DeviceModel] Storing device ${deviceId} to cache and storage...`);
         this._devices.set(deviceId, device);
         await this._storeDevice(device);
-        
+        console.log(`[DeviceModel] ✅ Device ${deviceId} stored successfully`);
+
+        // Calculate deviceIdHash and add to DeviceList
+        const deviceIdObject = {
+          $type$: 'Device',
+          owner,
+          name: deviceName
+        } as const;
+        const deviceIdHash = await calculateIdHashOfObj(deviceIdObject) as SHA256IdHash<Device>;
+        console.log(`[DeviceModel] Adding device ${deviceId} to DeviceList with idHash ${deviceIdHash}`);
+        await this._addToDeviceList(deviceIdHash);
+
         // Ensure default settings exist with connection state
         await this._ensureDeviceSettings(
-          deviceId, 
-          deviceName, 
+          deviceId,
+          deviceName,
           !!discoveredDevice.connected
         );
-        
+
         // Emit event for newly discovered device
         this.onDeviceRegistered.emit(device);
       }
@@ -1335,35 +1820,84 @@ export class DeviceModel extends Model {
   /**
    * Handle device updated event from DeviceDiscoveryModel
    */
-  private async _handleDeviceUpdated(discoveredDevice: any): Promise<void> {
+  private async _handleDeviceUpdated(discoveredDevice: DiscoveryDevice): Promise<void> {
+    console.log(`[DeviceModel] _handleDeviceUpdated called for ${discoveredDevice.deviceId}:`, {
+      ownerId: discoveredDevice.ownerId,
+      isAuthenticated: discoveredDevice.isAuthenticated,
+      hasValidCredential: discoveredDevice.hasValidCredential
+    });
     try {
       // Try to get from cache first
       const deviceId = discoveredDevice.deviceId;
       let device = this._devices.get(deviceId);
       
       if (device) {
-        // Update existing device with latest discovery information
+        console.log(`[DeviceModel] _handleDeviceUpdated: Device ${deviceId} exists in cache`);
+        // Check if ownership changed (owner is an isId field, so this creates a new object)
+        const oldOwner = device.owner;
+        const newOwner = discoveredDevice.ownerId;
+
+        if (newOwner && oldOwner !== newOwner) {
+          // Ownership changed - create new Device object (owner is isId field)
+          console.log(`[DeviceModel] Device ${deviceId} ownership transfer: ${oldOwner} → ${newOwner}`);
+
+          // Create new device object with new owner
+          const newDevice = createDevice({
+            owner: newOwner as SHA256IdHash<Person>,
+            name: device.name,
+            deviceId: device.deviceId,
+            deviceType: device.deviceType,
+            address: device.address,
+            port: device.port,
+            capabilities: device.capabilities,
+            hasValidCredential: discoveredDevice.hasValidCredential,
+            isAuthenticated: discoveredDevice.isAuthenticated,
+            firstSeen: device.firstSeen,
+            lastSeen: discoveredDevice.lastSeen,
+            macAddress: device.macAddress,
+            serialNumber: device.serialNumber,
+            credentialId: device.credentialId,
+            firmwareVersion: device.firmwareVersion,
+            online: discoveredDevice.online,
+            connected: device.connected,
+            blueLedStatus: device.blueLedStatus,
+            sessionId: device.sessionId,
+            status: device.status
+          });
+
+          // Update cache and storage
+          this._devices.set(deviceId, newDevice);
+          await this._storeDevice(newDevice);
+
+          // Emit ownership change event
+          this.onDeviceOwnershipChanged.emit(newDevice, newOwner as SHA256IdHash<Person>);
+          return;
+        }
+
+        // No ownership change - update mutable properties only
         device.address = discoveredDevice.address;
         device.port = discoveredDevice.port;
         device.lastSeen = discoveredDevice.lastSeen;
         device.hasValidCredential = discoveredDevice.hasValidCredential;
+        device.isAuthenticated = discoveredDevice.isAuthenticated;
         device.capabilities = this._parseCapabilities(discoveredDevice.capabilities);
-        device.online = discoveredDevice.online; // Update online status from discovery
-        
+        device.online = discoveredDevice.online;
+
         // Update optional properties if they exist
         if (discoveredDevice.macAddress) device.macAddress = discoveredDevice.macAddress;
         if (discoveredDevice.serialNumber) device.serialNumber = discoveredDevice.serialNumber;
         if (discoveredDevice.firmwareVersion) device.firmwareVersion = discoveredDevice.firmwareVersion;
-        
+
         // Update in storage
+        console.log(`[DeviceModel] Updating device ${deviceId} in storage...`);
         await this._storeDevice(device);
-        
+        console.log(`[DeviceModel] ✅ Device ${deviceId} updated in storage`);
+
         // Update connection state in settings
         const isConnected = typeof discoveredDevice.connected === 'boolean' ? discoveredDevice.connected : false;
         await this.updateDeviceConnectionState(deviceId, isConnected);
-        
-        // Update ownership if changed (note: we don't change the owner field as it's an isID field)
       } else {
+        console.log(`[DeviceModel] _handleDeviceUpdated: Device ${deviceId} NOT in cache - calling _handleDeviceDiscovered`);
         // Handle as new device
         await this._handleDeviceDiscovered(discoveredDevice);
       }

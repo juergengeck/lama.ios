@@ -53,17 +53,6 @@ export default function CreateOrganisationScreen() {
   };
 
   return (
-    <>
-      <Stack.Screen
-        options={{
-          title: 'Create Organisation',
-          headerStyle: {
-            backgroundColor: theme.colors.surface,
-          },
-          headerTintColor: theme.colors.onSurface,
-        }}
-      />
-      
       <ScrollView 
         style={[styles.container, { backgroundColor: theme.colors.background }]}
         contentContainerStyle={styles.contentContainer}
@@ -133,7 +122,6 @@ export default function CreateOrganisationScreen() {
           </Card.Content>
         </Card>
       </ScrollView>
-    </>
   );
 }
 

@@ -3,18 +3,27 @@
     "home": "Home",
     "contacts": "Contacts",
     "journal": "Journal",
-    "messages": "Messages"
+    "messages": "Messages",
+    "devices": "Devices"
+  },
+  "home": {
+    "title": "Home"
   },
   "messages": {
+    "title": "Messages",
     "empty": "No messages yet",
     "loading": "Loading messages...",
     "error": "Failed to load messages"
   },
   "journal": {
+    "title": "Journal",
     "noEntries": "No entries yet",
     "addEntry": "Add Entry",
     "loading": "Loading entries...",
     "notAuthenticated": "Please sign in to view your journal"
+  },
+  "devices": {
+    "title": "Devices"
   },
   "questionnaires": {
     "noQuestionnaires": "No questionnaires available",

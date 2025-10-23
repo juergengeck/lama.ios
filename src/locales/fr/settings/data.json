@@ -1,0 +1,36 @@
+{
+  "title": "Gestion des données",
+  "import": {
+    "title": "Importer les données",
+    "description": "Importez vos données à partir d'un fichier de sauvegarde",
+    "placeholder": "Sélectionnez un fichier à importer",
+    "success": "Données importées avec succès",
+    "error": {
+      "failed": "Échec de l'importation des données",
+      "invalidFile": "Fichier de sauvegarde invalide",
+      "noFile": "Aucun fichier sélectionné"
+    }
+  },
+  "export": {
+    "title": "Exporter les données",
+    "description": "Enregistrez vos données dans un fichier de sauvegarde",
+    "success": "Données exportées avec succès",
+    "error": {
+      "failed": "Échec de l'exportation des données"
+    }
+  },
+  "backup": {
+    "title": "Sauvegarde",
+    "export": {
+      "title": "Exporter les paramètres",
+      "description": "Enregistrez vos paramètres dans un fichier"
+    },
+    "import": {
+      "title": "Importer les paramètres",
+      "description": "Chargez les paramètres à partir d'un fichier"
+    }
+  },
+  "backupRestore": {
+    "title": "Sauvegarder & Restaurer"
+  }
+}

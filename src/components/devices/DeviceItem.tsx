@@ -167,7 +167,7 @@ export const DeviceItem = React.memo(function DeviceItem({
                 </Text>
                 
                 {/* Organisation Path or Add to Room button for owned devices */}
-                {isOwnedByCurrentUser && (
+                {isOwnedByCurrentUser && !isLoading && (
                   <View style={{ marginBottom: 8 }}>
                     {device.organisationPath ? (
                       <View style={{ backgroundColor: theme.colors?.surfaceVariant, padding: 8, borderRadius: 4 }}>
@@ -218,12 +218,24 @@ export const DeviceItem = React.memo(function DeviceItem({
                 
                 {/* Ownership Toggle and QR Code */}
                 <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
-                  {!isLoading ? (
+                  {(() => {
+                    console.log(`[DeviceItem] Rendering ownership section for ${device.id}: isLoading=${isLoading}, expanded=${expanded}`);
+                    return !isLoading;
+                  })() ? (
                     <>
                       <View style={{ flexDirection: 'row', alignItems: 'center', flex: 1 }}>
                         <Switch
                           value={switchValue}
-                          onValueChange={() => onToggleOwnership(device)}
+                          onValueChange={() => {
+                            console.log('[DeviceItem] ===== SWITCH TOGGLED =====');
+                            console.log('[DeviceItem] Device ID:', device.id);
+                            console.log('[DeviceItem] Switch value:', switchValue);
+                            console.log('[DeviceItem] Switch disabled:', switchDisabled);
+                            console.log('[DeviceItem] Is owned by current user:', isOwnedByCurrentUser);
+                            console.log('[DeviceItem] Is owned by someone else:', isOwnedBySomeoneElse);
+                            console.log('[DeviceItem] Calling onToggleOwnership...');
+                            onToggleOwnership(device);
+                          }}
                           disabled={switchDisabled}
                           style={{ marginRight: 8 }}
                         />

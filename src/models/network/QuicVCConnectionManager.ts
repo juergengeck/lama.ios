@@ -181,9 +181,19 @@ export class QuicVCConnectionManager {
     getConnection(deviceId: string): QuicVCConnection | undefined {
         for (const connection of this.connections.values()) {
             if (connection.deviceId === deviceId) {
+                console.log(`[QuicVCConnectionManager] getConnection(${deviceId}) found connection:`, {
+                    deviceId: connection.deviceId,
+                    dcidLength: connection.dcid.length,
+                    dcidHex: Array.from(connection.dcid).map(b => '0x' + b.toString(16).padStart(2, '0')).join(' '),
+                    dcidAscii: String.fromCharCode(...Array.from(connection.dcid)),
+                    scidLength: connection.scid.length,
+                    state: connection.state,
+                    isServer: connection.isServer
+                });
                 return connection;
             }
         }
+        console.warn(`[QuicVCConnectionManager] getConnection(${deviceId}) - NO CONNECTION FOUND`);
         return undefined;
     }
     
@@ -268,10 +278,21 @@ export class QuicVCConnectionManager {
         if (existingConnection) {
             console.log(`[QuicVCConnectionManager] Found existing connection to ${address}:${port} in state: ${existingConnection.state}`);
 
-            // CRITICAL: When claiming/provisioning, always close old connections and start fresh
-            // Old connections may be receiving stale discovery broadcasts that contradict the new ownership state
-            console.log(`[QuicVCConnectionManager] Closing existing connection to ensure clean ownership claim`);
-            this.closeConnection(existingConnection, 'Starting fresh for ownership claim');
+            // Don't close connections unnecessarily - causes wasteful reconnections
+            // Only close if the connection is in a bad/stale state
+            if (existingConnection.state !== 'initial') {
+                console.log(`[QuicVCConnectionManager] Closing connection in ${existingConnection.state} state`);
+                this.closeConnection(existingConnection, `Restarting from ${existingConnection.state} state`);
+            } else {
+                console.log(`[QuicVCConnectionManager] Connection already in initial state - will reuse`);
+                // Don't create a new connection - fall through to reuse existing one
+                existingConnection.localVC = credential;
+                existingConnection.deviceId = deviceId;
+
+                // Send VC_INIT on the existing connection
+                await this.sendInitialPacket(existingConnection);
+                return;
+            }
         }
         
         // Generate connection IDs
@@ -305,12 +326,18 @@ export class QuicVCConnectionManager {
             lastActivity: Date.now()
         };
 
+        console.log(`[QuicVCConnectionManager] Created connection with credential subject ID: ${credential?.credentialSubject?.id || 'MISSING'}`);
+
         // CRITICAL: Store connection by SCID (not DCID) because ESP32 will use our SCID as its DCID in responses
         // This allows findConnectionByIds() to match incoming packets correctly
         const connId = this.getConnectionId(scid);
         this.connections.set(connId, connection);
-        console.log(`[QuicVCConnectionManager] Created connection ${connId} for ${deviceId} at ${address}:${port}`);
-        console.log(`[QuicVCConnectionManager] Connection details: DCID=${Array.from(dcid).map(b => b.toString(16).padStart(2, '0')).join(' ')}, SCID=${Array.from(scid).map(b => b.toString(16).padStart(2, '0')).join(' ')}`);
+        console.log(`[QuicVCConnectionManager] ===== Created CLIENT connection ${connId} =====`);
+        console.log(`[QuicVCConnectionManager] Device: ${deviceId} at ${address}:${port}`);
+        console.log(`[QuicVCConnectionManager] DCID length=${dcid.length}, SCID length=${scid.length}`);
+        console.log(`[QuicVCConnectionManager] DCID (hex)=${Array.from(dcid).map(b => '0x' + b.toString(16).padStart(2, '0')).join(' ')}`);
+        console.log(`[QuicVCConnectionManager] SCID (hex)=${Array.from(scid).map(b => '0x' + b.toString(16).padStart(2, '0')).join(' ')}`);
+        console.log(`[QuicVCConnectionManager] ========================================`);
         
         // Set handshake timeout
         connection.handshakeTimeout = setTimeout(() => {
@@ -340,6 +367,7 @@ export class QuicVCConnectionManager {
         console.log('[QuicVCConnectionManager] Sending VC_INIT frame:', {
             frameType: 'VC_INIT (0x10)',
             credentialType: connection.localVC?.$type$ || 'unknown',
+            credentialSubjectId: connection.localVC?.credentialSubject?.id || 'unknown',
             toDevice: connection.deviceId,
             toAddress: `${connection.address}:${connection.port}`
         });
@@ -486,6 +514,12 @@ export class QuicVCConnectionManager {
      * Handle new incoming connection
      */
     private async handleNewConnection(header: QuicVCPacketHeader, rinfo: { address: string, port: number }): Promise<QuicVCConnection> {
+        console.log(`[QuicVCConnectionManager] handleNewConnection - Creating SERVER connection from incoming packet`);
+        console.log(`[QuicVCConnectionManager] Incoming header DCID length=${header.dcid.length}, SCID length=${header.scid.length}`);
+        console.log(`[QuicVCConnectionManager] Incoming DCID (will be our SCID):`, Array.from(header.dcid).map(b => '0x' + b.toString(16).padStart(2, '0')).join(' '));
+        console.log(`[QuicVCConnectionManager] Incoming SCID (will be our DCID):`, Array.from(header.scid).map(b => '0x' + b.toString(16).padStart(2, '0')).join(' '));
+        console.log(`[QuicVCConnectionManager] Incoming SCID as ASCII:`, String.fromCharCode(...Array.from(header.scid)));
+
         const connection: QuicVCConnection = {
             deviceId: '', // Will be set after VC verification
             dcid: header.scid, // Swap IDs for server
@@ -511,7 +545,9 @@ export class QuicVCConnectionManager {
             createdAt: Date.now(),
             lastActivity: Date.now()
         };
-        
+
+        console.log(`[QuicVCConnectionManager] Created SERVER connection with DCID length=${connection.dcid.length}, SCID length=${connection.scid.length}`);
+
         // Store connection by our SCID - ESP32 will use this as DCID in its response
         const connId = this.getConnectionId(connection.scid);
         this.connections.set(connId, connection);
@@ -1478,6 +1514,10 @@ export class QuicVCConnectionManager {
         // Build packet with short header
         let packet = buildShortHeaderPacket(header, frameData);
 
+        console.log(`[QuicVCConnectionManager] Built SHORT header packet: ${packet.length} bytes`);
+        console.log(`[QuicVCConnectionManager] Packet structure: flags(1) + dcid(${header.dcid.length}) + pn(2) + payload(${frameData.length})`);
+        console.log(`[QuicVCConnectionManager] Expected total: ${1 + header.dcid.length + 2 + frameData.length} bytes`);
+
         // Packet is already built with header + frameData
 
         // Apply ESP32-style XOR encryption if we have a session key
@@ -1485,11 +1525,10 @@ export class QuicVCConnectionManager {
             // For PROTECTED packets (short header): flags(1) + dcid(length) + pn(2)
             // Encryption starts after these fields
             // ESP32 expects encryption to start at byte 11 (1 + 8 + 2 for 8-byte DCID)
-            // But our DCID is 16 bytes, so adjust accordingly
             const encryptionOffset = 1 + connection.dcid.length + 2; // flags + dcid + packet_number
 
             console.log(`[QuicVCConnectionManager] Applying XOR encryption starting at byte ${encryptionOffset}`);
-            console.log(`[QuicVCConnectionManager] DCID length: ${connection.dcid.length}, expected: 8`);
+            console.log(`[QuicVCConnectionManager] DCID length: ${connection.dcid.length}, CONNECTION_ID_LENGTH: ${this.CONNECTION_ID_LENGTH}`);
             console.log(`[QuicVCConnectionManager] Session key (first 16 bytes):`,
                 Array.from(connection.sessionKey.slice(0, 16)).map(b => '0x' + b.toString(16).padStart(2, '0')).join(' '));
             console.log(`[QuicVCConnectionManager] Packet before encryption (first 50 bytes):`,

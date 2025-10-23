@@ -6,11 +6,12 @@ import { useTranslation } from 'react-i18next';
 import { useInstance } from '@src/providers/app';
 import { Namespaces } from '@src/i18n/namespaces';
 import type { Room, Department, Organisation } from '@OneObjectInterfaces';
-import type { SHA256Hash } from '@refinio/one.core/lib/util/type-checks.js';
+import type { SHA256Hash, SHA256IdHash } from '@refinio/one.core/lib/util/type-checks.js';
 import { getObject } from '@refinio/one.core/lib/storage-unversioned-objects.js';
 
 interface DepartmentOption {
   hash: SHA256Hash;
+  idHash: SHA256IdHash;
   department: Department;
   displayName: string;
   orgName?: string;
@@ -29,7 +30,7 @@ export default function CreateRoomScreen() {
   
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [selectedDepartment, setSelectedDepartment] = useState<SHA256Hash | ''>(params.departmentHash || '');
+  const [selectedDepartmentIdHash, setSelectedDepartmentIdHash] = useState<SHA256IdHash | ''>(params.departmentHash as SHA256IdHash || '');
   const [departments, setDepartments] = useState<DepartmentOption[]>([]);
   const [isLoading, setIsLoading] = useState(false);
   const [loadingDepts, setLoadingDepts] = useState(true);
@@ -74,17 +75,18 @@ export default function CreateRoomScreen() {
         models.appModel.organisationModel.getAllOrganisations()
       ]);
       
-      // Create a map of org hashes to names for display
+      // Create a map of org idHashes to names for display (departments reference org by idHash)
       const orgMap = new Map<string, string>();
       orgs.forEach(org => {
-        orgMap.set(org.hash, org.organisation.name);
+        orgMap.set(org.idHash, org.organisation.name);
       });
-      
+
       // Build department options with org names for display
       const deptOptions: DepartmentOption[] = depts.map(item => {
         const orgName = orgMap.get(item.department.organisation) || 'Unknown';
         return {
           hash: item.hash,
+          idHash: item.idHash,
           department: item.department,
           displayName: `${item.department.name} (${orgName})`,
           orgName
@@ -108,7 +110,7 @@ export default function CreateRoomScreen() {
       return;
     }
 
-    if (!selectedDepartment) {
+    if (!selectedDepartmentIdHash) {
       setError('Please select a department');
       return;
     }
@@ -123,7 +125,7 @@ export default function CreateRoomScreen() {
     try {
       // Use OrganisationModel to create the room
       const roomHash = await models.appModel.organisationModel.createRoom(
-        selectedDepartment as SHA256Hash,
+        selectedDepartmentIdHash,
         name.trim(),
         description.trim() || undefined
       );
@@ -141,17 +143,6 @@ export default function CreateRoomScreen() {
   };
 
   return (
-    <>
-      <Stack.Screen
-        options={{
-          title: 'Create Room',
-          headerStyle: {
-            backgroundColor: theme.colors.surface,
-          },
-          headerTintColor: theme.colors.onSurface,
-        }}
-      />
-      
       <ScrollView 
         style={[styles.container, { backgroundColor: theme.colors.background }]}
         contentContainerStyle={styles.contentContainer}
@@ -218,15 +209,15 @@ export default function CreateRoomScreen() {
                   </View>
                 </View>
               ) : (
-                <RadioButton.Group 
-                  onValueChange={setSelectedDepartment} 
-                  value={selectedDepartment}
+                <RadioButton.Group
+                  onValueChange={setSelectedDepartmentIdHash}
+                  value={selectedDepartmentIdHash}
                 >
                   {departments.map((dept) => (
                     <RadioButton.Item
-                      key={dept.hash}
+                      key={dept.idHash}
                       label={dept.displayName}
-                      value={dept.hash}
+                      value={dept.idHash}
                       style={styles.radioItem}
                       labelStyle={{ color: theme.colors.onSurface }}
                     />
@@ -283,7 +274,7 @@ export default function CreateRoomScreen() {
                 mode="contained"
                 onPress={handleCreate}
                 loading={isLoading}
-                disabled={isLoading || !name.trim() || !selectedDepartment || !models?.appModel?.organisationModel}
+                disabled={isLoading || !name.trim() || !selectedDepartmentIdHash || !models?.appModel?.organisationModel}
                 style={styles.button}
                 buttonColor={theme.colors.primary}
               >
@@ -293,7 +284,6 @@ export default function CreateRoomScreen() {
           </Card.Content>
         </Card>
       </ScrollView>
-    </>
   );
 }
 

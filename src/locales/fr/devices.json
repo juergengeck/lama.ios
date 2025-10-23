@@ -5,6 +5,7 @@
     "discoveryInactive": "Découverte inactive",
     "startingDiscovery": "Démarrage de la découverte...",
     "stoppingDiscovery": "Arrêt de la découverte...",
+    "discoveryProtocols": "Protocoles de découverte",
     "searchPlaceholder": "Rechercher des appareils",
     "allDevices": "Tous les appareils",
     "online": "En ligne",
@@ -21,9 +22,7 @@
       "remove": "Impossible de supprimer l'appareil",
       "toggleDiscovery": "Impossible de basculer la découverte",
       "ledToggleFailed": "Impossible de basculer la LED",
-      "ownershipChange": "Impossible de modifier la propriété",
-      "deviceNoResponse": "L'appareil ne répond pas",
-      "authRetryFailed": "Échec de la nouvelle tentative d'authentification"
+      "btleToggleFailed": "Impossible de basculer la découverte Bluetooth"
     },
     "remove": {
       "title": "Supprimer l'appareil",
@@ -50,9 +49,9 @@
     "success": {
       "title": "Succès"
     },
-    "authentication": {
-      "title": "Authentification",
-      "retrying": "Nouvelle tentative d'authentification..."
+    "warning": {
+      "title": "Avertissement",
+      "deviceNoResponse": "{{name}} n'a pas répondu à la commande de retrait de propriété. L'appareil peut toujours apparaître comme possédé jusqu'à ce qu'il traite la commande."
     }
   }
 }

@@ -1,0 +1,159 @@
+{
+  "title": "KI-Einstellungen",
+  "description": "KI-Anbieter und Modelle",
+  "importSuccess": "Modell importiert",
+  "importSuccessMessage": "Das Modell {{name}} wurde erfolgreich importiert und ist jetzt verfügbar.",
+  "globalSettings": "Globale Einstellungen",
+  "temperatureTitle": "Temperatur",
+  "maxTokensTitle": "Maximale Token",
+  "autoSummary": "Automatische Zusammenfassung",
+  "autoResponse": "Automatische Antwort",
+  "defaultPrompt": {
+    "title": "Standard-Systemaufforderung",
+    "description": "Systemanweisungen zur Steuerung der KI-Antworten in Konversationen"
+  },
+  "provider": "Anbieter",
+  "architecture": "Architektur",
+  "parametersTitle": "Parameter",
+  "lastUsed": "Zuletzt verwendet",
+  "modelSpecificSettings": "Modellspezifische Einstellungen",
+  "threadsTitle": "Threads",
+  "importError": "Importfehler",
+  "setupError": "Modell wurde importiert, aber KI-Assistent konnte nicht eingerichtet werden: ",
+  "importErrorMessage": "Fehler beim Importieren des Modells: ",
+  "models": {
+    "title": "KI-Modelle",
+    "available": "Verfügbare Modelle",
+    "stored": "Gespeicherte Modelle",
+    "hash": "Hash",
+    "size": "Größe",
+    "parameters": "Parameter",
+    "created": "Erstellt",
+    "deleteAction": "Löschen",
+    "status": "KI-Modellstatus",
+    "details": "Modelldetails",
+    "noModelManager": "KI-Modelle sind nicht konfiguriert",
+    "needsConfiguration": "KI-Funktionen müssen konfiguriert werden. Dies könnte auf Hardwarebeschränkungen, Netzwerkprobleme oder eine unvollständige Einrichtung zurückzuführen sein.",
+    "noModel": "Keine KI-Modelle verfügbar",
+    "noModels": "Keine Modelle verfügbar",
+    "loading": "Modelle werden geladen...",
+    "installed": "Installierte Modelle",
+    "recommended": "Empfohlene Modelle",
+    "delete": {
+      "title": "Modell löschen",
+      "confirmation": "Sind Sie sicher, dass Sie dieses Modell löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden."
+    },
+    "error": {
+      "listFailed": "Fehler beim Auflisten der Modelle",
+      "loadFailed": "Fehler beim Laden des Modells",
+      "deleteFailed": "Fehler beim Löschen des Modells",
+      "importFailed": "Fehler beim Importieren des Modells",
+      "noAIModelsDescription": "Derzeit sind keine KI-Modelle installiert. Importieren Sie ein Modell, um zu beginnen.",
+      "noAIModelManager": "KI-Modell-Manager nicht verfügbar",
+      "noAIModelManagerDescription": "Der KI-Modell-Manager ist nicht initialisiert. Bitte versuchen Sie es später erneut."
+    },
+    "download": {
+      "title": "Modell herunterladen",
+      "url": "Modell-URL",
+      "button": "Herunterladen",
+      "progress": "Wird heruntergeladen: {{progress}}%"
+    },
+    "import": {
+      "title": "Modell importieren",
+      "fromFile": "Aus Datei importieren",
+      "fromUrl": "Von URL importieren",
+      "success": "Modell erfolgreich importiert",
+      "error": {
+        "failed": "Fehler beim Importieren des Modells",
+        "invalidFile": "Ungültige Modelldatei",
+        "noFile": "Keine Datei ausgewählt"
+      }
+    },
+    "importFromFile": "Aus Datei importieren",
+    "importFromFileDescription": "Wählen Sie eine lokale Datei, um das Modell zu importieren",
+    "importFromUrl": "Von URL importieren",
+    "importFromUrlDescription": "Laden Sie ein Modell von einem entfernten Standort herunter",
+    "modelUrl": "Modell-URL",
+    "noModelsTitle": "Keine KI-Modelle",
+    "noModelsDescription": "Sie haben keine KI-Modelle installiert. Importieren Sie ein Modell, um zu beginnen.",
+    "deleteConfirmTitle": "Modell löschen",
+    "deleteConfirmMessage": "Sind Sie sicher, dass Sie dieses Modell löschen möchten? Diese Aktion kann nicht rückgängig gemacht werden."
+  },
+  "recommended": "Empfohlene Modelle",
+  "contact": {
+    "created": "KI-Kontakt erstellt. Sie können jetzt mit diesem Modell im Nachrichten-Tab chatten."
+  },
+  "providers": {
+    "title": "KI-Anbieter",
+    "status": {
+      "connected": "Verbunden",
+      "connecting": "Verbinde...",
+      "disconnected": "Nicht verbunden"
+    },
+    "local": {
+      "title": "Lokale KI",
+      "description": "Lokales KI-Modell für Offline-Nutzung",
+      "supported": "Lokale KI wird unterstützt",
+      "configure": "Tippen zum Konfigurieren",
+      "noModel": "Kein Modell verfügbar",
+      "threads": {
+        "title": "CPU-Threads",
+        "description": "Anzahl der CPU-Threads für die Inferenz"
+      },
+      "enabled": "Lokale KI aktivieren"
+    },
+    "cloud": {
+      "title": "Cloud KI",
+      "description": "Cloud-basiertes KI-Modell",
+      "configure": "Tippen zum Konfigurieren",
+      "apiKey": {
+        "title": "API-Schlüssel",
+        "description": "Ihr API-Schlüssel für Cloud-Dienste"
+      },
+      "endpoint": {
+        "title": "API-Endpunkt",
+        "description": "Dienst-Endpunkt (z.B. https://api.anthropic.com/v1/messages)"
+      },
+      "maxTokens": {
+        "title": "Maximale Token",
+        "description": "Maximale Anzahl zu generierender Token"
+      },
+      "temperature": {
+        "title": "Temperatur",
+        "description": "Steuert Zufälligkeit (0.0 - 1.0, niedriger ist deterministischer)"
+      },
+      "enabled": "Cloud KI aktivieren"
+    },
+    "error": {
+      "updateFailed": "Fehler beim Aktualisieren der Anbietereinstellungen"
+    }
+  },
+  "summarySettings": {
+    "title": "Zusammenfassungseinstellungen",
+    "description": "Konfigurieren Sie, wie die KI Zusammenfassungen generiert",
+    "enable": "Zusammenfassungen aktivieren",
+    "maxTokens": {
+      "title": "Maximale Token",
+      "description": "Maximale Länge der generierten Zusammenfassungen"
+    },
+    "temperature": {
+      "title": "Temperatur",
+      "description": "KI-Kreativität (0.0 - 1.0)"
+    },
+    "topP": {
+      "title": "Top P",
+      "description": "Nucleus-Sampling-Schwellenwert"
+    },
+    "frequencyPenalty": {
+      "title": "Frequenz-Strafe",
+      "description": "Häufig verwendete Token bestrafen (-2.0 bis 2.0)"
+    },
+    "presencePenalty": {
+      "title": "Präsenz-Strafe",
+      "description": "Token basierend auf Präsenz bestrafen (-2.0 bis 2.0)"
+    },
+    "error": {
+      "updateFailed": "Fehler beim Aktualisieren der Zusammenfassungseinstellungen"
+    }
+  }
+}

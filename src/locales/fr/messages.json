@@ -3,9 +3,23 @@
   "topics": {
     "title": "Sujets",
     "empty": "Pas encore de sujets",
-    "add": "Ajouter un sujet"
+    "add": "Ajouter un sujet",
+    "participantCount_one": "{{count}} participant",
+    "participantCount_other": "{{count}} participants",
+    "menu": {
+      "signatures": "Signatures"
+    }
+  },
+  "signatures": {
+    "title": "Signatures des messages",
+    "loading": "Chargement des signatures...",
+    "noSignatures": "Aucune signature trouvée",
+    "messageNotFound": "Message non trouvé",
+    "loadError": "Échec du chargement des signatures"
   },
   "empty": "Pas encore de messages",
   "loading": "Chargement des messages...",
+  "generating": "Génération de la réponse...",
+  "creatingMessage": "Création du message",
   "error": "Erreur lors du chargement des messages"
 } 

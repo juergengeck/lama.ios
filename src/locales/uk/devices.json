@@ -1,0 +1,57 @@
+{
+  "devices": {
+    "title": "Список пристроїв",
+    "discoveryActive": "Пошук активний",
+    "discoveryInactive": "Пошук неактивний",
+    "startingDiscovery": "Запуск пошуку...",
+    "stoppingDiscovery": "Зупинка пошуку...",
+    "discoveryProtocols": "Протоколи пошуку",
+    "searchPlaceholder": "Пошук пристроїв",
+    "allDevices": "Всі пристрої",
+    "online": "В мережі",
+    "offline": "Не в мережі",
+    "neverSeen": "Ніколи",
+    "lastSeen": "Останній раз в мережі",
+    "noDevicesFound": "Пристроїв не знайдено",
+    "noMatchingDevices": "Жоден пристрій не відповідає вашому пошуку",
+    "discoveringDevices": "Пошук пристроїв...",
+    "enableDiscovery": "Увімкнути пошук",
+    "error": {
+      "title": "Помилка пристрою",
+      "toggleEnabled": "Не вдалося перемкнути пристрій",
+      "remove": "Не вдалося видалити пристрій",
+      "toggleDiscovery": "Не вдалося перемкнути пошук",
+      "ledToggleFailed": "Не вдалося перемкнути LED",
+      "btleToggleFailed": "Не вдалося перемкнути пошук Bluetooth"
+    },
+    "remove": {
+      "title": "Видалити пристрій",
+      "confirm": "Ви впевнені, що хочете видалити {{name}}?"
+    },
+    "connect": {
+      "title": "Підключитися до пристрою",
+      "inProgress": "Підключення до {{name}}..."
+    },
+    "details": {
+      "title": "Деталі пристрою"
+    },
+    "credential": {
+      "title": "Облікові дані пристрою",
+      "confirm": "Надіслати облікові дані на {{name}}?"
+    },
+    "owner": "Власник",
+    "type": "Тип",
+    "removeOwnership": {
+      "title": "Видалити власність",
+      "confirm": "Видалити власність з {{name}}?",
+      "success": "Власність видалено. Пристрій перезавантажиться."
+    },
+    "success": {
+      "title": "Успішно"
+    },
+    "warning": {
+      "title": "Попередження",
+      "deviceNoResponse": "{{name}} не відповів на команду видалення власності. Пристрій може все ще відображатися як власний, поки не обробить команду."
+    }
+  }
+}

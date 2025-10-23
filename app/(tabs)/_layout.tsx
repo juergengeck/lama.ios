@@ -69,11 +69,11 @@ export default function TabsLayout() {
           tabBarInactiveTintColor: theme.colors.onSurface,
         }}
       >
-        <Tabs.Screen 
-          name="home" 
+        <Tabs.Screen
+          name="home"
           options={{
-            title: t('navigation:home.title', { defaultValue: 'Home' }),
-            tabBarLabel: 'Home',
+            title: t('home.title', { defaultValue: 'Home' }),
+            tabBarLabel: t('tabs.home', { defaultValue: 'Home' }),
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="home" size={size} color={theme.colors.primary} />
             ),
@@ -101,14 +101,14 @@ export default function TabsLayout() {
             ),
           }}
         />
-        <Tabs.Screen 
-          name="messages" 
+        <Tabs.Screen
+          name="messages"
           options={{
-            tabBarLabel: 'Messages',
+            tabBarLabel: t('tabs.messages', { defaultValue: 'Messages' }),
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="message" size={size} color={theme.colors.primary} />
             ),
-            title: t('navigation:messages.title', { defaultValue: 'Messages' }),
+            title: t('messages.title', { defaultValue: 'Messages' }),
             headerRight: () => (
               <View style={{ flexDirection: 'row', alignItems: 'center' }}>
                 <IconButton
@@ -128,11 +128,11 @@ export default function TabsLayout() {
             ),
           }}
         />
-        <Tabs.Screen 
-          name="journal" 
+        <Tabs.Screen
+          name="journal"
           options={{
-            title: t('navigation:journal.title', { defaultValue: 'Journal' }),
-            tabBarLabel: 'Journal',
+            title: t('journal.title', { defaultValue: 'Journal' }),
+            tabBarLabel: t('tabs.journal', { defaultValue: 'Journal' }),
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="notebook" size={size} color={theme.colors.primary} />
             ),
@@ -156,11 +156,11 @@ export default function TabsLayout() {
             ),
           }}
         />
-        <Tabs.Screen 
-          name="contacts" 
+        <Tabs.Screen
+          name="contacts"
           options={{
-            title: t('navigation:devices.title', { defaultValue: 'Devices' }),
-            tabBarLabel: 'Devices',
+            title: t('devices.title', { defaultValue: 'Devices' }),
+            tabBarLabel: t('tabs.devices', { defaultValue: 'Devices' }),
             tabBarIcon: ({ color, size }) => (
               <MaterialCommunityIcons name="devices" size={size} color={theme.colors.primary} />
             ),
