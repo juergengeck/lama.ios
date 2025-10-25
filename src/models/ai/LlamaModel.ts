@@ -10,33 +10,16 @@ import { getLlamaRNEnvironmentInfo } from '../../utils/llamaRNDebug';
 // Use native crypto instead of crypto-js
 import { v4 as uuidv4 } from 'uuid';
 
-// Import modern llama.rn API
-import { initLlama, LlamaContext, releaseAllLlama } from 'llama.rn';
+// llama.rn has been removed - this model is no longer available
+// Use MLXBackend instead for on-device inference
+const useModernAPI = false;
+const initLlama: any = undefined;
+const LlamaContext: any = undefined;
+const releaseAllLlama: any = undefined;
+const RNLlama: any = undefined;
 
-// Still check native module for compatibility
-const RNLlama = NativeModules.RNLlama;
-
-// Check which API is available
-const useModernAPI = typeof initLlama === 'function';
-
-// Debug logging for module availability
-console.log('[LlamaModel] Checking llama.rn module availability:');
-console.log('[LlamaModel] - typeof initLlama:', typeof initLlama);
-console.log('[LlamaModel] - typeof LlamaContext:', typeof LlamaContext);
-console.log('[LlamaModel] - typeof releaseAllLlama:', typeof releaseAllLlama);
-console.log('[LlamaModel] - RNLlama available:', !!RNLlama);
-
-if (!useModernAPI && !RNLlama) {
-  const LINKING_ERROR = 
-    `Neither modern llama.rn API nor native module 'RNLlama' is available.\n` +
-    `- Make sure 'llama.rn' is correctly installed and linked.\n` +
-    `- If using Fabric (New Architecture), ensure the module supports it and codegen ran.\n` +
-    `- Rebuild your app after changes (pod install, npm install).\n` +
-    `- Check for build errors during the native build process.`;
-  console.error(LINKING_ERROR);
-} else {
-  console.log(`[LlamaModel] Using ${useModernAPI ? 'modern llama.rn API' : 'legacy RNLlama Native Module'}`);
-}
+// llama.rn has been removed - silently skip availability check
+// Use MLXBackend for on-device inference instead
 
 /**
  * Helper function to get a LlamaContext from a context ID
@@ -417,9 +400,11 @@ export class LlamaModel {
       // Try to load model info for capabilities
       try {
         console.log(`[LlamaModel:${this.instanceId}] Loading model info...`);
-        const { loadLlamaModelInfo } = await import('llama.rn');
-        const modelInfo = await loadLlamaModelInfo(modelPath);
-        console.log(`[LlamaModel:${this.instanceId}] Model info loaded:`, JSON.stringify(modelInfo, null, 2).substring(0, 500));
+        // llama.rn has been removed - skip loading model info
+        throw new Error('llama.rn not available');
+        // const { loadLlamaModelInfo } = await import('llama.rn');
+        // const modelInfo = await loadLlamaModelInfo(modelPath);
+        console.log(`[LlamaModel:${this.instanceId}] Model info loaded:`, JSON.stringify({}, null, 2).substring(0, 500));
         
         // Extract useful metadata
         if (modelInfo && typeof modelInfo === 'object') {

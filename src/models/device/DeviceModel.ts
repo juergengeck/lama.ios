@@ -24,8 +24,7 @@ import type { VerifiableCredential } from '@OneObjectInterfaces';
 import { addRecipeToRuntime, hasRecipe } from '@refinio/one.core/lib/object-recipes.js';
 import { DeviceOwnershipLicense, createVerifiableCredential } from '@src/recipes/VerifiableCredential';
 import type { License } from '@refinio/one.models/lib/recipes/Certificates/License.js';
-import { createSignature } from '@refinio/one.core/lib/keychain.js';
-import { calculateHashOfObj } from '@refinio/one.core/lib/util/object.js';
+import { createSignature } from '@refinio/one.core/lib/keychain/keychain.js';
 
 // Initialize debug logger
 const debugLogger = Debug('one:device:model');

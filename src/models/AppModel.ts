@@ -23,6 +23,10 @@ import { InviteManager } from './contacts/InviteManager';
 import type AIAssistantModel from './ai/assistant/AIAssistantModel';
 import { SettingsModel } from '../models/SettingsModel';
 import { LLMManager } from './ai/LLMManager';
+import { LLMBackendRegistry } from './ai/LLMBackendRegistry';
+import { MLXBackend } from './ai/backends/MLXBackend';
+import { LamaCoreHandlers } from './ai/handlers';
+import { Platform } from 'react-native';
 import {initAccessManager} from '@refinio/one.core/lib/accessManager.js';
 import { debugMessageTransfer } from '../utils/messageTransferDebug';
 import { DeviceDiscoveryModel } from './network/DeviceDiscoveryModel';
@@ -69,6 +73,10 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
     private _settingsModel!: SettingsModel;
     private _llmManager?: LLMManager; // Optional - created in init() if not provided in constructor
     public mcpManager?: any; // MCP Manager for tool management
+
+    // Backend management (new)
+    private llmBackendRegistry?: LLMBackendRegistry;
+    private lamaCoreHandlers?: LamaCoreHandlers;
     
     // Access rights management
     public leuteAccessRightsManager: any;
@@ -197,6 +205,11 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             this.inviteManager = new InviteManager(this.leuteModel, this.transportManager);
             await this.inviteManager.init();
             console.log(`[PERF] InviteManager.init: ${Date.now() - inviteStartTime}ms`);
+
+            // Initialize LLM Backend Registry (new)
+            const backendStartTime = Date.now();
+            await this.initializeLLMBackends();
+            console.log(`[PERF] LLM backends initialization: ${Date.now() - backendStartTime}ms`);
 
             // Initialize DeviceModel
             const deviceStartTime = Date.now();
@@ -728,5 +741,104 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
 
             console.log(`[AppModel] ✅ Journal input added and event handler set up for type: ${journalInput.eventType}`);
         }
+    }
+
+    // ===== LLM Backend Management (New) =====
+
+    /**
+     * Initialize LLM backends and lama.core handlers
+     * MLX-only implementation for iOS
+     */
+    private async initializeLLMBackends(): Promise<void> {
+        console.log('[AppModel] Initializing LLM backends...');
+
+        try {
+            // Create backend registry
+            this.llmBackendRegistry = new LLMBackendRegistry();
+
+            // Register MLX backend (iOS only)
+            if (Platform.OS === 'ios') {
+                console.log('[AppModel] Registering MLX backend for iOS...');
+                const mlxBackend = new MLXBackend();
+                this.llmBackendRegistry.registerBackend('mlx', mlxBackend, {
+                    id: 'mlx',
+                    name: 'Apple MLX',
+                    description: 'On-device AI with Apple MLX Framework',
+                    platforms: ['ios'],
+                    requiresApiKey: false,
+                    supportsStreaming: true,
+                    supportsLocalModels: true
+                });
+
+                // Set MLX as default and only backend
+                await this.llmBackendRegistry.setActiveBackend('mlx');
+                console.log('[AppModel] MLX backend registered and set as default');
+            } else {
+                console.warn('[AppModel] MLX is only available on iOS - no LLM backend available on this platform');
+                return;
+            }
+
+            // Initialize lama.core handlers with active backend
+            console.log('[AppModel] Initializing lama.core handlers...');
+            const activeBackend = this.llmBackendRegistry.getActiveBackend();
+            this.lamaCoreHandlers = new LamaCoreHandlers(activeBackend, this);
+
+            // Listen for backend changes and update handlers
+            this.llmBackendRegistry.onBackendChanged.listen((backendId, backend) => {
+                console.log(`[AppModel] Backend changed to: ${backendId}`);
+                this.lamaCoreHandlers?.updateBackend(backend);
+            });
+
+            console.log('[AppModel] LLM backends initialized successfully');
+        } catch (error) {
+            console.error('[AppModel] Failed to initialize LLM backends:', error);
+            // Non-fatal - app can continue without backends
+        }
+    }
+
+    /**
+     * Get AIHandler from lama.core
+     */
+    getAIHandler() {
+        return this.lamaCoreHandlers?.aiHandler;
+    }
+
+    /**
+     * Get TopicAnalysisHandler from lama.core
+     */
+    getTopicAnalysisHandler() {
+        return this.lamaCoreHandlers?.topicAnalysisHandler;
+    }
+
+    /**
+     * Get LLM Backend Registry
+     */
+    getLLMBackendRegistry() {
+        return this.llmBackendRegistry;
+    }
+
+    /**
+     * Switch active LLM backend
+     * Currently only MLX is supported
+     */
+    async switchLLMBackend(backendId: 'mlx'): Promise<void> {
+        if (!this.llmBackendRegistry) {
+            throw new Error('Backend registry not initialized');
+        }
+
+        if (backendId !== 'mlx') {
+            throw new Error('Only MLX backend is supported');
+        }
+
+        console.log(`[AppModel] Switching to backend: ${backendId}`);
+        await this.llmBackendRegistry.setActiveBackend(backendId);
+        console.log(`[AppModel] Backend switched to: ${backendId}`);
+    }
+
+    /**
+     * Get current active backend ID
+     */
+    getActiveBackendId(): string | null {
+        return this.llmBackendRegistry?.getActiveBackendId() || null;
     }
 }
