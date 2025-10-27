@@ -1,0 +1,50 @@
+{
+  "name": "@lama/mlx",
+  "version": "1.0.0",
+  "description": "Apple MLX Framework integration for on-device LLM inference on iOS",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "clean": "rm -rf dist",
+    "ios:setup": "cd ios && ./Scripts/add-mlx-dependencies.sh",
+    "ios:build": "cd ios && ./Scripts/build.sh",
+    "ios:open": "open ios/LamaMlx.xcodeproj",
+    "xcode:create": "cd ios && ./Scripts/create-xcode-project.sh"
+  },
+  "keywords": [
+    "mlx",
+    "llm",
+    "ios",
+    "apple",
+    "ai",
+    "on-device",
+    "privacy",
+    "react-native",
+    "framework"
+  ],
+  "author": "lama.one Team",
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "@lama/core": "file:../lama.core",
+    "react-native": "^0.79.5"
+  },
+  "devDependencies": {
+    "@types/react-native": "^0.73.0",
+    "typescript": "^5.7.2"
+  },
+  "peerDependencies": {
+    "react": "*",
+    "react-native": "*"
+  },
+  "codegenConfig": {
+    "name": "MLXModuleSpec",
+    "type": "modules",
+    "jsSrcsDir": "src",
+    "ios": {
+      "sourceDir": "ios"
+    }
+  }
+}

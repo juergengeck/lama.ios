@@ -1,0 +1,18 @@
+{
+  "platforms": ["ios"],
+  "ios": {
+    "modules": ["LamaMlx"],
+    "swiftPackages": [
+      {
+        "url": "https://github.com/ml-explore/mlx-swift",
+        "revision": "0.29.1",
+        "products": ["MLX", "MLXNN", "MLXRandom", "MLXFast", "MLXOptimizers", "MLXFFT", "MLXLinalg"]
+      },
+      {
+        "url": "https://github.com/ml-explore/mlx-swift-examples",
+        "branch": "main",
+        "products": ["MLXLLM", "MLXLMCommon", "Hub", "Tokenizers"]
+      }
+    ]
+  }
+}
