@@ -34,29 +34,26 @@ public class MLXModule: NSObject {
             do {
                 print("[MLXBridge] Loading model: \(modelId)")
 
-                // Create evaluator on main actor
-                let eval = await MainActor.run {
-                    let e = LLMEvaluator(modelId: modelId)
-                    self.evaluator = e
-                    return e
+                // Create evaluator (no main actor needed for creation)
+                let eval = LLMEvaluator(modelId: modelId)
+
+                // Store evaluator on main actor
+                await MainActor.run {
+                    self.evaluator = eval
                 }
 
-                // Load the model (this runs on main actor but suspends for I/O)
+                // Load the model (heavy I/O work off main thread)
                 try await eval.loadModel { progress in
                     print("[MLXModule] Loading progress: \(progress.fractionCompleted)")
                 }
 
-                // Update state on main actor
+                // Get the model's cache path
+                let modelPath = eval.getLastLoadedModelPath()
+
+                // Update state and resolve on main actor
                 await MainActor.run {
                     self.currentModelId = modelId
                     print("[MLXBridge] Model loaded successfully: \(modelId)")
-                }
-
-                // Get the model's cache path
-                let modelPath = await eval.getLastLoadedModelPath()
-
-                // Call resolver on main thread
-                await MainActor.run {
                     resolver([
                         "success": true,
                         "modelPath": modelPath as Any
