@@ -124,6 +124,8 @@ import settingsInstancesEN from '../locales/en/settings/instances.json';
 import settingsInstancesFR from '../locales/fr/settings/instances.json';
 import settingsInstancesPL from '../locales/pl/settings/instances.json';
 import settingsInstancesUK from '../locales/uk/settings/instances.json';
+import settingsAboutEN from '../locales/en/settings/about.json';
+import settingsConsentEN from '../locales/en/settings/consent.json';
 
 // All resources we want to add to i18n
 const resources = {
@@ -173,7 +175,9 @@ const resources = {
     'settings:ai': settingsAiEN,
     'settings:devices': settingsDevicesEN,
     'settings:contacts': settingsContactsEN,
-    'settings:instances': settingsInstancesEN
+    'settings:instances': settingsInstancesEN,
+    'settings:about': settingsAboutEN,
+    'settings:consent': settingsConsentEN
   },
   fr: {
     navigation: navigationFR,

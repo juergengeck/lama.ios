@@ -62,6 +62,59 @@ interface BaseModel {
   onModelManagerReady?: { listen: (callback: () => void) => () => void };
 }
 
+// Recommended MLX models from Apple's demo
+interface RecommendedModel {
+  id: string;
+  name: string;
+  size: string;
+  description: string;
+  url: string;
+  minDevice: string;
+}
+
+const RECOMMENDED_MLX_MODELS: RecommendedModel[] = [
+  {
+    id: 'llama-3.2-1b',
+    name: 'LLaMA 3.2 1B',
+    size: '778 MB',
+    description: 'Compact and fast - Great for quick responses',
+    url: 'https://huggingface.co/mlx-community/Llama-3.2-1B-Instruct-4bit',
+    minDevice: 'iPhone 11+'
+  },
+  {
+    id: 'llama-3.2-3b',
+    name: 'LLaMA 3.2 3B',
+    size: '1.9 GB',
+    description: 'Recommended for most use cases',
+    url: 'https://huggingface.co/mlx-community/Llama-3.2-3B-Instruct-4bit',
+    minDevice: 'iPhone 12+'
+  },
+  {
+    id: 'qwen-2.5-0.5b',
+    name: 'Qwen 2.5 0.5B',
+    size: '397 MB',
+    description: 'Ultra-compact with multilingual support',
+    url: 'https://huggingface.co/mlx-community/Qwen2.5-0.5B-Instruct-4bit',
+    minDevice: 'iPhone 11+'
+  },
+  {
+    id: 'qwen-2.5-1.5b',
+    name: 'Qwen 2.5 1.5B',
+    size: '1.0 GB',
+    description: 'Balanced multilingual model',
+    url: 'https://huggingface.co/mlx-community/Qwen2.5-1.5B-Instruct-4bit',
+    minDevice: 'iPhone 12+'
+  },
+  {
+    id: 'phi-3.5-mini',
+    name: 'Phi-3.5 Mini',
+    size: '1.6 GB',
+    description: 'Fast and lightweight by Microsoft',
+    url: 'https://huggingface.co/mlx-community/Phi-3.5-mini-instruct-4bit',
+    minDevice: 'iPhone 11+'
+  }
+];
+
 interface AIModelSettingsProps {
   loading?: boolean;
   error?: string;
@@ -131,7 +184,7 @@ function PromptEditor({
   onSave: (prompt: string) => Promise<void>; 
   loading: boolean 
 }) {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation('settings:ai');
   const { theme } = useTheme();
   const [editedPrompt, setEditedPrompt] = useState(prompt);
   const [isEditing, setIsEditing] = useState(false);
@@ -149,7 +202,7 @@ function PromptEditor({
     return (
       <View style={{ padding: 16 }}>
         <Text variant="bodyMedium" style={{ marginBottom: 8 }}>
-          {t('settings.ai.defaultPrompt.description')}
+          {t('defaultPrompt.description')}
         </Text>
         <TextInput
           mode="outlined"
@@ -184,11 +237,11 @@ function PromptEditor({
   
   return (
     <List.Item
-      title={t('settings.ai.defaultPrompt.title')}
+      title={t('defaultPrompt.title')}
       description={
         <View>
           <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-            {t('settings.ai.defaultPrompt.description')}
+            {t('defaultPrompt.description')}
           </Text>
           <Text 
             variant="bodySmall" 
@@ -218,7 +271,7 @@ function PromptEditor({
 }
 
 export function AIModelSettings({ loading: parentLoading = false, error: parentError }: AIModelSettingsProps) {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation('settings:ai');
   const { t: tButtons } = useTranslation('buttons');
   const { theme, isLoading: themeLoading } = useTheme();
   const paperTheme = usePaperTheme();
@@ -1402,9 +1455,45 @@ export function AIModelSettings({ loading: parentLoading = false, error: parentE
           disabled={loading || importing.active}
         />
       </Surface>
-      
+
       <Divider style={styles.divider} />
-      
+
+      {/* Recommended Models Section */}
+      {Platform.OS === 'ios' && (
+        <>
+          <Text style={styles.sectionHeader}>{t('settings.ai.models.recommended.title', { defaultValue: 'Recommended Models (MLX)' })}</Text>
+
+          <Surface style={[styles.section, { marginBottom: 16, padding: 0 }]}>
+            {RECOMMENDED_MLX_MODELS.map((model, index) => (
+              <React.Fragment key={model.id}>
+                {index > 0 && <Divider />}
+                <List.Item
+                  title={model.name}
+                  description={`${model.size} • ${model.description}\nRequires ${model.minDevice}`}
+                  descriptionNumberOfLines={3}
+                  style={{ paddingVertical: 12 }}
+                  left={props => <List.Icon {...props} icon="download" />}
+                  right={props => (
+                    <Button
+                      mode="text"
+                      onPress={() => handleUrlImport(model.url)}
+                      disabled={loading || importing.active}
+                      loading={importing.active}
+                      style={{ alignSelf: 'center' }}
+                    >
+                      {t('common.download', { defaultValue: 'Download' })}
+                    </Button>
+                  )}
+                  disabled={loading || importing.active}
+                />
+              </React.Fragment>
+            ))}
+          </Surface>
+
+          <Divider style={styles.divider} />
+        </>
+      )}
+
       {/* Installed Models Section */}
       <Text style={styles.sectionHeader}>{t('settings.ai.models.installed', { defaultValue: 'Installed Models' })}</Text>
       

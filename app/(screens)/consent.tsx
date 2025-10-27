@@ -9,14 +9,14 @@ import { Stack, useRouter } from 'expo-router';
 export default function ConsentPage() {
   const { instance } = useInstance();
   const { theme } = useTheme();
-  const { t } = useTranslation();
+  const { t } = useTranslation('settings:consent');
   const router = useRouter();
 
   return (
     <>
       <Stack.Screen
         options={{
-          title: t('settings.consent'),
+          title: t('title'),
           headerLeft: () => (
             <IconButton
               icon="chevron-left"
@@ -30,7 +30,7 @@ export default function ConsentPage() {
       <View style={[styles.container, { backgroundColor: theme.colors.background }]}>
         <Surface style={[styles.section, { backgroundColor: theme.colors.surfaceVariant }]}>
           <Text variant="titleMedium" style={[styles.sectionTitle, { color: theme.colors.onSurfaceVariant }]}>
-            {t('settings.consent')}
+            {t('description')}
           </Text>
           <Text style={{ 
             textAlign: 'center',

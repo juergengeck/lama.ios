@@ -85,15 +85,15 @@ export default function ScreensLayout() {
                     <Stack.Screen
                         name="settings"
                         options={{
-                            headerTitle: t('settings:index:title', { defaultValue: 'Settings' }),
+                            headerTitle: t('title', { ns: 'settings:index', defaultValue: 'Settings' }),
                         }}
                     />
-                    
+
 
                     <Stack.Screen
                         name="edit-profile"
                         options={{
-                            headerTitle: t('settings:settings.user.profile.edit'),
+                            headerTitle: t('profile.edit', { ns: 'settings:account' }),
                             headerLargeTitle: false,
                         }}
                     />
@@ -101,7 +101,7 @@ export default function ScreensLayout() {
                     <Stack.Screen
                         name="language-selection"
                         options={{
-                            headerTitle: t('settings:settings.language.title'),
+                            headerTitle: t('title', { ns: 'settings:language' }),
                             headerLargeTitle: false,
                         }}
                     />
@@ -109,7 +109,7 @@ export default function ScreensLayout() {
                     <Stack.Screen
                         name="data-management"
                         options={{
-                            headerTitle: t('settings:settings.dataManagement.title'),
+                            headerTitle: t('title', { ns: 'settings:data' }),
                             headerLargeTitle: false,
                         }}
                     />
@@ -117,7 +117,7 @@ export default function ScreensLayout() {
                     <Stack.Screen
                         name="about"
                         options={{
-                            headerTitle: t('settings:settings.about.title'),
+                            headerTitle: t('title', { ns: 'settings:about' }),
                             headerLargeTitle: false,
                         }}
                     />
@@ -125,7 +125,7 @@ export default function ScreensLayout() {
                     <Stack.Screen
                         name="ai-settings"
                         options={{
-                            headerTitle: t('settings:settings.ai.title'),
+                            headerTitle: t('title', { ns: 'settings:ai' }),
                         }}
                     />
 
@@ -146,7 +146,7 @@ export default function ScreensLayout() {
                     <Stack.Screen
                         name="consent"
                         options={{
-                            headerTitle: t('settings:settings.consent.title'),
+                            headerTitle: t('title', { ns: 'settings:consent' }),
                             headerLargeTitle: false,
                         }}
                     />

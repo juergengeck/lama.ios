@@ -51,7 +51,7 @@ interface PrivacySettings {
 }
 
 export default function HealthPrivacyScreen() {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation('health');
   const router = useRouter();
   const { theme, styles: themedStyles } = useAppTheme();
   const paperTheme = useTheme();
@@ -368,9 +368,9 @@ export default function HealthPrivacyScreen() {
             }
             onPress={() => {
               Alert.alert(
-                t('settings.health.privacy.retention'),
-                t('settings.health.privacy.retentionMessage', { 
-                  defaultValue: 'How long should we keep your health data?' 
+                t('privacy.retention', { defaultValue: 'Data Retention' }),
+                t('privacy.retentionMessage', {
+                  defaultValue: 'How long should we keep your health data?'
                 }),
                 dataRetentionOptions.map(opt => ({
                   text: opt.label,

@@ -28,7 +28,7 @@ interface InstanceListProps {
 export function InstanceList({ leuteModel }: InstanceListProps) {
   const router = useRouter();
   const theme = useTheme();
-  const { t } = useTranslation();
+  const { t } = useTranslation('settings:instances');
   const [myInstances, otherInstances] = useInstancesList(leuteModel);
 
   const handleInstancePress = React.useCallback((instance: InstanceListItemType) => {
@@ -38,7 +38,7 @@ export function InstanceList({ leuteModel }: InstanceListProps) {
   return (
     <View style={styles.container}>
       <Text variant="titleMedium" style={styles.title}>
-        {t('settings.instances')}
+        {t('title')}
       </Text>
       
       <List.Section>
@@ -53,7 +53,7 @@ export function InstanceList({ leuteModel }: InstanceListProps) {
       </List.Section>
 
       <Text variant="titleMedium" style={styles.title}>
-        {t('settings.others')}
+        {t('others', { defaultValue: 'Others' })}
       </Text>
       
       <List.Section>

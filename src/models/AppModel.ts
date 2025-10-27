@@ -759,7 +759,10 @@ export class AppModel extends StateMachine<AppModelState, AppModelEvent> {
             // Register MLX backend (iOS only)
             if (Platform.OS === 'ios') {
                 console.log('[AppModel] Registering MLX backend for iOS...');
-                const mlxBackend = new MLXBackend();
+
+                // Pass LLMManager to MLXBackend for local model access
+                const mlxBackend = new MLXBackend(this._llmManager);
+
                 this.llmBackendRegistry.registerBackend('mlx', mlxBackend, {
                     id: 'mlx',
                     name: 'Apple MLX',

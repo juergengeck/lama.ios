@@ -74,7 +74,8 @@ export function AISettings({
   loading: parentLoading = false,
   error: parentError
 }: AISettingsProps) {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation('settings:ai');
+  const { t: tData } = useTranslation('settings:data');
   const { theme, styles, isLoading: themeLoading } = useTheme();
   const [loadingStates, setLoadingStates] = useState<Record<string, boolean>>({});
   const [localError, setLocalError] = useState<string>();
@@ -103,7 +104,7 @@ export function AISettings({
       await action();
     } catch (err) {
       console.error(`[AISettings] Update failed for ${key}:`, err);
-      setLocalError(err instanceof Error ? err.message : t('settings.ai.providers.error.updateFailed'));
+      setLocalError(err instanceof Error ? err.message : t('providers.error.updateFailed'));
     } finally {
       pendingUpdates.current.delete(key);
       setLoadingStates(prev => ({ ...prev, [key]: false }));
@@ -127,12 +128,12 @@ export function AISettings({
   const handleExport = useCallback(async () => {
     await handleUpdate(async () => {
       if (!providerConfigs) {
-        throw new Error(t('settings.dataManagement.export.noData'));
+        throw new Error('No provider configs to export');
       }
       const json = exportSettings(providerConfigs, summaryConfig);
       await Share.share({
         message: json,
-        title: t('settings.dataManagement.export.title')
+        title: 'Export AI Settings'
       });
     }, 'export');
   }, [handleUpdate, providerConfigs, summaryConfig, t]);
@@ -187,12 +188,12 @@ export function AISettings({
       {summaryConfig && (
         <>
           <Text variant="bodySmall" style={styles.settingsSectionTitle}>
-            {t('settings.summarySettings.title')}
+            {t('summarySettings.title')}
           </Text>
           <View style={styles.settingsSection}>
             <List.Item
-              title={t('settings.summarySettings.title')}
-              description={t('settings.summarySettings.description')}
+              title={t('summarySettings.title')}
+              description={t('summarySettings.description')}
               style={styles.settingsItem}
               right={() => (
                 <Switch
@@ -207,8 +208,8 @@ export function AISettings({
               <>
                 <Divider style={styles.settingsDivider} />
                 <List.Item
-                  title={t('settings.summarySettings.maxTokens.title')}
-                  description={t('settings.summarySettings.maxTokens.description')}
+                  title={t('summarySettings.maxTokens.title')}
+                  description={t('summarySettings.maxTokens.description')}
                   style={styles.settingsItem}
                   right={() => (
                     <TextInput
@@ -228,8 +229,8 @@ export function AISettings({
                 />
                 <Divider style={styles.settingsDivider} />
                 <List.Item
-                  title={t('settings.summarySettings.temperature.title')}
-                  description={t('settings.summarySettings.temperature.description')}
+                  title={t('summarySettings.temperature.title')}
+                  description={t('summarySettings.temperature.description')}
                   style={styles.settingsItem}
                   right={() => (
                     <TextInput
@@ -255,12 +256,12 @@ export function AISettings({
 
       {/* Data Management */}
       <Text variant="bodySmall" style={styles.settingsSectionTitle}>
-        {t('settings.dataManagement.title')}
+        {tData('title')}
       </Text>
       <View style={styles.settingsSection}>
         <List.Item
-          title={t('settings.dataManagement.export.title')}
-          description={t('settings.dataManagement.export.description')}
+          title={tData('export.title')}
+          description={tData('export.description')}
           style={styles.settingsItem}
           right={() => (
             <IconButton
@@ -275,8 +276,8 @@ export function AISettings({
           <>
             <Divider style={styles.settingsDivider} />
             <List.Item
-              title={t('settings.dataManagement.import.title')}
-              description={t('settings.dataManagement.import.description')}
+              title={tData('import.title')}
+              description={tData('import.description')}
               style={[styles.settingsItem, styles.settingsItemLast]}
               right={() => (
                 <IconButton
@@ -294,7 +295,7 @@ export function AISettings({
       {/* Import Dialog */}
       <Portal>
         <Dialog visible={importDialogVisible} onDismiss={() => setImportDialogVisible(false)}>
-          <Dialog.Title>{t('settings.dataManagement.import.title')}</Dialog.Title>
+          <Dialog.Title>{tData('import.title')}</Dialog.Title>
           <Dialog.Content>
             <TextInput
               mode="outlined"
@@ -302,7 +303,7 @@ export function AISettings({
               onChangeText={setImportText}
               multiline
               numberOfLines={4}
-              placeholder={t('settings.dataManagement.import.placeholder')}
+              placeholder={tData('import.placeholder')}
             />
           </Dialog.Content>
           <Dialog.Actions>

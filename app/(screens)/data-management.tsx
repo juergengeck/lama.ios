@@ -10,7 +10,7 @@ import { useTranslation } from 'react-i18next';
 import { useTheme } from '@src/providers/app/AppTheme';
 
 export default function DataManagementScreen() {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation('settings:data');
   const router = useRouter();
   const { theme } = useTheme();
   const [loading, setLoading] = useState(false);
@@ -92,7 +92,7 @@ export default function DataManagementScreen() {
     <>
       <Stack.Screen
         options={{
-          title: t('settings.dataManagement'),
+          title: t('title'),
           headerLeft: () => (
             <IconButton
               icon="chevron-left"
@@ -107,10 +107,10 @@ export default function DataManagementScreen() {
         <Surface style={[styles.section, { backgroundColor: theme.colors.surfaceVariant }]}>
           <View style={styles.sectionHeader}>
             <MaterialCommunityIcons name="database-import" size={24} color={theme.colors.primary} />
-            <Text variant="titleLarge" style={styles.sectionHeaderText}>{t('settings.importData.title')}</Text>
+            <Text variant="titleLarge" style={styles.sectionHeaderText}>{t('import.title')}</Text>
           </View>
           <Text style={[styles.description, { color: theme.colors.onSurfaceVariant }]}>
-            {t('settings.importData.description')}
+            {t('import.description')}
           </Text>
           <Button
             mode="contained"
@@ -119,17 +119,17 @@ export default function DataManagementScreen() {
             icon="database-import"
             loading={loading}
           >
-            {t('settings.importData.title')}
+            {t('import.title')}
           </Button>
         </Surface>
 
         <Surface style={[styles.section, { backgroundColor: theme.colors.surfaceVariant }]}>
           <View style={styles.sectionHeader}>
             <MaterialCommunityIcons name="database-export" size={24} color={theme.colors.primary} />
-            <Text variant="titleLarge" style={styles.sectionHeaderText}>{t('settings.exportData.title')}</Text>
+            <Text variant="titleLarge" style={styles.sectionHeaderText}>{t('export.title')}</Text>
           </View>
           <Text style={[styles.description, { color: theme.colors.onSurfaceVariant }]}>
-            {t('settings.exportData.description')}
+            {t('export.description')}
           </Text>
           <Button
             mode="contained"
@@ -138,7 +138,7 @@ export default function DataManagementScreen() {
             icon="database-export"
             loading={loading}
           >
-            {t('settings.exportData.title')}
+            {t('export.title')}
           </Button>
         </Surface>
 
@@ -146,7 +146,7 @@ export default function DataManagementScreen() {
           <View style={styles.infoContainer}>
             <MaterialCommunityIcons name="information" size={20} color={theme.colors.onSurfaceVariant} />
             <Text style={[styles.infoText, { color: theme.colors.onSurfaceVariant }]}>
-              {t('settings.dataManagement.info')}
+              {t('backup.title')}
             </Text>
           </View>
         </Surface>

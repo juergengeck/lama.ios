@@ -29,7 +29,6 @@ module.exports = function (api) {
             '@app': './app',
             '@src': './src',
             '@': './src',
-            'llama.rn': './node_modules/llama.rn',
             'react-native': './node_modules/react-native'
           },
           extensions: [

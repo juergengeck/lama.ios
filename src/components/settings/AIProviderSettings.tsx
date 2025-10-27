@@ -22,7 +22,7 @@ export function AIProviderSettings({
   loading = false,
   error
 }: AIProviderSettingsProps) {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation('settings:ai');
   const { theme, styles: baseStyles } = useTheme();
 
   const styles = StyleSheet.create({
@@ -70,8 +70,8 @@ export function AIProviderSettings({
           </HelperText>
         )}
         <List.Item
-          title={t('settings.ai.providers.local.title')}
-          description={error || (!hasModelConfigured ? t('settings.ai.providers.local.noModel') : t('settings.ai.providers.local.description'))}
+          title={t('providers.local.title')}
+          description={error || (!hasModelConfigured ? t('providers.local.noModel') : t('providers.local.description'))}
           style={styles.settingsItem}
           right={() => (
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -97,7 +97,7 @@ export function AIProviderSettings({
         
         {hasModelConfigured && (
           <List.Item
-            title={t('settings.ai.providers.local.model')}
+            title={t('providers.local.model')}
             description={settings.modelName || settings.modelPath}
             style={styles.settingsItem}
           />
@@ -106,8 +106,8 @@ export function AIProviderSettings({
         {config.enabled && (
           <>
             <List.Item
-              title={t('settings.ai.providers.local.threads')}
-              description={t('settings.ai.providers.local.threadsDescription')}
+              title={t('providers.local.threads')}
+              description={t('providers.local.threadsDescription')}
               style={styles.settingsItem}
               right={() => (
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -141,8 +141,8 @@ export function AIProviderSettings({
             />
             
             <List.Item
-              title={t('settings.ai.providers.local.temperature')}
-              description={t('settings.ai.providers.local.temperatureDescription')}
+              title={t('providers.local.temperature')}
+              description={t('providers.local.temperatureDescription')}
               style={styles.settingsItem}
               right={() => (
                 <TextInput
@@ -184,8 +184,8 @@ export function AIProviderSettings({
           </HelperText>
         )}
         <List.Item
-          title={t('settings.ai.providers.cloud.title')}
-          description={t('settings.ai.providers.cloud.description')}
+          title={t('providers.cloud.title')}
+          description={t('providers.cloud.description')}
           style={styles.settingsItem}
           right={() => (
             <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -209,8 +209,8 @@ export function AIProviderSettings({
         {config.enabled && (
           <>
             <List.Item
-              title={t('settings.ai.providers.cloud.apiKey.title')}
-              description={t('settings.ai.providers.cloud.apiKey.description')}
+              title={t('providers.cloud.apiKey.title')}
+              description={t('providers.cloud.apiKey.description')}
               style={styles.settingsItem}
               right={() => (
                 <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -241,8 +241,8 @@ export function AIProviderSettings({
             />
             
             <List.Item
-              title={t('settings.ai.providers.cloud.endpoint.title')}
-              description={t('settings.ai.providers.cloud.endpoint.description')}
+              title={t('providers.cloud.endpoint.title')}
+              description={t('providers.cloud.endpoint.description')}
               style={styles.settingsItem}
               right={() => (
                 <TextInput
@@ -263,8 +263,8 @@ export function AIProviderSettings({
             />
             
             <List.Item
-              title={t('settings.ai.providers.cloud.temperature')}
-              description={t('settings.ai.providers.cloud.temperatureDescription')}
+              title={t('providers.cloud.temperature')}
+              description={t('providers.cloud.temperatureDescription')}
               style={styles.settingsItem}
               right={() => (
                 <TextInput
@@ -289,8 +289,8 @@ export function AIProviderSettings({
             />
             
             <List.Item
-              title={t('settings.ai.providers.cloud.maxTokens')}
-              description={t('settings.ai.providers.cloud.maxTokensDescription')}
+              title={t('providers.cloud.maxTokens')}
+              description={t('providers.cloud.maxTokensDescription')}
               style={styles.settingsItem}
               right={() => (
                 <TextInput

@@ -20,7 +20,9 @@
     "previous": "Previous",
     "success": "Success",
     "error": "Error",
-    "ok": "OK"
+    "ok": "OK",
+    "download": "Download",
+    "importing": "Importing..."
   },
   "errors": {
     "generic": "Something went wrong",

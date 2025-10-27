@@ -79,6 +79,18 @@ import { normalizeFilename } from '@refinio/one.core/lib/system/expo/storage-bas
 
 import { LLMSettingsManager, DEFAULT_LLM_SETTINGS } from './LLMSettingsManager';
 
+// Import MLX module statically for iOS model downloads
+let MLXModule: any = null;
+if (Platform.OS === 'ios') {
+  try {
+    // Only import MLX on iOS to avoid bundler issues on other platforms
+    const mlxPackage = require('@lama/mlx');
+    MLXModule = mlxPackage.MLXModule;
+  } catch (error) {
+    console.warn('[LLMManager] MLX module not available:', error);
+  }
+}
+
 // Initialize debug but don't enable it - controlled by message bus
 const debugFn = Debug('one:llm:manager');
 
@@ -1582,9 +1594,245 @@ export class LLMManager {
   }
 
   /**
+   * Import a model from MLX cache after auto-download
+   * Copies model files from MLX cache to our storage and registers it
+   *
+   * @param mlxCachePath - Path to MLX's cached model
+   * @param modelId - Original model ID (Hugging Face ID)
+   * @returns Imported model
+   */
+  public async importFromMLXCache(
+    mlxCachePath: string,
+    modelId: string
+  ): Promise<LLM> {
+    console.log(`[LLMManager.importFromMLXCache] Importing from cache: ${mlxCachePath}`);
+    console.log(`[LLMManager.importFromMLXCache] Model ID: ${modelId}`);
+
+    try {
+      // Extract model name from Hugging Face ID (e.g., "mlx-community/Llama-3.2-3B" -> "Llama-3.2-3B")
+      const modelName = modelId.includes('/')
+        ? modelId.split('/').pop() || modelId
+        : modelId;
+
+      // Get destination directory
+      const privateDir = await getStorageDir(STORAGE.PRIVATE);
+      const modelsDir = `${privateDir}/models`;
+
+      // Ensure models directory exists
+      const dirExists = await exists(modelsDir);
+      if (!dirExists) {
+        await makeDirectory(modelsDir, { intermediates: true });
+      }
+
+      // Copy all files from MLX cache to our storage
+      console.log(`[LLMManager.importFromMLXCache] Copying from ${mlxCachePath} to ${modelsDir}`);
+
+      // List files in source directory
+      const sourceFiles = await FileSystem.readDirectoryAsync(mlxCachePath);
+      console.log(`[LLMManager.importFromMLXCache] Found ${sourceFiles.length} files to copy`);
+
+      // Copy each file
+      for (const filename of sourceFiles) {
+        const sourcePath = `${mlxCachePath}/${filename}`;
+        const destPath = `${modelsDir}/${filename}`;
+
+        // Check if file already exists
+        const fileExists = await exists(destPath);
+        if (!fileExists) {
+          console.log(`[LLMManager.importFromMLXCache] Copying ${filename}...`);
+          await FileSystem.copyAsync({ from: sourcePath, to: destPath });
+        } else {
+          console.log(`[LLMManager.importFromMLXCache] File ${filename} already exists, skipping`);
+        }
+      }
+
+      // Get the main model file (usually .safetensors)
+      const modelFile = sourceFiles.find(f =>
+        f.endsWith('.safetensors') ||
+        f.endsWith('.bin') ||
+        f.endsWith('.gguf')
+      ) || sourceFiles[0];
+
+      const modelPath = `${modelsDir}/${modelFile}`;
+      const modelFileSize = await fileSize(modelPath);
+
+      // Get creator ID
+      let creatorIdentifier: string | undefined;
+      if (this.leuteModel) {
+        try {
+          const creatorIdHash = await this.leuteModel.myMainIdentity();
+          if (creatorIdHash && typeof creatorIdHash === 'string' && creatorIdHash.length === 64) {
+            creatorIdentifier = creatorIdHash.toString();
+          }
+        } catch (error) {
+          console.error('[LLMManager.importFromMLXCache] Error getting creator ID:', error);
+        }
+      }
+
+      // Create LLM object
+      const newLLM = {
+        $type$: 'LLM' as const,
+        name: modelName,
+        filename: modelFile,
+        modelType: 'local' as const,
+        creator: creatorIdentifier,
+        created: Date.now(),
+        modified: Date.now(),
+        createdAt: new Date().toISOString(),
+        lastUsed: new Date().toISOString(),
+        active: true,
+        deleted: false,
+        size: modelFileSize || 0,
+        usageCount: 0,
+        lastInitialized: 0,
+        capabilities: ['chat', 'inference'],
+        provider: 'mlx'
+      } as LLM;
+
+      // Setup personId
+      console.log(`[LLMManager.importFromMLXCache] Setting up personId for ${modelName}`);
+      const personId = await this.setupModelPersonIdReference(newLLM);
+      if (!personId) {
+        throw new Error(`Failed to set up personId for ${modelName}`);
+      }
+      newLLM.personId = personId;
+
+      // Store the model
+      const storeResult = await storeVersionedObject(newLLM);
+      if (!storeResult || !storeResult.idHash || !storeResult.hash) {
+        throw new Error(`storeVersionedObject failed for ${modelName}`);
+      }
+
+      const idHash = storeResult.idHash as SHA256IdHash<LLM>;
+
+      // Retrieve stored model
+      const storedModel = await getObjectByIdHash(idHash);
+      if (!storedModel?.obj) {
+        throw new Error(`Failed to retrieve stored model ${modelName}`);
+      }
+
+      console.log(`[LLMManager.importFromMLXCache] Successfully imported ${modelName}`);
+
+      return storedModel.obj as LLM;
+
+    } catch (error) {
+      console.error(`[LLMManager.importFromMLXCache] Error:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Import a model from a URL (Hugging Face or direct download)
+   * Supports MLX models on iOS
+   *
+   * @param url - URL to the model (Hugging Face model ID or direct download URL)
+   * @param options - Optional import options
+   * @returns Model definition with name and metadata
+   */
+  public async importFromUrl(
+    url: string,
+    options?: { onProgress?: (progress: number) => void }
+  ): Promise<{ name: string; size?: number; metadata?: any }> {
+    console.log(`[LLMManager.importFromUrl] Importing model from URL: ${url}`);
+
+    try {
+      // Check platform - MLX is iOS only
+      if (Platform.OS !== 'ios') {
+        throw new Error('URL import for MLX models is only available on iOS');
+      }
+
+      // Check MLX availability
+      if (!MLXModule) {
+        throw new Error(
+          'MLX module is not available. Please complete the Xcode setup steps:\n' +
+          '1. Open ios/Lama.xcworkspace in Xcode\n' +
+          '2. Add MLX Swift Package (https://github.com/ml-explore/mlx-swift)\n' +
+          '3. Add MLX Bridge Swift files from packages/lama.mlx/ios/\n' +
+          'See MLX_INTEGRATION_STATUS.md for details.'
+        );
+      }
+
+      if (!MLXModule.isAvailable()) {
+        throw new Error(
+          'MLX is not available on this device. ' +
+          'Make sure you\'re running on iOS and the MLX native module is properly linked.'
+        );
+      }
+
+      // Extract model ID from Hugging Face URL
+      // Format: https://huggingface.co/mlx-community/Llama-3.2-3B-Instruct-4bit
+      // -> mlx-community/Llama-3.2-3B-Instruct-4bit
+      let modelId = url;
+
+      if (url.includes('huggingface.co/')) {
+        const match = url.match(/huggingface\.co\/([^/]+\/[^/?#]+)/);
+        if (match) {
+          modelId = match[1];
+          console.log(`[LLMManager.importFromUrl] Extracted model ID: ${modelId}`);
+        }
+      }
+
+      // Extract model name from ID (last part)
+      const modelName = modelId.includes('/')
+        ? modelId.split('/').pop() || modelId
+        : modelId;
+
+      console.log(`[LLMManager.importFromUrl] Model name: ${modelName}`);
+      console.log(`[LLMManager.importFromUrl] Loading model via MLX: ${modelId}`);
+
+      // Load model - MLX will download it and trigger auto-import via importFromMLXCache
+      await MLXModule.loadModel(
+        modelId,
+        (progressEvent: any) => {
+          console.log(`[LLMManager.importFromUrl] Download progress: ${(progressEvent.progress * 100).toFixed(0)}%`);
+          options?.onProgress?.(progressEvent.progress);
+        },
+        async (modelPath: string | null, loadedModelId: string) => {
+          console.log(`[LLMManager.importFromUrl] Model loaded at: ${modelPath}`);
+          console.log(`[LLMManager.importFromUrl] Model ID: ${loadedModelId}`);
+
+          // The auto-import callback in MLXBackend will trigger importFromMLXCache
+          // which creates the LLM object and sets up contacts/topics
+        }
+      );
+
+      // Model is now loaded and auto-imported
+      // Return model metadata
+      return {
+        name: modelName,
+        metadata: {
+          modelId,
+          provider: 'mlx',
+          source: 'huggingface'
+        }
+      };
+
+    } catch (error) {
+      console.error(`[LLMManager.importFromUrl] Error:`, error);
+      throw error;
+    }
+  }
+
+  /**
+   * Get absolute path to a model file by filename
+   * Used by MLX backend to resolve local model paths
+   *
+   * @param filename - Model filename (e.g., "model.gguf")
+   * @returns Absolute path to the model file
+   */
+  public async getModelPathByFilename(filename: string): Promise<string> {
+    const privateDir = await getStorageDir(STORAGE.PRIVATE);
+    const modelsDir = `${privateDir}/models`;
+    const modelPath = `${modelsDir}/${filename}`;
+
+    // Remove file:// prefix if present
+    return modelPath.replace(/^file:\/\//, '');
+  }
+
+  /**
    * Verify that a model file exists and appears to be valid
    * This performs basic checks to detect common issues like corruption or incomplete downloads
-   * 
+   *
    * @param modelPath Full path to the model file
    * @param modelName Name of the model for logging
    * @returns Promise that resolves if the file is valid, rejects with an error otherwise

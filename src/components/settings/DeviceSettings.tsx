@@ -15,7 +15,7 @@ import { useFocusEffect } from 'expo-router';
  * DeviceSettings component for managing device discovery and connected devices
  */
 export function DeviceSettings() {
-  const { t } = useTranslation('settings');
+  const { t } = useTranslation('settings:devices');
   const theme = useTheme();
   const { styles: themedStyles } = useAppTheme();
   const { 
@@ -53,7 +53,7 @@ export function DeviceSettings() {
   const handleUpdateDiscoveryPort = async () => {
     const port = parseInt(discoveryPort, 10);
     if (isNaN(port) || port < 1024 || port > 65535) {
-      setPortError(t('settings.device.portError'));
+      setPortError(t('portError'));
       return;
     }
     
@@ -63,8 +63,8 @@ export function DeviceSettings() {
     } catch (error) {
       console.error('[DeviceSettings] Failed to update discovery port:', error);
       Alert.alert(
-        t('settings.device.error'),
-        t('settings.device.portError')
+        t('error'),
+        t('portError')
       );
     }
   };
@@ -72,8 +72,8 @@ export function DeviceSettings() {
   // Handle device removal
   const handleRemoveDevice = (deviceId: string) => {
     Alert.alert(
-      t('settings.device.removeTitle'),
-      t('settings.device.removeConfirm'),
+      t('removeTitle'),
+      t('removeConfirm'),
       [
         {
           text: t('common:cancel'),
@@ -88,8 +88,8 @@ export function DeviceSettings() {
             } catch (error) {
               console.error('[DeviceSettings] Failed to remove device:', error);
               Alert.alert(
-                t('settings.device.error'),
-                t('settings.device.removeError')
+                t('error'),
+                t('removeError')
               );
             }
           }
@@ -107,8 +107,8 @@ export function DeviceSettings() {
     } catch (error) {
       console.error('[DeviceSettings] Failed to toggle device enabled state:', error);
       Alert.alert(
-        t('settings.device.error'),
-        t('settings.device.toggleError')
+        t('error'),
+        t('toggleError')
       );
     }
   };
@@ -499,7 +499,7 @@ export function DeviceSettings() {
     if (!deviceSettings?.devices || Object.keys(deviceSettings.devices).length === 0) {
       return (
         <View style={{ padding: 16 }}>
-          <Text>{t('settings.device.noDevicesFound', { defaultValue: 'No devices found. Enable device discovery to find nearby devices.' })}</Text>
+          <Text>{t('noDevicesFound', { defaultValue: 'No devices found. Enable device discovery to find nearby devices.' })}</Text>
         </View>
       );
     }
@@ -568,7 +568,7 @@ export function DeviceSettings() {
         console.error('[DeviceSettings] Stack trace:', toggleError.stack);
         console.log('[DeviceSettings] ===== TOGGLE DISCOVERY BUTTON HANDLER FAILED =====');
         // Show error to user
-        setToastMessage(t('settings.device.discoveryToggleError'));
+        setToastMessage(t('discoveryToggleError'));
         setShowToast(true);
       }
     } finally {
@@ -622,7 +622,7 @@ export function DeviceSettings() {
     return (
       <View style={themedStyles.loadingOverlay}>
         <ActivityIndicator size="small" color={theme.colors.primary} />
-        <Text style={{ marginTop: 8 }}>{t('settings.loading')}</Text>
+        <Text style={{ marginTop: 8 }}>{t('common:loading')}</Text>
       </View>
     );
   }
@@ -638,11 +638,11 @@ export function DeviceSettings() {
   return (
     <>
       <List.Section>
-        <List.Subheader>{t('settings.device.discoverySettings')}</List.Subheader>
+        <List.Subheader>{t('discoverySettings')}</List.Subheader>
         
         <List.Item
-          title={t('settings.device.discoveryEnabled')}
-          description={t('settings.device.discoveryEnabledDesc')}
+          title={t('discoveryEnabled')}
+          description={t('discoveryEnabledDesc')}
           onPress={handleToggleDiscoveryEnabled}
           right={props => {
             // Log the current state whenever the switch is rendered
@@ -663,8 +663,8 @@ export function DeviceSettings() {
         />
         
         <List.Item
-          title={t('settings.device.autoConnect')}
-          description={t('settings.device.autoConnectDesc')}
+          title={t('autoConnect')}
+          description={t('autoConnectDesc')}
           right={() => (
             <Switch
               value={deviceSettings?.autoConnect || false}
@@ -676,8 +676,8 @@ export function DeviceSettings() {
         />
         
         <List.Item
-          title={t('settings.device.addOnlyConnected')}
-          description={t('settings.device.addOnlyConnectedDesc')}
+          title={t('addOnlyConnected')}
+          description={t('addOnlyConnectedDesc')}
           right={() => (
             <Switch
               value={deviceSettings?.addOnlyConnectedDevices || false}
@@ -689,7 +689,7 @@ export function DeviceSettings() {
         />
         
         <View style={themedStyles.inputContainer || {marginBottom: 16}}>
-          <Text style={themedStyles.inputLabel || {marginBottom: 8}}>{t('settings.device.discoveryPort')}</Text>
+          <Text style={themedStyles.inputLabel || {marginBottom: 8}}>{t('discoveryPort')}</Text>
           <TextInput
             value={discoveryPort}
             onChangeText={setDiscoveryPortValue}
@@ -705,7 +705,7 @@ export function DeviceSettings() {
         
         <List.Item
           title="Test UDP & QUIC Connectivity"
-          description={t('settings.device.testESP32Connectivity.description', { defaultValue: 'Test connectivity to ESP32 devices' })}
+          description={t('testESP32Connectivity.description', { defaultValue: 'Test connectivity to ESP32 devices' })}
           style={[themedStyles.settingsItem]}
           onPress={handleTestConnectivity}
           disabled={isLoading}
@@ -761,7 +761,7 @@ export function DeviceSettings() {
           
           {testResults.length > 0 && (
             <View style={styles.testResults}>
-              <Text style={styles.testResultsTitle}>{t('settings.device.testResults')}</Text>
+              <Text style={styles.testResultsTitle}>{t('testResults')}</Text>
               <ScrollView style={styles.testResultsScroll}>
                 {testResults.map((result, index) => (
                   <Text key={index} style={styles.testResultText}>
@@ -775,7 +775,7 @@ export function DeviceSettings() {
       </List.Section>
       
       <List.Section>
-        <List.Subheader>{t('settings.device.discoveredDevices')}</List.Subheader>
+        <List.Subheader>{t('discoveredDevices')}</List.Subheader>
         {renderDevices()}
       </List.Section>
       
