@@ -5,8 +5,8 @@
 build-*.ipa
 *.apk
 *.aab
-build/
-dist/
+/build/
+/dist/
 
 # Logs
 *.log

@@ -49,6 +49,15 @@ RCT_EXPORT_METHOD(loadModel:(NSString *)modelId
                   resolver:(RCTPromiseResolveBlock)resolve
                   rejecter:(RCTPromiseRejectBlock)reject)
 {
+    NSLog(@"[RCTMLXModule] loadModel called for: %@", modelId);
+
+    if (!_swiftModule) {
+        NSLog(@"[RCTMLXModule] ERROR: Swift module is nil!");
+        reject(@"MODULE_NOT_FOUND", @"MLXModule Swift implementation not found", nil);
+        return;
+    }
+
+    NSLog(@"[RCTMLXModule] Forwarding to Swift implementation...");
     [_swiftModule loadModel:modelId resolver:resolve rejecter:reject];
 }
 

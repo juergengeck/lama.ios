@@ -6,6 +6,7 @@
  */
 
 import Foundation
+import React
 
 @objc(MLXModule)
 public class MLXModule: NSObject {
@@ -31,47 +32,50 @@ public class MLXModule: NSObject {
     ) {
         print("[MLXBridge] loadModel called for: \(modelId)")
 
-        // Use DispatchQueue for background work instead of Task
-        DispatchQueue.global(qos: .userInitiated).async {
-            print("[MLXBridge] Background queue started")
+        // Use Task for async work - no DispatchQueue needed
+        Task {
+            do {
+                print("[MLXBridge] Background task started")
 
-            // Create evaluator
-            let eval = LLMEvaluator(modelId: modelId)
-            print("[MLXBridge] LLMEvaluator created")
+                // Create evaluator (works fine off main thread - init is not @MainActor)
+                print("[MLXBridge] Creating LLMEvaluator...")
+                let eval = LLMEvaluator(modelId: modelId)
+                print("[MLXBridge] LLMEvaluator created")
 
-            // Store evaluator on main thread
-            DispatchQueue.main.async {
+                // Store evaluator
                 self.evaluator = eval
-            }
 
-            // Create async task for model loading
-            Task {
-                do {
-                    print("[MLXBridge] Starting model load...")
-                    try await eval.loadModel { progress in
-                        print("[MLXModule] Loading progress: \(progress.fractionCompleted)")
-                    }
+                print("[MLXBridge] Starting model load...")
+                try await eval.loadModel { progress in
+                    let percent = Int(progress.fractionCompleted * 100)
+                    print("[MLXBridge] Loading progress: \(percent)%")
+                }
 
-                    let modelPath = eval.getLastLoadedModelPath()
-                    print("[MLXBridge] Model loaded successfully")
+                let modelPath = eval.getLastLoadedModelPath()
+                print("[MLXBridge] Model loaded successfully at: \(modelPath ?? "unknown")")
 
-                    // Resolve on main thread
-                    DispatchQueue.main.async {
-                        self.currentModelId = modelId
-                        resolver([
-                            "success": true,
-                            "modelPath": modelPath as Any
-                        ])
-                    }
-                } catch {
-                    print("[MLXBridge] Error: \(error.localizedDescription)")
-                    DispatchQueue.main.async {
-                        rejecter(
-                            "LOAD_ERROR",
-                            "Failed to load model: \(error.localizedDescription)",
-                            error
-                        )
-                    }
+                // Resolve on main thread
+                await MainActor.run {
+                    self.currentModelId = modelId
+                    resolver([
+                        "success": true,
+                        "modelPath": modelPath as Any
+                    ])
+                }
+            } catch {
+                print("[MLXBridge] ❌ Error during model load: \(error)")
+                print("[MLXBridge] Error type: \(type(of: error))")
+                if let nsError = error as? NSError {
+                    print("[MLXBridge] Error domain: \(nsError.domain), code: \(nsError.code)")
+                    print("[MLXBridge] Error userInfo: \(nsError.userInfo)")
+                }
+
+                await MainActor.run {
+                    rejecter(
+                        "LOAD_ERROR",
+                        "Failed to load model: \(error.localizedDescription)",
+                        error
+                    )
                 }
             }
         }

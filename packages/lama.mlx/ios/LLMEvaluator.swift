@@ -91,6 +91,15 @@ class LLMEvaluator: ObservableObject {
 
         print("[LLMEvaluator] Loading model...")
 
+        // Check if running on simulator
+        #if targetEnvironment(simulator)
+        throw NSError(
+            domain: "LLMEvaluator",
+            code: 4,
+            userInfo: [NSLocalizedDescriptionKey: "MLX is not supported on iOS Simulator. Please run on a physical device."]
+        )
+        #else
+
         // Set GPU cache limit (20 MB)
         MLX.GPU.set(cacheLimit: 20 * 1024 * 1024)
 
@@ -110,6 +119,8 @@ class LLMEvaluator: ObservableObject {
         if let path = lastLoadedModelPath {
             print("[LLMEvaluator] Model cached at: \(path)")
         }
+
+        #endif
     }
 
     // MARK: - Generation
@@ -214,7 +225,18 @@ class LLMEvaluator: ObservableObject {
             topP: 0.9
         )
 
-        var previousLength = 0
+        // Use actor-isolated state for thread-safe mutation
+        actor StreamingState {
+            var previousLength = 0
+
+            func updateLength(_ newLength: Int) -> (previousLength: Int, chunk: String, partial: String) {
+                let oldLength = previousLength
+                previousLength = newLength
+                return (oldLength, "", "")
+            }
+        }
+
+        let streamingState = StreamingState()
 
         let result = try await container.perform { context in
             // Prepare input
@@ -231,14 +253,17 @@ class LLMEvaluator: ObservableObject {
                 // Decode partial response
                 let partial = context.tokenizer.decode(tokens: tokens)
 
-                // Extract new chunk (difference from previous)
-                let chunk = String(partial.dropFirst(previousLength))
-                previousLength = partial.count
+                // Extract new chunk using actor-isolated state
+                Task {
+                    let prevLength = await streamingState.previousLength
+                    let chunk = String(partial.dropFirst(prevLength))
+                    await streamingState.updateLength(partial.count)
 
-                // Send chunk update on main thread
-                Task { @MainActor in
-                    self.output = partial
-                    onChunk(chunk, partial)
+                    // Send chunk update on main thread
+                    await MainActor.run {
+                        self.output = partial
+                        onChunk(chunk, partial)
+                    }
                 }
 
                 // Check token limit
@@ -272,7 +297,7 @@ class LLMEvaluator: ObservableObject {
         // The model is stored under Documents/huggingface/modelId
         let modelPath = documentsPath
             .appendingPathComponent("huggingface")
-            .appendingPathComponent(modelConfig.id)
+            .appendingPathComponent(String(describing: modelConfig.id))
             .path
 
         return modelPath
@@ -293,7 +318,9 @@ class LLMEvaluator: ObservableObject {
     func unload() {
         print("[LLMEvaluator] Unloading model")
         modelContainer = nil
-        output = ""
+        Task { @MainActor in
+            output = ""
+        }
         lastLoadedModelPath = nil
     }
 }

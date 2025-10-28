@@ -1,18 +1,18 @@
 {
   "expo": {
-    "name": "Lama",
-    "slug": "lama",
+    "name": "lama.one",
+    "slug": "lamaone",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./src/assets/images/lama-icon-square-1024.png",
     "userInterfaceStyle": "automatic",
     "splash": {
-      "backgroundColor": "#ffffff",
+      "backgroundColor": "#121212",
       "resizeMode": "contain"
     },
-    "backgroundColor": "#ffffff",
+    "backgroundColor": "#121212",
     "androidStatusBar": {
-      "backgroundColor": "#22c55e",
+      "backgroundColor": "#121212",
       "barStyle": "light-content"
     },
     "jsEngine": "hermes",
@@ -21,42 +21,42 @@
     ],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "one.lama.app",
+      "bundleIdentifier": "one.lama",
       "buildNumber": "17",
       "newArchEnabled": true,
       "icon": "./src/assets/images/lama-icon-square-1024.png",
       "infoPlist": {
-        "NSLocalNetworkUsageDescription": "uvc.one uses local network for secure data processing and device discovery",
+        "NSLocalNetworkUsageDescription": "lama.one uses local network for secure data processing and device discovery",
         "NSBonjourServices": [
-          "_uvc-discovery._udp",
-          "_uvc-discovery._tcp"
+          "_lama-discovery._udp",
+          "_lama-discovery._tcp"
         ],
-        "NSMicrophoneUsageDescription": "uvc.one captures your voice to enable on-device voice interactions; audio never leaves your device nor is shared with refinio.",
+        "NSMicrophoneUsageDescription": "lama.one captures your voice to enable on-device voice interactions; audio never leaves your device nor is shared with refinio.",
         "UIBackgroundModes": [
           "fetch",
           "processing"
         ],
         "BGTaskSchedulerPermittedIdentifiers": [
-          "one.refinio.uvc.sync",
-          "one.refinio.uvc.cleanup"
+          "one.refinio.lama.sync",
+          "one.refinio.lama.cleanup"
         ],
-        "NSBluetoothAlwaysUsageDescription": "uvc.one uses Bluetooth to discover nearby devices and exchange data locally; information remains on your device and is not sent to refinio.",
-        "NSBluetoothPeripheralUsageDescription": "uvc.one uses Bluetooth to discover nearby devices and exchange data locally; information remains on your device and is not sent to refinio.",
-        "NSCameraUsageDescription": "uvc.one uses the camera to scan QR codes and capture images you choose to share. Images stay on your device and aren't transmitted to refinio servers.",
-        "NSPhotoLibraryUsageDescription": "uvc.one lets you select photos from your library to include in chats. Selected images remain on-device and are not uploaded to refinio.",
-        "NSPhotoLibraryAddUsageDescription": "uvc.one saves images you create or download to your photo library at your request.",
+        "NSBluetoothAlwaysUsageDescription": "lama.one uses Bluetooth to discover nearby devices and exchange data locally; information remains on your device and is not sent to refinio.",
+        "NSBluetoothPeripheralUsageDescription": "lama.one uses Bluetooth to discover nearby devices and exchange data locally; information remains on your device and is not sent to refinio.",
+        "NSCameraUsageDescription": "lama.one uses the camera to scan QR codes and capture images you choose to share. Images stay on your device and aren't transmitted to refinio servers.",
+        "NSPhotoLibraryUsageDescription": "lama.one lets you select photos from your library to include in chats. Selected images remain on-device and are not uploaded to refinio.",
+        "NSPhotoLibraryAddUsageDescription": "lama.one saves images you create or download to your photo library at your request.",
         "UIFileSharingEnabled": true,
         "ITSAppUsesNonExemptEncryption": false,
-        "NSContactsUsageDescription": "uvc.one needs access to your contacts so you can easily connect with friends. All contact data stays on your device and is never sent to refinio or its servers."
+        "NSContactsUsageDescription": "lama.one needs access to your contacts so you can easily connect with friends. All contact data stays on your device and is never sent to refinio or its servers."
       },
       "appleTeamId": "26W8AC52QS"
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./src/assets/images/lama-icon-square-1024.png",
-        "backgroundColor": "#F5F5F5"
+        "backgroundColor": "#ffffff"
       },
-      "package": "one.lama.app",
+      "package": "one.lama",
       "newArchEnabled": true,
       "permissions": [
         "INTERNET",
@@ -83,6 +83,7 @@
       "./plugins/withUVCConfig",
       "./plugins/withBLEPermissions",
       "./plugins/withUDPModuleFix",
+      "./packages/lama.mlx/plugin",
       [
         "expo-build-properties",
         {
@@ -104,7 +105,7 @@
       "expo-image-picker",
       "expo-localization"
     ],
-    "scheme": "lama",
+    "scheme": "lama.one",
     "experiments": {
       "tsconfigPaths": true
     },

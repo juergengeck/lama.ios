@@ -1,0 +1,8 @@
+{
+  "android": {
+    "package": "com.geckothesane.lamamlxplugin"
+  },
+  "ios": {
+    "bundleIdentifier": "com.geckothesane.lamamlxplugin"
+  }
+}
