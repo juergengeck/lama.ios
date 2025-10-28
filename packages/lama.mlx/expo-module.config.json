@@ -1,22 +1,4 @@
 {
-  "platforms": ["ios"],
-  "ios": {
-    "swiftPackages": [
-      {
-        "url": "https://github.com/apple/swift-numerics.git",
-        "exactVersion": "1.0.2",
-        "products": ["Numerics"]
-      },
-      {
-        "url": "https://github.com/ml-explore/mlx-swift",
-        "revision": "0.29.1",
-        "products": ["MLX", "MLXNN", "MLXRandom", "MLXFast", "MLXOptimizers", "MLXFFT", "MLXLinalg"]
-      },
-      {
-        "url": "https://github.com/ml-explore/mlx-swift-examples",
-        "branch": "main",
-        "products": ["MLXLLM", "MLXLMCommon", "Hub", "Tokenizers"]
-      }
-    ]
-  }
+  "platforms": [],
+  "ios": {}
 }

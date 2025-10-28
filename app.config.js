@@ -11,15 +11,11 @@ module.exports = ({ config }) => {
   // Add Expo configure fix plugin to prevent sandbox errors
   config.plugins.push('./plugins/withExpoConfigureFix');
 
-  // Add MLX plugin for Apple MLX Framework support
-  config.plugins.push('./plugins/withMLX');
-
-  // Add MLX Swift Package Manager dependencies
-  config.plugins.push('./plugins/withMLXSwiftPackages');
-
-  // Add MLX Podfile integration for lama-mlx pod target
-  // DISABLED: This plugin corrupts Pods.xcodeproj by adding SPM to CocoaPods target
-  // config.plugins.push('./plugins/withMLXPodfile');
+  // MLX support is now handled by the ./packages/lama.mlx/plugin config plugin
+  // registered in app.json. The old plugins below have been removed to avoid conflicts:
+  // - ./plugins/withMLX (duplicate file addition)
+  // - ./plugins/withMLXSwiftPackages (redundant, SPM declared in expo-module.config.json)
+  // - ./plugins/withMLXPodfile (corrupts project)
 
   return config;
 };

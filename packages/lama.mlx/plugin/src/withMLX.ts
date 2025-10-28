@@ -142,75 +142,67 @@ const withMLX: ConfigPlugin = (config) => {
     // Add SPM packages
     addSPMPackages(xcodeProject, targetUuid);
 
-    // Swift files to copy into the iOS project
-    const sourceDir = path.join(projectRoot, 'packages', 'lama.mlx', 'ios');
-    const targetDir = path.join(platformProjectRoot, targetName);
-
-    const filesToCopy = [
-      'MLXModule.swift',
-      'LLMEvaluator.swift',
-      'RCTMLXModule.h',
-      'RCTMLXModule.mm'
-    ];
-
-    // Copy files into iOS project
-    console.log('[withMLX] Copying Swift and bridge files to iOS project');
-    for (const fileName of filesToCopy) {
-      const sourcePath = path.join(sourceDir, fileName);
-      const destPath = path.join(targetDir, fileName);
-
-      if (fs.existsSync(sourcePath)) {
-        fs.copyFileSync(sourcePath, destPath);
-        console.log(`[withMLX] Copied ${fileName}`);
-      } else {
-        console.warn(`[withMLX] Warning: ${fileName} not found at ${sourcePath}`);
-      }
-    }
-
+    // Swift files - manually add to avoid absolute path resolution
     const swiftFiles = [
-      { name: 'MLXModule.swift' },
-      { name: 'LLMEvaluator.swift' }
+      { name: 'MLXModule.swift', relativePath: '../packages/lama.mlx/ios/MLXModule.swift' },
+      { name: 'LLMEvaluator.swift', relativePath: '../packages/lama.mlx/ios/LLMEvaluator.swift' }
     ];
 
-    // Create MLX group if it doesn't exist
-    const groupName = 'MLX';
-    let mlxGroup = xcodeProject.pbxGroupByName(groupName);
-    if (!mlxGroup) {
-      mlxGroup = xcodeProject.addPbxGroup([], groupName, groupName);
+    console.log('[withMLX] Manually adding MLX Swift files to target with relative paths');
 
-      // Add group to main group
-      const mainGroup = xcodeProject.getFirstProject().firstProject.mainGroup;
-      const mainGroupChildren = xcodeProject.getPBXGroupByKey(mainGroup).children;
-      mainGroupChildren.push({
-        value: mlxGroup.uuid,
-        comment: groupName
-      });
-      console.log(`[withMLX] Created MLX group`);
+    // Get target's build phase
+    const nativeTargets = xcodeProject.hash.project.objects['PBXNativeTarget'];
+    const target = nativeTargets[targetUuid];
+
+    // Find Sources build phase
+    const buildPhases = xcodeProject.hash.project.objects['PBXSourcesBuildPhase'];
+    let sourcesBuildPhase: any;
+
+    for (const phaseUuid in buildPhases) {
+      if (phaseUuid.endsWith('_comment')) continue;
+      const phase = buildPhases[phaseUuid];
+      if (phase && target.buildPhases?.some((bp: any) => bp.value === phaseUuid)) {
+        sourcesBuildPhase = phase;
+        break;
+      }
     }
 
-    // Add each Swift file as a source file (ensures they're compiled)
+    if (!sourcesBuildPhase) {
+      console.error('[withMLX] Could not find Sources build phase');
+      return config;
+    }
+
+    // Manually create file references and build files
     for (const file of swiftFiles) {
-      // Files are in the ios/<target> directory - use simple relative path
-      const relativePath = file.name;
+      // Create PBXFileReference with relative path
+      const fileRefUuid = xcodeProject.generateUuid();
+      xcodeProject.hash.project.objects['PBXFileReference'] = xcodeProject.hash.project.objects['PBXFileReference'] || {};
+      xcodeProject.hash.project.objects['PBXFileReference'][fileRefUuid] = {
+        isa: 'PBXFileReference',
+        lastKnownFileType: 'sourcecode.swift',
+        name: file.name,
+        path: file.relativePath,
+        sourceTree: '"<group>"'
+      };
+      xcodeProject.hash.project.objects['PBXFileReference'][`${fileRefUuid}_comment`] = file.name;
 
-      console.log(`[withMLX] Processing ${file.name}:`);
-      console.log(`[withMLX]   Path: ${relativePath}`);
-      console.log(`[withMLX]   Target: ${targetName} (${targetUuid})`);
+      // Create PBXBuildFile
+      const buildFileUuid = xcodeProject.generateUuid();
+      xcodeProject.hash.project.objects['PBXBuildFile'] = xcodeProject.hash.project.objects['PBXBuildFile'] || {};
+      xcodeProject.hash.project.objects['PBXBuildFile'][buildFileUuid] = {
+        isa: 'PBXBuildFile',
+        fileRef: fileRefUuid
+      };
+      xcodeProject.hash.project.objects['PBXBuildFile'][`${buildFileUuid}_comment`] = `${file.name} in Sources`;
 
-      // Use addSourceFile which specifically adds to compile sources
-      try {
-        const result = xcodeProject.addSourceFile(relativePath, {
-          target: targetUuid
-        }, mlxGroup.uuid);
+      // Add to Sources build phase
+      sourcesBuildPhase.files = sourcesBuildPhase.files || [];
+      sourcesBuildPhase.files.push({
+        value: buildFileUuid,
+        comment: `${file.name} in Sources`
+      });
 
-        if (result) {
-          console.log(`[withMLX]   ✓ Added ${file.name} to compile sources`);
-        } else {
-          console.warn(`[withMLX]   ⚠️  addSourceFile returned falsy for ${file.name}`);
-        }
-      } catch (error) {
-        console.error(`[withMLX]   ✗ Error adding ${file.name}:`, error);
-      }
+      console.log(`[withMLX]   ✓ Added ${file.name} with relative path`);
     }
 
     return config;
