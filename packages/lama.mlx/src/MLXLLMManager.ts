@@ -41,6 +41,11 @@ export class MLXLLMManager {
   private initPromise: Promise<void> | null = null;
   private localModelManager?: LocalModelManager;
 
+  // Map internal model IDs to Hugging Face model IDs
+  private static readonly MODEL_ID_MAP: Record<string, string> = {
+    'llama-3.2-3b': 'mlx-community/Llama-3.2-3B-Instruct-4bit',
+  };
+
   /**
    * Set the local model manager for accessing imported models
    *
@@ -91,11 +96,14 @@ export class MLXLLMManager {
       }
     }
 
+    // Map internal ID to Hugging Face ID if available
+    const hfModelId = MLXLLMManager.MODEL_ID_MAP[modelId] || modelId;
+
     // Return as Hugging Face ID
     // MLX will auto-download to system cache (not visible in Settings)
-    console.log(`[MLXLLMManager] Using Hugging Face model ID: ${modelId}`);
+    console.log(`[MLXLLMManager] Using Hugging Face model ID: ${hfModelId}`);
     console.log(`[MLXLLMManager] This model will be auto-downloaded to iOS system cache`);
-    return modelId;
+    return hfModelId;
   }
 
   /**
@@ -156,7 +164,10 @@ export class MLXLLMManager {
       console.log('[MLXLLMManager] Initialized successfully');
     } catch (error) {
       console.error('[MLXLLMManager] Initialization failed:', error);
-      throw error;
+      console.log('[MLXLLMManager] Continuing in degraded mode - models can be loaded manually later');
+      // Mark as initialized but without a loaded model
+      // Users can load models manually when needed
+      this.isInitialized = true;
     }
   }
 

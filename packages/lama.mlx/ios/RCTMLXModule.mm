@@ -7,16 +7,16 @@
 
 #import "RCTMLXModule.h"
 #import <React/RCTBridge+Private.h>
+
+#ifdef RCT_NEW_ARCH_ENABLED
 #import <ReactCommon/TurboModule.h>
 #import <ReactCommon/TurboModuleUtils.h>
 #import <ReactCommon/CallInvoker.h>
 #import <jsi/jsi.h>
-
-#ifdef RCT_NEW_ARCH_ENABLED
 #import <MLXModuleSpec/MLXModuleSpec.h>
-#endif
 
 using namespace facebook::react;
+#endif
 
 @implementation RCTMLXModule {
     id _swiftModule;  // Use id instead of MLXModule* - runtime lookup

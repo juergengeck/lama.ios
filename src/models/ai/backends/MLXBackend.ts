@@ -65,7 +65,9 @@ export class MLXBackend implements LLMBackend {
       console.log('[MLXBackend] MLX initialized successfully');
     } catch (error) {
       console.error('[MLXBackend] Failed to initialize:', error);
-      throw error;
+      console.log('[MLXBackend] Backend will remain unavailable, but app can continue');
+      // Don't throw - mark backend as unavailable but allow app to continue
+      this.isInitialized = false;
     }
   }
 

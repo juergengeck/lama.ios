@@ -41,7 +41,10 @@ class LLMEvaluator: ObservableObject {
         ModelConfig(
             id: "llama-3.2-3b",
             name: "LLaMA 3.2 3B",
-            configuration: LLMRegistry.llama3_2_3B_4bit,
+            configuration: ModelConfiguration(
+                id: "mlx-community/Llama-3.2-3B-Instruct-4bit",
+                defaultPrompt: "You are a helpful AI assistant."
+            ),
             size: 2_100_000_000,
             description: "4-bit quantized LLaMA 3.2 - Recommended for most use cases"
         )
@@ -71,7 +74,10 @@ class LLMEvaluator: ObservableObject {
                 self.modelConfig = modelConfig.configuration
             } else {
                 print("[LLMEvaluator] Model not found: \(modelId), using default")
-                self.modelConfig = LLMRegistry.llama3_2_3B_4bit
+                self.modelConfig = ModelConfiguration(
+                    id: "mlx-community/Llama-3.2-3B-Instruct-4bit",
+                    defaultPrompt: "You are a helpful AI assistant."
+                )
             }
         }
     }

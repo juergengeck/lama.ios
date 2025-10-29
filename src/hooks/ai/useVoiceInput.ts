@@ -1,5 +1,5 @@
 import { useState, useCallback } from 'react';
-import { Audio } from 'expo-av';
+import { useAudioRecorder, RecordingOptions } from 'expo-audio';
 import * as FileSystem from 'expo-file-system';
 
 interface UseVoiceInputOptions {
@@ -16,8 +16,8 @@ interface VoiceInputState {
 
 /**
  * Hook for voice input functionality.
+ * Uses expo-audio (replacement for deprecated expo-av).
  * Currently only handles recording - transcription is temporarily disabled.
- * A new transcription solution will be implemented in the future.
  */
 export function useVoiceInput({
   onTranscriptionStart,
@@ -30,7 +30,31 @@ export function useVoiceInput({
     error: null
   });
 
-  const [recording, setRecording] = useState<Audio.Recording | null>(null);
+  const audioRecorder = useAudioRecorder({
+    android: {
+      extension: '.m4a',
+      outputFormat: 'mpeg4',
+      audioEncoder: 'aac',
+      sampleRate: 44100,
+      numberOfChannels: 2,
+      bitRate: 128000,
+    },
+    ios: {
+      extension: '.m4a',
+      outputFormat: 'mpeg4AAC',
+      audioQuality: 'high',
+      sampleRate: 44100,
+      numberOfChannels: 2,
+      bitRate: 128000,
+      linearPCMBitDepth: 16,
+      linearPCMIsBigEndian: false,
+      linearPCMIsFloat: false,
+    },
+    web: {
+      mimeType: 'audio/webm',
+      bitsPerSecond: 128000,
+    },
+  } as RecordingOptions);
 
   // Placeholder for future transcription model initialization
   const initializeModel = useCallback(async () => {
@@ -40,66 +64,53 @@ export function useVoiceInput({
   // Start recording
   const startRecording = useCallback(async () => {
     try {
-      await Audio.requestPermissionsAsync();
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: true,
-        playsInSilentModeIOS: true,
-      });
-
-      const { recording } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
-
-      setRecording(recording);
+      await audioRecorder.record();
       setState(prev => ({ ...prev, isRecording: true, error: null }));
     } catch (error) {
       setState(prev => ({ ...prev, error: error as Error }));
       onError?.(error as Error);
     }
-  }, [onError]);
+  }, [audioRecorder, onError]);
 
-  // Stop recording - currently just saves the file without transcription
+  // Stop recording
   const stopRecording = useCallback(async (): Promise<string> => {
-    if (!recording) return '';
+    if (!audioRecorder.isRecording) return '';
 
     try {
-      await recording.stopAndUnloadAsync();
+      const uri = await audioRecorder.stop();
       setState(prev => ({ ...prev, isRecording: false }));
 
-      const uri = recording.getURI();
       if (!uri) throw new Error('No recording URI available');
 
       // Clean up the audio file
       await FileSystem.deleteAsync(uri);
-      setRecording(null);
 
       // Return placeholder message since transcription is disabled
       onTranscriptionComplete?.();
       return '[Voice transcription temporarily unavailable]';
     } catch (error) {
-      setState(prev => ({ 
-        ...prev, 
-        isRecording: false, 
-        isTranscribing: false, 
-        error: error as Error 
+      setState(prev => ({
+        ...prev,
+        isRecording: false,
+        isTranscribing: false,
+        error: error as Error
       }));
       onError?.(error as Error);
       return '';
     }
-  }, [recording, onTranscriptionComplete, onError]);
+  }, [audioRecorder, onTranscriptionComplete, onError]);
 
   // Cleanup
   const cleanup = useCallback(async () => {
-    if (recording) {
-      await recording.stopAndUnloadAsync();
-      setRecording(null);
+    if (audioRecorder.isRecording) {
+      await audioRecorder.stop();
     }
     setState({
       isRecording: false,
       isTranscribing: false,
       error: null
     });
-  }, [recording]);
+  }, [audioRecorder]);
 
   return {
     state,
