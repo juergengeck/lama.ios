@@ -43,6 +43,17 @@ const withFixCircularDependency = (config) => {
           end
         end
         deps_to_remove.each { |dep| target.dependencies.delete(dep) }
+
+        # Reorder build phases: Headers before Compile Sources
+        headers_phase = target.build_phases.find { |p| p.is_a?(Xcodeproj::Project::Object::PBXHeadersBuildPhase) }
+        sources_phase = target.build_phases.find { |p| p.is_a?(Xcodeproj::Project::Object::PBXSourcesBuildPhase) }
+
+        if headers_phase && sources_phase
+          target.build_phases.delete(headers_phase)
+          sources_index = target.build_phases.index(sources_phase)
+          target.build_phases.insert(sources_index, headers_phase)
+          puts "[CircularDepFix] Moved Headers phase before Compile Sources in #{target.name}"
+        end
       end
     end
 `;
