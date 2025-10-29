@@ -56,6 +56,14 @@ const withFixCircularDependency = (config) => {
         end
       end
     end
+
+    # Configure build settings to allow circular dependencies as warnings
+    installer.pods_project.targets.each do |target|
+      target.build_configurations.each do |config|
+        config.build_settings['VALIDATE_WORKSPACE'] = 'NO'
+      end
+    end
+    puts "[CircularDepFix] Disabled workspace validation to allow circular dependencies"
 `;
 
         // Insert before the last two 'end' statements
