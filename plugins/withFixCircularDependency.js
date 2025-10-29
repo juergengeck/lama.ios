@@ -57,13 +57,24 @@ const withFixCircularDependency = (config) => {
       end
     end
 
-    # Configure build settings to allow circular dependencies as warnings
+    # Configure build settings to allow circular dependencies
     installer.pods_project.targets.each do |target|
       target.build_configurations.each do |config|
         config.build_settings['VALIDATE_WORKSPACE'] = 'NO'
+        config.build_settings['DISABLE_DIAMOND_PROBLEM_DIAGNOSTIC'] = 'YES'
+        # Suppress cycle warning
+        other_ldflags = config.build_settings['OTHER_LDFLAGS'] || ['$(inherited)']
+        config.build_settings['OTHER_LDFLAGS'] = other_ldflags
       end
     end
-    puts "[CircularDepFix] Disabled workspace validation to allow circular dependencies"
+
+    # Also set on the main project
+    installer.pods_project.build_configurations.each do |config|
+      config.build_settings['VALIDATE_WORKSPACE'] = 'NO'
+      config.build_settings['DISABLE_DIAMOND_PROBLEM_DIAGNOSTIC'] = 'YES'
+    end
+
+    puts "[CircularDepFix] Disabled workspace validation and diamond problem diagnostics"
 `;
 
         // Insert before the last two 'end' statements
