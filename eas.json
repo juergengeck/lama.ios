@@ -18,6 +18,9 @@
       "extends": "base",
       "developmentClient": true,
       "distribution": "internal",
+      "ios": {
+        "buildConfiguration": "Release"
+      },
       "env": {
         "APP_ENV": "development"
       }
