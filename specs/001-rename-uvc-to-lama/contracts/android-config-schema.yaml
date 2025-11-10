@@ -1,0 +1,181 @@
+# Android Configuration Schema
+# Purpose: Define structure for Android app configuration files
+# Used by: lama/android/app/build.gradle and AndroidManifest.xml
+
+---
+# File 1: build.gradle (App Module)
+buildGradle:
+  file: "android/app/build.gradle"
+  language: Groovy DSL
+  type: Gradle build script
+
+  structure:
+    android:
+      namespace:
+        type: string
+        description: Android package namespace (AGP 7.3+)
+        pattern: ^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$
+        renameTarget: "one.lama.app"
+        note: Replaces package attribute in AndroidManifest
+
+      defaultConfig:
+        applicationId:
+          type: string
+          description: Unique application identifier for Play Store
+          pattern: ^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$
+          renameTarget: "one.lama.app"
+          validation: Must match expo.android.package in app.json
+
+        versionCode:
+          type: integer
+          description: Internal version number (unchanged during rename)
+
+        versionName:
+          type: string
+          description: User-visible version (unchanged during rename)
+
+        minSdkVersion:
+          type: integer
+          description: Minimum Android SDK version
+
+        targetSdkVersion:
+          type: integer
+          description: Target Android SDK version
+
+      buildTypes:
+        description: Debug, Release, etc. (unchanged during rename)
+
+  renameOperations:
+    - Update namespace to "one.lama.app"
+    - Update defaultConfig.applicationId to "one.lama.app"
+    - Search entire file for "uvc" or "uvcone" references
+
+  validationChecklist:
+    - ✓ namespace matches applicationId
+    - ✓ applicationId matches expo.android.package
+    - ✓ Gradle sync succeeds
+    - ✓ Build generates APK with correct package name
+
+---
+# File 2: AndroidManifest.xml
+androidManifest:
+  file: "android/app/src/main/AndroidManifest.xml"
+  format: XML
+  xmlns: "http://schemas.android.com/apk/res/android"
+
+  structure:
+    manifest:
+      attributes:
+        package:
+          type: string
+          description: Application package name (may be optional with AGP 7.3+)
+          pattern: ^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$
+          renameTarget: "one.lama.app"
+          note: Often redundant with build.gradle namespace, but update if present
+
+      application:
+        attributes:
+          android:label:
+            type: reference
+            description: App name shown to users
+            value: "@string/app_name"
+            note: Resolves from strings.xml
+
+          android:icon:
+            type: reference
+            description: App icon
+            value: "@mipmap/ic_launcher"
+
+          android:theme:
+            type: reference
+            description: App theme
+            value: "@style/AppTheme"
+
+        activities:
+          description: Activity declarations (unchanged during rename)
+
+        permissions:
+          description: Permission declarations (unchanged during rename)
+
+  renameOperations:
+    - Update manifest.package attribute to "one.lama.app" (if present)
+    - Verify android:label resolves to correct app name in strings.xml
+
+  validationChecklist:
+    - ✓ XML is well-formed
+    - ✓ package matches build.gradle applicationId
+    - ✓ android:label resolves to "Lama" from strings.xml
+    - ✓ APK installs with correct package name
+
+---
+# File 3: strings.xml
+stringsXml:
+  file: "android/app/src/main/res/values/strings.xml"
+  format: XML resources
+  purpose: Localized string resources
+
+  structure:
+    resources:
+      string:
+        - name: "app_name"
+          value: "Lama"
+          renameTarget: "Lama"  # Change from "UVC" or "uvcone"
+          usage: Referenced by AndroidManifest as @string/app_name
+
+  renameOperations:
+    - Update <string name="app_name">Lama</string>
+    - Check for any other strings with "uvc" content
+
+  validationChecklist:
+    - ✓ XML is well-formed
+    - ✓ app_name value is "Lama"
+    - ✓ App displays "Lama" as name in Android app list
+
+---
+# Coordination Rules
+crossFileConsistency:
+  - build.gradle namespace == build.gradle applicationId == AndroidManifest package
+  - All should equal "one.lama.app"
+  - strings.xml app_name should equal "Lama" (user-facing)
+  - Must match expo.android.package from app.json
+
+validationProcess:
+  step1_edit_files:
+    - Update build.gradle namespace and applicationId
+    - Update AndroidManifest.xml package (if present)
+    - Update strings.xml app_name
+
+  step2_gradle_sync:
+    command: "./gradlew --refresh-dependencies"
+    or: "Sync Project with Gradle Files" in Android Studio
+    expected: No errors, clean sync
+
+  step3_build:
+    command: "./gradlew assembleDebug"
+    or: "expo run:android"
+    expected: APK generated with one.lama.app package
+
+  step4_install:
+    - Install APK on device/emulator
+    - Check app list shows "Lama"
+    - Verify package name: adb shell pm list packages | grep lama
+
+renameChecklist:
+  - ✓ build.gradle namespace updated to "one.lama.app"
+  - ✓ build.gradle applicationId updated to "one.lama.app"
+  - ✓ AndroidManifest.xml package updated (if present)
+  - ✓ strings.xml app_name updated to "Lama"
+  - ✓ Gradle sync successful
+  - ✓ Build successful
+  - ✓ APK package name verified
+  - ✓ App name displayed as "Lama" on Android
+
+advancedNotes:
+  packageNameMigration:
+    - Changing package name creates a NEW app from Android's perspective
+    - Users cannot update from old "uvc" app to new "lama" app (different packages)
+    - Clean install required on devices that had old package installed
+
+  buildFlavors:
+    note: If project uses product flavors, update applicationIdSuffix accordingly
+    example: "applicationIdSuffix '.debug'" would create "one.lama.app.debug"

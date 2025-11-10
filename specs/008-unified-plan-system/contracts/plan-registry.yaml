@@ -1,0 +1,343 @@
+openapi: 3.0.0
+info:
+  title: PlanRegistry API
+  description: Internal API for the PlanRegistry - used by transport plans to invoke operations
+  version: 1.0.0
+
+paths:
+  /internal/invoke:
+    post:
+      summary: Invoke a registered plan operation
+      description: |
+        Internal method used by transport plans to invoke operations.
+        This is NOT an HTTP endpoint - it's the TypeScript method signature
+        for PlanRegistry.invoke()
+      operationId: invoke
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - operation
+                - request
+              properties:
+                operation:
+                  type: string
+                  pattern: '^[a-z][a-zA-Z]*:[a-z][a-zA-Z]*$'
+                  example: 'chat:sendMessage'
+                  description: Operation name in domain:method format
+                request:
+                  type: object
+                  description: Request payload (validated against operation's Zod schema)
+                context:
+                  $ref: '#/components/schemas/PlanContext'
+      responses:
+        '200':
+          description: Operation succeeded
+          content:
+            application/json:
+              schema:
+                type: object
+                description: Response payload (validated against operation's Zod schema)
+        '400':
+          description: Validation error or operation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Unknown operation
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden - insufficient capabilities
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/register:
+    post:
+      summary: Register a plan operation
+      description: |
+        Internal method used at initialization to register operations.
+        This is NOT an HTTP endpoint - it's the TypeScript method signature
+        for PlanRegistry.register()
+      operationId: register
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanMetadata'
+      responses:
+        '200':
+          description: Operation registered successfully
+        '400':
+          description: Registration error (e.g., operation name collision)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /internal/list:
+    get:
+      summary: List all registered operations
+      description: |
+        Returns metadata for all registered operations.
+        Used for introspection, debugging, and CLI help.
+      operationId: list
+      responses:
+        '200':
+          description: List of operations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OperationMetadata'
+
+  /internal/metrics:
+    get:
+      summary: Get performance metrics for operations
+      description: |
+        Returns performance metrics (invocation count, latencies, etc.)
+        for all operations or a specific operation.
+      operationId: getMetrics
+      parameters:
+        - name: operation
+          in: query
+          required: false
+          schema:
+            type: string
+            example: 'chat:sendMessage'
+          description: Optional operation name to filter metrics
+      responses:
+        '200':
+          description: Metrics for operation(s)
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/OperationMetrics'
+                  - type: object
+                    additionalProperties:
+                      $ref: '#/components/schemas/OperationMetrics'
+
+components:
+  schemas:
+    PlanMetadata:
+      type: object
+      required:
+        - domain
+        - method
+        - plan
+        - requestSchema
+        - responseSchema
+        - version
+      properties:
+        domain:
+          type: string
+          example: 'chat'
+          description: Domain/namespace for the operation
+        method:
+          type: string
+          example: 'sendMessage'
+          description: Method name within the domain
+        plan:
+          type: object
+          description: Plan instance (not serializable - in-memory object)
+        requestSchema:
+          type: object
+          description: Zod schema for request validation (not serializable)
+        responseSchema:
+          type: object
+          description: Zod schema for response validation (not serializable)
+        version:
+          type: string
+          pattern: '^\d+\.\d+\.\d+$'
+          example: '1.0.0'
+          description: Semantic version for the operation
+        requiredCapability:
+          type: string
+          example: 'chat:send'
+          description: Optional capability required to invoke this operation
+        streaming:
+          type: boolean
+          default: false
+          description: Whether this operation returns AsyncIterableIterator
+        description:
+          type: string
+          example: 'Send a message to a topic'
+          description: Human-readable description of the operation
+
+    OperationMetadata:
+      type: object
+      required:
+        - operation
+        - domain
+        - method
+        - version
+        - streaming
+      properties:
+        operation:
+          type: string
+          example: 'chat:sendMessage'
+          description: Full operation name (domain:method)
+        domain:
+          type: string
+          example: 'chat'
+        method:
+          type: string
+          example: 'sendMessage'
+        version:
+          type: string
+          example: '1.0.0'
+        streaming:
+          type: boolean
+          default: false
+        requiredCapability:
+          type: string
+          example: 'chat:send'
+        description:
+          type: string
+          example: 'Send a message to a topic'
+
+    PlanContext:
+      type: object
+      required:
+        - auth
+        - requestId
+        - timestamp
+      properties:
+        auth:
+          $ref: '#/components/schemas/AuthContext'
+        requestId:
+          type: string
+          example: 'req-abc123'
+          description: Unique request identifier for tracing
+        timestamp:
+          type: integer
+          format: int64
+          example: 1699564800000
+          description: Unix timestamp (milliseconds) when request was received
+        metadata:
+          type: object
+          additionalProperties: true
+          description: Transport-specific metadata (optional)
+
+    AuthContext:
+      type: object
+      required:
+        - userId
+        - sessionId
+        - capabilities
+      properties:
+        userId:
+          type: string
+          example: 'sha256:abc123...'
+          description: SHA256IdHash<Person> of authenticated user
+        sessionId:
+          type: string
+          example: 'sess-xyz789'
+          description: Session identifier
+        capabilities:
+          type: array
+          items:
+            type: string
+          example: ['chat:send', 'chat:read', 'admin:*']
+          description: List of capabilities granted to this user/session
+
+    ErrorResponse:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+          example: 'TOPIC_NOT_FOUND'
+          description: Machine-readable error code
+        message:
+          type: string
+          example: 'Topic not found: topic-123'
+          description: Human-readable error message
+        details:
+          type: object
+          additionalProperties: true
+          description: Additional error context (dev mode only)
+        stack:
+          type: string
+          description: Stack trace (dev mode only)
+
+    OperationMetrics:
+      type: object
+      required:
+        - operation
+        - count
+        - successCount
+        - failureCount
+        - totalTime
+        - avgTime
+        - minTime
+        - maxTime
+        - p50
+        - p95
+        - p99
+        - lastInvocation
+      properties:
+        operation:
+          type: string
+          example: 'chat:sendMessage'
+        count:
+          type: integer
+          example: 1500
+          description: Total invocations
+        successCount:
+          type: integer
+          example: 1475
+        failureCount:
+          type: integer
+          example: 25
+        totalTime:
+          type: number
+          format: double
+          example: 45000.5
+          description: Total execution time in milliseconds
+        avgTime:
+          type: number
+          format: double
+          example: 30.0
+          description: Average time per invocation (ms)
+        minTime:
+          type: number
+          format: double
+          example: 5.2
+        maxTime:
+          type: number
+          format: double
+          example: 250.8
+        p50:
+          type: number
+          format: double
+          example: 25.0
+          description: Median latency (ms)
+        p95:
+          type: number
+          format: double
+          example: 60.5
+          description: 95th percentile latency (ms)
+        p99:
+          type: number
+          format: double
+          example: 120.3
+          description: 99th percentile latency (ms)
+        lastInvocation:
+          type: integer
+          format: int64
+          example: 1699564800000
+          description: Timestamp of last invocation (ms)

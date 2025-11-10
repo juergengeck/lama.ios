@@ -1,0 +1,181 @@
+# Xcode Project Schema (project.pbxproj)
+# Purpose: Define key structure and rename targets for Xcode project files
+# Used by: lama/ios/lama.xcodeproj/project.pbxproj (after rename)
+
+type: OpenStep property list
+format: ASCII property list (do not edit as XML)
+encoding: UTF-8
+complexity: High - contains UUIDs, references, build settings
+
+critical_warning: |
+  project.pbxproj files are extremely fragile. Incorrect edits can corrupt the entire project.
+  ALWAYS backup before editing. PREFER using Xcode IDE for renames when possible.
+  This schema documents key rename points, not full structure.
+
+structure:
+  objects:
+    description: Dictionary of all project objects keyed by UUID
+    types:
+      - PBXProject (root project)
+      - PBXNativeTarget (build targets like "lama", "lama-tvOS")
+      - PBXGroup (folder groups)
+      - PBXFileReference (individual files)
+      - PBXBuildConfiguration (Debug/Release configs)
+      - XCConfigurationList (build configuration sets)
+      - PBXBuildPhase (compile sources, link binaries, etc.)
+
+  rootObject:
+    description: UUID reference to main PBXProject object
+
+renameTargets:
+  # 1. Project Name
+  PBXProject:
+    attributes:
+      - key: name
+        oldValue: "uvcone"
+        newValue: "lama"
+        location: "objects.<uuid>.name"
+
+  # 2. Native Targets
+  PBXNativeTarget:
+    count: multiple (app, tests, extensions, etc.)
+    attributes:
+      - key: name
+        oldValues: ["uvcone", "uvcone-tvOS", "uvconeTests"]
+        newValues: ["lama", "lama-tvOS", "lamaTests"]
+        location: "objects.<uuid>.name"
+      - key: productName
+        oldValue: "uvcone"
+        newValue: "lama"
+        location: "objects.<uuid>.productName"
+
+  # 3. Build Settings (per configuration)
+  XCBuildConfiguration:
+    buildSettings:
+      PRODUCT_NAME:
+        oldValue: "uvcone"
+        newValue: "lama"
+        applies_to: All configurations (Debug, Release, etc.)
+
+      PRODUCT_BUNDLE_IDENTIFIER:
+        oldValue: "com.uvc.*" or "com.uvcone.*"
+        newValue: "one.lama.app"
+        applies_to: All configurations
+        validation: Must match Info.plist CFBundleIdentifier
+
+      INFOPLIST_FILE:
+        oldValue: "uvcone/Info.plist"
+        newValue: "lama/Info.plist"
+        applies_to: Main app target
+        note: Path changes when target directory renamed
+
+      CODE_SIGN_ENTITLEMENTS:
+        oldValue: "uvcone/uvcone.entitlements"
+        newValue: "lama/lama.entitlements"
+        note: If entitlements file exists and contains "uvc" in path
+
+      # Other build settings generally unchanged during rename
+
+  # 4. File References
+  PBXFileReference:
+    targets:
+      - Info.plist location: path changes from "uvcone/Info.plist" to "lama/Info.plist"
+      - Entitlements file: path changes if present
+      - Any file references with "uvc" in path attribute
+
+  # 5. Group References
+  PBXGroup:
+    targets:
+      - Main app group: name and path from "uvcone" to "lama"
+      - Products group: product names update to reference "lama"
+
+editingProcess:
+  step1_backup:
+    - Copy project.pbxproj to project.pbxproj.backup
+    - Commit current state to git
+
+  step2_close_xcode:
+    - Close Xcode completely (prevents file conflicts)
+
+  step3_search_replace:
+    method: Text editor with search-replace
+    replacements:
+      - search: "uvcone"
+        replace: "lama"
+        case_sensitive: true
+        whole_word: false
+        note: Replace in PRODUCT_NAME, target names, paths
+      - search: "\"name\" = uvcone;"
+        replace: "\"name\" = lama;"
+        note: Target and project name declarations
+      - search: "productName = uvcone;"
+        replace: "productName = lama;"
+        note: Product name in target
+      - search: "PRODUCT_BUNDLE_IDENTIFIER = com.uvc"
+        replace: "PRODUCT_BUNDLE_IDENTIFIER = one.lama.app"
+        note: Update bundle identifier
+      - search: "uvcone/Info.plist"
+        replace: "lama/Info.plist"
+        note: Info.plist path reference
+
+  step4_validate:
+    - Verify file is still valid OpenStep plist (check syntax)
+    - Open in Xcode and verify no errors
+    - Check that all targets are visible and correctly named
+
+  step5_regenerate_schemes:
+    method: Xcode IDE
+    - Open renamed project in Xcode
+    - Manage Schemes (Cmd+Shift+,)
+    - Verify/rename schemes to match new target names
+
+alternativeMethod_xcode_ide:
+  description: Safer but more manual approach
+  steps:
+    - Open project in Xcode
+    - Select project in navigator
+    - Select each target individually
+    - Rename target in Build Settings (PRODUCT_NAME, PRODUCT_BUNDLE_IDENTIFIER)
+    - Rename target itself (slow double-click on target name)
+    - Xcode automatically updates internal references
+    - Manage Schemes to rename schemes
+
+workspaceRename:
+  file: "uvcone.xcworkspace → lama.xcworkspace"
+  method: File system rename (Xcode closed)
+  contents:
+    - contents.xcworkspacedata (XML file with project references)
+    - Update FileRef location if it references project by name
+    - Usually just "group:uvcone.xcodeproj" → "group:lama.xcodeproj"
+
+schemeRename:
+  location: "uvcone.xcodeproj/xcshareddata/xcschemes/"
+  files: "uvcone.xcscheme → lama.xcscheme"
+  method:
+    - Rename scheme file
+    - Update internal BuildAction/TestAction references to new target names
+    - Or use Xcode Manage Schemes UI (safer)
+
+validationChecklist:
+  - ✓ Project opens in Xcode without errors
+  - ✓ All targets visible with correct names ("lama", "lamaTests", etc.)
+  - ✓ Build Settings show PRODUCT_NAME = "lama"
+  - ✓ Build Settings show PRODUCT_BUNDLE_IDENTIFIER = "one.lama.app"
+  - ✓ Info.plist path resolves correctly
+  - ✓ Schemes are renamed and functional
+  - ✓ Project builds successfully
+  - ✓ No "uvc" or "uvcone" references in build settings
+  - ✓ Product name in derived data is "lama"
+
+criticalFiles:
+  - project.pbxproj: Main project file (THIS FILE)
+  - xcshareddata/xcschemes/*.xcscheme: Build schemes
+  - xcuserdata: User-specific data (can be regenerated, often in .gitignore)
+
+safetyNotes:
+  - NEVER edit project.pbxproj while Xcode is open
+  - ALWAYS backup before manual editing
+  - PREFER Xcode IDE for complex renames (targets, schemes)
+  - VERIFY project opens and builds after any manual edits
+  - If corrupted, restore from backup and use Xcode IDE instead
+  - UUID references are stable (don't change), only string values change

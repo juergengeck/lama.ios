@@ -1,0 +1,126 @@
+# Expo Configuration Schema (app.json / app.config.js)
+# Purpose: Define structure for Expo app configuration
+# Used by: lama/app.json and lama/app.config.js
+
+type: object
+required:
+  - expo
+
+properties:
+  expo:
+    type: object
+    required:
+      - name
+      - slug
+      - version
+      - ios
+      - android
+
+    properties:
+      name:
+        type: string
+        description: User-facing app name (displayed in UI)
+        examples:
+          - "Lama"
+        renameTarget: "Lama"  # Change from "UVC" or "uvc"
+
+      slug:
+        type: string
+        description: URL-safe identifier (must match package.json name)
+        pattern: ^[a-z][a-z0-9-]*$
+        examples:
+          - "lama"
+        renameTarget: "lama"  # Change from "uvc"
+
+      version:
+        type: string
+        description: App version (unchanged during rename)
+        pattern: ^\d+\.\d+\.\d+$
+
+      scheme:
+        type: string
+        description: Deep linking URL scheme
+        examples:
+          - "lama"
+        renameTarget: "lama"  # Check if currently "uvc"
+
+      ios:
+        type: object
+        required:
+          - bundleIdentifier
+        properties:
+          bundleIdentifier:
+            type: string
+            description: iOS bundle identifier (reverse domain notation)
+            pattern: ^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$
+            examples:
+              - "one.lama.app"
+            renameTarget: "one.lama.app"  # Change from com.uvc.* or similar
+
+          supportsTablet:
+            type: boolean
+
+          infoPlist:
+            type: object
+            description: Additional Info.plist keys
+            additionalProperties: true
+
+      android:
+        type: object
+        required:
+          - package
+        properties:
+          package:
+            type: string
+            description: Android package name (must match iOS bundle pattern)
+            pattern: ^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$
+            examples:
+              - "one.lama.app"
+            renameTarget: "one.lama.app"  # Change from com.uvc.* or similar
+
+          adaptiveIcon:
+            type: object
+            description: Android adaptive icon configuration
+
+      plugins:
+        type: array
+        description: Expo config plugins
+        items:
+          oneOf:
+            - type: string
+            - type: array
+              items:
+                - type: string  # Plugin name
+                - type: object  # Plugin options
+
+      extra:
+        type: object
+        description: Custom configuration accessible via Constants.expoConfig.extra
+        additionalProperties: true
+        renameChecks:
+          - Check for any "uvc" references in custom fields
+
+validationRules:
+  - expo.slug must equal package.json name field
+  - expo.ios.bundleIdentifier and expo.android.package should match (same identity)
+  - expo.name should match lama.browser and lama.electron display names
+  - expo.scheme must be unique (not conflict with other installed apps)
+  - No "uvc" or "UVC" in any string field
+
+renameChecklist:
+  - ✓ Update expo.name to "Lama"
+  - ✓ Update expo.slug to "lama"
+  - ✓ Update expo.ios.bundleIdentifier to "one.lama.app"
+  - ✓ Update expo.android.package to "one.lama.app"
+  - ✓ Update expo.scheme to "lama" (if applicable)
+  - ✓ Check expo.extra for any "uvc" references
+  - ✓ Verify slug matches package.json name
+  - ✓ Verify iOS and Android identifiers match
+
+bundleIdentifierRules:
+  - Must use reverse domain notation (com.company.app)
+  - Must be lowercase
+  - Must not start with digit
+  - Segments separated by dots
+  - Apple Developer account must have this ID registered
+  - Provisioning profiles must match this ID

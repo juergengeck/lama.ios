@@ -1,0 +1,104 @@
+# Package Configuration Schema (package.json)
+# Purpose: Define structure and validation rules for npm package.json
+# Used by: lama/package.json
+
+type: object
+required:
+  - name
+  - dependencies
+  - scripts
+
+properties:
+  name:
+    type: string
+    description: Package name used by npm
+    pattern: ^[a-z][a-z0-9-]*$
+    examples:
+      - "lama"
+    renameTarget: "lama"  # Change from "uvc"
+
+  version:
+    type: string
+    description: Semantic version (unchanged during rename)
+    pattern: ^\d+\.\d+\.\d+$
+
+  main:
+    type: string
+    description: Entry point for the package
+    examples:
+      - "index.js"
+
+  scripts:
+    type: object
+    description: npm scripts for build/test/run commands
+    additionalProperties:
+      type: string
+    renameChecks:
+      - Check all script values for "uvc" references
+      - Update hardcoded paths containing "uvcone"
+
+  dependencies:
+    type: object
+    description: Runtime dependencies
+    additionalProperties:
+      type: string  # version, file path, or workspace reference
+    requiredDependencies:
+      - key: "llama.rn"
+        value: "file:./llama.rn"
+        description: Embedded native LLM module
+      - key: "chat.core"
+        value: ["file:../chat.core", "workspace:*"]
+        description: Shared chat functionality
+      - key: "lama.core"
+        value: ["file:../lama.core", "workspace:*"]
+        description: Shared core business logic
+    examples:
+      chat.core: "file:../chat.core"
+      lama.core: "file:../lama.core"
+      llama.rn: "file:./llama.rn"
+
+  devDependencies:
+    type: object
+    description: Development-only dependencies
+    additionalProperties:
+      type: string
+
+  private:
+    type: boolean
+    description: Prevents accidental npm publish
+    const: true
+
+  codegenConfig:
+    type: object
+    description: React Native codegen configuration
+    properties:
+      name:
+        type: string
+        renameTarget: "LamaSpecs"  # May need update from "AppSpecs"
+      type:
+        type: string
+        enum: ["modules"]
+      jsSrcsDir:
+        type: string
+
+  expo:
+    type: object
+    description: Expo-specific configuration (may be here or in app.json)
+    properties:
+      plugins:
+        type: array
+        description: Expo config plugins
+
+validationRules:
+  - name must match expo.slug in app.json
+  - dependencies must include chat.core and lama.core
+  - llama.rn must reference embedded module at ./llama.rn
+  - All file: dependencies must resolve to actual directories
+  - No "uvc" or "uvcone" references in any field
+
+renameChecklist:
+  - ✓ Update "name" field to "lama"
+  - ✓ Verify chat.core and lama.core dependencies exist
+  - ✓ Verify llama.rn dependency points to ./llama.rn
+  - ✓ Search all "scripts" values for "uvc" references
+  - ✓ Check codegenConfig.name if it references "uvc"

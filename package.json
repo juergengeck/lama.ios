@@ -1,0 +1,21 @@
+{
+  "name": "lama-tests",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "test": "node packages/one.models/node_modules/mocha/bin/mocha.js test/integration/**/*-test.js --timeout 60000 --exit",
+    "test:watch": "node packages/one.models/node_modules/mocha/bin/mocha.js test/integration/**/*-test.js --timeout 60000 --watch"
+  },
+  "dependencies": {
+    "@refinio/one.core": "file:./packages/one.core",
+    "@refinio/one.models": "file:./packages/one.models",
+    "@chat/core": "file:./chat.core",
+    "ws": "^8.14.2"
+  },
+  "devDependencies": {
+    "mocha": "^11.7.2",
+    "chai": "^5.1.2",
+    "@types/mocha": "^10.0.10",
+    "@types/chai": "^5.0.1"
+  }
+}

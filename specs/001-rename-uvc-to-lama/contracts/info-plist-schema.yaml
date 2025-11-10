@@ -1,0 +1,144 @@
+# iOS Info.plist Schema
+# Purpose: Define structure for iOS application metadata
+# Used by: lama/ios/lama/Info.plist (after directory rename)
+
+type: plist
+format: XML or binary property list
+required:
+  - CFBundleIdentifier
+  - CFBundleDisplayName
+  - CFBundleName
+  - CFBundleExecutable
+
+properties:
+  CFBundleIdentifier:
+    type: string
+    description: iOS bundle identifier (must match Xcode project setting)
+    pattern: ^[A-Za-z][A-Za-z0-9]*(\.[A-Za-z][A-Za-z0-9]*)+$
+    examples:
+      - "one.lama.app"
+    renameTarget: "one.lama.app"  # Change from com.uvc.* or uvcone variant
+    validation:
+      - Must match PRODUCT_BUNDLE_IDENTIFIER in Xcode project.pbxproj
+      - Must match expo.ios.bundleIdentifier in app.json
+
+  CFBundleDisplayName:
+    type: string
+    description: User-facing app name shown on home screen
+    maxLength: 30  # iOS limitation for home screen display
+    examples:
+      - "Lama"
+    renameTarget: "Lama"  # Change from "UVC" or "uvcone"
+    validation:
+      - Should match expo.name in app.json
+      - Displayed to users, must be brand-appropriate
+
+  CFBundleName:
+    type: string
+    description: Short bundle name (used internally by iOS)
+    maxLength: 16  # iOS recommendation
+    examples:
+      - "lama"
+    renameTarget: "lama"  # Change from "uvc" or "uvcone"
+
+  CFBundleExecutable:
+    type: string
+    description: Executable file name (must match Xcode target)
+    examples:
+      - "lama"
+    renameTarget: "lama"  # Change from "uvcone"
+    validation:
+      - Must match PRODUCT_NAME in Xcode project
+      - Must match actual executable filename
+
+  CFBundleVersion:
+    type: string
+    description: Build number (unchanged during rename)
+    pattern: ^\d+$
+
+  CFBundleShortVersionString:
+    type: string
+    description: User-visible version (unchanged during rename)
+    pattern: ^\d+\.\d+\.\d+$
+
+  CFBundlePackageType:
+    type: string
+    description: Bundle type
+    const: "APPL"  # Application
+
+  CFBundleInfoDictionaryVersion:
+    type: string
+    description: Info.plist format version
+    const: "6.0"
+
+  LSRequiresIPhoneOS:
+    type: boolean
+    description: Requires iOS
+    const: true
+
+  UILaunchStoryboardName:
+    type: string
+    description: Launch screen storyboard name
+    examples:
+      - "LaunchScreen"
+    renameChecks:
+      - Verify storyboard file exists
+      - Check if filename references "uvc"
+
+  UIRequiredDeviceCapabilities:
+    type: array
+    description: Required device features
+    items:
+      type: string
+      examples:
+        - "armv7"
+
+  UISupportedInterfaceOrientations:
+    type: array
+    description: Supported device orientations
+    items:
+      type: string
+      enum:
+        - "UIInterfaceOrientationPortrait"
+        - "UIInterfaceOrientationLandscapeLeft"
+        - "UIInterfaceOrientationLandscapeRight"
+
+  NSAppTransportSecurity:
+    type: dict
+    description: App Transport Security settings
+    properties:
+      NSAllowsArbitraryLoads:
+        type: boolean
+
+  # Additional keys may be present for permissions, etc.
+  additionalProperties: true
+
+validationRules:
+  - CFBundleIdentifier must match Xcode PRODUCT_BUNDLE_IDENTIFIER
+  - CFBundleIdentifier must match expo.ios.bundleIdentifier
+  - CFBundleDisplayName must match expo.name
+  - CFBundleExecutable must match PRODUCT_NAME and target name
+  - File must be valid plist format (use plutil -lint to validate)
+  - No "uvc" or "uvcone" in any string field
+
+renameChecklist:
+  - ✓ Update CFBundleIdentifier to "one.lama.app"
+  - ✓ Update CFBundleDisplayName to "Lama"
+  - ✓ Update CFBundleName to "lama"
+  - ✓ Update CFBundleExecutable to "lama"
+  - ✓ Check UILaunchStoryboardName for "uvc" references
+  - ✓ Verify file is valid plist: plutil -lint Info.plist
+  - ✓ Verify bundle ID matches Xcode project
+  - ✓ Verify display name matches Expo config
+
+editingGuidelines:
+  - Use plutil or Xcode Property List Editor (safer than text editor)
+  - Backup file before editing
+  - Validate after editing: plutil -lint Info.plist
+  - Use plutil -convert xml1 to convert to XML for easier editing
+  - Alternative: Edit in Xcode (Project → Target → Info tab)
+
+fileLocation:
+  beforeRename: lama/ios/uvcone/Info.plist
+  afterRename: lama/ios/lama/Info.plist
+  note: File location changes with target directory rename

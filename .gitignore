@@ -1,0 +1,49 @@
+# Node.js
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+dist/
+build/
+*.local
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+.env.test
+.env.production
+
+# Test coverage
+coverage/
+.nyc_output/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# OS
+Thumbs.db
+*.tmp
+
+# Logs
+logs/
+*.log
+
+# Build outputs
+out/
+.next/
+.cache/
+
+# Temporary test storage directories
+/tmp/test-group-chat-attestation-*/
+test-*.tmp/
+
+# ONE.core local databases
+OneDB/

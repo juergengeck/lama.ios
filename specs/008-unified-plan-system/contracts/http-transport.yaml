@@ -1,0 +1,397 @@
+openapi: 3.0.0
+info:
+  title: LAMA HTTP Transport API
+  description: |
+    HTTP transport implementation for the Unified Plan System.
+    Exposes registered plan operations as REST endpoints.
+
+    All operations follow the pattern: POST /api/:operation
+
+    Authentication is required via Bearer token in Authorization header.
+  version: 1.0.0
+  contact:
+    name: LAMA Team
+
+servers:
+  - url: http://localhost:3000
+    description: Local development server
+  - url: https://api.lama.example.com
+    description: Production server
+
+security:
+  - BearerAuth: []
+
+paths:
+  /api/{operation}:
+    post:
+      summary: Invoke a plan operation
+      description: |
+        Invokes any registered plan operation via the plan registry.
+
+        The operation parameter must be in domain:method format (e.g., chat:sendMessage).
+
+        Request and response schemas vary by operation - use GET /api/operations
+        to discover available operations and their schemas.
+      operationId: invokeOperation
+      parameters:
+        - name: operation
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-zA-Z]*:[a-z][a-zA-Z]*$'
+            example: 'chat:sendMessage'
+          description: Operation name in domain:method format
+        - name: X-Request-Id
+          in: header
+          required: false
+          schema:
+            type: string
+            example: 'req-abc123'
+          description: Optional request ID for tracing
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Request payload (validated against operation's Zod schema)
+            examples:
+              sendMessage:
+                summary: Send a message to a topic
+                value:
+                  topicId: 'sha256:abc123...'
+                  content: 'Hello, world!'
+                  attachments: []
+              exportHistory:
+                summary: Export chat history
+                value:
+                  topicId: 'sha256:abc123...'
+                  format: 'json'
+      responses:
+        '200':
+          description: Operation succeeded
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - success
+                  - result
+                properties:
+                  success:
+                    type: boolean
+                    enum: [true]
+                  result:
+                    type: object
+                    description: Response payload (validated against operation's Zod schema)
+              examples:
+                sendMessage:
+                  summary: Message sent successfully
+                  value:
+                    success: true
+                    result:
+                      messageId: 'sha256:msg123...'
+                      timestamp: 1699564800000
+                exportHistory:
+                  summary: History exported successfully
+                  value:
+                    success: true
+                    result:
+                      data: '...'
+                      filename: 'export-topic-123.json'
+        '400':
+          description: Bad request - validation error or operation error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                validationError:
+                  summary: Request validation failed
+                  value:
+                    success: false
+                    error:
+                      code: 'VALIDATION_ERROR'
+                      message: 'Invalid request: content is required'
+                      details:
+                        field: 'content'
+                        expected: 'string'
+                operationError:
+                  summary: Operation failed
+                  value:
+                    success: false
+                    error:
+                      code: 'TOPIC_NOT_FOUND'
+                      message: 'Topic not found: sha256:abc123...'
+        '401':
+          description: Unauthorized - missing or invalid authentication
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                missingToken:
+                  summary: No auth token provided
+                  value:
+                    success: false
+                    error:
+                      code: 'UNAUTHORIZED'
+                      message: 'Missing auth token'
+                invalidToken:
+                  summary: Invalid or expired token
+                  value:
+                    success: false
+                    error:
+                      code: 'INVALID_TOKEN'
+                      message: 'Invalid or expired token'
+        '403':
+          description: Forbidden - insufficient permissions
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                insufficientPermissions:
+                  summary: User lacks required capability
+                  value:
+                    success: false
+                    error:
+                      code: 'FORBIDDEN'
+                      message: 'Insufficient permissions for chat:sendMessage'
+                      details:
+                        required: 'chat:send'
+                        actual: ['chat:read']
+        '404':
+          description: Operation not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                unknownOperation:
+                  summary: Operation does not exist
+                  value:
+                    success: false
+                    error:
+                      code: 'UNKNOWN_OPERATION'
+                      message: 'Unknown operation: foo:bar'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                internalError:
+                  summary: Unexpected error occurred
+                  value:
+                    success: false
+                    error:
+                      code: 'INTERNAL_ERROR'
+                      message: 'An unexpected error occurred'
+
+  /api/operations:
+    get:
+      summary: List all registered operations
+      description: |
+        Returns metadata for all registered plan operations.
+
+        Useful for:
+        - API discovery
+        - Generating client SDKs
+        - Documentation
+        - CLI help/introspection
+      operationId: listOperations
+      security: []  # No auth required for introspection
+      responses:
+        '200':
+          description: List of operations
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/OperationMetadata'
+              example:
+                - operation: 'chat:sendMessage'
+                  domain: 'chat'
+                  method: 'sendMessage'
+                  version: '1.0.0'
+                  streaming: false
+                  requiredCapability: 'chat:send'
+                  description: 'Send a message to a topic'
+                - operation: 'chat:exportHistory'
+                  domain: 'chat'
+                  method: 'exportHistory'
+                  version: '1.0.0'
+                  streaming: false
+                  requiredCapability: 'chat:read'
+                  description: 'Export topic history in various formats'
+
+  /api/stream/{operation}:
+    get:
+      summary: Invoke a streaming operation (Server-Sent Events)
+      description: |
+        Invokes a streaming operation that returns AsyncIterableIterator.
+
+        Uses Server-Sent Events (SSE) for real-time streaming of response chunks.
+
+        Only operations with streaming: true support this endpoint.
+      operationId: invokeStreamingOperation
+      parameters:
+        - name: operation
+          in: path
+          required: true
+          schema:
+            type: string
+            pattern: '^[a-z][a-zA-Z]*:[a-z][a-zA-Z]*$'
+            example: 'ai:generateStream'
+          description: Streaming operation name
+      requestBody:
+        required: true
+        description: Request parameters as query string (for GET) or JSON body (for POST)
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '200':
+          description: Streaming response
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  Server-Sent Events stream.
+                  Each event contains JSON data with a chunk of the response.
+              example: |
+                data: {"content": "Hello"}
+
+                data: {"content": " world"}
+
+                data: {"content": "!"}
+
+        '400':
+          description: Bad request or operation does not support streaming
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          $ref: '#/paths/~1api~1{operation}/post/responses/401'
+        '403':
+          $ref: '#/paths/~1api~1{operation}/post/responses/403'
+        '404':
+          $ref: '#/paths/~1api~1{operation}/post/responses/404'
+
+  /health:
+    get:
+      summary: Health check endpoint
+      description: Returns server health status
+      operationId: healthCheck
+      security: []  # No auth required
+      responses:
+        '200':
+          description: Server is healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - status
+                  - timestamp
+                properties:
+                  status:
+                    type: string
+                    enum: ['ok']
+                  timestamp:
+                    type: integer
+                    format: int64
+                    description: Unix timestamp (milliseconds)
+                  version:
+                    type: string
+                    example: '1.0.0'
+              example:
+                status: 'ok'
+                timestamp: 1699564800000
+                version: '1.0.0'
+
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        JWT token obtained from authentication endpoint.
+
+        Include in Authorization header: Authorization: Bearer <token>
+
+  schemas:
+    ErrorResponse:
+      type: object
+      required:
+        - success
+        - error
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        error:
+          type: object
+          required:
+            - code
+            - message
+          properties:
+            code:
+              type: string
+              example: 'TOPIC_NOT_FOUND'
+              description: Machine-readable error code
+            message:
+              type: string
+              example: 'Topic not found: sha256:abc123...'
+              description: Human-readable error message
+            details:
+              type: object
+              additionalProperties: true
+              description: Additional error context (development mode only)
+            stack:
+              type: string
+              description: Stack trace (development mode only)
+
+    OperationMetadata:
+      type: object
+      required:
+        - operation
+        - domain
+        - method
+        - version
+        - streaming
+      properties:
+        operation:
+          type: string
+          example: 'chat:sendMessage'
+          description: Full operation name (domain:method)
+        domain:
+          type: string
+          example: 'chat'
+        method:
+          type: string
+          example: 'sendMessage'
+        version:
+          type: string
+          example: '1.0.0'
+          description: Semantic version
+        streaming:
+          type: boolean
+          default: false
+          description: Whether operation supports streaming
+        requiredCapability:
+          type: string
+          example: 'chat:send'
+          description: Capability required to invoke this operation
+        description:
+          type: string
+          example: 'Send a message to a topic'
+          description: Human-readable description
