@@ -3,7 +3,7 @@ import { Bot, User } from 'lucide-react'
 interface Participant {
   id: string
   name: string
-  isAI: boolean
+  isLLM: boolean
   color?: string
 }
 
@@ -47,11 +47,11 @@ export function ParticipantAvatars({
           title={participant.name}
           style={{
             marginLeft: index > 0 ? '-6px' : '0',
-            backgroundColor: participant.color || (participant.isAI ? 'hsl(var(--primary) / 0.2)' : 'hsl(var(--muted))'),
-            color: participant.color ? '#ffffff' : (participant.isAI ? 'hsl(var(--primary))' : 'hsl(var(--muted-foreground))')
+            backgroundColor: participant.color || (participant.isLLM ? 'hsl(var(--primary) / 0.2)' : 'hsl(var(--muted))'),
+            color: participant.color ? '#ffffff' : (participant.isLLM ? 'hsl(var(--primary))' : 'hsl(var(--muted-foreground))')
           }}
         >
-          {participant.isAI ? (
+          {participant.isLLM ? (
             <Bot className={iconSizes[size]} />
           ) : (
             <User className={iconSizes[size]} />

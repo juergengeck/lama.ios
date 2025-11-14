@@ -1,24 +1,60 @@
 import React, { useState, useEffect } from 'react'
-import { ChevronUp, ChevronDown, Sparkles, RefreshCw, Loader2 } from 'lucide-react'
+import { Sparkles, RefreshCw, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
-import type { Summary } from '../../types/topic-analysis.js'
+import type Summary from '@lama/core/one-ai/models/Summary.js'
+
+// Topic analysis types
+export interface GetSummaryOptions {
+  topicId: string
+  includeHistory?: boolean
+}
+
+export interface GetSummaryResult {
+  success: boolean
+  data?: {
+    current?: Summary
+    history?: Summary[]
+  }
+  error?: string
+}
+
+export interface AnalyzeMessagesOptions {
+  topicId: string
+  messages: Array<{
+    id: string
+    content: string
+    sender: string
+    timestamp: number
+  }>
+  forceReanalysis?: boolean
+}
+
+export interface AnalyzeMessagesResult {
+  success: boolean
+  data?: {
+    subjects?: string[]
+    keywords?: string[]
+  }
+  error?: string
+}
 
 interface ChatContextProps {
   topicId: string
   messages: any[]
-  messageCount: number
   className?: string
+  // Platform-agnostic callbacks
+  onGetSummary?: (options: GetSummaryOptions) => Promise<GetSummaryResult>
+  onAnalyzeMessages?: (options: AnalyzeMessagesOptions) => Promise<AnalyzeMessagesResult>
 }
 
 export const ChatContext: React.FC<ChatContextProps> = ({
   topicId,
   messages,
-  messageCount,
-  className = ''
+  className = '',
+  onGetSummary,
+  onAnalyzeMessages
 }) => {
-  const [expanded, setExpanded] = useState(false)
   const [summary, setSummary] = useState<Summary | null>(null)
   const [loading, setLoading] = useState(false)
   const [analyzing, setAnalyzing] = useState(false)
@@ -92,11 +128,11 @@ export const ChatContext: React.FC<ChatContextProps> = ({
   }, [topicId, hasAIParticipant])
 
   const loadSummary = async () => {
-    if (!hasAIParticipant) return
+    if (!hasAIParticipant || !onGetSummary) return
 
     setLoading(true)
     try {
-      const response = await window.electronAPI.invoke('topicAnalysis:getSummary', {
+      const response = await onGetSummary({
         topicId,
         includeHistory: false
       })
@@ -112,11 +148,16 @@ export const ChatContext: React.FC<ChatContextProps> = ({
   }
 
   const handleAnalyze = async () => {
+    if (!onAnalyzeMessages) {
+      console.warn('[ChatContext] onAnalyzeMessages callback not provided')
+      return
+    }
+
     console.log('[ChatContext] Generate Summary button clicked!')
     setAnalyzing(true)
     try {
       console.log('[ChatContext] Calling analyzeMessages with:', { topicId, messageCount: messages.length })
-      const response = await window.electronAPI.invoke('topicAnalysis:analyzeMessages', {
+      const response = await onAnalyzeMessages({
         topicId,
         messages: messages.map(m => ({
           id: m.id,
@@ -186,12 +227,7 @@ export const ChatContext: React.FC<ChatContextProps> = ({
                 {/* Version and Update Info */}
                 <div className="flex items-center gap-2 mt-3 pt-2 border-t text-xs text-muted-foreground/70">
                   <span className="font-mono">v{summary.version}</span>
-                  {summary.generatedAt ? (
-                    <>
-                      <span>•</span>
-                      <span>{new Date(summary.generatedAt).toLocaleDateString()}</span>
-                    </>
-                  ) : summary.updatedAt && (
+                  {summary.updatedAt && (
                     <>
                       <span>•</span>
                       <span>{new Date(summary.updatedAt).toLocaleDateString()}</span>
@@ -217,7 +253,7 @@ export const ChatContext: React.FC<ChatContextProps> = ({
                       </Badge>
                     ))}
                     {summary.subjects.length > 8 && (
-                      <Badge variant="ghost" className="text-xs">
+                      <Badge variant="secondary" className="text-xs">
                         +{summary.subjects.length - 8} more
                       </Badge>
                     )}

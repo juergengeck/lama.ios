@@ -127,7 +127,7 @@ export const SubjectItem: React.FC<SubjectItemProps> = ({
                 >
                   {/* Individual subject keywords */}
                   <div className="flex flex-wrap gap-1 mb-2">
-                    {subject.keywordCombination.split('+').map((kw, kwIdx) => (
+                    {subject.keywordCombination.split('+').map((kw: string, kwIdx: number) => (
                       <Badge key={kwIdx} variant="secondary" className="text-xs">
                         {kw}
                       </Badge>

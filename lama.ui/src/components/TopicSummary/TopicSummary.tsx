@@ -5,12 +5,17 @@
 
 import React, { useState, useEffect } from 'react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card.js';
-import { Badge } from '../ui/badge.js';
 import { Button } from '../ui/button.js';
 import { RefreshCw, History, ChevronDown, ChevronUp, Loader2, Sparkles } from 'lucide-react';
 import { KeywordCloud } from './KeywordCloud.js';
 import { KeywordDetailPanel } from '../KeywordDetail/KeywordDetailPanel.js';
-import type { Summary, GetSummaryResponse } from '../../types/topic-analysis.js';
+import type { Summary } from '../../types/topic-analysis.js';
+import type {
+  GetSummaryOptions,
+  GetSummaryResult,
+  AnalyzeMessagesOptions,
+  AnalyzeMessagesResult
+} from '../chat/ChatContext.js';
 
 interface Message {
   id?: string;
@@ -26,13 +31,18 @@ interface TopicSummaryProps {
   onRefresh?: () => void;
   className?: string;
   messages?: Message[];
+  // Platform-agnostic callbacks (reused from ChatContext)
+  onGetSummary?: (options: GetSummaryOptions) => Promise<GetSummaryResult>;
+  onAnalyzeMessages?: (options: AnalyzeMessagesOptions) => Promise<AnalyzeMessagesResult>;
 }
 
 export const TopicSummary: React.FC<TopicSummaryProps> = ({
   topicId,
   onRefresh,
   className = '',
-  messages = []
+  messages = [],
+  onGetSummary,
+  onAnalyzeMessages
 }) => {
   const [summary, setSummary] = useState<Summary | null>(null);
   const [history, setHistory] = useState<Summary[]>([]);
@@ -40,7 +50,7 @@ export const TopicSummary: React.FC<TopicSummaryProps> = ({
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
-  const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
+  const [_selectedVersion, setSelectedVersion] = useState<number | null>(null);
   const [hasAnalyzed, setHasAnalyzed] = useState(false);
 
   // Keyword detail panel state
@@ -58,19 +68,20 @@ export const TopicSummary: React.FC<TopicSummaryProps> = ({
   }, [topicId, messages.length]);
 
   const loadSummary = async (version?: number) => {
+    if (!onGetSummary) {
+      console.warn('[TopicSummary] onGetSummary callback not provided');
+      return;
+    }
+
     console.log('[TopicSummary] 📚 Loading summary for topic:', topicId, version ? `(version ${version})` : '(current)');
     setLoading(true);
     setError(null);
 
     try {
-      const response: GetSummaryResponse = await window.electronAPI.invoke(
-        'topicAnalysis:getSummary',
-        {
-          topicId,
-          version,
-          includeHistory: showHistory
-        }
-      );
+      const response = await onGetSummary({
+        topicId,
+        includeHistory: showHistory
+      });
 
       if (response.success && response.data) {
         console.log('[TopicSummary] ✅ Summary loaded:', {
@@ -96,24 +107,26 @@ export const TopicSummary: React.FC<TopicSummaryProps> = ({
   };
 
   const analyzeMessages = async (forceReanalysis: boolean = false) => {
+    if (!onAnalyzeMessages) {
+      console.warn('[TopicSummary] onAnalyzeMessages callback not provided');
+      return;
+    }
+
     console.log('[TopicSummary] 🤖 Analyzing messages for topic:', topicId);
     setAnalyzing(true);
     setError(null);
 
     try {
-      const response = await window.electronAPI.invoke(
-        'topicAnalysis:analyzeMessages',
-        {
-          topicId,
-          messages: messages.map(m => ({
-            id: m.id,
-            content: m.content || m.text,
-            sender: m.sender || m.author,
-            timestamp: m.timestamp || Date.now()
-          })),
-          forceReanalysis
-        }
-      );
+      const response = await onAnalyzeMessages({
+        topicId,
+        messages: messages.map(m => ({
+          id: m.id || '',
+          content: m.content || m.text || '',
+          sender: m.sender || m.author || '',
+          timestamp: typeof m.timestamp === 'number' ? m.timestamp : Date.now()
+        })),
+        forceReanalysis
+      });
 
       if (response.success) {
         console.log('[TopicSummary] ✅ Analysis complete:', {

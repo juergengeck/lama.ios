@@ -180,7 +180,7 @@ export const AccessControlList: React.FC<AccessControlListProps> = ({
                   Users ({users.length})
                 </span>
               </div>
-              {users.map(user => (
+              {users.map((user: { id: string; name: string }) => (
                 <AccessControlItem
                   key={user.id}
                   principalName={user.name}
@@ -202,7 +202,7 @@ export const AccessControlList: React.FC<AccessControlListProps> = ({
                   Groups ({groups.length})
                 </span>
               </div>
-              {groups.map(group => (
+              {groups.map((group: { id: string; name: string }) => (
                 <AccessControlItem
                   key={group.id}
                   principalName={group.name}

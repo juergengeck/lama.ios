@@ -10,12 +10,25 @@ import { Button } from '../ui/button.js';
 import { Merge, Archive, MessageSquare, Clock } from 'lucide-react';
 import type { Subject, GetSubjectsResponse } from '../../types/topic-analysis.js';
 
+// Subject loading types
+export interface GetSubjectsOptions {
+  topicId: string;
+  includeArchived?: boolean;
+}
+
+export interface SubjectsUpdatedCallback {
+  (handler: (data: { topicId: string }) => void): () => void; // Returns unsubscribe function
+}
+
 interface SubjectListProps {
   topicId: string;
   onSubjectClick?: (subject: Subject) => void;
   onMergeSubjects?: (subject1: string, subject2: string) => void;
   showArchived?: boolean;
   className?: string;
+  // Platform-agnostic callbacks
+  onGetSubjects?: (options: GetSubjectsOptions) => Promise<GetSubjectsResponse>;
+  onSubscribeToUpdates?: SubjectsUpdatedCallback;
 }
 
 export const SubjectList: React.FC<SubjectListProps> = ({
@@ -23,7 +36,9 @@ export const SubjectList: React.FC<SubjectListProps> = ({
   onSubjectClick,
   onMergeSubjects,
   showArchived = false,
-  className = ''
+  className = '',
+  onGetSubjects,
+  onSubscribeToUpdates
 }) => {
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [loading, setLoading] = useState(false);
@@ -37,7 +52,7 @@ export const SubjectList: React.FC<SubjectListProps> = ({
 
   // Listen for subject update events from backend
   useEffect(() => {
-    if (!topicId || !window.electronAPI) return;
+    if (!topicId || !onSubscribeToUpdates) return;
 
     const handleSubjectsUpdated = (data: any) => {
       if (data.topicId === topicId) {
@@ -47,31 +62,33 @@ export const SubjectList: React.FC<SubjectListProps> = ({
       }
     };
 
-    const unsub = window.electronAPI.on('subjects:updated', handleSubjectsUpdated);
+    const unsub = onSubscribeToUpdates(handleSubjectsUpdated);
     return () => {
       if (unsub) unsub();
     };
-  }, [topicId]);
+  }, [topicId, onSubscribeToUpdates]);
 
   const loadSubjects = async () => {
+    if (!onGetSubjects) {
+      console.warn('[SubjectList] onGetSubjects callback not provided');
+      return;
+    }
+
     console.log('[SubjectList] 🔍 Loading subjects for topic:', topicId, showArchived ? '(including archived)' : '');
     setLoading(true);
     setError(null);
 
     try {
-      const response: GetSubjectsResponse = await window.electronAPI.invoke(
-        'topicAnalysis:getSubjects',
-        {
-          topicId,
-          includeArchived: showArchived
-        }
-      );
+      const response: GetSubjectsResponse = await onGetSubjects({
+        topicId,
+        includeArchived: showArchived
+      });
 
       if (response.success && response.data) {
         console.log('[SubjectList] ✅ Subjects loaded:', {
           count: response.data.subjects.length,
-          active: response.data.subjects.filter(s => !s.archived).length,
-          archived: response.data.subjects.filter(s => s.archived).length
+          active: response.data.subjects.filter((s: any) => !s.archived).length,
+          archived: response.data.subjects.filter((s: any) => s.archived).length
         });
         setSubjects(response.data.subjects);
       } else {
@@ -211,7 +228,7 @@ export const SubjectList: React.FC<SubjectListProps> = ({
               {/* Subject Keywords */}
               <div className="flex items-start justify-between mb-2">
                 <div className="flex flex-wrap gap-1">
-                  {subject.keywords.map((keyword, idx) => (
+                  {subject.keywords.map((keyword: string, idx: number) => (
                     <Badge key={idx} variant="default" className="text-xs">
                       {keyword}
                     </Badge>
@@ -221,6 +238,13 @@ export const SubjectList: React.FC<SubjectListProps> = ({
                   <Archive className="w-4 h-4 text-gray-400" />
                 )}
               </div>
+
+              {/* Subject Description */}
+              {subject.description && (
+                <div className="mb-2 text-sm text-gray-600">
+                  {subject.description}
+                </div>
+              )}
 
               {/* Subject Metadata */}
               <div className="flex items-center gap-4 text-xs text-gray-500">

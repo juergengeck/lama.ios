@@ -12,9 +12,52 @@ import {
 interface Subject {
   id: string
   name: string
+  description?: string
   keywords: string[]
   messageCount: number
   timestamp: number
+}
+
+// Export types
+export interface ExportFileOptions {
+  content: string
+  filename: string
+  filters?: Array<{ name: string; extensions: string[] }>
+}
+
+export interface ExportFileResult {
+  success: boolean
+  canceled?: boolean
+  error?: string
+  filePath?: string
+}
+
+export interface GetMessagesOptions {
+  conversationId: string
+  limit?: number
+}
+
+export interface GetMessagesResult {
+  success: boolean
+  data?: any[]
+  messages?: any[]
+  error?: string
+}
+
+export interface ExportHTMLOptions {
+  topicId: string
+  format: string
+  options?: {
+    includeSignatures?: boolean
+    includeAttachments?: boolean
+    styleTheme?: string
+  }
+}
+
+export interface ExportHTMLResult {
+  success: boolean
+  html?: string
+  error?: string
 }
 
 interface ChatHeaderProps {
@@ -28,6 +71,10 @@ interface ChatHeaderProps {
   onAddUsers?: () => void
   conversationId?: string
   className?: string
+  // Platform-agnostic callbacks
+  onGetMessages?: (options: GetMessagesOptions) => Promise<GetMessagesResult>
+  onExportFile?: (options: ExportFileOptions) => Promise<ExportFileResult>
+  onExportHTML?: (options: ExportHTMLOptions) => Promise<ExportHTMLResult>
 }
 
 export const ChatHeader: React.FC<ChatHeaderProps> = ({
@@ -39,8 +86,11 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
   onToggleSummary,
   showSummary = false,
   onAddUsers,
-  conversationId,
-  className = ''
+  conversationId: _conversationId,
+  className = '',
+  onGetMessages,
+  onExportFile,
+  onExportHTML
 }) => {
   console.log('[ChatHeader] Rendering with:', { conversationName, subjects: subjects?.length || 0, hasAI, messageCount })
 
@@ -112,7 +162,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
               <span>{messageCount} messages</span>
               <span>•</span>
               <span className="font-medium text-foreground/80">
-                {subjects[0]?.name || subjects[0]?.id || 'Subject'}
+                {subjects[0]?.description || subjects[0]?.name || subjects[0]?.id || 'Subject'}
               </span>
             </div>
           )}
@@ -144,17 +194,22 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 </DropdownMenuItem>
               )}
               <DropdownMenuItem onClick={async () => {
+                if (!onGetMessages || !onExportFile) {
+                  console.warn('[ChatHeader] Export callbacks not provided');
+                  return;
+                }
+
                 try {
                   console.log('[ChatHeader] Export Chat clicked for conversation:', conversationName);
 
                   // The conversation ID might be different from display name
                   // Common IDs are 'default' for the main chat
-                  const conversationId = conversationName === 'Chat' || conversationName === 'General Chat' ? 'default' : conversationName;
-                  console.log('[ChatHeader] Using conversation ID:', conversationId);
+                  const convId = conversationName === 'Chat' || conversationName === 'General Chat' ? 'default' : conversationName;
+                  console.log('[ChatHeader] Using conversation ID:', convId);
 
                   // Get all messages for this conversation
-                  const messages = await window.electronAPI.invoke('chat:getMessages', {
-                    conversationId: conversationId,
+                  const messages = await onGetMessages({
+                    conversationId: convId,
                     limit: 1000
                   });
 
@@ -173,8 +228,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
 
                     console.log('[ChatHeader] Markdown generated, length:', markdown.length);
 
-                    // Export using IPC
-                    const result = await window.electronAPI.invoke('export:file', {
+                    // Export using callback
+                    const result = await onExportFile({
                       content: markdown,
                       filename: `chat-${conversationName}-${Date.now()}.md`,
                       filters: [
@@ -201,15 +256,20 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 }
               }}>Export Chat (Markdown)</DropdownMenuItem>
               <DropdownMenuItem onClick={async () => {
+                if (!onExportHTML || !onExportFile) {
+                  console.warn('[ChatHeader] HTML export callbacks not provided');
+                  return;
+                }
+
                 try {
                   console.log('[ChatHeader] Export HTML with Microdata clicked for conversation:', conversationName);
 
-                  const conversationId = conversationName === 'Chat' || conversationName === 'General Chat' ? 'default' : conversationName;
-                  console.log('[ChatHeader] Using conversation ID:', conversationId);
+                  const convId = conversationName === 'Chat' || conversationName === 'General Chat' ? 'default' : conversationName;
+                  console.log('[ChatHeader] Using conversation ID:', convId);
 
-                  // Export using the new HTML with microdata handler
-                  const result = await window.electronAPI.invoke('export:htmlWithMicrodata', {
-                    topicId: conversationId,
+                  // Export using the HTML callback
+                  const result = await onExportHTML({
+                    topicId: convId,
                     format: 'html-microdata',
                     options: {
                       includeSignatures: true,
@@ -221,8 +281,8 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                   console.log('[ChatHeader] HTML export result:', result);
 
                   if (result.success && result.html) {
-                    // Save the HTML using the existing export:file handler
-                    const saveResult = await window.electronAPI.invoke('export:file', {
+                    // Save the HTML using the file export callback
+                    const saveResult = await onExportFile({
                       content: result.html,
                       filename: `conversation-${conversationName}-${Date.now()}.html`,
                       filters: [
@@ -252,23 +312,19 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
         </div>
       </div>
 
-      {/* Subjects Bar with Horizontal Scroll */}
+      {/* Keywords Bar with Horizontal Scroll */}
       {subjects && subjects.length > 0 && (() => {
-        // Deduplicate subjects by name - keep the most recent version
-        const uniqueSubjects = subjects.reduce((acc, subject) => {
-          const name = subject.id || subject.name || 'Subject';
-          const existing = acc.find(s => (s.id || s.name) === name);
-          if (!existing) {
-            acc.push(subject);
-          } else {
-            // Keep the one with the most recent timestamp
-            if (subject.timestamp > existing.timestamp) {
-              const index = acc.indexOf(existing);
-              acc[index] = subject;
-            }
+        // Collect all unique keywords from all subjects
+        const allKeywords = subjects.reduce((acc, subject) => {
+          if (subject.keywords) {
+            subject.keywords.forEach(keyword => {
+              if (!acc.some(k => k.keyword === keyword)) {
+                acc.push({ keyword, subject });
+              }
+            });
           }
           return acc;
-        }, [] as Subject[]);
+        }, [] as Array<{ keyword: string; subject: Subject }>);
 
         return (
           <div className="px-4 pb-3 relative">
@@ -285,7 +341,7 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                 </Button>
               )}
 
-              {/* Subjects Container with Gradient Overlay */}
+              {/* Keywords Container with Gradient Overlay */}
               <div className="relative flex-1 overflow-hidden">
                 {/* Left Gradient Fade */}
                 {showLeftChevron && (
@@ -294,30 +350,27 @@ export const ChatHeader: React.FC<ChatHeaderProps> = ({
                   />
                 )}
 
-                {/* Scrollable Subjects Container */}
+                {/* Scrollable Keywords Container */}
                 <div
                   ref={scrollContainerRef}
                   className="flex gap-2 overflow-x-auto scrollbar-none scroll-smooth"
                   onScroll={checkScrollPosition}
                   style={{
                     scrollbarWidth: 'none',
-                    msOverflowStyle: 'none',
-                    WebkitScrollbar: { display: 'none' }
-                  }}
+                    msOverflowStyle: 'none'
+                  } as React.CSSProperties}
                 >
-                  {uniqueSubjects.map((subject, idx) => {
-                    const keywordCount = subject.keywords?.length || 0;
-                    const keywordPreview = subject.keywords?.slice(0, 3).join(', ') || '';
-                    const subjectName = subject.id || subject.name || 'Subject';
+                  {allKeywords.map(({ keyword, subject }, idx) => {
+                    const subjectName = subject.description || subject.name || subject.id || 'Subject';
                     return (
                       <Badge
                         key={idx}
                         variant="secondary"
                         className="cursor-pointer hover:bg-secondary/80 transition-colors text-xs whitespace-nowrap flex-shrink-0"
                         onClick={() => onSubjectClick?.(subject)}
-                        title={`${subjectName}\n${keywordCount} keywords: ${keywordPreview}${keywordCount > 3 ? '...' : ''}`}
+                        title={`${keyword}\nFrom: ${subjectName}`}
                       >
-                        {subjectName}
+                        {keyword}
                       </Badge>
                     );
                   })}

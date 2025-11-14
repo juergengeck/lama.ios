@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Badge } from '../ui/badge.js';
 import type { Keyword } from '../../types/topic-analysis.js';
 
@@ -10,12 +10,28 @@ interface Message {
   timestamp?: number | string;
 }
 
+// Keyword retrieval types
+export interface GetKeywordsOptions {
+  topicId: string;
+  limit?: number;
+}
+
+export interface GetKeywordsResult {
+  success: boolean;
+  data?: {
+    keywords: Keyword[];
+  };
+  error?: string;
+}
+
 interface KeywordDisplayProps {
   topicId: string;
   messages: Message[];
+  // Platform-agnostic callback
+  onGetKeywords?: (options: GetKeywordsOptions) => Promise<GetKeywordsResult>;
 }
 
-export function KeywordDisplay({ topicId, messages }: KeywordDisplayProps) {
+export function KeywordDisplay({ topicId, messages, onGetKeywords }: KeywordDisplayProps) {
   const [keywords, setKeywords] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
 
@@ -27,21 +43,22 @@ export function KeywordDisplay({ topicId, messages }: KeywordDisplayProps) {
     }
 
     const loadKeywords = async () => {
+      if (!onGetKeywords) {
+        console.warn('[KeywordDisplay] onGetKeywords callback not provided');
+        return;
+      }
+
       setLoading(true);
       try {
-        // Get already-extracted keywords from storage
-        const result = await window.electronAPI.invoke(
-          'topicAnalysis:getKeywords',
-          {
-            topicId,
-            limit: 12
-          }
-        );
+        const result = await onGetKeywords({
+          topicId,
+          limit: 12
+        });
 
-        if (result.success && result.data.keywords) {
-          // Extract just the keyword terms
+        if (result.success && result.data?.keywords) {
+          // Extract just the keyword terms, filtering out undefined
           const keywords = result.data.keywords as Keyword[];
-          const keywordTerms = keywords.map((k) => k.term);
+          const keywordTerms = keywords.map((k) => k.term).filter((term): term is string => term !== undefined);
           setKeywords(keywordTerms);
         }
       } catch (error) {

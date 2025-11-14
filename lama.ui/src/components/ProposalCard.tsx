@@ -35,7 +35,7 @@ export const ProposalCard: React.FC<ProposalCardProps> = ({
         {/* Keywords (scrollable) */}
         <div className="flex-1 overflow-x-auto no-scrollbar">
           <div className="flex gap-1">
-            {proposal.matchedKeywords.map((keyword, index) => (
+            {proposal.matchedKeywords.map((keyword: string, index: number) => (
               <span
                 key={index}
                 className="inline-block px-2 py-1 text-xs bg-blue-100 dark:bg-blue-800 text-blue-700 dark:text-blue-200 rounded whitespace-nowrap"

@@ -61,7 +61,7 @@ export function useProposals({
 
       try {
         console.log('[useProposals] Fetching proposals for topic:', topicId, 'currentSubjects:', currentSubjects);
-        const ipcResponse: any = await window.electronAPI.invoke(
+        const ipcResponse: any = await window.electronAPI?.invoke(
           'proposals:getForTopic',
           {
             topicId,
@@ -131,7 +131,7 @@ export function useProposals({
   const dismissProposal = useCallback(
     async (proposalId: string, pastSubjectIdHash: string) => {
       try {
-        const response: DismissProposalResponse = await window.electronAPI.invoke(
+        const response: DismissProposalResponse = await window.electronAPI?.invoke(
           'proposals:dismiss',
           {
             proposalId,
@@ -170,7 +170,7 @@ export function useProposals({
       includeMessages = false
     ): Promise<ShareProposalResponse> => {
       try {
-        const response: ShareProposalResponse = await window.electronAPI.invoke(
+        const response: ShareProposalResponse = await window.electronAPI?.invoke(
           'proposals:share',
           {
             proposalId,

@@ -12,16 +12,30 @@ export interface MessageVersion extends EnhancedMessageData {
   hash?: string;
 }
 
+// Message history types
+export interface GetMessageHistoryOptions {
+  messageId: string;
+}
+
+export interface GetMessageHistoryResult {
+  success: boolean;
+  data?: MessageVersion[];
+  error?: string;
+}
+
 export interface MessageHistoryProps {
   messageId: string;
   onClose: () => void;
   theme?: 'light' | 'dark';
+  // Platform-agnostic callback
+  onGetMessageHistory?: (options: GetMessageHistoryOptions) => Promise<GetMessageHistoryResult>;
 }
 
 export const MessageHistory: React.FC<MessageHistoryProps> = ({
   messageId,
   onClose,
-  theme = 'dark'
+  theme = 'dark',
+  onGetMessageHistory
 }) => {
   const [versions, setVersions] = useState<MessageVersion[]>([]);
   const [loading, setLoading] = useState(true);
@@ -33,12 +47,18 @@ export const MessageHistory: React.FC<MessageHistoryProps> = ({
   }, [messageId]);
 
   const loadVersionHistory = async () => {
+    if (!onGetMessageHistory) {
+      console.warn('[MessageHistory] onGetMessageHistory callback not provided');
+      setError('Message history not available');
+      setLoading(false);
+      return;
+    }
+
     try {
       setLoading(true);
       setError(null);
 
-      // Call IPC to get version history
-      const result = await window.electronAPI.invoke('chat:getMessageHistory', { messageId });
+      const result = await onGetMessageHistory({ messageId });
 
       if (result.success && result.data) {
         setVersions(result.data);

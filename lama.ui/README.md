@@ -17,15 +17,30 @@ This package contains platform-agnostic React components that are shared between
    - 100% platform-agnostic
    - No state, only styling
 
-2. **Presentational Components** (`components/*`)
-   - MessageView, ParticipantAvatars, ProposalCard
-   - Receive data via props
-   - No platform-specific logic
-
-3. **Chat Components** (`components/chat/*`)
+2. **Chat Components** (`components/chat/*`)
    - ChatHeader, MessageBubble, MessageInput
    - Context-aware but platform-agnostic
    - Use ChatContext for state management
+
+3. **Journal Components** (`components/journal/*`)
+   - ConversationCard, ConversationList, ChatExport
+   - Conversation and journal entry management
+   - Export functionality
+
+4. **Device Components** (`components/device/*`)
+   - UnifiedDevicesView, AssemblySupplyView
+   - AuditTrailView, ChainOfTrustView
+   - Device and supply chain management
+
+5. **Settings Components** (`components/settings/*`)
+   - LLMSettings, ModelOnboarding, OllamaCorsHelp
+   - Configuration and onboarding flows
+   - AI model and system settings
+
+6. **Presentational Components** (`components/*`)
+   - MessageView, ParticipantAvatars, ProposalCard
+   - Receive data via props
+   - No platform-specific logic
 
 ## Usage
 
@@ -143,6 +158,9 @@ lama.ui/
 │   ├── components/
 │   │   ├── ui/              # shadcn/ui primitives
 │   │   ├── chat/            # Chat-specific components
+│   │   ├── journal/         # Journal/conversation components
+│   │   ├── device/          # Device and supply chain components
+│   │   ├── settings/        # Settings and configuration components
 │   │   ├── KeywordDetail/   # Keyword detail panel
 │   │   ├── TopicSummary/    # Topic summary components
 │   │   └── *.tsx            # Presentational components

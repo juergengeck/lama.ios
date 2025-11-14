@@ -13,6 +13,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import './EnhancedMessageInput.css';
+import { LLMErrorRecovery, type LLMErrorContext } from './LLMErrorRecovery';
 
 // Web-compatible interfaces
 export interface EnhancedAttachment {
@@ -34,11 +35,18 @@ export interface HashtagSuggestion {
 
 export interface EnhancedMessageInputProps {
   onSendMessage: (text: string, attachments?: EnhancedAttachment[]) => Promise<void>;
+  onStopStreaming?: () => void;
   onHashtagClick?: (hashtag: string) => void;
+  onTextChange?: (text: string) => void; // NEW: Callback for real-time input tracking
+  onRetryMessage?: () => void; // Retry last failed message
+  onSwitchModel?: (newModelId: string) => void; // Switch to different LLM model
   placeholder?: string;
   disabled?: boolean;
   theme?: 'light' | 'dark';
   conversationId?: string; // Used to detect conversation changes for auto-focus
+  isStreaming?: boolean; // Show stop button when streaming
+  initialText?: string; // Pre-fill input with text
+  availableModels?: Array<{ id: string; name: string }>; // For model switching
 }
 
 // Subject hashtag extractor (simplified web version)
@@ -141,128 +149,35 @@ class WebHashtagSuggester {
   }
 }
 
-// Attachment preview component
-const AttachmentPreview: React.FC<{
-  attachment: EnhancedAttachment;
-  onRemove: () => void;
-  onEditSubjects: () => void;
-}> = ({ attachment, onRemove, onEditSubjects }) => {
-  
-  const getFileIcon = (type: string) => {
-    switch (type) {
-      case 'image': return '🖼️';
-      case 'video': return '🎥';
-      case 'audio': return '🎵';
-      case 'document': return '📄';
-      default: return '📎';
-    }
-  };
-  
-  return (
-    <div className="attachment-preview">
-      <div className="attachment-thumbnail">
-        {attachment.thumbnail ? (
-          <img src={attachment.thumbnail} alt={attachment.file.name} />
-        ) : (
-          <div className="attachment-icon">
-            {getFileIcon(attachment.type)}
-          </div>
-        )}
-        {attachment.processing && (
-          <div className="processing-overlay">
-            <div className="spinner"></div>
-          </div>
-        )}
-      </div>
-      
-      <div className="attachment-info">
-        <div className="attachment-name">{attachment.file.name}</div>
-        
-        <div className="attachment-subjects">
-          {attachment.subjects.slice(0, 3).map((subject, index) => (
-            <span key={index} className="subject-tag">
-              #{subject}
-            </span>
-          ))}
-          {attachment.subjects.length > 3 && (
-            <span className="more-subjects">+{attachment.subjects.length - 3}</span>
-          )}
-        </div>
-        
-        <div className="attachment-trust">
-          Trust Level: {attachment.trustLevel}
-        </div>
-      </div>
-      
-      <div className="attachment-actions">
-        <button 
-          onClick={onEditSubjects}
-          className="action-button edit-button"
-          title="Edit subjects"
-        >
-          ✏️
-        </button>
-        <button 
-          onClick={onRemove}
-          className="action-button remove-button"
-          title="Remove attachment"
-        >
-          ✕
-        </button>
-      </div>
-    </div>
-  );
-};
-
-// Hashtag suggestions panel
-const HashtagSuggestionsPanel: React.FC<{
-  suggestions: HashtagSuggestion[];
-  onSelectHashtag: (hashtag: string) => void;
-  visible: boolean;
-}> = ({ suggestions, onSelectHashtag, visible }) => {
-  
-  if (!visible || suggestions.length === 0) return null;
-  
-  return (
-    <div className="hashtag-suggestions-panel">
-      <div className="suggestions-title">Suggested hashtags:</div>
-      <div className="suggestions-container">
-        {suggestions.map((suggestion, index) => (
-          <button
-            key={index}
-            className="suggestion-chip"
-            onClick={() => onSelectHashtag(suggestion.hashtag)}
-            title={suggestion.description}
-          >
-            {suggestion.hashtag}
-            {suggestion.confidence > 0.8 && <span className="high-confidence">⭐</span>}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
-};
 
 // Main enhanced message input component
 export const EnhancedMessageInput: React.FC<EnhancedMessageInputProps> = ({
   onSendMessage,
-  onHashtagClick,
+  onStopStreaming,
+  onTextChange,
+  onRetryMessage,
+  onSwitchModel,
   placeholder = "Type a message...",
   disabled = false,
   theme = 'light',
-  conversationId
+  conversationId,
+  isStreaming = false,
+  initialText = '',
+  availableModels = []
 }) => {
-  const [messageText, setMessageText] = useState('');
+  const [messageText, setMessageText] = useState(initialText);
   const [attachments, setAttachments] = useState<EnhancedAttachment[]>([]);
-  
+
   // Log attachments whenever they change
   useEffect(() => {
     // Attachments state updated
   }, [attachments]);
-  const [hashtagSuggestions, setHashtagSuggestions] = useState<HashtagSuggestion[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
   const [isDragOver, setIsDragOver] = useState(false);
+  const [llmError, setLlmError] = useState<LLMErrorContext | null>(null);
+  const [lastFailedMessage, setLastFailedMessage] = useState<{ text: string; attachments: EnhancedAttachment[] } | null>(null);
+  const [_hashtagSuggestions, setHashtagSuggestions] = useState<HashtagSuggestion[]>([]);
+  const [_showSuggestions, setShowSuggestions] = useState(false);
   
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -276,9 +191,28 @@ export const EnhancedMessageInput: React.FC<EnhancedMessageInputProps> = ({
     }
   }, [conversationId, disabled]);
 
+  // Update message text when initialText changes
+  useEffect(() => {
+    if (initialText) {
+      setMessageText(initialText);
+      // Auto-resize textarea to fit content - use requestAnimationFrame to ensure DOM is updated
+      requestAnimationFrame(() => {
+        if (textareaRef.current) {
+          textareaRef.current.style.height = 'auto';
+          textareaRef.current.style.height = `${textareaRef.current.scrollHeight}px`;
+        }
+      });
+    }
+  }, [initialText]);
+
   // Handle text input changes and hashtag detection
   const handleTextChange = useCallback(async (text: string) => {
     setMessageText(text);
+
+    // Notify parent component of text change (for real-time proposals)
+    if (onTextChange) {
+      onTextChange(text);
+    }
     
     // Auto-resize textarea
     if (textareaRef.current) {
@@ -307,15 +241,8 @@ export const EnhancedMessageInput: React.FC<EnhancedMessageInputProps> = ({
     } else {
       setShowSuggestions(false);
     }
-  }, [hashtagSuggester]);
+  }, [hashtagSuggester, onTextChange]);
   
-  // Select hashtag from suggestions
-  const selectHashtag = useCallback((hashtag: string) => {
-    const newText = messageText.replace(/#[\w-]*$/, hashtag + ' ');
-    setMessageText(newText);
-    setShowSuggestions(false);
-    textareaRef.current?.focus();
-  }, [messageText]);
   
   // Handle file selection
   const handleFileSelection = useCallback(async (files: FileList | null) => {
@@ -421,18 +348,6 @@ export const EnhancedMessageInput: React.FC<EnhancedMessageInputProps> = ({
     setAttachments(prev => prev.filter(a => a.id !== attachmentId));
   }, []);
   
-  // Edit attachment subjects
-  const editAttachmentSubjects = useCallback((attachmentId: string) => {
-    // TODO: Show subject editing modal
-    const newSubjects = prompt('Enter subjects (space-separated):');
-    if (newSubjects) {
-      setAttachments(prev => prev.map(a => 
-        a.id === attachmentId 
-          ? { ...a, subjects: newSubjects.split(' ').filter(s => s.trim()) }
-          : a
-      ));
-    }
-  }, []);
   
   // Send message
   const handleSend = useCallback(async () => {
@@ -466,7 +381,17 @@ export const EnhancedMessageInput: React.FC<EnhancedMessageInputProps> = ({
       }
     } catch (error) {
       console.error('[EnhancedMessageInput] Send failed:', error);
-      alert('Failed to send message: ' + (error instanceof Error ? error.message : 'Unknown error'));
+
+      // Check if error has LLM error context
+      if ((error as any).llmErrorContext) {
+        const errorContext = (error as any).llmErrorContext as LLMErrorContext;
+        setLlmError(errorContext);
+        setLastFailedMessage({ text: textToSend, attachments: attachmentsToSend });
+        console.log('[EnhancedMessageInput] LLM error detected:', errorContext.healthStatus, errorContext.isRetryable);
+      } else {
+        // Fallback for non-LLM errors
+        alert('Failed to send message: ' + (error instanceof Error ? error.message : 'Unknown error'));
+      }
     } finally {
       setIsUploading(false);
     }
@@ -483,16 +408,67 @@ export const EnhancedMessageInput: React.FC<EnhancedMessageInputProps> = ({
   }, [handleSend]);
   
   const canSend = (messageText.trim().length > 0 || attachments.length > 0) && !isUploading;
-  
+
   return (
     <div className={`enhanced-message-input ${theme} ${isDragOver ? 'drag-over' : ''}`}>
-      {/* Hashtag suggestions */}
+      {/* Error recovery UI */}
+      {llmError && lastFailedMessage && (
+        <LLMErrorRecovery
+          errorContext={llmError}
+          onRetry={() => {
+            console.log('[EnhancedMessageInput] Retry requested');
+            setLlmError(null);
+            if (onRetryMessage) {
+              onRetryMessage();
+            } else {
+              // Retry sending the same message
+              onSendMessage(lastFailedMessage.text, lastFailedMessage.attachments)
+                .then(() => {
+                  setLastFailedMessage(null);
+                  console.log('[EnhancedMessageInput] Retry succeeded');
+                })
+                .catch(err => {
+                  console.error('[EnhancedMessageInput] Retry failed:', err);
+                  // Error will be caught by handleSend's error handler
+                });
+            }
+          }}
+          onSwitchModel={(newModelId) => {
+            console.log('[EnhancedMessageInput] Switch model requested:', newModelId);
+            setLlmError(null);
+            if (onSwitchModel) {
+              onSwitchModel(newModelId);
+            }
+            // Optionally retry message with new model after a brief delay
+            if (lastFailedMessage) {
+              setTimeout(() => {
+                onSendMessage(lastFailedMessage.text, lastFailedMessage.attachments)
+                  .then(() => {
+                    setLastFailedMessage(null);
+                    console.log('[EnhancedMessageInput] Message sent with new model');
+                  })
+                  .catch(err => {
+                    console.error('[EnhancedMessageInput] Send with new model failed:', err);
+                  });
+              }, 500);
+            }
+          }}
+          onDismiss={() => {
+            console.log('[EnhancedMessageInput] Error dismissed');
+            setLlmError(null);
+            setLastFailedMessage(null);
+          }}
+          availableModels={availableModels}
+        />
+      )}
+      {/* Hashtag suggestions - DISABLED (unused feature, regression)
       <HashtagSuggestionsPanel
         suggestions={hashtagSuggestions}
         onSelectHashtag={selectHashtag}
         visible={showSuggestions}
       />
-      
+      */}
+
       {/* Attachment previews */}
       {attachments.length > 0 && (
         <div style={{
@@ -564,7 +540,7 @@ export const EnhancedMessageInput: React.FC<EnhancedMessageInputProps> = ({
         >
           📎
         </button>
-        
+
         <input
           ref={fileInputRef}
           type="file"
@@ -577,28 +553,60 @@ export const EnhancedMessageInput: React.FC<EnhancedMessageInputProps> = ({
           }}
           accept="image/*,video/*,audio/*,.pdf,.doc,.docx,.txt"
         />
-        
-        {/* Text input */}
-        <textarea
-          ref={textareaRef}
-          className="message-textarea"
-          value={messageText}
-          onChange={(e) => handleTextChange(e.target.value)}
-          onKeyDown={handleKeyDown}
-          placeholder={placeholder}
-          disabled={disabled || isUploading}
-          rows={1}
-        />
-        
-        {/* Send button */}
-        <button
-          className={`send-button ${canSend ? 'active' : ''}`}
-          onClick={handleSend}
-          disabled={!canSend}
-          title="Send message"
-        >
-          {isUploading ? '⏳' : '➤'}
-        </button>
+
+        {/* Text input container with clear button */}
+        <div className="relative flex-1">
+          <textarea
+            ref={textareaRef}
+            className="message-textarea"
+            value={messageText}
+            onChange={(e) => handleTextChange(e.target.value)}
+            onKeyDown={handleKeyDown}
+            placeholder={placeholder}
+            disabled={disabled || isUploading}
+            rows={1}
+          />
+          {/* Clear button - integrated into the textarea */}
+          {messageText && !disabled && !isUploading && (
+            <button
+              onClick={() => {
+                setMessageText('');
+                if (textareaRef.current) {
+                  textareaRef.current.style.height = 'auto';
+                  textareaRef.current.focus();
+                }
+              }}
+              className="clear-text-button"
+              title="Clear text"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M4 4l8 8M12 4l-8 8" strokeLinecap="round"/>
+              </svg>
+            </button>
+          )}
+        </div>
+
+        {/* Send or Stop button */}
+        {isStreaming ? (
+          <button
+            className="send-button stop-button"
+            onClick={onStopStreaming}
+            title="Stop streaming"
+          >
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor">
+              <rect x="3" y="3" width="10" height="10" rx="1"/>
+            </svg>
+          </button>
+        ) : (
+          <button
+            className={`send-button ${canSend ? 'active' : ''}`}
+            onClick={handleSend}
+            disabled={!canSend}
+            title="Send message"
+          >
+            {isUploading ? '⏳' : '➤'}
+          </button>
+        )}
       </div>
       
       {isDragOver && (

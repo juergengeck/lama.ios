@@ -8,20 +8,24 @@ import { Card, CardContent, CardHeader, CardTitle } from '../ui/card.js';
 import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
 import { GitBranch, Clock, ChevronRight, Eye, EyeOff, FileText } from 'lucide-react';
-import type { Summary, GetSummaryResponse } from '../../types/topic-analysis.js';
+import type { Summary } from '../../types/topic-analysis.js';
+import type { GetSummaryOptions, GetSummaryResult } from '../chat/ChatContext.js';
 
 interface SummaryHistoryProps {
   topicId: string;
   currentVersion?: number;
   onVersionSelect?: (version: number) => void;
   className?: string;
+  // Platform-agnostic callback (reused from ChatContext)
+  onGetSummary?: (options: GetSummaryOptions) => Promise<GetSummaryResult>;
 }
 
 export const SummaryHistory: React.FC<SummaryHistoryProps> = ({
   topicId,
   currentVersion,
   onVersionSelect,
-  className = ''
+  className = '',
+  onGetSummary
 }) => {
   const [history, setHistory] = useState<Summary[]>([]);
   const [loading, setLoading] = useState(false);
@@ -35,17 +39,19 @@ export const SummaryHistory: React.FC<SummaryHistoryProps> = ({
   }, [topicId]);
 
   const loadHistory = async () => {
+    if (!onGetSummary) {
+      console.warn('[SummaryHistory] onGetSummary callback not provided');
+      return;
+    }
+
     setLoading(true);
     setError(null);
 
     try {
-      const response: GetSummaryResponse = await window.electronAPI.invoke(
-        'topicAnalysis:getSummary',
-        {
-          topicId,
-          includeHistory: true
-        }
-      );
+      const response = await onGetSummary({
+        topicId,
+        includeHistory: true
+      });
 
       if (response.success && response.data) {
         setHistory(response.data.history || []);
@@ -253,7 +259,7 @@ export const SummaryHistory: React.FC<SummaryHistoryProps> = ({
 
       <CardContent className="pt-0">
         <div className="space-y-3">
-          {history.map((summary, index) => {
+          {history.map((summary) => {
             const isExpanded = expandedVersions.has(summary.version);
             const isCurrent = summary.version === currentVersion;
             const isSelected = compareVersions.includes(summary.version);

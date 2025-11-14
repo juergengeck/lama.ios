@@ -6,9 +6,10 @@
 
 import React from 'react';
 import { Badge } from '../ui/badge.js';
+import type { Keyword } from '@/types/topic-analysis';
 
 interface KeywordLineProps {
-  keywords: string[];
+  keywords: (string | Keyword)[];
   maxLines?: number;
   className?: string;
 }
@@ -38,7 +39,7 @@ export const KeywordLine: React.FC<KeywordLineProps> = ({
               key={index}
               variant="secondary"
               className="flex-shrink-0 text-sm font-medium text-gray-700 bg-white border border-gray-200 hover:bg-gray-100"
-              title={typeof keyword === 'object' && keyword.subjects?.length > 0 ? `Subjects: ${keyword.subjects.length}` : undefined}
+              title={typeof keyword === 'object' && keyword.subjects?.length ? `Subjects: ${keyword.subjects.length}` : undefined}
             >
               {keywordText}
             </Badge>

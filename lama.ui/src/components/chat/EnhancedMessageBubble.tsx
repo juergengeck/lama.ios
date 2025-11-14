@@ -5,7 +5,7 @@
  * Web-compatible version for LAMA desktop integration.
  */
 
-import React, { useState, useCallback, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { Copy, ThumbsUp, ThumbsDown, Check } from 'lucide-react';
@@ -95,7 +95,7 @@ const TrustLevelIndicator: React.FC<{
   trustLevel: number;
   compact?: boolean;
   theme?: 'light' | 'dark';
-}> = ({ trustLevel, compact = false, theme = 'dark' }) => {
+}> = ({ trustLevel, compact = false }) => {
   
   const getTrustInfo = (level: number) => {
     switch (level) {
@@ -130,7 +130,7 @@ const TrustLevelIndicator: React.FC<{
 
 // Attachment view component
 const AttachmentView: React.FC<{
-  attachment: EnhancedMessageData['attachments'][0];
+  attachment: NonNullable<EnhancedMessageData['attachments']>[0];
   onAttachmentClick?: (attachmentId: string) => void;
   onDownloadAttachment?: (attachmentId: string) => void;
   onHashtagClick?: (hashtag: string) => void;
@@ -225,7 +225,7 @@ const AttachmentView: React.FC<{
           {/* Tags overlay at bottom left */}
           {attachment.subjects.length > 0 && (
             <div className="tags-overlay">
-              {attachment.subjects.slice(0, 3).map((subject, index) => (
+              {attachment.subjects.slice(0, 3).map((subject: string, index: number) => (
                 <span 
                   key={index}
                   className="overlay-tag"
@@ -281,7 +281,7 @@ const AttachmentView: React.FC<{
             <div className="detail-row">
               <span className="detail-label">Tags:</span>
               <div className="attachment-subjects">
-                {attachment.subjects.map((subject, index) => (
+                {attachment.subjects.map((subject: string, index: number) => (
                   <SubjectHashtagChip
                     key={index}
                     hashtag={subject}
@@ -338,36 +338,6 @@ const AttachmentView: React.FC<{
   );
 };
 
-// Message text parser that highlights hashtags
-const MessageTextWithHashtags: React.FC<{
-  text: string;
-  onHashtagClick?: (hashtag: string) => void;
-  theme?: 'light' | 'dark';
-}> = ({ text, onHashtagClick, theme = 'dark' }) => {
-  
-  // Split text by hashtags and render with clickable hashtag spans
-  const renderTextWithHashtags = () => {
-    const hashtagRegex = /(#[\w-]+)/g;
-    const parts = text.split(hashtagRegex);
-    
-    return parts.map((part, index) => {
-      if (part.match(hashtagRegex)) {
-        return (
-          <span
-            key={index}
-            className={`inline-hashtag ${theme} ${onHashtagClick ? 'clickable' : ''}`}
-            onClick={() => onHashtagClick?.(part.slice(1))}
-          >
-            {part}
-          </span>
-        );
-      }
-      return <span key={index}>{part}</span>;
-    });
-  };
-  
-  return <div className="message-text">{renderTextWithHashtags()}</div>;
-};
 
 // Main enhanced message bubble component
 export const EnhancedMessageBubble: React.FC<EnhancedMessageBubbleProps> = ({
@@ -382,7 +352,6 @@ export const EnhancedMessageBubble: React.FC<EnhancedMessageBubbleProps> = ({
   const [copied, setCopied] = useState(false);
   const [liked, setLiked] = useState(false);
   const [disliked, setDisliked] = useState(false);
-  const [showActions, setShowActions] = useState(false);
 
   // Memoize markdown rendering to avoid re-parsing on every chunk during streaming
   const renderedMarkdown = useMemo(() => {
@@ -472,26 +441,6 @@ export const EnhancedMessageBubble: React.FC<EnhancedMessageBubbleProps> = ({
     } else {
       console.log('[EnhancedMessageBubble] No subjects to record feedback for');
     }
-  };
-
-  const [showFullTimestamp, setShowFullTimestamp] = useState(false);
-  
-  const formatTimestamp = (date: Date, full: boolean = false) => {
-    if (full) {
-      return date.toLocaleString();
-    }
-
-    const now = new Date();
-    const diff = now.getTime() - date.getTime();
-    const minutes = Math.floor(diff / 60000);
-    const hours = Math.floor(diff / 3600000);
-    const days = Math.floor(diff / 86400000);
-
-    if (minutes < 1) return 'now';
-    if (minutes < 60) return `${minutes}m`;
-    if (hours < 24) return `${hours}h`;
-    if (days < 7) return `${days}d`;
-    return date.toLocaleDateString();
   };
 
   // Check if message contains tables or code blocks (for wide layout)

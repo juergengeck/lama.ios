@@ -92,7 +92,7 @@ export const WordCloudSettings: React.FC<WordCloudSettingsProps> = ({ className 
                 min="5"
                 max="100"
                 value={localSettings.maxWordsPerSubject}
-                onChange={(e) => setLocalSettings(prev => ({
+                onChange={(e) => setLocalSettings((prev: any) => ({
                   ...prev,
                   maxWordsPerSubject: parseInt(e.target.value) || 20
                 }))}
@@ -107,7 +107,7 @@ export const WordCloudSettings: React.FC<WordCloudSettingsProps> = ({ className 
                 min="1"
                 max="10"
                 value={localSettings.minWordFrequency}
-                onChange={(e) => setLocalSettings(prev => ({
+                onChange={(e) => setLocalSettings((prev: any) => ({
                   ...prev,
                   minWordFrequency: parseInt(e.target.value) || 2
                 }))}
@@ -124,7 +124,7 @@ export const WordCloudSettings: React.FC<WordCloudSettingsProps> = ({ className 
               max="1"
               step="0.1"
               value={localSettings.relatedWordThreshold}
-              onChange={(e) => setLocalSettings(prev => ({
+              onChange={(e) => setLocalSettings((prev: any) => ({
                 ...prev,
                 relatedWordThreshold: parseFloat(e.target.value) || 0.3
               }))}
@@ -138,7 +138,7 @@ export const WordCloudSettings: React.FC<WordCloudSettingsProps> = ({ className 
             <Checkbox
               id="summaryKeywords"
               checked={localSettings.showSummaryKeywords}
-              onCheckedChange={(checked) => setLocalSettings(prev => ({
+              onCheckedChange={(checked) => setLocalSettings((prev: any) => ({
                 ...prev,
                 showSummaryKeywords: checked
               }))}
@@ -161,7 +161,7 @@ export const WordCloudSettings: React.FC<WordCloudSettingsProps> = ({ className 
                 max="2"
                 step="0.1"
                 value={localSettings.fontScaleMin}
-                onChange={(e) => setLocalSettings(prev => ({
+                onChange={(e) => setLocalSettings((prev: any) => ({
                   ...prev,
                   fontScaleMin: parseFloat(e.target.value) || 0.8
                 }))}
@@ -177,7 +177,7 @@ export const WordCloudSettings: React.FC<WordCloudSettingsProps> = ({ className 
                 max="5"
                 step="0.1"
                 value={localSettings.fontScaleMax}
-                onChange={(e) => setLocalSettings(prev => ({
+                onChange={(e) => setLocalSettings((prev: any) => ({
                   ...prev,
                   fontScaleMax: parseFloat(e.target.value) || 2.5
                 }))}
@@ -191,7 +191,7 @@ export const WordCloudSettings: React.FC<WordCloudSettingsProps> = ({ className 
               <select
                 id="colorScheme"
                 value={localSettings.colorScheme}
-                onChange={(e) => setLocalSettings(prev => ({
+                onChange={(e) => setLocalSettings((prev: any) => ({
                   ...prev,
                   colorScheme: e.target.value
                 }))}
@@ -211,7 +211,7 @@ export const WordCloudSettings: React.FC<WordCloudSettingsProps> = ({ className 
               <select
                 id="layoutDensity"
                 value={localSettings.layoutDensity}
-                onChange={(e) => setLocalSettings(prev => ({
+                onChange={(e) => setLocalSettings((prev: any) => ({
                   ...prev,
                   layoutDensity: e.target.value
                 }))}

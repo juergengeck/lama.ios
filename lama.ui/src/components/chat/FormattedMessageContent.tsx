@@ -38,7 +38,7 @@ interface FormattedMessageContentProps {
 
 // Custom components for ReactMarkdown
 const MarkdownComponents = {
-  code({ className, children, ...props }) {
+  code({ className, children, ...props }: { className?: string; children?: React.ReactNode }) {
     // Check if this is inline code by looking for the presence of a pre parent
     // In react-markdown v10+, inline is determined by context, not a prop
     const match = /language-(\w+)/.exec(className || '');
@@ -91,7 +91,7 @@ const MarkdownComponents = {
       </code>
     );
   },
-  a({ href, children, ...props }) {
+  a({ href, children, ...props }: { href?: string; children?: React.ReactNode }) {
     if (href?.startsWith('sha256:')) {
       return (
         <a
@@ -112,16 +112,16 @@ const MarkdownComponents = {
     );
   },
   // Add support for strikethrough, tables, and other GFM features
-  pre({ children, ...props }) {
+  pre({ children, ...props }: { children?: React.ReactNode }) {
     return <pre {...props}>{children}</pre>;
   },
-  table({ children, ...props }) {
+  table({ children, ...props }: { children?: React.ReactNode }) {
     return <table className="markdown-table" {...props}>{children}</table>;
   },
-  strong({ children, ...props }) {
+  strong({ children, ...props }: { children?: React.ReactNode }) {
     return <strong {...props}>{children}</strong>;
   },
-  em({ children, ...props }) {
+  em({ children, ...props }: { children?: React.ReactNode }) {
     return <em {...props}>{children}</em>;
   }
 };
@@ -156,13 +156,14 @@ export const FormattedMessageContent: React.FC<FormattedMessageContentProps> = (
         // Use ReactMarkdown with proper components
         try {
           return (
-            <ReactMarkdown
-              remarkPlugins={[remarkGfm]}
-              components={MarkdownComponents}
-              className="markdown-content"
-            >
-              {text || ''}
-            </ReactMarkdown>
+            <div className="markdown-content">
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={MarkdownComponents}
+              >
+                {text || ''}
+              </ReactMarkdown>
+            </div>
           );
         } catch (error) {
           console.error('[FormattedMessageContent] Error rendering markdown:', error);

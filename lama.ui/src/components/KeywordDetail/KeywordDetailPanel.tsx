@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../ui/card.js';
+import { Card, CardContent, CardHeader, CardTitle } from '../ui/card.js';
 import { Button } from '../ui/button.js';
 import { Badge } from '../ui/badge.js';
 import { X, RefreshCw, Loader2, Tag } from 'lucide-react';
@@ -19,6 +19,19 @@ import type {
   AllPrincipals
 } from '../../types/keyword-detail.js';
 
+// Access control types
+export interface UpdateKeywordAccessStateOptions {
+  keyword: string;
+  principalId: string;
+  principalType: PrincipalType;
+  state: AccessStateValue;
+}
+
+export interface UpdateKeywordAccessStateResult {
+  success: boolean;
+  error?: string;
+}
+
 interface KeywordDetailPanelProps {
   keyword: string;
   topicId?: string;
@@ -26,6 +39,8 @@ interface KeywordDetailPanelProps {
   onTopicClick?: (topicId: string) => void;
   allPrincipals?: AllPrincipals;
   className?: string;
+  // Platform-agnostic callback
+  onUpdateKeywordAccessState?: (options: UpdateKeywordAccessStateOptions) => Promise<UpdateKeywordAccessStateResult>;
 }
 
 export const KeywordDetailPanel: React.FC<KeywordDetailPanelProps> = ({
@@ -34,7 +49,8 @@ export const KeywordDetailPanel: React.FC<KeywordDetailPanelProps> = ({
   onClose,
   onTopicClick,
   allPrincipals,
-  className = ''
+  className = '',
+  onUpdateKeywordAccessState
 }) => {
   const { data, loading, error, refetch } = useKeywordDetails(keyword, topicId);
   const [sortMode, setSortMode] = useState<SubjectSortMode>('relevance');
@@ -44,6 +60,11 @@ export const KeywordDetailPanel: React.FC<KeywordDetailPanelProps> = ({
     principalType: PrincipalType,
     newState: AccessStateValue
   ) => {
+    if (!onUpdateKeywordAccessState) {
+      console.warn('[KeywordDetailPanel] onUpdateKeywordAccessState callback not provided');
+      return;
+    }
+
     console.log('[KeywordDetailPanel] Updating access state:', {
       keyword,
       principalId,
@@ -52,15 +73,12 @@ export const KeywordDetailPanel: React.FC<KeywordDetailPanelProps> = ({
     });
 
     try {
-      const response = await window.electronAPI?.invoke(
-        'keywordDetail:updateKeywordAccessState',
-        {
-          keyword,
-          principalId,
-          principalType,
-          state: newState
-        }
-      );
+      const response = await onUpdateKeywordAccessState({
+        keyword,
+        principalId,
+        principalType,
+        state: newState
+      });
 
       if (response?.success) {
         console.log('[KeywordDetailPanel] ✅ Access state updated');
@@ -197,9 +215,9 @@ export const KeywordDetailPanel: React.FC<KeywordDetailPanelProps> = ({
         {subjects.length > 0 && (() => {
           // Extract all keywords from subjects and count how many subjects each appears in
           const keywordCounts = new Map<string, number>();
-          subjects.forEach(subject => {
+          subjects.forEach((subject: any) => {
             const keywords = subject.keywordCombination?.split('+') || [];
-            keywords.forEach(kw => {
+            keywords.forEach((kw: string) => {
               keywordCounts.set(kw, (keywordCounts.get(kw) || 0) + 1);
             });
           });
@@ -237,7 +255,7 @@ export const KeywordDetailPanel: React.FC<KeywordDetailPanelProps> = ({
           <div>
             <h3 className="text-sm font-medium text-gray-700 mb-3">Topics</h3>
             <div className="space-y-2">
-              {keywordData.topicReferences.map((topicRef, idx) => (
+              {keywordData.topicReferences.map((topicRef: any, idx: number) => (
                 <div
                   key={`${topicRef.topicId}-${idx}`}
                   className="p-3 border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors"

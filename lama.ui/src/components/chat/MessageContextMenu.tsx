@@ -9,6 +9,26 @@ import { EnhancedMessageData } from './EnhancedMessageBubble';
 import { exportMessageWithMarkup } from './FormattedMessageContent';
 import './MessageContextMenu.css';
 
+// Export result types
+export interface ExportResult {
+  success: boolean;
+  canceled?: boolean;
+  error?: string;
+  filePath?: string;
+}
+
+export interface CredentialExportResult {
+  success: boolean;
+  error?: string;
+  data?: any;
+}
+
+export interface ExportOptions {
+  format: 'markdown' | 'html' | 'json' | 'onecore';
+  content: string;
+  metadata: { messageId: string };
+}
+
 export interface MessageContextMenuProps {
   message: EnhancedMessageData;
   x: number;
@@ -19,6 +39,9 @@ export interface MessageContextMenuProps {
   onDelete?: (messageId: string, reason?: string) => void;
   onCopy?: (text: string) => void;
   onShowHistory?: (messageId: string) => void;
+  // Platform-agnostic export callbacks
+  onExportMessage?: (options: ExportOptions) => Promise<ExportResult>;
+  onExportCredential?: (messageId: string) => Promise<CredentialExportResult>;
 }
 
 export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
@@ -30,7 +53,9 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
   onEdit,
   onDelete,
   onCopy,
-  onShowHistory
+  onShowHistory,
+  onExportMessage,
+  onExportCredential
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const [exportSubMenu, setExportSubMenu] = useState(false);
@@ -61,12 +86,17 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
 
   // Export functions
   const exportAsMarkdown = async () => {
+    if (!onExportMessage) {
+      console.warn('[MessageContextMenu] onExportMessage callback not provided');
+      onClose();
+      return;
+    }
+
     console.log('[MessageContextMenu] exportAsMarkdown called');
     const markdown = generateMarkdownExport(message);
     console.log('[MessageContextMenu] Generated markdown:', markdown);
 
-    // Use IPC for file export
-    const result = await window.electronAPI.invoke('export:message', {
+    const result = await onExportMessage({
       format: 'markdown',
       content: markdown,
       metadata: { messageId: message.id }
@@ -84,9 +114,15 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
   };
 
   const exportAsHTML = async () => {
+    if (!onExportMessage) {
+      console.warn('[MessageContextMenu] onExportMessage callback not provided');
+      onClose();
+      return;
+    }
+
     const html = generateHTMLExport(message);
 
-    const result = await window.electronAPI.invoke('export:message', {
+    const result = await onExportMessage({
       format: 'html',
       content: html,
       metadata: { messageId: message.id }
@@ -102,6 +138,12 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
   };
 
   const exportAsJSON = async () => {
+    if (!onExportMessage) {
+      console.warn('[MessageContextMenu] onExportMessage callback not provided');
+      onClose();
+      return;
+    }
+
     const json = exportMessageWithMarkup(message.text, {
       subjects: message.subjects,
       keywords: extractKeywords(message.text),
@@ -111,7 +153,7 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
       trustLevel: message.trustLevel
     });
 
-    const result = await window.electronAPI.invoke('export:message', {
+    const result = await onExportMessage({
       format: 'json',
       content: json,
       metadata: { messageId: message.id }
@@ -127,9 +169,15 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
   };
 
   const exportAsOneCoreMarkup = async () => {
+    if (!onExportMessage) {
+      console.warn('[MessageContextMenu] onExportMessage callback not provided');
+      onClose();
+      return;
+    }
+
     const markup = generateOneCoreMarkup(message);
 
-    const result = await window.electronAPI.invoke('export:message', {
+    const result = await onExportMessage({
       format: 'onecore',
       content: markup,
       metadata: { messageId: message.id }
@@ -145,14 +193,27 @@ export const MessageContextMenu: React.FC<MessageContextMenuProps> = ({
   };
 
   const exportAsVerifiableCredential = async () => {
+    if (!onExportCredential) {
+      console.warn('[MessageContextMenu] onExportCredential callback not provided');
+      onClose();
+      return;
+    }
+
     try {
-      const result = await window.electronAPI.invoke('chat:exportMessageCredential', {
-        messageId: message.id
-      });
+      const result = await onExportCredential(message.id);
 
       if (result.success && result.data) {
         const json = JSON.stringify(result.data, null, 2);
-        downloadFile(json, `message-${message.id}-credential.json`, 'application/json');
+        // Use browser's download API for credential
+        const blob = new Blob([json], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `message-${message.id}-credential.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
       } else {
         console.error('Failed to export credential:', result.error);
         alert('Failed to export verifiable credential: ' + result.error);
