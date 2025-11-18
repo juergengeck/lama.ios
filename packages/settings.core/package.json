@@ -1,0 +1,27 @@
+{
+  "name": "@settings/core",
+  "version": "0.1.0",
+  "description": "Platform-agnostic settings management for LAMA",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "clean": "find src -type f \\( -name '*.js' -o -name '*.d.ts' -o -name '*.js.map' \\) -delete",
+    "test": "echo \"Error: no test specified\" && exit 1"
+  },
+  "keywords": [
+    "settings",
+    "configuration",
+    "lama"
+  ],
+  "author": "LAMA Team",
+  "license": "ISC",
+  "peerDependencies": {
+    "@refinio/one.core": "*",
+    "@refinio/one.models": "*"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.2"
+  }
+}

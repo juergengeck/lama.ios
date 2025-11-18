@@ -1,49 +1,89 @@
-# Node.js
+# Dependencies
 node_modules/
+.pnp
+.pnp.js
+
+# Testing
+coverage/
+*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-pnpm-debug.log*
 lerna-debug.log*
+
+# Build outputs
 dist/
 build/
-*.local
+*.tsbuildinfo
+.cache/
 
-# Environment variables
+# Environment & Credentials
 .env
+.env.*
+!.env.example
+!.env.*.example
 .env.local
-.env.*.local
-.env.test
-.env.production
+.env.development.local
+.env.test.local
+.env.production.local
+.env.deploy
+*.env.deploy
+credentials/
+credentials.json
+secrets/
+secrets.json
+**/credentials/
+**/secrets/
 
-# Test coverage
-coverage/
-.nyc_output/
+# API Keys & Tokens
+api_keys.json
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa*
+!id_rsa.pub.example
 
-# IDE
-.vscode/
+# ESP32 / WiFi Credentials
+wifi_config.tmp
+sdkconfig.defaults
+**/wifi_config*
+CONFIG_ESP_WIFI_*
+
+# SSH / SFTP Credentials
+.ssh/id_*
+!.ssh/id_*.pub
+sftp_credentials.json
+
+# IDEs
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
 .idea/
 *.swp
 *.swo
 *~
 .DS_Store
 
-# OS
-Thumbs.db
+# ONE.core storage
+.one/
+storage/
+
+# Electron
+out/
+packages/*/electron-ui/dist/
+packages/*/dist/
+
+# Build artifacts
+*.js.map
+*.d.ts.map
+
+# Temporary files
+tmp/
+temp/
 *.tmp
 
-# Logs
-logs/
-*.log
-
-# Build outputs
-out/
-.next/
-.cache/
-
-# Temporary test storage directories
-/tmp/test-group-chat-attestation-*/
-test-*.tmp/
-
-# ONE.core local databases
-OneDB/
+# OS
+Thumbs.db

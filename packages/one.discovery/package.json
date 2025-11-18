@@ -1,0 +1,31 @@
+{
+  "name": "@refinio/one.discovery",
+  "version": "1.0.0",
+  "description": "Discovery system for dynamic supply-demand matching in the ONE platform",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "clean": "rm -rf lib",
+    "watch": "tsc --watch"
+  },
+  "dependencies": {
+    "@refinio/one.core": "workspace:*",
+    "@refinio/one.models": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "typescript": "^5.0.0"
+  },
+  "author": "Refinio",
+  "license": "MIT",
+  "keywords": [
+    "discovery",
+    "supply",
+    "demand",
+    "matching",
+    "federation",
+    "marketplace",
+    "one-platform"
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "name": "@lama/ui-core",
+  "version": "1.0.0",
+  "description": "Platform-agnostic UI infrastructure for LAMA (contexts, types, transport, routing)",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "clean": "rm -rf dist",
+    "typecheck": "tsc --noEmit"
+  },
+  "exports": {
+    ".": "./dist/index.js",
+    "./contexts/*": "./dist/contexts/*.js",
+    "./types/*": "./dist/types/*.js",
+    "./transport/*": "./dist/transport/*.js",
+    "./routing": "./dist/routing/index.js",
+    "./routing/*": "./dist/routing/*.js",
+    "./routing/adapters/*": "./dist/routing/adapters/*.js",
+    "./lib/*": "./dist/lib/*.js"
+  },
+  "author": "lama.one Team",
+  "license": "MIT",
+  "private": true,
+  "peerDependencies": {
+    "react": "^18.2.0",
+    "@lama/core": "*",
+    "@chat/core": "*",
+    "@connection/core": "*",
+    "@trust/core": "*"
+  },
+  "devDependencies": {
+    "@lama/core": "workspace:*",
+    "@chat/core": "workspace:*",
+    "@connection/core": "workspace:*",
+    "@trust/core": "workspace:*",
+    "@types/react": "^18.2.43",
+    "typescript": "^5.7.2"
+  }
+}

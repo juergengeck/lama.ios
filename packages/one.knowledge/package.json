@@ -1,0 +1,35 @@
+{
+  "name": "@refinio/one.knowledge",
+  "version": "0.1.0",
+  "description": "Knowledge assembly and semantic layer for ONE platform",
+  "type": "module",
+  "main": "lib/index.js",
+  "types": "lib/index.d.ts",
+  "scripts": {
+    "build": "tsc",
+    "watch": "tsc --watch",
+    "clean": "rm -rf lib"
+  },
+  "dependencies": {
+    "@refinio/one.core": "workspace:*",
+    "@refinio/one.models": "workspace:*"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  },
+  "keywords": [
+    "knowledge",
+    "assembly",
+    "semantic",
+    "AI",
+    "LLM",
+    "ONE",
+    "federated"
+  ],
+  "author": "LAMA Team",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/lama/one.knowledge"
+  }
+}

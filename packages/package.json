@@ -1,0 +1,36 @@
+{
+  "name": "refinio-packages",
+  "version": "1.0.0",
+  "description": "Refinio API server and CLI for ONE platform",
+  "private": true,
+  "workspaces": [
+    "refinio.api",
+    "refinio.cli"
+  ],
+  "scripts": {
+    "build:all": "npm run build:api && npm run build:cli",
+    "build:api": "cd refinio.api && npm run build",
+    "build:cli": "cd refinio.cli && npm run build",
+    "test:all": "npm run test:api && npm run test:cli",
+    "test:api": "cd refinio.api && npm test",
+    "test:cli": "cd refinio.cli && npm test",
+    "clean": "npm run clean:api && npm run clean:cli",
+    "clean:api": "cd refinio.api && rm -rf dist node_modules",
+    "clean:cli": "cd refinio.cli && rm -rf dist node_modules",
+    "install:all": "npm install --workspaces"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juergengeck/refinio-packages.git"
+  },
+  "keywords": [
+    "refinio",
+    "one-platform",
+    "api",
+    "cli",
+    "quic",
+    "p2p"
+  ],
+  "author": "Juergen Geck",
+  "license": "MIT"
+}

@@ -1,21 +1,33 @@
 {
-  "name": "lama-tests",
-  "type": "module",
+  "name": "lama-monorepo",
+  "version": "1.0.0",
+  "description": "LAMA - Local AI Messaging Assistant Monorepo",
   "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
-    "test": "node packages/one.models/node_modules/mocha/bin/mocha.js test/integration/**/*-test.js --timeout 60000 --exit",
-    "test:watch": "node packages/one.models/node_modules/mocha/bin/mocha.js test/integration/**/*-test.js --timeout 60000 --watch"
+    "build": "npm run build --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present",
+    "clean": "npm run clean --workspaces --if-present",
+    "typecheck": "npm run typecheck --workspaces --if-present"
   },
-  "dependencies": {
-    "@refinio/one.core": "file:./packages/one.core",
-    "@refinio/one.models": "file:./packages/one.models",
-    "@chat/core": "file:./chat.core",
-    "ws": "^8.14.2"
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/juergengeck/lama.git"
   },
-  "devDependencies": {
-    "mocha": "^11.7.2",
-    "chai": "^5.1.2",
-    "@types/mocha": "^10.0.10",
-    "@types/chai": "^5.0.1"
+  "keywords": [
+    "lama",
+    "ai",
+    "messaging",
+    "local",
+    "privacy"
+  ],
+  "author": "lama.one Team",
+  "license": "CC-BY-SA-NC-4.0",
+  "engines": {
+    "node": ">=18.0.0",
+    "npm": ">=9.0.0"
   }
 }
