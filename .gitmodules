@@ -1,0 +1,9 @@
+[submodule "packages/one.core"]
+	path = packages/one.core
+	url = https://github.com/juergengeck/one.core
+[submodule "packages/one.models"]
+	path = packages/one.models
+	url = https://github.com/juergengeck/one.models
+[submodule "packages/one.core.expo"]
+	path = packages/one.core.expo
+	url = https://github.com/juergengeck/one.core.expo
